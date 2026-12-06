@@ -89,7 +89,7 @@ final class ClientFilesTest extends SiteTestCase
             ['0f5c1d52-6a53-4c8f-9a52-7d1f3c1b9e78', 'Archived page', 'archived-page', '', '<p>From the old install</p>', date('Y-m-d H:i:s')]);
         $admin = $site->admin();
         $admin->post('/admin.php?module=transfer&action=export', ['_csrf' => $site->csrf($admin, '/admin.php?module=transfer')]);
-        preg_match('/export-[0-9]*-[0-9]*\.zip/', $admin->get('/admin.php?module=transfer')->body, $m);
+        preg_match('/export-[0-9a-z-]+\.zip/', $admin->get('/admin.php?module=transfer')->body, $m);
         $this->assertNotEmpty($m, 'the export is listed');
         self::$archive = $site->workDir('import') . '/old.zip';
         file_put_contents(self::$archive, $admin->get('/admin.php?module=transfer&action=download&file=' . $m[0])->body);

@@ -40,7 +40,7 @@ final class PublicIdsExportTest extends SiteTestCase
     private function exportOf(Site $site): array
     {
         $site->admin()->post('/admin.php?module=transfer&action=export', ['_csrf' => $site->csrf()]);
-        preg_match_all('/export-[0-9]*-[0-9]*\.zip/', $site->admin()->get('/admin.php?module=transfer')->body, $m);
+        preg_match_all('/export-[0-9a-z-]+\.zip/', $site->admin()->get('/admin.php?module=transfer')->body, $m);
         $file = $m[0] === [] ? '' : max($m[0]); // the newest by its name; a site that imported an export lists that file as well
         $this->assertNotSame('', $file, 'the export is listed');
         $zipFile = $site->workDir('ids') . '/' . $file;

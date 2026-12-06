@@ -29,7 +29,7 @@ final class SiteImportTest extends SiteTestCase
 
         $admin = $site->admin();
         $admin->post('/admin.php?module=transfer&action=export', ['_csrf' => $site->csrf($admin, '/admin.php?module=transfer')]);
-        preg_match('/export-[0-9]*-[0-9]*\.zip/', $admin->get('/admin.php?module=transfer')->body, $m);
+        preg_match('/export-[0-9a-z-]+\.zip/', $admin->get('/admin.php?module=transfer')->body, $m);
         $this->assertNotEmpty($m, 'the export is listed');
         $zip = $site->workDir('import') . '/old.zip';
         file_put_contents($zip, $admin->get('/admin.php?module=transfer&action=download&file=' . $m[0])->body);

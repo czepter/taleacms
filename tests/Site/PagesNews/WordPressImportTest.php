@@ -174,7 +174,7 @@ final class WordPressImportTest extends SiteTestCase
 
         $this->adminPost(self::TRANSFER . '&action=export');
         $list = $this->assertPage(self::TRANSFER, 200, '/admin/transfer/download', message: 'the export is in the list');
-        $this->assertSame(1, preg_match('/export-[0-9]*-[0-9]*\.[a-z]*/', $list->body, $m), 'the export has a file name');
+        $this->assertSame(1, preg_match('/export-[0-9a-z-]+\.[a-z]*/', $list->body, $m), 'the export has a file name');
         $file = $m[0];
         $download = $site->admin()->get(self::TRANSFER . '&action=download&file=' . $file);
         $json = $download->body;

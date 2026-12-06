@@ -53,7 +53,7 @@ final class GatedArchiveTest extends SiteTestCase
 
         // the owner exports the site …
         $this->adminPost('/admin.php?module=transfer&action=export', [], '/admin.php?module=transfer');
-        preg_match('/export-[0-9]*-[0-9]*\.zip/', $old->admin()->get('/admin.php?module=transfer')->body, $m);
+        preg_match('/export-[0-9a-z-]+\.zip/', $old->admin()->get('/admin.php?module=transfer')->body, $m);
         $this->assertNotSame('', $m[0] ?? '', 'the export is listed');
         $zipFile = $old->workDir('gated-move') . '/site.zip';
         file_put_contents($zipFile, $old->admin()->get('/admin.php?module=transfer&action=download&file=' . $m[0])->body);

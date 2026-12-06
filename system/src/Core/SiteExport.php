@@ -7,7 +7,7 @@ namespace Talea\Core;
 /**
  * Export of the whole site into one archive – so that the content never stays locked in Talea.
  *
- * The archive storage/backups/export-YYYYMMDD-HHMMSS.zip contains content.json (pages, categories, tags, news, redirects,
+ * The archive storage/backups/export-YYYYMMDD-HHMMSS-<random>.zip contains content.json (pages, categories, tags, news, redirects,
  * the media library and public settings), README.txt describing the format and the folder media/.
  *
  * What is NEVER in the export: passwords, API keys, tokens, SMTP and FTP details, admin user accounts.
@@ -53,6 +53,9 @@ final class SiteExport
     /** What a member group restricts (content_groups.content_type) => the table of that content. */
     public const array GATED = ['page' => 'pages', 'news' => 'news', 'item' => 'collection_items'];
 
+    /** The name of an export file: the time, a further owner's site and a random part (exports made before it had none). */
+    private const string NAME = '/^export-\d{8}-\d{6}(-s\d+)?(-[0-9a-f]{16})?\.(zip|json)$/';
+
     /** News item columns that are only operational (search index, link check…) and do not belong in the export. */
     private const array EXCLUDED_ARTICLE_COLUMNS = ['search_text', 'links_checked_at', 'announced_at', 'author_id', 'author_name'];
 
@@ -69,7 +72,8 @@ final class SiteExport
             throw new \RuntimeException('The folder storage/backups cannot be created - check the write permissions.');
         }
         @set_time_limit(300);
-        $base = $folder . '/export-' . date('Ymd-His') . (Owners::isFirst($db) ? '' : '-s' . Sites::currentId($db));
+        // a random part in the name: the folder may be reachable from the web, and a name made of the time alone can be guessed
+        $base = $folder . '/export-' . date('Ymd-His') . (Owners::isFirst($db) ? '' : '-s' . Sites::currentId($db)) . '-' . bin2hex(random_bytes(8));
         $json = $base . '.json';
         self::writeContent($db, $settings, $json);
         if (!class_exists(\ZipArchive::class)) {
@@ -134,7 +138,7 @@ final class SiteExport
     {
         $folder = self::folder($for);
 
-        return preg_match('/^export-\d{8}-\d{6}(-s\d+)?\.(zip|json)$/', $file) && is_file($folder . '/' . $file) ? $folder . '/' . $file : null;
+        return preg_match(self::NAME, $file) && is_file($folder . '/' . $file) ? $folder . '/' . $file : null;
     }
 
     /* ---------- content.json ---------- */
@@ -424,7 +428,7 @@ final class SiteExport
     {
         $exports = [];
         foreach (glob($folder . '/export-*') ?: [] as $path) {
-            if (preg_match('/^export-\d{8}-\d{6}(-s\d+)?\.(zip|json)$/', basename($path)) === 1) {
+            if (preg_match(self::NAME, basename($path)) === 1) {
                 $exports[] = ['file' => basename($path), 'time' => (int) filemtime($path)];
             }
         }

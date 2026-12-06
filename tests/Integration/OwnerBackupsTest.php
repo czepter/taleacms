@@ -205,7 +205,7 @@ final class OwnerBackupsTest extends DatabaseTestCase
         }
         $result = \Talea\Core\SiteExport::create($beta, new \Talea\Core\Settings($beta));
         self::$files[] = OwnerFiles::folder($beta) . '/' . $result['file'];
-        $this->assertMatchesRegularExpression('/^export-\d{8}-\d{6}-s1\.zip$/', $result['file']);
+        $this->assertMatchesRegularExpression('/^export-\d{8}-\d{6}-s1-[0-9a-f]{16}\.zip$/', $result['file']);
         $zip = new \ZipArchive();
         $zip->open(OwnerFiles::folder($beta) . '/' . $result['file']);
         $this->assertNotFalse($zip->locateName($mine));

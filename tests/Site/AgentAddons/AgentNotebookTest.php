@@ -98,7 +98,7 @@ final class AgentNotebookTest extends SiteTestCase
     {
         $this->adminPost('/admin.php?module=transfer&action=export', [], '/admin.php?module=transfer');
         $page = $this->site()->admin()->get('/admin.php?module=transfer');
-        $this->assertSame(1, preg_match('/export-[0-9]*-[0-9]*\.[a-z]*/', $page->body, $m), 'the export appears in the list');
+        $this->assertSame(1, preg_match('/export-[0-9a-z-]+\.[a-z]*/', $page->body, $m), 'the export appears in the list');
         $file = $m[0];
         $download = $this->site()->admin()->get('/admin.php?module=transfer&action=download&file=' . $file);
 
