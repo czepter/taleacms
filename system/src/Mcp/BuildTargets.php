@@ -195,7 +195,7 @@ trait BuildTargets
         $this->mayPublish(['publish' => $publish]);
         $db = $this->app->db();
         $this->familyPartLock($target);
-        [$build, $errors] = Build::sanitize($input, $this->app->auth()->canWriteCode(), Build::fromJson($target['draft'] ?? $target['build']));
+        [$build, $errors, $dropped] = Build::sanitize($input, $this->app->auth()->canWriteCode(), Build::fromJson($target['draft'] ?? $target['build']));
         if ($target['kind'] === 'form') {
             $build = \Talea\Builder\FormRecords::definitionBuild($build); // a form's build is its one form element
         }
@@ -236,7 +236,9 @@ trait BuildTargets
 
         return $this->describeTarget($target) + ['status' => $publish ? 'published' : 'draft – shown on the site after publishing', 'elements' => $this->countElements($build['children']),
             'errors' => $errors, 'preview' => $publish ? $this->targetUrl($target) : $this->targetPreviewUrl($target, 60),
-            'builder_url' => $this->app->request->origin() . $this->app->url('admin.php?' . $params)] + $this->checkTarget($target, $build);
+            'builder_url' => $this->app->request->origin() . $this->app->url('admin.php?' . $params)]
+            + ($dropped !== [] ? ['dropped' => $dropped] : []) // what the sanitizer left out or changed, with the element's id and path; a clean save has no such key
+            + $this->checkTarget($target, $build);
     }
 
     /**

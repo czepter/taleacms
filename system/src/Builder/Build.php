@@ -98,11 +98,15 @@ final class Build
      *
      * @param bool $admin can change ADMIN_ONLY elements (custom HTML); for others their content is taken over from $previous
      * @param array<string, mixed>|null $previous the existing build (because of ADMIN_ONLY elements)
-     * @return array{0: array<string, mixed>, 1: array<string, string>} [build, errors path => text]
+     * @return array{0: array<string, mixed>, 1: array<string, string>, 2: list<array{element: ?string, path: string, message: string}>}
+     *         [build, errors path => text, everything that was dropped or changed: the errors plus what is otherwise silent (a content
+     *         key the element does not have, a cut text, a replaced choice, tags an HTML field lost), each with the element's id and path]
      */
     public static function sanitize(mixed $input, bool $admin = true, ?array $previous = null): array
     {
         $errors = [];
+        $notes = [];
+        $ids = [];
         $used = [];
         $count = 0;
         $protected = $admin || $previous === null ? [] : self::elementsOfType($previous, fn (string $className): bool => $className::ADMIN_ONLY);
@@ -110,13 +114,34 @@ final class Build
         if (!is_array($input)) {
             $errors['build'] = 'The build must be an object {"v": 1, "children": [...]}.';
         }
-        $build = ['v' => self::VERSION, 'children' => self::sanitizeChildren($children, 'children', 1, $errors, $used, $count, $admin, $protected)];
+        $build = ['v' => self::VERSION, 'children' => self::sanitizeChildren($children, 'children', 1, $errors, $used, $count, $admin, $protected, $notes, $ids)];
 
-        return [$build, $errors];
+        return [$build, $errors, self::dropped($errors, $notes, $ids)];
+    }
+
+    /**
+     * The errors and the silent notes as a list with the id of the element each belongs to (the nearest element on the path).
+     *
+     * @param array<string, string> $errors path => text
+     * @param array<string, string> $notes path => text
+     * @param array<string, string> $ids element path => element id
+     * @return list<array{element: ?string, path: string, message: string}>
+     */
+    private static function dropped(array $errors, array $notes, array $ids): array
+    {
+        $list = [];
+        foreach ([$errors, $notes] as $source) {
+            foreach ($source as $path => $message) {
+                $element = preg_match('/^children\[\d+\](?:\.children\[\d+\])*/', (string) $path, $m) === 1 ? ($ids[$m[0]] ?? null) : null;
+                $list[] = ['element' => $element, 'path' => (string) $path, 'message' => $message];
+            }
+        }
+
+        return $list;
     }
 
     /** @param array<string, array<string, mixed>> $protected */
-    private static function sanitizeChildren(array $children, string $path, int $depth, array &$errors, array &$used, int &$count, bool $admin, array $protected, bool $compose = false): array
+    private static function sanitizeChildren(array $children, string $path, int $depth, array &$errors, array &$used, int &$count, bool $admin, array $protected, array &$notes, array &$ids, bool $compose = false): array
     {
         $output = [];
         foreach (array_values($children) as $i => $p) {
@@ -131,6 +156,7 @@ final class Build
             }
             $id = is_string($p['id'] ?? null) && preg_match('/^[a-z0-9]{3,16}$/', $p['id']) && !isset($used[$p['id']]) ? $p['id'] : self::newId();
             $used[$id] = true;
+            $ids[$place] = $id;
             if ($className::ADMIN_ONLY && !$admin) {
                 if (!isset($protected[$id])) {
                     $errors[$place] = 'The element “' . $className::NAME . '” can only be inserted by the site administrator – left out.';
@@ -140,7 +166,7 @@ final class Build
                 continue;
             }
             $htmlTag = in_array($p['tag'] ?? null, $className::HTML_TAGS, true) ? $p['tag'] : $className::HTML_TAGS[0];
-            $clean = ['id' => $id, 'type' => $className::TYPE, 'tag' => $htmlTag, 'content' => self::sanitizeContent($className::properties(), is_array($p['content'] ?? null) ? $p['content'] : [], $place . '.content', $errors)];
+            $clean = ['id' => $id, 'type' => $className::TYPE, 'tag' => $htmlTag, 'content' => self::sanitizeContent($className::properties(), is_array($p['content'] ?? null) ? $p['content'] : [], $place . '.content', $errors, $notes)];
             $clean['content'] = $className::sanitizeElement($clean['content'], $place . '.content', $errors);
             $style = Style::sanitize($p['style'] ?? [], $place . '.style', $errors);
             if (!$compose) {
@@ -234,7 +260,7 @@ final class Build
                     $errors[$place . '.children'] = 'Nesting is too deep – the nested elements are left out.';
                     $clean['children'] = [];
                 } else {
-                    $clean['children'] = self::sanitizeChildren(is_array($p['children'] ?? null) ? $p['children'] : [], $place . '.children', $depth + 1, $errors, $used, $count, $admin, $protected, $className === Elements\Section::class && ($clean['content']['layout'] ?? '') === 'compose');
+                    $clean['children'] = self::sanitizeChildren(is_array($p['children'] ?? null) ? $p['children'] : [], $place . '.children', $depth + 1, $errors, $used, $count, $admin, $protected, $notes, $ids, $className === Elements\Section::class && ($clean['content']['layout'] ?? '') === 'compose');
                 }
             } elseif (!empty($p['children'])) {
                 $errors[$place . '.children'] = 'The element “' . $className::NAME . '” cannot contain other elements – left out.';
@@ -341,10 +367,16 @@ final class Build
     /** An image property: an https:// address, a file from Media or a collection field. */
     public const string IMAGE_PATTERN = '#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300}|\{\{[a-z][a-z0-9_]{0,30}\}\})$#';
 
-    /** @param array<string, array<string, mixed>> $field */
-    private static function sanitizeContent(array $field, array $content, string $path, array &$errors): array
+    /**
+     * @param array<string, array<string, mixed>> $field
+     * @param array<string, string> $notes what is changed without an error: path => text (see dropped())
+     */
+    private static function sanitizeContent(array $field, array $content, string $path, array &$errors, array &$notes): array
     {
         $clean = [];
+        foreach (array_diff_key($content, $field) as $key => $unused) {
+            $notes[$path . '.' . $key] = 'The element has no content field “' . mb_substr((string) $key, 0, 40) . '” – left out. Fields: ' . implode(', ', array_keys($field)) . '.';
+        }
         foreach ($field as $key => $def) {
             $value = $content[$key] ?? $def['default'] ?? '';
             $max = (int) ($def['max'] ?? 5000);
@@ -373,7 +405,7 @@ final class Build
                 ), 0, 30, true),
                 // a closure, not an arrow function: an arrow function copies $errors, so a rejected link or image inside an item would go unreported
                 'items' => array_slice(array_values(array_map(
-                    function (mixed $item) use ($def, $path, $key, &$errors): array { return self::sanitizeContent($def['fields'], is_array($item) ? $item : [], $path . '.' . $key, $errors); },
+                    function (mixed $item) use ($def, $path, $key, &$errors, &$notes): array { return self::sanitizeContent($def['fields'], is_array($item) ? $item : [], $path . '.' . $key, $errors, $notes); },
                     is_array($value) ? $value : [],
                 )), 0, (int) ($def['max'] ?? 30)),
                 default => '',
@@ -381,9 +413,61 @@ final class Build
             if ($def['type'] === 'image' && $value !== '' && $clean[$key] === '') {
                 $errors[$path . '.' . $key] = 'The image must come from Media (media/…) or be at an https:// address.';
             }
+            if (array_key_exists($key, $content) && ($note = self::contentNote($def, $content[$key], $clean[$key])) !== null) {
+                $notes[$path . '.' . $key] = $note;
+            }
         }
 
         return $clean;
+    }
+
+    /** What a content field lost or changed that is not an error: a cut text, a replaced choice, tags of an HTML field, items beyond the limit. */
+    private static function contentNote(array $def, mixed $given, mixed $clean): ?string
+    {
+        $max = (int) ($def['max'] ?? 5000);
+        switch ($def['type']) {
+            case 'text':
+            case 'lines':
+                if (is_scalar($given) && mb_strlen($def['type'] === 'text' ? trim(strip_tags((string) $given)) : strip_tags((string) $given)) > $max) {
+                    return 'The text was cut to ' . $max . ' characters.';
+                }
+
+                return null;
+            case 'code':
+                return is_scalar($given) && mb_strlen((string) $given) > $max ? 'The code was cut to ' . $max . ' characters.' : null;
+            case 'choice':
+                return is_scalar($given) && isset($def['options'][(string) $given]) ? null
+                    : 'The value “' . mb_substr(is_scalar($given) ? (string) $given : gettype($given), 0, 40) . '” is not allowed here – replaced by “' . $clean . '”. Allowed: ' . implode(', ', array_map('strval', array_keys($def['options']))) . '.';
+            case 'items':
+                return is_array($given) && count($given) > (int) ($def['max'] ?? 30) ? 'Only the first ' . (int) ($def['max'] ?? 30) . ' items are kept.' : null;
+            case 'inline_text':
+            case 'html':
+                if (!is_scalar($given)) {
+                    return null;
+                }
+                $cut = mb_strlen((string) $given) > ($def['type'] === 'html' ? 200000 : $max * 2);
+                $lost = array_diff(self::tagNames((string) $given), self::tagNames((string) $clean));
+
+                $notes = array_filter([$cut ? 'The text was cut to its limit.' : null, $lost !== [] ? self::lostTags($lost) : null]);
+
+                return $notes === [] ? null : implode(' ', $notes);
+        }
+
+        return null;
+    }
+
+    /** @return list<string> the lower-case names of the tags in a piece of HTML */
+    private static function tagNames(string $html): array
+    {
+        preg_match_all('/<([a-z][a-z0-9-]*)/i', $html, $m);
+
+        return array_values(array_unique(array_map('strtolower', $m[1])));
+    }
+
+    /** @param list<string> $names */
+    private static function lostTags(array $names): string
+    {
+        return 'Tags this field does not allow were removed: ' . implode(', ', $names) . '.';
     }
 
     /** Short text with bold, italic, highlight (mark = the accent color, e.g. a dot after a title), line break and link – nothing else. */

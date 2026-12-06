@@ -1,0 +1,84 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Talea\Tests\Site\McpBuilder;
+
+use PHPUnit\Framework\Attributes\Group;
+use Talea\Tests\Site\Support\SiteTestCase;
+
+/** MCP: a switch given as a word, the page trash date, and what a save reports as dropped. */
+#[Group('site')]
+final class McpWordsAndDropsTest extends SiteTestCase
+{
+    public function testASwitchGivenAsAWordIsReadOrRefused(): void
+    {
+        $site = $this->site();
+        foreach ([['no', '0'], ['yes', '1'], ['off', '0'], ['on', '1'], [false, '0'], [true, '1']] as [$word, $stored]) {
+            $result = $site->mcpResult('update_settings', ['settings' => ['share_buttons' => $word]]);
+            $this->assertSame($stored, $result['saved']['share_buttons'] ?? null, 'share_buttons ' . json_encode($word));
+            $this->assertSame($stored, $site->settingValue('share_buttons'));
+        }
+
+        $result = $site->mcpResult('update_settings', ['settings' => ['share_buttons' => 'maybe']]);
+        $this->assertSame('Invalid value. Allowed: yes, no, on, off, true, false, 1, 0.', $result['errors']['share_buttons'] ?? null);
+        $this->assertSame('1', $site->settingValue('share_buttons'), 'a refused word changes nothing');
+    }
+
+    public function testTheStatisticsSwitchReadsTheSameWords(): void
+    {
+        $site = $this->site();
+        $this->assertSame('1', $site->mcpResult('update_settings', ['settings' => ['stats' => 'on']])['saved']['stats'] ?? null);
+        $this->assertSame('0', $site->mcpResult('update_settings', ['settings' => ['stats' => 'no']])['saved']['stats'] ?? null);
+        $this->assertSame('0', $site->mcpResult('update_settings', ['settings' => ['stats' => 'off']])['saved']['stats'] ?? null);
+        $result = $site->mcpResult('update_settings', ['settings' => ['stats' => 'perhaps']]);
+        $this->assertStringContainsString('Allowed: yes, no, on, off', (string) ($result['errors']['stats'] ?? ''));
+        $this->assertArrayNotHasKey('stats', (array) $result['saved']);
+    }
+
+    public function testTrashingAgainKeepsTheDateOfTheFirstTime(): void
+    {
+        $site = $this->site();
+        $site->mcpText('create_page', ['title' => 'Old news', 'slug' => 'old-news', 'visible' => true]);
+        $id = $site->publicId('pages', (int) $site->value("SELECT page_id FROM tl_pages WHERE slug = 'old-news'"));
+        $site->mcpText('trash_page', ['id' => $id]);
+        $site->exec("UPDATE tl_pages SET deleted_at = '2020-01-02 03:04:05' WHERE slug = 'old-news'");
+
+        $site->mcpText('trash_page', ['id' => $id]);
+        $this->assertSame('2020-01-02 03:04:05', substr((string) $site->value("SELECT deleted_at FROM tl_pages WHERE slug = 'old-news'"), 0, 19), 'MCP');
+
+        $this->adminPost('/admin.php?module=pages&action=bulk', ['bulk' => 'trash', 'selected' => [$id]], '/admin.php?module=pages');
+        $this->assertSame('2020-01-02 03:04:05', substr((string) $site->value("SELECT deleted_at FROM tl_pages WHERE slug = 'old-news'"), 0, 19), 'the bulk action');
+    }
+
+    public function testASaveReportsWhatTheSanitizerDropped(): void
+    {
+        $site = $this->site();
+        $site->mcpText('create_page', ['title' => 'Drops', 'slug' => 'drops', 'visible' => true]);
+        $id = $site->publicId('pages', (int) $site->value("SELECT page_id FROM tl_pages WHERE slug = 'drops'"));
+
+        $clean = $site->mcpResult('save_build', ['id' => $id, 'build' => ['v' => 1, 'children' => [['id' => 'hd1', 'type' => 'heading', 'content' => ['text' => 'Hello']]]]]);
+        $this->assertArrayNotHasKey('dropped', $clean, 'a clean save answers as before');
+
+        $saved = $site->mcpResult('save_build', ['id' => $id, 'build' => ['v' => 1, 'children' => [['id' => 'sec1', 'type' => 'section', 'content' => ['width' => 'wide'], 'children' => [
+            ['id' => 'hd1', 'type' => 'heading', 'content' => ['text' => 'Hello', 'titel' => 'x']],
+            ['id' => 'tx1', 'type' => 'text', 'content' => ['html' => '<p>Hi</p><iframe src="https://x.example"></iframe>']],
+        ]]]]]);
+        $byPath = array_column($saved['dropped'], null, 'path');
+        $this->assertSame('sec1', $byPath['children[0].content.width']['element']);
+        $this->assertSame('hd1', $byPath['children[0].children[0].content.titel']['element']);
+        $this->assertStringContainsString('iframe', $byPath['children[0].children[1].content.html']['message']);
+        $this->assertSame('tx1', $byPath['children[0].children[1].content.html']['element']);
+
+        $edited = $site->mcpResult('edit_build', ['id' => $id, 'operations' => [['op' => 'update', 'id' => 'hd1', 'content' => ['titel' => 'y']]]]);
+        $this->assertSame(['hd1'], array_unique(array_column($edited['dropped'] ?? [], 'element')), 'edit_build too');
+    }
+
+    public function testSaveClassesNamesAClassItCouldNotDelete(): void
+    {
+        $result = $this->site()->mcpResult('save_classes', ['delete' => ['no-such-class']]);
+
+        $this->assertSame('no-such-class', $result['dropped'][0]['class'] ?? null);
+        $this->assertSame([], $result['deleted']);
+    }
+}
