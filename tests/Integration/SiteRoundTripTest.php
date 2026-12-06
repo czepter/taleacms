@@ -37,6 +37,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
         'booking_proposals' => 'personal data', 'subscribers' => 'personal data', 'subscription_queue' => 'personal data', 'newsletters' => 'mailings to subscribers',
         'newsletter_queue' => 'mailings to subscribers', 'members' => 'personal data (accounts are invited again)', 'member_group_links' => 'personal data',
         'member_tokens' => 'secrets', 'member_sessions' => 'secrets', 'consents' => 'personal data', 'draft_comments' => 'comments of reviewers on drafts', 'mail' => 'the mail queue',
+        'suppressions' => 'fingerprints of erased and unsubscribed people: never exported, never cloned',
         // accounts, secrets, connections
         'users' => 'accounts', 'user_passkeys' => 'secrets', 'user_permissions' => 'accounts', 'user_remember_tokens' => 'secrets', 'user_devices' => 'accounts', 'user_sites' => 'accounts',
         'role' => 'accounts', 'api_tokens' => 'secrets', 'oauth_clients' => 'secrets', 'oauth_codes' => 'secrets', 'handoff_tokens' => 'secrets', 'connectors' => 'secrets',
@@ -77,12 +78,12 @@ final class SiteRoundTripTest extends DatabaseTestCase
 
     /** Settings that stay behind (an exported setting is in SiteExport::SETTINGS). */
     private const array SETTINGS_NOT_EXPORTED = [
-        'secrets' => ['secret_key', 'site_key_secret', 'webhook_secret', 'tasks_token', 'health_token', 'screen_secret', 'indexnow_key', 'captcha_secret', 'smtp_password', 'backup_password', 'ai_key', 'fleet_console_key'],
+        'secrets' => ['secret_key', 'suppression_key', 'site_key_secret', 'webhook_secret', 'tasks_token', 'health_token', 'screen_secret', 'indexnow_key', 'captcha_secret', 'smtp_password', 'backup_password', 'ai_key', 'fleet_console_key'],
         'code and trackers' => ['head_code', 'marketing_code', 'cookies_external_code', 'ga4_id', 'gtm_id', 'matomo_url', 'matomo_id', 'plausible_domain', 'plausible_url', 'umami_id', 'umami_url',
             'meta_pixel_id', 'google_ads_id', 'linkedin_partner_id', 'tiktok_pixel_id', 'microsoft_uet_id', 'pinterest_tag_id', 'cookies_mode', 'cookies_log', 'cookies_log_months', 'verification_google', 'verification_bing',
             'captcha_provider', 'captcha_site_key', 'captcha_fail_open'],
         'mail, backups, connections, the agency' => ['site_email', 'mail_mode', 'mail_from', 'mail_from_name', 'mail_reply_to', 'mail_reply_to_name', 'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_user', 'smtp_provider',
-            'remote_backup', 'backup_host', 'backup_user', 'backup_folder', 'backup_region', 'remote_backup_status', 'auto_backups', 'backup_media', 'remote_media_status', 'media_sync_check',
+            'remote_backup', 'backup_host', 'backup_user', 'backup_folder', 'backup_region', 'remote_backup_status', 'auto_backups', 'remote_backup_keep_days', 'backup_media', 'remote_media_status', 'media_sync_check',
             'webhook_url', 'webhook_enquiries', 'indexnow', 'fleet_console_url', 'fleet_console_name', 'fleet_site_id', 'fleet_last_sent', 'fleet_last_error', 'fleet_kit', 'fleet_kit_version', 'fleet_kit_applied_at', 'fleet_kit_error', 'fleet_web_server',
             'agency_enabled', 'agency_name', 'agency_url', 'agency_email', 'agency_phone', 'agency_logo', 'ai_provider', 'ai_model', 'ai_models', 'trusted_proxy', 'security_contact'],
         'this install and its people' => ['redirect_to_site_url', 'maintenance', 'require_2fa', 'passkey_only', 'auto_suspend', 'page_cache', 'stats', 'stats_counting_since', 'indexing', 'look_draft', 'alerts_enabled', 'alerts_email', 'alerts_kinds',

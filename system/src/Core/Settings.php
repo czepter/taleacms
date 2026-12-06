@@ -84,6 +84,7 @@ final class Settings
         'related_news_auto' => '1',    // related news by tags and category
         'tasks_token' => '',          // secret part of the /tasks URL for cron
         'stats' => '1',          // no longer read since 3.2: the Statistics feature (Core\Extensions 'stats') is the only switch; kept for MCP update_settings
+        'suppression_key' => '',       // key of the fingerprints of erased, unsubscribed and bounced addresses (Core\Suppression): created by itself, sealed with TALEA_SECRET_KEY, kept over a restore
         'secret_key' => '',           // created by itself; signs links, salts the statistics hashes and keys the connector credentials – cleared once TALEA_SECRET_KEY replaces it (Antispam::environmentSecret)
         // SEO and GEO
         'indexing' => '1',          // 0 = the whole site noindex + Disallow in robots.txt
@@ -197,6 +198,7 @@ final class Settings
         'backup_folder' => '',        // folder on FTP / bucket name
         'backup_region' => '',        // region S3 (eu-central-1…)
         'remote_backup_status' => '', // "YYYY-MM-DD HH:MM|ok" or the error text
+        'remote_backup_keep_days' => '90', // off-site copies this site uploaded are deleted after this many days (0 = keep them all), RemoteBackup::prune
         'auto_backups' => '1',         // automatic database backup: daily when something changed, otherwise weekly
         'backup_media' => '1',         // copy media/ to the off-site target too, incrementally (1.8)
         'remote_media_status' => '',   // "YYYY-MM-DD HH:MM|ok or error|files waiting"

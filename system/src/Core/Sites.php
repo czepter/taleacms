@@ -21,14 +21,14 @@ final class Sites
         'member_sessions', 'member_tokens', 'enquiries', 'requests', 'request_messages', 'bookings', 'booking_proposals', 'subscribers', 'members',
         'member_group_links', 'consents', 'change_log', 'events', 'not_found', 'search_stats', 'monthly_reports', 'form_links',
         'document_downloads', 'draft_comments', 'notice_log', 'connector_log', 'google_reviews', 'broken_links', 'import_map', 'agent_runs',
-        'form_steps', 'fleet_pairing', 'connectors', 'agent_schedules', 'fleet_sites', // external connections: a copy would act in the clone's name
+        'form_steps', 'fleet_pairing', 'connectors', 'agent_schedules', 'fleet_sites', 'suppressions', // external connections: a copy would act in the clone's name
     ];
 
     /**
      * What a transfer between owners (Core\SiteTransfer) does not copy: the queues, the sessions and links of visitors, the throttling counters and
      * the migration state. Everything else – visitors' data, the change log, the statistics, the connections – moves with the business.
      */
-    public const array TRANSFER_SKIP = ['migrations', 'jobs', 'mail', 'webhook_deliveries', 'connector_queue', 'newsletter_queue', 'subscription_queue', 'member_sessions', 'member_tokens', 'ip_checks'];
+    public const array TRANSFER_SKIP = ['migrations', 'jobs', 'mail', 'webhook_deliveries', 'connector_queue', 'newsletter_queue', 'subscription_queue', 'member_sessions', 'member_tokens', 'ip_checks', 'suppressions'];
 
     /** A host name that is not verified after this many days is removed (the sites_cleanup job). */
     public const int UNVERIFIED_DAYS = 14;

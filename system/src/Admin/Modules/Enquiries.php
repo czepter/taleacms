@@ -362,6 +362,7 @@ final class Enquiries extends Module
             if ($result['kept_testimonials'] !== []) {
                 $message .= ' ' . t('A testimonial the person sent stays in References – remove it there if they ask.');
             }
+            $message .= ' ' . t('Backups made before may still hold the data for up to %d days; a restore of such a backup erases the person again.', $result['backups_kept_days']);
 
             return $this->back($message, 'personal');
         }

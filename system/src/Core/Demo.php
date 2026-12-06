@@ -130,7 +130,7 @@ final class Demo
         $name = basename($snapshot);
         copy($snapshot, Backup::FOLDER . '/' . $name);
         try {
-            Backup::restore($db, $name);
+            Backup::restore($db, $name, false); // the demo goes back to its snapshot as it was, accounts included
         } finally {
             @unlink(Backup::FOLDER . '/' . $name);
         }

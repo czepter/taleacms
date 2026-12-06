@@ -275,7 +275,9 @@ trait EnquiryAndPopupTools
         }
         $result = \Talea\Core\PersonalData::erase($this->app, $email);
 
-        return $result + ['note' => $result['kept_testimonials'] !== [] ? 'Published testimonials of the person stay (collection items ' . implode(', ', $result['kept_testimonials']) . ') – ask the user whether to remove them too.' : ''];
+        $note = $result['kept_testimonials'] !== [] ? 'Published testimonials of the person stay (collection items ' . implode(', ', $result['kept_testimonials']) . ') – ask the user whether to remove them too. ' : '';
+
+        return $result + ['note' => $note . 'Backups made before may still hold the data for up to ' . $result['backups_kept_days'] . ' days; a restore of such a backup erases the person again.'];
     }
 
     private function personalDataEmail(array $a): string

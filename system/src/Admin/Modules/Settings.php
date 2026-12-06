@@ -111,7 +111,7 @@ class Settings extends Module
             'newsletter_list' => 'pattern:#^[A-Za-z0-9_-]{0,64}$#', 'newsletter_webhook' => 'url'],
         'webhooks' => ['webhook_enquiries' => 'url', 'webhook_url' => 'url'],
         'backups' => ['remote_backup' => 'choice:off|ftp|s3', 'backup_host' => 'pattern:#^[A-Za-z0-9.:/-]{0,150}$#', 'backup_user' => 'text', 'backup_password' => 'secret',
-            'backup_folder' => 'pattern:#^[A-Za-z0-9._/-]{0,150}$#', 'backup_region' => 'pattern:/^[a-z0-9-]{0,40}$/', 'auto_backups' => 'flag', 'backup_media' => 'flag'],
+            'backup_folder' => 'pattern:#^[A-Za-z0-9._/-]{0,150}$#', 'backup_region' => 'pattern:/^[a-z0-9-]{0,40}$/', 'auto_backups' => 'flag', 'backup_media' => 'flag', 'remote_backup_keep_days' => 'number:0:3650'],
         'console' => [], // paired and changed by its own buttons (Fleet\Link), nothing to save
         'health' => ['health_token' => 'pattern:/^[A-Za-z0-9]{0,64}$/', 'alerts_enabled' => 'flag', 'alerts_email' => 'email', 'alerts_kinds' => 'list:backups|mail|deliveries|jobs|content|notfound|security|fleet|other', 'alerts_interval' => 'choice:0|60|360|1440'], // Alerts::KINDS, INTERVALS
     ];
@@ -546,13 +546,13 @@ class Settings extends Module
         try {
             // the safety backup must not rotate away the file it is about to restore
             $safetyBackup = Backup::create($this->db, 'before_restore', $file);
-            $statementCount = Backup::restore($this->db, $file);
+            $report = Backup::restoreWithReport($this->db, $file);
         } catch (\Throwable $e) {
             $reverted = false;
             if (isset($safetyBackup)) {
                 // failure in the middle of the restore: the database returns by itself to the state before the restore
                 try {
-                    Backup::restore($this->db, $safetyBackup);
+                    Backup::restore($this->db, $safetyBackup, false); // exactly the state before: nothing of today to keep
                     $reverted = true;
                 } catch (\Throwable) {
                     // the revert failed – the administrator runs it manually from the backup $safetyBackup
@@ -565,7 +565,7 @@ class Settings extends Module
         \Talea\Front\Cache::clear();
         ChangeLog::backup($this->app, 'settings', 'backup_restore', $file);
 
-        return $this->back(t('The database has been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $statementCount, $safetyBackup), '', ['tab' => 'backups']);
+        return $this->back(t('The database has been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $report['statements'], $safetyBackup) . \Talea\Core\RestoreGuard::summary($report), '', ['tab' => 'backups']);
     }
 
     /**

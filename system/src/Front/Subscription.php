@@ -94,6 +94,7 @@ final class Subscription
             return [$heading, '<p>' . e($text) . '</p><form method="post" action="' . e($this->app->url('subscribe') . '?' . $action . '=' . $o['token']) . '"><p><button class="button" type="submit">' . e($button) . '</button></p></form>'];
         }
         if ($action === 'unsubscribe') {
+            \Talea\Core\Suppression::add($db, (string) $o['email'], \Talea\Core\Suppression::UNSUBSCRIBED); // a restore of an older backup must not put them back on the list
             $db->delete('subscribers', ['subscriber_id' => (int) $o['subscriber_id']]);
             if ((int) $o['status'] === 1) {
                 \Talea\Core\Newsletter::enqueue($this->app, (string) $o['email'], 'remove'); // from the mailing service too
@@ -102,6 +103,9 @@ final class Subscription
             return [t('Unsubscribed'), '<p>' . e(t('We have removed %s from the subscriber list.', $o['email'])) . '</p>'];
         }
         if ((int) $o['status'] === 0) {
+            // a confirmed subscription is a new decision of the person: what was kept about an earlier unsubscribing or a bounce is lifted
+            \Talea\Core\Suppression::forget($db, (string) $o['email'], \Talea\Core\Suppression::UNSUBSCRIBED);
+            \Talea\Core\Suppression::forget($db, (string) $o['email'], \Talea\Core\Suppression::BOUNCED);
             $db->update('subscribers', ['status' => 1, 'confirmed_at' => date('Y-m-d H:i:s')], ['subscriber_id' => (int) $o['subscriber_id']]);
             \Talea\Core\Newsletter::enqueue($this->app, (string) $o['email'], 'add'); // to the mailing service, sent by the background cleanup
         }

@@ -129,41 +129,110 @@ final class PersonalData
 
     /**
      * Erases what the site keeps about the address (see the class comment); returns the counts of what was removed and
-     * the ids of published testimonial items that stay.
+     * the ids of published testimonial items that stay. The address is remembered as a fingerprint (Core\Suppression): a restore of an
+     * older backup erases the person again, and `backups_kept_days` tells how long backups made before may still hold the data.
      *
-     * @return array{erased: array<string, int>, kept_testimonials: list<int>}
+     * @return array{erased: array<string, int>, kept_testimonials: list<int>, backups_kept_days: int}
      */
     public static function erase(App $app, string $email): array
     {
         $db = $app->db();
         $found = self::find($db, $email);
+        $erased = array_diff_key(self::counts($found), ['account' => 0, 'sync' => 0]);
+        self::purge($db, $found, $app, $email);
+        Suppression::add($db, $email, Suppression::ERASED);
+        $kept = array_values(array_filter(array_map('intval', array_column($found['testimonials'], 'item_id'))));
+        \Talea\Admin\ChangeLog::write($app, 'enquiries', 'personal_data_erase', self::mask($email) . ' ' . (string) json_encode($erased));
+        Events::record($db, 'personal_data.erased', 'info', t('Personal data of one address were erased on request.'), $erased);
+
+        return ['erased' => $erased, 'kept_testimonials' => $kept, 'backups_kept_days' => Backup::MAX_AGE_DAYS];
+    }
+
+    /**
+     * Erases a person again after a restore brought their data back (Core\RestoreGuard): only what was stored up to $erasedAt, never data
+     * the person gave later. No mail, no change of a waiting list, no message to a mailing service – the first erasure did that.
+     *
+     * @return int how many records were removed
+     */
+    public static function eraseAgain(Db $db, string $email, string $erasedAt): int
+    {
+        $found = self::olderThan(self::find($db, $email), $erasedAt);
+        $count = array_sum(array_diff_key(self::counts($found), ['account' => 0, 'sync' => 0]));
+        if ($count > 0) {
+            self::purge($db, $found, null, $email);
+        }
+
+        return $count;
+    }
+
+    /** A person who unsubscribed leaves the list again after a restore: the subscription stored up to $at goes. @return int rows removed (0 or 1) */
+    public static function unsubscribeAgain(Db $db, string $email, string $at): int
+    {
+        $subscriber = $db->one('SELECT subscriber_id FROM {subscribers} WHERE LOWER(email) = ? AND created_at <= ?', [$email, $at]);
+        if ($subscriber === null) {
+            return 0;
+        }
+        $db->delete('newsletter_queue', ['subscriber_id' => (int) $subscriber['subscriber_id']]);
+        $db->delete('subscribers', ['subscriber_id' => (int) $subscriber['subscriber_id']]);
+
+        return 1;
+    }
+
+    /**
+     * What was stored up to a moment: the records of find() that were made at or before it.
+     *
+     * @param array<string, mixed> $found
+     * @return array<string, mixed>
+     */
+    private static function olderThan(array $found, string $at): array
+    {
+        $old = static fn (array $row): bool => (string) ($row['created_at'] ?? '') <= $at;
+        foreach (['enquiries', 'sync', 'mail', 'testimonials', 'bookings'] as $kind) {
+            $found[$kind] = array_values(array_filter($found[$kind], $old));
+        }
+        foreach (['subscriber', 'member'] as $kind) {
+            $found[$kind] = $found[$kind] !== null && $old($found[$kind]) ? $found[$kind] : null;
+        }
+        $found['account'] = null; // an account of the administration is never erased here
+
+        return $found;
+    }
+
+    /**
+     * Removes the records of find() and the address from the journal of Claude sessions. With an app the follow-ups of an erasure on request run: the waiting list moves up and a mailing service
+     * is told; without one (a restore erasing again) only the rows and files go.
+     *
+     * @param array<string, mixed> $found
+     */
+    private static function purge(Db $db, array $found, ?App $app, string $email): void
+    {
         \Talea\Admin\Modules\Enquiries::deleteAttachments($found['enquiries'] === [] ? [] : $db->all('SELECT data FROM {enquiries} WHERE enquiry_id IN (' . implode(',', array_map('intval', array_column($found['enquiries'], 'enquiry_id'))) . ')'));
         $seats = Registrations::heldItems($db, array_map('intval', array_column($found['enquiries'], 'enquiry_id')));
-        foreach (array_column($found['enquiries'], 'enquiry_id') as $idp) {
-            $db->delete('enquiries', ['enquiry_id' => (int) $idp]);
+        foreach (array_column($found['enquiries'], 'enquiry_id') as $id) {
+            $db->delete('enquiries', ['enquiry_id' => (int) $id]);
         }
-        Registrations::refill($app, $seats); // their seats free: the waiting list moves up
+        if ($app !== null) {
+            Registrations::refill($app, $seats); // their seats free: the waiting list moves up
+        }
         if ($found['subscriber'] !== null) {
-            if ((int) $found['subscriber']['status'] === 1) {
+            if ($app !== null && (int) $found['subscriber']['status'] === 1) {
                 Newsletter::enqueue($app, (string) $found['subscriber']['email'], 'remove'); // gone from the mailing service too
             }
             $db->delete('newsletter_queue', ['subscriber_id' => (int) $found['subscriber']['subscriber_id']]);
             $db->delete('subscribers', ['subscriber_id' => (int) $found['subscriber']['subscriber_id']]);
         }
-        $db->run('DELETE FROM {mail} WHERE LOWER(recipient) = ?', [$email]);
-        $db->run('DELETE FROM {form_links} WHERE LOWER(email) = ?', [$email]);
-        if ($found['bookings'] !== []) {
-            $db->run('DELETE FROM {bookings} WHERE LOWER(email) = ?', [$email]); // upcoming ones too – the person asked to be forgotten
+        foreach (array_column($found['mail'], 'mail_id') as $id) {
+            $db->delete('mail', ['mail_id' => (int) $id]);
+        }
+        foreach (array_column($found['testimonials'], 'id') as $id) {
+            $db->delete('form_links', ['id' => (int) $id]);
+        }
+        foreach (array_column($found['bookings'], 'id') as $id) {
+            $db->delete('bookings', ['id' => (int) $id]); // upcoming ones too – the person asked to be forgotten
         }
         if ($found['member'] !== null) {
             $db->delete('members', ['member_id' => (int) $found['member']['member_id']]); // sessions, sign-in links and group memberships go with it
         }
         AgentJournal::forget($db, $email);
-        $erased = array_diff_key(self::counts($found), ['account' => 0, 'sync' => 0]);
-        $kept = array_values(array_filter(array_map('intval', array_column($found['testimonials'], 'item_id'))));
-        \Talea\Admin\ChangeLog::write($app, 'enquiries', 'personal_data_erase', self::mask($email) . ' ' . (string) json_encode($erased));
-        Events::record($db, 'personal_data.erased', 'info', t('Personal data of one address were erased on request.'), $erased);
-
-        return ['erased' => $erased, 'kept_testimonials' => $kept];
     }
 }

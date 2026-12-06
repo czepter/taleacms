@@ -29,7 +29,7 @@ final class SensitiveSettings
     public const array WEBHOOKS = ['webhook_enquiries', 'webhook_url'];
 
     /** Where the backups are copied to and whether they are made. */
-    public const array BACKUPS = ['remote_backup', 'backup_host', 'backup_user', 'backup_password', 'backup_folder', 'backup_region', 'auto_backups', 'backup_media'];
+    public const array BACKUPS = ['remote_backup', 'backup_host', 'backup_user', 'backup_password', 'backup_folder', 'backup_region', 'auto_backups', 'backup_media', 'remote_backup_keep_days'];
 
     /** The group names a refusal names (translated where they are shown). */
     public const array GROUPS = ['code' => 'code for every page', 'connections' => 'connections to outside services', 'webhooks' => 'webhooks', 'backups' => 'backup settings'];

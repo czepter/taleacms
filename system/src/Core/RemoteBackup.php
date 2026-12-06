@@ -15,6 +15,18 @@ final class RemoteBackup
     /** Which media files are already copied (path => "size:mtime") and to which target. */
     public const string MEDIA_MANIFEST = Backup::FOLDER . '/media-copy.json';
 
+    /**
+     * The database backups this site uploaded to the target (name => time of the upload) and to which target. Only these names are ever
+     * deleted from the target: a file that is there for any other reason (another site, the owner's own files) is never touched.
+     */
+    public const string COPIES_MANIFEST = Backup::FOLDER . '/offsite-copies.json';
+
+    /** Off-site copies are deleted after this many days unless the setting `remote_backup_keep_days` says otherwise (0 = keep them all). */
+    public const int KEEP_DAYS = 90;
+
+    /** What a copy of this site is called (`Backup::write`): nothing else is deleted, and a name cannot carry a path or a command. */
+    private const string COPY_NAME = '/^talea-[A-Za-z0-9._-]{1,120}\.sql(?:\.gz)?$/';
+
     /** The longest failure text kept in a status, an event or a message on screen. */
     public const int FAILURE_LENGTH = 200;
 
@@ -72,10 +84,13 @@ final class RemoteBackup
         if (!self::isOn($s)) {
             return null;
         }
+        $pruned = 0;
         try {
-            [$put, $close] = self::open($s);
+            [$put, $close, $delete] = self::open($s);
             try {
                 $put(basename($path), $path);
+                self::remember($s, basename($path));
+                $pruned = self::prune($s, $delete, basename($path));
             } finally {
                 $close();
             }
@@ -84,12 +99,108 @@ final class RemoteBackup
             $error = self::clean($s, $e->getMessage());
         }
         $s->set('remote_backup_status', date('Y-m-d H:i') . '|' . ($error ?? 'ok'));
+        if ($pruned > 0) {
+            Events::record($s->db(), 'backup.pruned', 'info', t('%d old off-site copies of the backup were deleted.', $pruned), ['offsite' => true, 'deleted' => $pruned]);
+        }
         if ($error !== null) {
             // the automatic and the manual backup both end here: a failed copy is a failed backup (#336)
             Events::record($s->db(), 'backup.failed', 'error', t('The off-site copy of the backup failed: %s', $error), ['file' => basename($path), 'offsite' => true]);
         }
 
         return $error;
+    }
+
+    /** Which target the manifest of copies belongs to: a new target starts a new list, the old target's files are not this site's to delete there. */
+    private static function target(Settings $s): string
+    {
+        return sha1($s->get('remote_backup') . '|' . $s->get('backup_host') . '|' . $s->get('backup_folder'));
+    }
+
+    /** @return array{target: string, files: array<string, int>} */
+    private static function copies(Settings $s): array
+    {
+        $manifest = is_file(self::COPIES_MANIFEST) ? json_decode((string) file_get_contents(self::COPIES_MANIFEST), true) : null;
+        if (!is_array($manifest) || ($manifest['target'] ?? '') !== self::target($s) || !is_array($manifest['files'] ?? null)) {
+            return ['target' => self::target($s), 'files' => []];
+        }
+
+        return ['target' => $manifest['target'], 'files' => array_map('intval', $manifest['files'])];
+    }
+
+    /** @param array{target: string, files: array<string, int>} $manifest */
+    private static function saveCopies(array $manifest): void
+    {
+        if (!is_dir(Backup::FOLDER)) {
+            @mkdir(Backup::FOLDER, 0775, true);
+        }
+        file_put_contents(self::COPIES_MANIFEST, (string) json_encode($manifest, JSON_UNESCAPED_SLASHES), LOCK_EX);
+    }
+
+    /** A file went to the target: from now on this site may delete it there (never before). */
+    private static function remember(Settings $s, string $name): void
+    {
+        if (preg_match(self::COPY_NAME, $name) !== 1) {
+            return;
+        }
+        $manifest = self::copies($s);
+        $manifest['files'][$name] = time();
+        self::saveCopies($manifest);
+    }
+
+    /**
+     * The copies that are old enough to go: the names in `$files` (name => time of the upload) that are older than `$days`, oldest first.
+     * The newest copy always stays, so a target that has stopped receiving backups is never emptied. Pure.
+     *
+     * @param array<string, int> $files
+     * @return list<string>
+     */
+    public static function due(array $files, int $days, int $now): array
+    {
+        if ($days <= 0 || count($files) < 2) {
+            return [];
+        }
+        asort($files);
+        $newest = array_key_last($files);
+        $due = [];
+        foreach ($files as $name => $uploaded) {
+            if ($name !== $newest && $uploaded < $now - $days * 86400 && preg_match(self::COPY_NAME, (string) $name) === 1) {
+                $due[] = (string) $name;
+            }
+        }
+
+        return $due;
+    }
+
+    /**
+     * Deletes the copies this site uploaded that are older than the setting `remote_backup_keep_days` (0 = keep them all) after an upload.
+     * A copy leaves the list only when the target confirms the delete; a refusal or a lost connection keeps it and it is tried again at the
+     * next backup. The file just uploaded is never touched.
+     *
+     * @param callable(string): void $delete throws unless the target confirmed
+     * @return int copies the target confirmed deleted
+     */
+    private static function prune(Settings $s, callable $delete, string $except): int
+    {
+        $days = $s->int('remote_backup_keep_days');
+        $manifest = self::copies($s);
+        $deleted = 0;
+        foreach (self::due($manifest['files'], $days, time()) as $name) {
+            if ($name === $except) {
+                continue;
+            }
+            try {
+                $delete($name);
+            } catch (\Throwable) {
+                continue; // not confirmed: it stays on the list
+            }
+            unset($manifest['files'][$name]);
+            $deleted++;
+        }
+        if ($deleted > 0) {
+            self::saveCopies($manifest);
+        }
+
+        return $deleted;
     }
 
     public static function isOn(Settings $s): bool
@@ -112,7 +223,7 @@ final class RemoteBackup
         if (!self::isOn($s) || !$s->bool('backup_media')) {
             return null;
         }
-        $target = sha1($s->get('remote_backup') . '|' . $s->get('backup_host') . '|' . $s->get('backup_folder'));
+        $target = self::target($s);
         $manifest = is_file(self::MEDIA_MANIFEST) ? json_decode((string) file_get_contents(self::MEDIA_MANIFEST), true) : null;
         if (!is_array($manifest) || ($manifest['target'] ?? '') !== $target) {
             $manifest = ['target' => $target, 'files' => []]; // a new target gets everything
@@ -175,10 +286,10 @@ final class RemoteBackup
     }
 
     /**
-     * A connection to the target: a function that uploads one file under a path relative to the backup folder, and one
-     * that closes the connection.
+     * A connection to the target: a function that uploads one file under a path relative to the backup folder, one that closes
+     * the connection and one that deletes a file of the backup folder (it throws unless the target confirmed).
      *
-     * @return array{0: callable(string, string): void, 1: callable(): void}
+     * @return array{0: callable(string, string): void, 1: callable(): void, 2: callable(string): void}
      */
     private static function open(Settings $s): array
     {
@@ -189,7 +300,7 @@ final class RemoteBackup
      * Explicit FTPS through cURL: unlike `ftp_ssl_connect()` (which accepts any certificate) cURL checks the server
      * certificate and its name, so a man in the middle cannot read the backup or the FTP password.
      *
-     * @return array{0: callable(string, string): void, 1: callable(): void}
+     * @return array{0: callable(string, string): void, 1: callable(): void, 2: callable(string): void}
      */
     private static function ftp(Settings $s): array
     {
@@ -213,7 +324,42 @@ final class RemoteBackup
             }
         };
 
-        return [$put, fn () => null];
+        $delete = function (string $name) use ($s, $host, $folder): void {
+            $ch = curl_init(rtrim(self::ftpUrl($host, $folder, ''), '/') . '/');
+            curl_setopt_array($ch, self::ftpDeleteOptions($s->get('backup_user'), $s->get('backup_password'), $folder, $name));
+            $ok = curl_exec($ch); // cURL fails when the server answers the DELE with an error (550 …)
+            $error = curl_error($ch);
+            if ($ok === false) {
+                throw new \RuntimeException('The FTP server did not confirm the delete' . ($error !== '' ? ': ' . $error : '') . '.');
+            }
+        };
+
+        return [$put, fn () => null, $delete];
+    }
+
+    /**
+     * cURL options of the delete of one copy over FTPS: the same TLS rules as the upload, the command `DELE folder/name` sent before anything
+     * is listed. Only the name of a backup of this site is accepted, so a name can never bring a second command along.
+     *
+     * @return array<int, mixed>
+     */
+    public static function ftpDeleteOptions(string $user, string $password, string $folder, string $name): array
+    {
+        if (preg_match(self::COPY_NAME, $name) !== 1 || preg_match('/[\x00-\x1f]/', $folder) === 1) {
+            throw new \InvalidArgumentException('Only the backups of this site are deleted.');
+        }
+        $path = trim(trim($folder, '/') . '/' . $name, '/');
+
+        return [
+            CURLOPT_USERPWD => $user . ':' . $password,
+            CURLOPT_USE_SSL => CURLUSESSL_ALL,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_NOBODY => true, CURLOPT_QUOTE => ['DELE ' . $path],
+            CURLOPT_PROTOCOLS => CURLPROTO_FTP,
+            CURLOPT_CONNECTTIMEOUT => 15, CURLOPT_TIMEOUT => 60,
+            CURLOPT_RETURNTRANSFER => true,
+        ];
     }
 
     public static function ftpUrl(string $host, string $folder, string $remote): string
@@ -244,7 +390,7 @@ final class RemoteBackup
         ];
     }
 
-    /** @return array{0: callable(string, string): void, 1: callable(): void} */
+    /** @return array{0: callable(string, string): void, 1: callable(): void, 2: callable(string): void} */
     private static function s3(Settings $s): array
     {
         if (!function_exists('curl_init')) {
@@ -279,7 +425,26 @@ final class RemoteBackup
             }
         };
 
-        return [$put, fn () => null];
+        $delete = function (string $name) use ($s, $host, $bucket, $base): void {
+            if (preg_match(self::COPY_NAME, $name) !== 1) {
+                throw new \InvalidArgumentException('Only the backups of this site are deleted.');
+            }
+            $uri = '/' . implode('/', array_map(rawurlencode(...), explode('/', $bucket . '/' . $name)));
+            $headers = self::signS3('DELETE', $host, $uri, hash('sha256', ''), $s->get('backup_region') ?: 'us-east-1', $s->get('backup_user'), $s->get('backup_password'), time());
+            $ch = curl_init($base . $uri);
+            curl_setopt_array($ch, [
+                CURLOPT_CUSTOMREQUEST => 'DELETE', CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60,
+                CURLOPT_PROTOCOLS => str_starts_with($base, 'https://') ? CURLPROTO_HTTPS : CURLPROTO_HTTP,
+                CURLOPT_HTTPHEADER => array_map(fn (string $k, string $v): string => $k . ': ' . $v, array_keys($headers), $headers),
+            ]);
+            curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            if ($code !== 204 && $code !== 200) { // only what the storage confirms counts as deleted
+                throw new \RuntimeException('The storage did not confirm the delete (code ' . $code . ').');
+            }
+        };
+
+        return [$put, fn () => null, $delete];
     }
 
     /**

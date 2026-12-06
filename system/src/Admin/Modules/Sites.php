@@ -411,12 +411,12 @@ final class Sites extends Module
         try {
             // the safety backup must not rotate away the file it is about to restore
             $safety = Backup::createForOwner($this->db, 'before_restore', $file);
-            $count = Backup::restoreForOwner($this->db, $file);
+            $report = Backup::restoreForOwnerWithReport($this->db, $file);
         } catch (\Throwable $e) {
             $reverted = false;
             if (isset($safety)) {
                 try {
-                    Backup::restoreForOwner($this->db, $safety);
+                    Backup::restoreForOwner($this->db, $safety, false); // the safety backup is exactly the state before: nothing of today to keep
                     $reverted = true;
                 } catch (\Throwable) {
                     // the revert failed – the state before is in the backup $safety
@@ -429,7 +429,7 @@ final class Sites extends Module
         \Talea\Front\Cache::clearAll();
         ChangeLog::backup($this->app, 'sites', 'backup_restore', $file);
 
-        return $this->back(t('The sites have been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $count, $safety), 'files');
+        return $this->back(t('The sites have been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $report['statements'], $safety) . \Talea\Core\RestoreGuard::summary($report), 'files');
     }
 
     /** An open-format export of THIS site (pages, news, media of the owner\'s folder …) that another Talea imports. */
