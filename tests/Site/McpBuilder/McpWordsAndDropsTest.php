@@ -124,4 +124,26 @@ final class McpWordsAndDropsTest extends SiteTestCase
         $this->assertStringContainsString('1 to 50', $site->mcpText('save_collection_items', ['collection' => 'shop', 'items' => []]));
         $this->assertStringContainsString('1 to 50', $site->mcpText('save_collection_items', ['collection' => 'shop', 'items' => array_fill(0, 51, ['name' => 'x'])]));
     }
+
+    public function testListMediaReturnsTheFocalPoint(): void
+    {
+        $site = $this->site();
+        $png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+        $id = $site->mcpResult('upload_file', ['filename' => 'focus.png', 'data' => $png])['id'];
+        $this->assertSame('', $site->mcpResult('list_media', ['limit' => 1])[0]['focal_point'], 'empty = the centre');
+
+        $site->mcpText('update_media', ['id' => $id, 'focal_point' => '62% 38%']);
+        $this->assertSame('62% 38%', $site->mcpResult('list_media', ['limit' => 1])[0]['focal_point']);
+    }
+
+    public function testBuildFromHtmlAcceptsPositionStatic(): void
+    {
+        $site = $this->site();
+        $site->mcpText('create_page', ['title' => 'Static', 'slug' => 'static-page', 'visible' => true]);
+        $id = $site->publicId('pages', (int) $site->value("SELECT page_id FROM tl_pages WHERE slug = 'static-page'"));
+        $site->mcpText('build_from_html', ['id' => $id, 'html' => '<style>.plain { position: sticky; top: 0; } @media (max-width: 767px) { .plain { position: static; } }</style><section><h2 class="plain">Hello</h2></section>']);
+
+        $plain = array_column($site->mcpResult('list_classes'), null, 'name')['plain'] ?? [];
+        $this->assertSame('static', $plain['style']['mobile']['position'] ?? null, 'a phone rule that puts the element back in the flow');
+    }
 }

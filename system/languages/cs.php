@@ -3323,6 +3323,7 @@ Odkaz platí %d dní.
     'stacked' => 'pod sebou',
     'stacked, reversed' => 'pod sebou obráceně',
     'start' => 'začátek',
+    'static (in the flow)' => 'statické (v toku stránky)',
     'status change' => 'změna stavu',
     'stays fixed (parallax)' => 'stojí (paralaxa)',
     'sticky on scroll' => 'přilepit při posunu',

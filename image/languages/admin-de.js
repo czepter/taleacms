@@ -3079,6 +3079,7 @@ window.TALEA_TRANSLATIONS = {
 	"sport and fitness": "Sport und Fitness",
 	"stacked": "untereinander",
 	"stacked, reversed": "untereinander, umgekehrt",
+	"static (in the flow)": "statisch (im Textfluss)",
 	"status change": "Statusänderung",
 	"stays fixed (parallax)": "bleibt fest (Parallax)",
 	"sticky on scroll": "beim Scrollen fixieren",

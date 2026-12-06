@@ -937,7 +937,7 @@ final class Tools
     private function medium(array $o): array
     {
         return ['id' => (int) $o['media_id'], 'name' => $o['name'], 'path' => $o['image_path'], 'url' => $this->app->request->origin() . $this->app->url($o['image_path']),
-            'is_image' => $o['thumb_path'] !== '', 'size' => $o['thumb_path'] !== '' ? $o['image_width'] . '×' . $o['image_height'] : null, 'folder' => $o['folder_id'] ?? null]
+            'is_image' => $o['thumb_path'] !== '', 'size' => $o['thumb_path'] !== '' ? $o['image_width'] . '×' . $o['image_height'] : null, 'folder' => $o['folder_id'] ?? null, 'focal_point' => (string) ($o['focal_point'] ?? '')] // “x% y%” as update_media sets it; empty = the centre
             + (($o['staged_at'] ?? null) !== null ? ['waiting_for_approval' => true] : []); // Core\MediaStaging
     }
 

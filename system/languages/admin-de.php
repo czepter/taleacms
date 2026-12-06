@@ -7413,6 +7413,7 @@ return [
     'stacked' => 'untereinander',
     'stacked, reversed' => 'untereinander, umgekehrt',
     'start' => 'Anfang',
+    'static (in the flow)' => 'statisch (im Textfluss)',
     'status change' => 'Statusänderung',
     'stays' => 'bleibt',
     'stays fixed (parallax)' => 'bleibt fixiert (Parallax)',

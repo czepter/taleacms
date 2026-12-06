@@ -111,7 +111,7 @@ final class Style
         'shadow' => ['box-shadow', 'shadow', 'background', 'Shadow', null],
         'opacity' => ['opacity', 'choice', 'background', 'Opacity', ['1' => 'none', '0.8' => '80 %', '0.6' => '60 %', '0.4' => '40 %']],
         'overflow' => ['overflow', 'choice', 'background', 'Overflow', ['hidden' => 'clip', 'visible' => 'keep']],
-        'position' => ['position', 'choice', 'advanced', 'Placement', ['relative' => 'normal (anchor for nested)', 'sticky' => 'sticky on scroll', 'absolute' => 'free within parent', 'fixed' => 'fixed in window']],
+        'position' => ['position', 'choice', 'advanced', 'Placement', ['static' => 'static (in the flow)', 'relative' => 'normal (anchor for nested)', 'sticky' => 'sticky on scroll', 'absolute' => 'free within parent', 'fixed' => 'fixed in window']],
         'top' => ['top', 'space', 'advanced', 'From top', null],
         'bottom' => ['bottom', 'space', 'advanced', 'From bottom', null],
         // the start and end sides (left and right in a left-to-right language, mirrored in Arabic); the stored keys keep their names

@@ -532,7 +532,15 @@ drafts, keeps to your instructions, asks you instead of inventing facts and asks
 or sent.
 
 **Settings over the connection.** Besides the site name and company details, Claude can switch extensions and language
-versions, the cookie bar, SEO switches, analytics codes and the code in `<head>` – when you ask for it.
+versions, the cookie bar, SEO switches, analytics codes and the code in `<head>` – when you ask for it. A switch takes yes or no, on or
+off, true or false, 1 or 0; any other word is refused with the list of the allowed ones instead of switching the setting off.
+
+**What a save leaves out.** Every save of a build over the connection (`save_build`, `edit_build`, `build_from_html`,
+`insert_section`, `restore_build_version`) answers with `errors` as before and, only when the validator left something out or
+changed it, with `dropped`: one entry per item with the element's id, the path and the reason – an unknown element type,
+style, link or class, but also what used to go unnoticed (a content field the element does not have, such as a misspelt key; a
+text cut at its limit; a choice replaced by its default; tags an HTML field does not allow). A clean save has no `dropped`.
+`save_collection_items` saves up to 50 items of one collection in one call, each checked on its own.
 
 ## 11. Moving from WordPress or another Talea site
 
