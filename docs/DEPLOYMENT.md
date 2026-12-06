@@ -118,6 +118,17 @@ address and add the passkey again in My account.
 `database`) otherwise. No session, no cache. Use it as the orchestrator's readiness probe; the image's own `HEALTHCHECK` only checks
 that the port answers, so a half-migrated container is not restarted in a loop.
 
+## Private files
+
+`storage/` (backups, exports, uploads waiting for approval, the SQLite file) and `config.php` must never be served. The image's web
+server refuses them; a hand-made setup (nginx, Apache, a static host in front) must do the same: deny `/storage/` and `/config.php`
+and every other file under the site that is not meant for visitors. Once a day the `exposure` job (cron) writes a probe file into
+`storage/` and `storage/backups/`, fetches it over the site address (`site_url`) and fetches `config.php`; System status → Security →
+"Private files" turns to an error and the alert `security.exposed` is recorded when any of them is handed out. Behind a proxy that
+the server itself cannot reach (for example a closed port or a split-horizon address), the row is a warning "not checked": fix the
+site address or the route, then the next daily run clears it. To check once now, delete the `exposure` row from the jobs table or run
+the cron address; a one-off `curl -I https://<site>/storage/` and `/config.php` must answer 403 or 404.
+
 ## Error tracking
 
 Errors can go to a Sentry or GlitchTip project (GlitchTip is open source and self-hostable; both speak the same protocol). Create a

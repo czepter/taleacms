@@ -50,7 +50,10 @@ backup codes when they run low, and choose **Sign in with a passkey only**: then
 longer signs you in, only a passkey, or the password with a passkey or a backup code – and the same holds for confirming
 changes. An older passkey that only works after the password offers **Register again**. Sensitive changes to other people –
 a password, e-mail address or two-factor reset, a new administrator, giving someone every section, weakening the two-factor
-or passkey-only setting – ask the administrator to confirm: no confirmation is needed within 10 minutes of signing in, otherwise
+or passkey-only setting – ask the administrator to confirm, and so do the changes that steer the whole site or its data: the head code of the site or of a
+page, script addresses and cookie code, the connections to the assistant, the mailing service, the mail server and the CAPTCHA, webhooks, backup
+settings, restoring a backup, connecting a connector and importing or exporting a site. A save that is refused keeps the other fields; what you typed
+stays in the form while you confirm: no confirmation is needed within 10 minutes of signing in, otherwise
 type your password or press **Confirm with your passkey**. An administrator's own row in Users has no password or e-mail field:
 those are changed in My account. If everyone with a passkey is locked out, see "Locked out by passkey-only sign-in" in
 docs/DEPLOYMENT.md.
@@ -647,6 +650,11 @@ what it finds.
 open, the groups that are fine are folded with a tick. It also shows when the personal-data clean-up last ran (a warning after
 two days without a run), the errors of the last 24 hours and, apart, PHP notices about outdated functions, which never stop a page.
 
+**Private files.** Once a day the site writes a harmless test file into `storage/` and `storage/backups/` and asks its own address for it, and for
+`config.php`. If the web server hands any of them out, System status shows an error (and an alert is recorded), because backups, exports and
+secrets would be open to everyone: block `storage/` and `config.php` in the server's configuration (see docs/DEPLOYMENT.md). The test files are
+removed again. If the server cannot reach its own address the row is a warning, not a pass; before the first run it says so.
+
 **Encryption key.** System status shows where the site's key is. With `TALEA_SECRET_KEY` set, the stored passwords and keys
 (mail, backups, captcha, AI, newsletter, webhook signing secret) and the authenticator-app secrets are encrypted in the
 database and in backups; without it System status warns that they are readable. A restored database needs the same variable.
@@ -679,7 +687,9 @@ latest database backup over FTP into `storage/backups/`, copy the `media/` folde
 **Restore** at that backup in Settings → Backups and sign in with the accounts from the backup.
 
 **Import and export → Export of the whole site** creates an open package with the content and media – for moving (see
-above) or keeping your content outside Talea. Enquiries, subscribers and accounts are not exported.
+above) or keeping your content outside Talea. Enquiries, subscribers and accounts are not exported. Downloading a backup or an export is a button, not a link: a link someone sends you or a page you visit cannot start it.
+
+**Draft previews** (`?build=draft`, also the preview links you share) load scripts only from the site itself: a script from another server does not run there.
 
 Kaleta's public read-only API of 1.x (`/api/news`) ended in 2.0. Use the JSON Feed (`/feed.json`) or RSS for news, the
 Claude connection (MCP) for working with the site, webhooks for events and the site export to take your content out.
