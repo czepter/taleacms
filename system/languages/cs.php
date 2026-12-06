@@ -1774,7 +1774,6 @@ Odkaz platí %d dní.
     'Restore' => 'Obnovit',
     'Restore failed: %s' => 'Obnova se nezdařila: %s',
     'Restore it' => 'Obnovit ji',
-    'Restore the database from this backup? Everything added to the site since it was created (pages, news, enquiries, settings) will be lost. The current state is saved to a new backup first.' => 'Obnovit databázi z této zálohy? Všechno, co na webu přibylo po jejím vytvoření (stránky, novinky, poptávky, nastavení), se ztratí. Současný stav se předtím uloží do nové zálohy.',
     'Restore this version of the text? The current version stays in the history.' => 'Obnovit tuto verzi textu? Současná podoba zůstane v historii.',
     'Result' => 'Výsledek',
     'Resume slideshow' => 'Pokračovat',
