@@ -177,7 +177,7 @@ trait PageTools
         if ((int) $page['page_id'] === $siteSettings->int('home_page')) {
             throw new \DomainException('The home page cannot be deleted – set another one first (update_settings → home_page).');
         }
-        $db->run('UPDATE {pages} SET deleted_at = NOW(), visible = FALSE WHERE page_id = ? AND deleted_at IS NULL', [(int) $page['page_id']]);
+        \Talea\Core\PageTrash::move($db, (int) $page['page_id']);
         \Talea\Front\Cache::clear();
 
         return ['id' => (int) $page['page_id'], 'status' => 'in the trash – it can be restored for 30 days in the admin (Pages → Trash)'];
