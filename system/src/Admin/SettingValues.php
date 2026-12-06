@@ -6,6 +6,19 @@ namespace Talea\Admin;
 
 final class SettingValues
 {
+    /** The words a switch is given in over MCP and in imports (listed in the refusal). */
+    public const string FLAG_WORDS = 'yes, no, on, off, true, false, 1, 0';
+
+    /** A switch given as a word: '1' (yes, on, true, 1), '0' (no, off, false, 0), null for any other word. */
+    public static function flag(string $value): ?string
+    {
+        return match (strtolower(trim($value))) {
+            '1', 'true', 'yes', 'on' => '1',
+            '0', 'false', 'no', 'off' => '0',
+            default => null,
+        };
+    }
+
     /** The value of a settings field cleaned by its type (the grammar is described at Modules\Settings::FIELDS); null = invalid. */
     public static function sanitize(string $type, string $value, bool $checked): ?string
     {

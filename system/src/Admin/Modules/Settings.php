@@ -804,7 +804,7 @@ class Settings extends Module
 
     /**
      * A settings value validated the same way as in the admin form (for MCP). null = unknown key or invalid value.
-     * Switches (type ano) take 1/0, true/false.
+     * Switches take yes/no, on/off, true/false, 1/0 (SettingValues::flag); any other word is invalid, never "off".
      */
     public static function verifyValue(string $key, string $value): ?string
     {
@@ -813,6 +813,10 @@ class Settings extends Module
             return null;
         }
 
-        return SettingValues::sanitize($type, trim($value), in_array(strtolower(trim($value)), ['1', 'true', 'flag'], true));
+        if ($type === 'flag') {
+            return SettingValues::flag($value);
+        }
+
+        return SettingValues::sanitize($type, trim($value), false);
     }
 }

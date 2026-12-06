@@ -127,7 +127,12 @@ trait SettingsTools
             }
             if ($key === 'stats' && is_scalar($value)) {
                 // 3.2: the Statistics feature is the only switch – the old setting keeps working and switches the feature
-                $on = is_bool($value) ? $value : in_array(strtolower(trim((string) $value)), ['1', 'true', 'yes'], true);
+                $word = \Talea\Admin\SettingValues::flag(is_bool($value) ? ($value ? '1' : '0') : (string) $value);
+                if ($word === null) {
+                    $errors[$key] = 'Invalid value. Allowed: ' . \Talea\Admin\SettingValues::FLAG_WORDS . '.';
+                    continue;
+                }
+                $on = $word === '1';
                 $list = array_values(array_diff(\Talea\Core\Extensions::enabled($siteSettings), ['stats']));
                 \Talea\Core\Extensions::save($siteSettings, $on ? [...$list, 'stats'] : $list);
                 $stored[$key] = $on ? '1' : '0';
@@ -172,7 +177,8 @@ trait SettingsTools
                 $type = (string) \Talea\Admin\Modules\Settings::fieldType($key);
                 $errors[$key] = !preg_match(self::MCP_SETTINGS, $key) ? 'This setting cannot be changed through MCP (only in the administration).'
                     : (str_starts_with($type, 'message:') ? (\Talea\Core\Messages::check(substr($type, 8), is_scalar($value) ? (string) $value : '') ?? 'Too long: at most ' . \Talea\Core\Messages::MAX . ' characters.')
-                    : (str_starts_with($type, 'choice:') ? 'Invalid value. Allowed: ' . implode(', ', array_map(fn (string $v): string => $v === '' ? '"" (empty)' : $v, explode('|', substr($type, 7)))) : 'Invalid value.'));
+                    : ($type === 'flag' ? 'Invalid value. Allowed: ' . \Talea\Admin\SettingValues::FLAG_WORDS . '.'
+                    : (str_starts_with($type, 'choice:') ? 'Invalid value. Allowed: ' . implode(', ', array_map(fn (string $v): string => $v === '' ? '"" (empty)' : $v, explode('|', substr($type, 7)))) : 'Invalid value.')));
                 continue;
             }
             $siteSettings->set($key, $clean);
