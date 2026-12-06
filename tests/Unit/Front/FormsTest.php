@@ -95,4 +95,14 @@ final class FormsTest extends TestCase
         $consent = \Talea\Core\Language::runWith('de', fn (): string => (new \ReflectionMethod(FormElement::class, 'fields'))->invoke(null, ['label' => '[Consent]', 'type' => 'checkbox', 'required' => true], 0, 'abc', false, '/privacy'));
         $this->assertStringContainsString('target="_blank" rel="noopener" aria-label="Datenschutzerklärung (in einem neuen Fenster öffnen)"', $consent, 'Form: the privacy link names the new window in the page language');
     }
+    /** the dropdown is drawn by the design system where the browser can (customizable select), in the form and in the booking's time field */
+    public function testSelectUsesTheCustomizableSelect(): void
+    {
+        foreach ([FormElement::baseCss(), \Talea\Builder\Elements\Booking::baseCss()] as $css) {
+            $this->assertStringContainsString('@supports (appearance: base-select)', $css, 'the native list stays where the browser cannot draw its own');
+            $this->assertStringContainsString('::picker(select)', $css);
+            $this->assertStringContainsString('option::checkmark', $css);
+        }
+        $this->assertStringContainsString('.tl-booking .tl-field select::picker(select)', \Talea\Builder\Elements\Booking::baseCss());
+    }
 }

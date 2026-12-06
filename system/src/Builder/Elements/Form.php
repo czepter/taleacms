@@ -372,7 +372,32 @@ final class Form extends Element
 .tl-form-layout, .tl-form-layout .tl-step { grid-template-columns: repeat(6, minmax(0, 1fr)); column-gap: var(--tl-space-m); }
 .tl-form-layout > *, .tl-form-layout .tl-step > * { grid-column: 1 / -1; }
 @media (min-width: 768px) { .tl-form-layout .tl-span-4 { grid-column: span 4; } .tl-form-layout .tl-span-3 { grid-column: span 3; } .tl-form-layout .tl-span-2 { grid-column: span 2; } }
-.tl-form [hidden] { display: none !important; }'; // the display of steps, fields and buttons above would otherwise beat the hidden attribute
+.tl-form [hidden] { display: none !important; }' . "\n" . self::selectCss('.tl-field'); // the display of steps, fields and buttons above would otherwise beat the hidden attribute
+    }
+
+    /**
+     * A dropdown drawn by the design system instead of the operating system's own list: the customizable select
+     * (`appearance: base-select`) keeps the native control (keyboard, form value, validation, screen readers) and lets
+     * the button, the list, the arrow and the check mark take the design tokens. A browser without it (Firefox) keeps its
+     * own list. $scope is the selector of the field around the select.
+     */
+    public static function selectCss(string $scope): string
+    {
+        $select = $scope . ' select';
+
+        return '@supports (appearance: base-select) {
+' . $select . ', ' . $select . '::picker(select) { appearance: base-select; }
+' . $select . ' { display: flex; align-items: center; justify-content: space-between; gap: var(--tl-space-xs); cursor: pointer; }
+' . $select . ':has(> option[value=""]:checked) { color: var(--tl-color-muted); }
+' . $select . '::picker-icon { color: var(--tl-color-muted); }
+' . $select . ':open::picker-icon { rotate: 180deg; }
+' . $select . '::picker(select) { box-sizing: border-box; min-inline-size: anchor-size(width); max-block-size: min(22rem, 60dvh); margin-block: var(--tl-space-3xs, 0.25rem); padding: var(--tl-space-3xs, 0.25rem); border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; box-shadow: var(--tl-shadow-m, 0 0.5rem 1.5rem color-mix(in oklch, var(--tl-color-text) 18%, transparent)); }
+' . $select . ' option { display: flex; align-items: center; gap: var(--tl-space-xs); padding: 0.55em 0.75em; border-radius: calc(var(--tl-radius) / 1.5); color: var(--tl-color-text); cursor: pointer; }
+' . $select . ' option:is(:hover, :focus-visible) { background: var(--tl-color-surface); }
+' . $select . ' option:checked { background: var(--tl-color-primary-soft); color: var(--tl-color-primary); font-weight: 600; }
+' . $select . ' option::checkmark { order: 1; margin-inline-start: auto; }
+' . $select . ' option[value=""] { color: var(--tl-color-muted); font-weight: 400; }
+}';
     }
 
     /** A field's width in columns of six (2, 3 or 4) as a class on its outermost tag; anything else leaves it full width. */
