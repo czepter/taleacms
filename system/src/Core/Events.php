@@ -36,6 +36,7 @@ final class Events
         'redirect.auto' => 'A redirect for an address visitors could not find was created by itself (from, to, score; undo in Redirects).',
         'task.failed' => 'A background job failed several times in a row.',
         'task.recovered' => 'A background job works again.',
+        'security.account_locked' => 'An account was locked for 15 minutes after ten wrong passwords or codes in a row (the account\'s name, never what was typed).',
         'security.account_suspended' => 'An unused account was suspended.',
         'security.connection_revoked' => 'An unused Claude connection was revoked.',
         'fact.changed' => 'The value of a business fact changed (the old sentences that still state it: Facts → the fact).',

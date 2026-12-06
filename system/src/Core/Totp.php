@@ -80,16 +80,40 @@ final class Totp
         return [$codes, (string) json_encode(array_map(fn (string $k): string => hash('sha256', $k), $codes))];
     }
 
+    /**
+     * The hashes a typed backup code may stand for. Whatever the person typed – lower or upper case, spaces, dashes of any kind or
+     * none at all – is reduced to its letters and digits and written the way the codes are made: xxxx-xxxx-xxxx-xxxx (16 characters),
+     * or xxxxx-xxxxx for the shorter ones made earlier (10); the text as typed (trimmed, lower case) is tried too.
+     *
+     * @return list<string>
+     */
+    private static function backupCodeHashes(string $code): array
+    {
+        $typed = strtolower(trim($code));
+        $plain = (string) preg_replace('/[^a-z0-9]/', '', $typed);
+        $forms = [$typed];
+        if (strlen($plain) === 16) {
+            $forms[] = implode('-', str_split($plain, 4));
+        } elseif (strlen($plain) === 10) {
+            $forms[] = implode('-', str_split($plain, 5));
+        }
+
+        return array_values(array_unique(array_map(static fn (string $form): string => hash('sha256', $form), $forms)));
+    }
+
     /** Consumes a backup code; returns the new JSON of hashes, or null when the code is not valid. */
     public static function useBackupCode(?string $json, string $code): ?string
     {
         $hashes = json_decode((string) $json, true);
-        $needle = hash('sha256', strtolower(trim($code)));
-        if (!is_array($hashes) || !in_array($needle, $hashes, true)) {
+        if (!is_array($hashes)) {
+            return null;
+        }
+        $used = array_values(array_intersect(self::backupCodeHashes($code), $hashes));
+        if ($used === []) {
             return null;
         }
 
-        return (string) json_encode(array_values(array_diff($hashes, [$needle])));
+        return (string) json_encode(array_values(array_diff($hashes, $used)));
     }
 
     private static function base32(string $text): string
