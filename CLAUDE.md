@@ -81,7 +81,8 @@ builder, collections, forms, bookings and a connection to language models (MCP).
   never `!important`.
 - Dark mode: `<html data-dark>` by the setting `dark_mode`; CSS `@media (prefers-color-scheme: dark) { :root[data-dark] { … } }`.
 - Shared interactive pieces (gallery, photo viewer, video, outline, share, FAQ, edit-in-place) have style and script in
-  `image/web.css` / `image/web.js` (added by `Seo::head()`); rules are in `:where()` so that a template overrides them. Collection lists
+  `image/web.css` / `image/web.js` (added by `Seo::head()`); rules are in `:where()` so that a template overrides them. Sliders (carousel, gallery slideshow; arrows, dots, the carousel's optional
+  automatic change with its pause button, fade) have `image/slider.js`, kept by `PageFrame` only on a page with `data-carousel` / `data-slideshow`; its texts are `Seo::SLIDER_SCRIPT_TEXTS`. Collection lists
   (filters and pages swapped without a reload) have `image/lists.js`, kept by `PageFrame` only on a page with a list. A script that
   fetches markup and puts it into the page fetches only its own page (`ownPage` in `image/lists.js`: same origin and path, an HTML answer from there).
 - **Right to left** (Arabic, `ar`): `Language::isRtl()/dir()/dirAttribute()` give `<html dir>` per page language; site CSS uses logical properties, rules they cannot say

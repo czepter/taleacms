@@ -29,9 +29,13 @@
     ],
     "carousel": [
         "arrow_position",
+        "autoplay",
         "description",
+        "interval",
+        "loop",
         "navigation",
-        "per_view"
+        "per_view",
+        "transition"
     ],
     "collection_list": [
         "collection",
@@ -106,8 +110,8 @@
         "item_name",
         "link_days",
         "link_page",
-        "link_site_label",
         "link_save",
+        "link_site_label",
         "link_subject",
         "link_text",
         "logic",
