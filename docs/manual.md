@@ -99,6 +99,9 @@ page**, on the left the **Add / Structure** panel, on the right the properties o
 - **Display conditions** (Advanced): show an element only between two dates (a promo banner), only to visitors or signed-in users,
   only in chosen language versions, or only when the address has a URL parameter (`?utm_campaign=jaro`, `?variant=b`).
   A page with a date, sign-in or URL parameter condition is assembled for every visit instead of being served from the page cache.
+  In a collection's detail template, inside a Collection list and in a component, **Only when one of these fields has a value**
+  shows an element only when at least one of the ticked fields of the item is filled – "Phone:" does not stand over nothing.
+  The item template Talea generates for a collection without its own template uses it for every field line.
 - **Saving and publishing:** changes save continuously as a **draft** – visitors see the published version until you
   press **Publish**. **Discard changes** restores the published version; **Versions** lists the last 20 publications.
   **Share** creates a link to the draft for a colleague or client: it opens without signing in, is valid for 1–7 days and is not indexed by search engines.
@@ -245,7 +248,9 @@ a `{{heading}}` tag. For each use, fill in the values in the Content panel; an e
    `{{url}}` (item page) or your own field tags into texts, images and links. The Content panel shows the available tags.
 
 The list supports **sorting** (also by a field, e.g. price), a **fixed filter**, **filter buttons** for visitors and
-**pagination**. When you enable **item pages** for a collection, each item gets an address `/collection/item`; design that
+**pagination**. On an item page the filter value can be a field of the item (`{{group}}`, related items); when that item
+leaves the field empty, the list shows its empty text (or nothing) instead of the whole collection. The builder's check and
+the site audit warn about such a filter on a page that has no item to read from. When you enable **item pages** for a collection, each item gets an address `/collection/item`; design that
 page in the builder via **Detail template**.
 
 On a site with **language versions**, give each item a language. A translated item keeps the same address, e.g.
