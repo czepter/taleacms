@@ -176,7 +176,7 @@ final class WordPressImportTest extends SiteTestCase
         $list = $this->assertPage(self::TRANSFER, 200, '/admin/transfer/download', message: 'the export is in the list');
         $this->assertSame(1, preg_match('/export-[0-9a-z-]+\.[a-z]*/', $list->body, $m), 'the export has a file name');
         $file = $m[0];
-        $download = $site->admin()->get(self::TRANSFER . '&action=download&file=' . $file);
+        $download = $site->admin()->postAdmin(self::TRANSFER . '&action=download', ['file' => $file]);
         $json = $download->body;
         if (str_ends_with($file, '.zip')) {
             $zip = $site->workDir('export') . '/' . $file;
@@ -198,8 +198,9 @@ final class WordPressImportTest extends SiteTestCase
         $this->assertStringContainsString('"slug":"event-window"', $json, 'export carries pop-ups');
         $this->assertStringNotContainsString('"impressions":', $json, 'pop-up counters are not exported');
 
-        $anonymous = $site->client('anonymous')->get(self::TRANSFER . '&action=download&file=' . $file);
-        $this->assertStringContainsString('Password', $anonymous->body, 'the export is for the signed-in administrator only');
+        $anonymous = $site->client('anonymous')->post(self::TRANSFER . '&action=download', ['file' => $file]);
+        $this->assertStringNotContainsString("PK\x03\x04", substr($anonymous->body, 0, 4), 'no archive for a visitor');
+        $this->assertStringContainsString('Password', $site->client('anonymous2')->get(self::TRANSFER)->body, 'the export is for the signed-in administrator only');
     }
 
     /**

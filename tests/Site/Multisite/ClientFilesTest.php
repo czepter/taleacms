@@ -92,7 +92,7 @@ final class ClientFilesTest extends SiteTestCase
         preg_match('/export-[0-9a-z-]+\.zip/', $admin->get('/admin.php?module=transfer')->body, $m);
         $this->assertNotEmpty($m, 'the export is listed');
         self::$archive = $site->workDir('import') . '/old.zip';
-        file_put_contents(self::$archive, $admin->get('/admin.php?module=transfer&action=download&file=' . $m[0])->body);
+        file_put_contents(self::$archive, $admin->postAdmin('/admin.php?module=transfer&action=download', ['file' => $m[0]])->body);
 
         // the client owner, set up as in the operators' test
         $new = $admin->get('/admin.php?module=owners&action=new');
