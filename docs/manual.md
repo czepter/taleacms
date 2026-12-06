@@ -55,6 +55,14 @@ type your password or press **Confirm with your passkey**. An administrator's ow
 those are changed in My account. If everyone with a passkey is locked out, see "Locked out by passkey-only sign-in" in
 docs/DEPLOYMENT.md.
 
+Changing the authenticator app or a passkey, turning two-factor sign-in off, or an administrator resetting someone's two-factor
+sign-in signs that account out everywhere else, as a new password does (the browser you did it in stays). A backup code works
+typed in capitals, with spaces or without its dashes. A link to set a password – an invitation, a reset, one an administrator
+sent – ends when the account signs in or its e-mail address changes, and a reset request from the sign-in page does not replace
+an invitation that is still valid. A failed sign-in is written to the change log without what was typed; a wrong second-step
+code is logged too, and when an account is locked after ten wrong tries the alert e-mail (Settings → System status) tells the
+administrators.
+
 ## 2. Page builder
 
 Open the builder from **Pages → Builder** (or the “Edit here” link on the site). The middle is the **canvas – the real
@@ -442,7 +450,9 @@ switcher** element to the footer (a dropdown that opens upwards) and turn off *L
 Administrators set up the AI under **Settings → AI**. Enable the **writing assistant** under **Features** – it uses your own key. Then choose a provider
 (Anthropic Claude, OpenAI, Google Gemini, Mistral), enter the API key and model under **Settings → AI → Your own AI key**. The **Instructions for the AI**
 and the **Guardrails for the AI** are on the same screen; the instructions (brand voice, words to use or avoid) hold for the writing assistant and for
-every Claude connection alike. Connecting Claude is a screen of its own for everyone who signs in: **AI → Claude connection**.
+every Claude connection alike. The hourly limit of changes counts everything one person's Claude connections change together, and
+each person's changes form their own sessions to undo (**Change log → AI sessions**), even when two colleagues name their connections alike.
+Connecting Claude is a screen of its own for everyone who signs in: **AI → Claude connection**.
 The assistant only suggests. Text goes to the provider only when you click an assistant button.
 
 - In the builder: **✨ Create a section with AI** (describe what it should contain) and **Rewrite with AI** on element text
@@ -640,6 +650,8 @@ two days without a run), the errors of the last 24 hours and, apart, PHP notices
 **Encryption key.** System status shows where the site's key is. With `TALEA_SECRET_KEY` set, the stored passwords and keys
 (mail, backups, captcha, AI, newsletter, webhook signing secret) and the authenticator-app secrets are encrypted in the
 database and in backups; without it System status warns that they are readable. A restored database needs the same variable.
+If the CAPTCHA's secret key cannot be read any more, the CAPTCHA stays on, cannot check answers, and System status flags it:
+forms are accepted on the built-in protection alone or refused, as **Settings → Privacy and cookies** says for an unreachable provider.
 
 **Addresses not found.** When visitors repeatedly land on an address that does not exist, the start screen says so and
 **Review the addresses** opens the list in Redirects. For each one choose **Redirect** (the form is filled in, add the
