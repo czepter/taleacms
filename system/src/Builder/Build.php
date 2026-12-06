@@ -219,7 +219,7 @@ final class Build
                     $clean['attributes'] = $attributes;
                 }
             }
-            // display conditions: signed-in / signed-out visitors, from and to a date (inclusive), language versions, a URL parameter
+            // display conditions: signed-in / signed-out visitors, from and to a date (inclusive), language versions, a URL parameter, filled item fields
             if (is_array($p['conditions'] ?? null)) {
                 $conditions = self::sanitizeConditions($p['conditions'], $place . '.conditions', $errors);
                 if ($conditions !== []) {
@@ -248,12 +248,19 @@ final class Build
     /** Name of a URL parameter a display condition may look at (short, letters, digits, _ and -). */
     public const string PARAMETER_NAME_PATTERN = '/^[a-z][a-z0-9_-]{0,39}$/i';
 
+    /** A field key the display condition "filled" may look at (the same as a collection field or a component property key). */
+    public const string FILLED_KEY_PATTERN = '/^[a-z][a-z0-9_]{0,30}$/';
+
+    /** At most this many fields in one "filled" condition. */
+    public const int FILLED_MAX = 10;
+
     /** Its expected value: short and without characters that would need escaping anywhere. */
     public const string PARAMETER_VALUE_PATTERN = '/^[a-z0-9_.-]{1,80}$/i';
 
     /**
      * Display conditions of an element: signed_in (yes|no), from/to (YYYY-MM-DD, inclusive), languages (language versions, '' = the
-     * default language) and url_parameter {name, value?} (the page address has a query parameter, optionally with an exact value).
+     * default language), url_parameter {name, value?} (the page address has a query parameter, optionally with an exact value)
+     * and filled [field, …] (the element of a collection item or component shows only when at least one of these fields has a value).
      *
      * @param array<string, mixed> $input
      * @param array<string, string> $errors
@@ -286,6 +293,20 @@ final class Build
                 $conditions['languages'] = array_keys($languages);
             }
         }
+        if (is_array($input['filled'] ?? null) || is_string($input['filled'] ?? null)) {
+            // a bare string is one field (shorthand for [field]); the keys are those of collection fields and component properties
+            $filled = [];
+            foreach (is_array($input['filled']) ? $input['filled'] : [$input['filled']] as $key) {
+                if (is_string($key) && preg_match(self::FILLED_KEY_PATTERN, $key) === 1) {
+                    $filled[$key] = true;
+                } elseif ($key !== '' && $key !== null) {
+                    $errors[$place] = 'A field of the display condition “filled” must be a field key (lowercase letters, digits and _).';
+                }
+            }
+            if ($filled !== []) {
+                $conditions['filled'] = array_slice(array_keys($filled), 0, self::FILLED_MAX);
+            }
+        }
         if (is_array($input['url_parameter'] ?? null) || is_string($input['url_parameter'] ?? null)) {
             // a bare string is the parameter name (shorthand for {name})
             $parameter = is_array($input['url_parameter']) ? $input['url_parameter'] : ['name' => $input['url_parameter']];
@@ -307,14 +328,14 @@ final class Build
 
     /**
      * Whether a page with these conditions must be assembled anew for every visit: a language version has its own address
-     * (and its own entry in the page cache), everything else (date, sign-in, URL parameter) can differ between two visits
-     * of the same address.
+     * (and its own entry in the page cache) and "filled" depends on the item the page shows (an edit of the item clears the
+     * cache), everything else (date, sign-in, URL parameter) can differ between two visits of the same address.
      *
      * @param array<string, mixed> $conditions
      */
     public static function conditionsBypassCache(array $conditions): bool
     {
-        return array_diff(array_keys($conditions), ['languages']) !== [];
+        return array_diff(array_keys($conditions), ['languages', 'filled']) !== [];
     }
 
     /** An image property: an https:// address, a file from Media or a collection field. */

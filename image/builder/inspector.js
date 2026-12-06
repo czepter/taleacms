@@ -730,6 +730,19 @@ function advancedPanel(panel, p, s) {
 				setCondition('languages', list.length ? list : null);
 			} }), l.name))));
 	}
+	// the item's fields (collection item template, Collection list, component): shown only when at least one of the ticked fields has a value
+	const itemCollection = elementCollection(p.id);
+	const chosenFields = Array.isArray(cond.filled) ? cond.filled : [];
+	if ((itemCollection && itemCollection.fields.length) || chosenFields.length) {
+		const known = (itemCollection ? itemCollection.fields : []).map((f) => [f.key, f.label]);
+		chosenFields.forEach((key) => { if (!known.some((f) => f[0] === key)) { known.push([key, key]); } });
+		panel.append(el('div', { class: 'bd-field' }, el('span', {}, T('Only when one of these fields has a value (none checked = always)')),
+			known.map(([key, label]) => el('label', { class: 'bd-tick' }, el('input', { type: 'checkbox', checked: chosenFields.includes(key), onchange: (e) => {
+				const list = chosenFields.filter((k) => k !== key);
+				if (e.target.checked) { list.push(key); }
+				setCondition('filled', list.length ? list : null);
+			} }), label))));
+	}
 	// a query parameter of the page address: a campaign link (?utm_campaign=jaro) or a variant (?variant=b)
 	const parameter = cond.url_parameter || {};
 	const setParameter = (name, value) => setCondition('url_parameter', name ? Object.assign({ name: name }, value ? { value: value } : {}) : null);

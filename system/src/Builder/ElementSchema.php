@@ -74,7 +74,7 @@ final class ElementSchema
                 'column_line' => 'a grid line 1–13 (Compose section children)', 'row_line' => 'a grid line 1–40 (Compose section children)',
             ],
             'node' => '{"id":"(optional, keep it when editing)","type":"…","tag":"(one of the tags; the first is the default)","content":{…},"style":{"base":{…},"tablet":{…},"mobile":{…},"hover":{…}},"classes":["…"],"anchor":"id-for-links","children":[…]}; leave out empty fields and default values',
-            'conditions' => 'optional "conditions" of a node: {"signed_in":"yes|no","from":"YYYY-MM-DD","to":"YYYY-MM-DD","languages":["","de"] ("" = the default language),"url_parameter":{"name":"utm_campaign","value":"jaro"}} – the element is rendered only when all of them hold',
+            'conditions' => 'optional "conditions" of a node: {"signed_in":"yes|no","from":"YYYY-MM-DD","to":"YYYY-MM-DD","languages":["","de"] ("" = the default language),"url_parameter":{"name":"utm_campaign","value":"jaro"},"filled":["phone","email"] (inside a collection item template, a Collection list or a component: shown only when at least one of these fields has a value)} – the element is rendered only when all of them hold',
             'rules' => $schema['rules'],
         ];
     }

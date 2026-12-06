@@ -667,13 +667,16 @@ final class Collections
         return $result;
     }
 
-    /** Item template until the administrator edits it in the builder: heading, image and all fields one below another. */
+    /**
+     * Item template until the administrator edits it in the builder: heading, image and all fields one below another. A field the
+     * item leaves empty leaves no line behind ("Phone:" over nothing): its element has the display condition "filled".
+     */
     public static function defaultTemplate(array $collection): array
     {
         $n = Build::fresh(...);
         $children = [['tag' => 'h1'] + $n('heading', ['text' => '{{name}}'])];
         foreach ($collection['fields'] as $p) {
-            $children[] = match ($p['type']) {
+            $children[] = ['conditions' => ['filled' => [$p['key']]]] + match ($p['type']) {
                 'image' => $n('image', ['src' => '{{' . $p['key'] . '}}', 'alt' => '{{name}}']),
                 'link' => $n('button', ['text' => $p['label'], 'link' => '{{' . $p['key'] . '}}', 'variant' => 'outline']),
                 'file' => $n('button', ['text' => $p['label'] . ' ({{' . $p['key'] . '_name}})', 'link' => '{{' . $p['key'] . '}}', 'variant' => 'outline']),
