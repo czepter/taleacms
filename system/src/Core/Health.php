@@ -68,6 +68,13 @@ final class Health
         if (Auth::passkeyOnlyOff()) {
             $add(t('Security'), t('Passkey-only sign-in'), 'warning', t('TALEA_PASSKEY_ONLY_OFF is set: passkey-only sign-in is off, and administrators without an app or backup codes sign in with the password alone. Remove it once you are back in.'));
         }
+        $exposure = Exposure::last($siteSettings);
+        $add(t('Security'), t('Private files'), match ($exposure['state'] ?? '') { 'leak' => 'error', 'unreachable' => 'warning', default => 'ok' }, match ($exposure['state'] ?? '') {
+            'leak' => t('the web server hands out %s – block storage/ and config.php in its configuration (docs/DEPLOYMENT.md)', implode(', ', $exposure['leaks'] ?? [])),
+            'unreachable' => t('not checked: the server could not reach its own address (%s)', (string) ($exposure['error'] ?? '')),
+            'ok' => t('checked %s: storage/ and config.php are not served', format_date(date('Y-m-d H:i:s', (int) ($exposure['time'] ?? 0)), true)),
+            default => t('not checked yet – the daily background job (cron) does it'),
+        });
         $add(t('Security'), t('Security headers'), 'ok', t('the system sends X-Content-Type-Options, Referrer-Policy and X-Frame-Options; the administration also sends a Content-Security-Policy and forbids caching'));
 
         // --- accounts and access (2.8, Core\SecurityHygiene): what the daily check looks at, each item with a link to fix it

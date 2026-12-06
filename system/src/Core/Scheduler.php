@@ -52,6 +52,7 @@ final class Scheduler
         'fleet_expiry' => [3600, 'any', 'Fleet console: reminders of certificates and domains that expire'],
         'monthly_report' => [3600, 'any', 'Monthly report by e-mail'],
         'cookie_scan' => [86400, 'cron', 'What cookies the site sets'],
+        'exposure' => [86400, 'cron', 'Checking that the web server does not hand out private files'],
         'agent_runs' => [3600, 'any', 'Scheduled Claude runs: noticing runs nobody picked up'],
         'booking_reminders' => [3600, 'any', 'Online booking: reminders before the appointment'],
         'registration_reminders' => [3600, 'any', 'Course registration: reminder of unanswered requests'],
@@ -146,6 +147,11 @@ final class Scheduler
                 $scan = Privacy::scan($app);
 
                 return $scan['error'] !== '' ? $scan['error'] : 'pages ' . $scan['pages'] . ', cookies ' . count($scan['cookies']);
+            },
+            'exposure' => function (App $app): string {
+                $result = Exposure::run($app);
+
+                return $result['state'] . ($result['leaks'] !== [] ? ': ' . implode(', ', $result['leaks']) : '');
             },
             'agent_runs' => fn (App $app): string => 'missed ' . AgentSchedules::markMissed($app),
             'booking_reminders' => fn (App $app): string => Booking::remind($app),
