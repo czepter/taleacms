@@ -416,7 +416,7 @@ trait SettingsTools
             throw new \DomainException('Claude sessions are for administrators.');
         }
 
-        return ['sessions' => array_map(fn (array $r): array => ['id' => (int) $r['id'], 'connection' => $r['connection'], 'started' => substr((string) $r['started_at'], 0, 16),
+        return ['sessions' => array_map(fn (array $r): array => ['id' => (int) $r['id'], 'connection' => $r['connection'], 'person' => $r['person'] !== null ? (string) $r['person'] : null, 'started' => substr((string) $r['started_at'], 0, 16),
             'last' => substr((string) $r['last_at'], 0, 16), 'rows_changed' => (int) $r['rows_changed'], 'untracked_writes' => (int) $r['rows_untracked'], 'tools' => (string) ($r['tools'] ?? ''),
             'undone' => $r['undone_at'] !== null ? substr((string) $r['undone_at'], 0, 16) : null], \Talea\Core\AgentJournal::sessions($this->app->db(), max(1, min(100, (int) ($a['limit'] ?? 20)))))];
     }

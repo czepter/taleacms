@@ -27,7 +27,7 @@
 <tbody>
 <?php foreach ($sessions as $s): ?>
 <tr>
-	<td><?= e((string) $s['connection']) ?></td>
+	<td><?= e((string) $s['connection']) ?><?php if ((string) ($s['person'] ?? '') !== ''): ?> <small>(<?= e((string) $s['person']) ?>)</small><?php endif; ?></td>
 	<td><?= e(format_date((string) $s['started_at'], true)) ?> – <?= e(substr((string) $s['last_at'], 11, 5)) ?></td>
 	<td><?= (int) $s['rows_changed'] ?><?= (int) $s['rows_untracked'] > 0 ? ' <span class="badge" title="' . e(t('Changes that undo cannot follow')) . '">+' . (int) $s['rows_untracked'] . '</span>' : '' ?></td>
 	<td class="small-text"><?= e((string) ($s['tools'] ?? '')) ?></td>

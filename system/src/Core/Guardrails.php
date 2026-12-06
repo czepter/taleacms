@@ -113,11 +113,11 @@ final class Guardrails
 
     /**
      * Why the call is refused, or null when the guardrails allow it. $access is the tool's kind from Mcp\Catalog
-     * (read | draft | write | destructive); $connection the name of the Claude connection.
+     * (read | draft | write | destructive). The change limit counts what the signed-in person's Claude connections changed together.
      *
      * @param array<string, mixed> $arguments
      */
-    public static function refusal(App $app, string $tool, string $access, array $arguments, string $connection): ?string
+    public static function refusal(App $app, string $tool, string $access, array $arguments): ?string
     {
         if ($access === 'read') {
             return null;
@@ -137,8 +137,8 @@ final class Guardrails
             return 'Page ' . $page . ' is protected from changes by Claude (Settings → AI → Guardrails for the AI). Suggest the change to the user instead.';
         }
         $limit = $settings->int('claude_change_limit');
-        if ($limit > 0 && (int) $app->db()->value("SELECT COUNT(*) FROM {change_log} WHERE module = 'claude' AND via = ? AND created_at > NOW() - INTERVAL 1 HOUR", [$connection]) >= $limit) {
-            return 'This connection reached the limit of ' . $limit . ' changes an hour that the site owner set (Settings → AI → Guardrails for the AI). Stop here and tell the user what is done and what is left.';
+        if ($limit > 0 && (int) $app->db()->value("SELECT COUNT(*) FROM {change_log} WHERE module = 'claude' AND via <> '' AND user_id = ? AND created_at > NOW() - INTERVAL 1 HOUR", [$app->auth()->id()]) >= $limit) {
+            return 'Your Claude connections reached the limit of ' . $limit . ' changes an hour that the site owner set (Settings → AI → Guardrails for the AI). Stop here and tell the user what is done and what is left.';
         }
 
         return null;
