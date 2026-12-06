@@ -501,15 +501,11 @@ final class Pages extends Module
                 \Talea\Admin\ChangeLog::write($this->app, 'pages', 'layout done', mb_substr($page['title'], 0, 80));
                 continue;
             }
-            if ($action === 'trash' && !\Talea\Core\PageTrash::move($this->db, $id)) {
-                $skipped++; // trashed meanwhile by someone else: its date stays
-                continue;
-            }
             match ($action) {
                 'visible' => $this->db->update('pages', ['visible' => 1, 'publish_at' => null, 'updated_at' => date('Y-m-d H:i:s')], ['page_id' => $id]),
                 'hide' => $this->db->update('pages', ['visible' => 0, 'updated_at' => date('Y-m-d H:i:s')], ['page_id' => $id]),
                 'language' => $this->db->update('pages', ['language' => $language, 'translation_of' => $language === '' ? null : $page['translation_of'], 'updated_at' => date('Y-m-d H:i:s')], ['page_id' => $id]),
-                default => null, // 'trash' is done above
+                default => \Talea\Core\PageTrash::move($this->db, $id), // keeps the date of a page that is in the trash already
             };
             \Talea\Admin\ChangeLog::write($this->app, 'pages', 'bulk ' . ['visible' => 'shown', 'hide' => 'hidden', 'language' => 'language ' . ($language ?: 'default'), 'trash' => 'moved to trash'][$action], mb_substr($page['title'], 0, 80));
             $done++;
