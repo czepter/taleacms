@@ -18,13 +18,14 @@ final class Check
      * @param bool $headings check the heading outline (a page should have one h1 and not skip levels)
      * @param int $max at most this many findings (the site audit wants them all)
      * @param array<int, array<string, mixed>> $components published builds of the components by id (Components::builds), for their headings
+     * @param bool $item the build is shown for an item: the template of a collection's items or a component (its {{fields}} have values)
      * @return list<array{id: ?string, message: string}>
      */
-    public static function builds(array $build, bool $headings, int $max = self::MAX, array $components = []): array
+    public static function builds(array $build, bool $headings, int $max = self::MAX, array $components = [], bool $item = false): array
     {
         $findings = [];
         $tags = static fn (mixed $x): bool => is_string($x) && str_contains($x, '{{');
-        $walk = static function (array $children) use (&$walk, &$findings, $tags): void {
+        $walk = static function (array $children, bool $item) use (&$walk, &$findings, $tags): void {
             foreach ($children as $p) {
                 if (!is_array($p)) {
                     continue;
@@ -32,6 +33,10 @@ final class Check
                 $o = is_array($p['content'] ?? null) ? $p['content'] : [];
                 $id = isset($p['id']) ? (string) $p['id'] : null;
                 $type = $p['type'] ?? '';
+                if ($type === 'collection_list' && ($o['filter_field'] ?? '') !== '' && $tags($o['filter_value'] ?? null) && !$item) {
+                    // a {{field}} as the filter value reads the item the page shows (related content): without an item the filter is ignored
+                    $findings[] = ['id' => $id, 'message' => t('The list is filtered by a value from an item, but there is no item here (only an item page, another list or a component has one) – nothing fills the filter and every item shows.')];
+                }
                 if ($type === 'button' && in_array($o['link'] ?? '', ['', '#'], true)) {
                     $findings[] = ['id' => $id, 'message' => t('The button “%s” leads nowhere – add a link.', self::text($o['text'] ?? ''))];
                 }
@@ -67,11 +72,11 @@ final class Check
                     }
                 }
                 if (is_array($p['children'] ?? null)) {
-                    $walk($p['children']);
+                    $walk($p['children'], $item || $type === 'collection_list'); // inside a list the item is the list's own
                 }
             }
         };
-        $walk(is_array($build['children'] ?? null) ? $build['children'] : []);
+        $walk(is_array($build['children'] ?? null) ? $build['children'] : [], $item);
         if ($headings) {
             $outline = self::outline($build, $components);
             $h1 = array_values(array_filter($outline, static fn (array $n): bool => $n[1] === 1));

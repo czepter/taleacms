@@ -34,6 +34,22 @@ final class BuildCheckTest extends TestCase
         $this->assertSame([], \Talea\Builder\Check::builds(['v' => 1, 'children' => [$form]], false), 'a form without broken rules is fine');
     }
 
+    public function testAFilterNothingCanFillIsReported(): void
+    {
+        $list = static fn (string $id, string $value, array $children = []): array => ['id' => $id, 'type' => 'collection_list', 'content' => ['collection' => 'team', 'filter_field' => 'role', 'filter_value' => $value], 'children' => $children];
+        $message = 'The list is filtered by a value from an item, but there is no item here (only an item page, another list or a component has one) – nothing fills the filter and every item shows.';
+        $page = ['v' => 1, 'children' => [['id' => 's', 'type' => 'section', 'children' => [
+            $list('a', '{{role}}'),                 // an ordinary page has no item
+            $list('b', 'Carpenter'),                // a fixed value is fine
+            $list('c', '{{role}}', [$list('d', '{{role}}')]), // the outer list is flagged, the inner reads the outer item
+        ]]]];
+        $this->assertSame([['id' => 'a', 'message' => $message], ['id' => 'c', 'message' => $message]], \Talea\Builder\Check::builds($page, false), 'Check: {{field}} as a filter value on a page, outside any item');
+        $this->assertSame([], \Talea\Builder\Check::builds($page, false, item: true), 'Check: in an item template or a component the same filter has an item to read');
+        $withoutField = $page;
+        $withoutField['children'][0]['children'][0]['content']['filter_field'] = '';
+        $this->assertSame(['c'], array_column(\Talea\Builder\Check::builds($withoutField, false), 'id'), 'Check: a list without a filter field is not filtered at all');
+    }
+
     public function testTheH1OfAComponentCountsForThePage(): void
     {
         $hero = ['v' => 1, 'children' => [['id' => 'h', 'type' => 'heading', 'tag' => 'h1', 'content' => ['text' => '{{title}}']]]];
