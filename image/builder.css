@@ -81,8 +81,8 @@ body.builder-body { display: block; margin: 0; padding: 0; max-width: none; over
 .bd-empty { padding: 24px 8px; color: var(--text-weak); text-align: center; }
 
 /* Add */
-.bd-elements { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.bd-elements button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 4px; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--base); font-size: 12px; cursor: pointer; }
+.bd-elements { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.bd-elements button { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 10px 4px; text-align: center; overflow-wrap: anywhere; hyphens: auto; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--base); font-size: 12px; cursor: pointer; }
 .bd-elements button:hover { background: var(--accent-light); color: var(--accent); }
 .bd-library { display: grid; gap: 6px; }
 .bd-library button { display: block; width: 100%; padding: 9px 10px; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--base); text-align: left; cursor: pointer; }
