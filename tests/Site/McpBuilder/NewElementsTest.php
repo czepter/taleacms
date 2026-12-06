@@ -39,6 +39,9 @@ final class NewElementsTest extends SiteTestCase
         $this->assertSame(2, substr_count($body, 'class="tl-slider-arrows"'));
         $this->assertSame(1, substr_count($body, '.tl-slider-dots button::before { content'), 'the slider CSS once per page, in the builder layer');
         $this->assertStringContainsString('var(--tl-slider-dot-active-color, var(--tl-color-primary))', $body, 'the look can be set with --tl-slider-* properties');
+        // without autoplay nothing changes: no timer attribute, no pause button
+        $this->assertStringNotContainsString('data-autoplay', $body);
+        $this->assertStringNotContainsString('<button type="button" class="tl-slider-pause"', $body);
         $this->assertStringContainsString('"BreadcrumbList"', $body, 'breadcrumbs for search engines too');
         $this->assertStringNotContainsString('"FAQPage"', $body, 'an accordion with faq off has no FAQPage data');
     }
@@ -55,5 +58,29 @@ final class NewElementsTest extends SiteTestCase
         $this->site()->clearPageCache();
         $body = $this->visit('/z-html');
         $this->assertMatchesRegularExpression('#<h2 class="tl-news-heading">\[Latest news\]</h2><article class="tl-news">.*?\[News headline\]#s', $body, 'the heading stands above the news cards');
+    }
+
+    /** the carousel can rotate on its own: seconds per slide, a pause button and a status line only then; fade is a class, the value is kept within bounds */
+    public function testCarouselAutoplay(): void
+    {
+        $slide = [['type' => 'text', 'content' => ['html' => '<p>Slide</p>']]];
+        $text = $this->rawText('save_build', ['id' => $this->site()->publicId('pages', $this->zPage()), 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'children' => [
+            ['type' => 'carousel', 'content' => ['autoplay' => true, 'interval' => 4, 'transition' => 'fade', 'description' => 'Header photos'], 'children' => $slide],
+            ['type' => 'carousel', 'content' => ['autoplay' => true, 'interval' => 99, 'transition' => 'spin'], 'children' => $slide],
+            ['type' => 'carousel', 'content' => ['loop' => true], 'children' => $slide],
+        ]]]]]);
+        $this->assertStringContainsString('"errors":[]', $text);
+        $this->site()->clearPageCache();
+        $body = $this->visit('/z-html');
+
+        $this->assertStringContainsString('class="tl-carousel tl-slider tl-slider--no-scrollbar tl-slider--sides tl-carousel--fade" data-carousel data-autoplay="4"', $body, 'fade and the seconds per slide');
+        $this->assertStringContainsString('data-carousel data-autoplay="30"', $body, 'the interval is capped; an unknown transition is a plain slide');
+        $this->assertSame(1, substr_count($body, 'tl-carousel--fade" data-carousel'), 'only the fade carousel gets the class');
+        $this->assertStringContainsString('data-carousel data-loop aria-roledescription', $body, 'loop without autoplay only wraps the arrows');
+        $this->assertSame(2, substr_count($body, '<button type="button" class="tl-slider-pause" aria-pressed="false" aria-label="Pause slideshow" hidden></button>'), 'a pause button only where slides rotate');
+        $this->assertSame(2, substr_count($body, '<span class="tl-slider-status" role="status"></span>'));
+        $this->assertStringContainsString('.tl-carousel--fade[data-enabled]', $body, 'the fade CSS comes with the carousel');
+        $this->assertStringContainsString('/image/slider.js', $body, 'the slider script comes with a carousel');
+        $this->assertStringNotContainsString('/image/slider.js', $this->visit('/'), 'a page without a slider does not load it');
     }
 }

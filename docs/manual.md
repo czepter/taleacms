@@ -104,7 +104,7 @@ page**, on the left the **Add / Structure** panel, on the right the properties o
   **Share** creates a link to the draft for a colleague or client: it opens without signing in, is valid for 1–7 days and is not indexed by search engines.
   If someone else edits the page meanwhile, the editor offers to load the newer version or overwrite it. Before publishing,
   a **check** flags buttons without links, images without descriptions, a missing main heading and low text contrast.
-- **More elements:** icon, photo gallery with a viewer, tabs, accordion, carousel, map (loads only after a click),
+- **More elements:** icon, photo gallery with a viewer, tabs, accordion, carousel (optionally changing slides by itself, with a pause button, or cross-fading), map (loads only after a click),
   breadcrumbs, **counter**, **progress bars**, star **rating**, **countdown**, **social networks**, **search**,
   **back-to-top button** and **newsletter sign-up**. Sections support a **background video**, videos a **poster**,
   navigation a **mega menu** and background images **parallax**.

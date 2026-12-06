@@ -412,6 +412,8 @@ final class Seo
         // phone number, an e-mail address or a WhatsApp link only when the tag names the endpoint in data-conversion
         $clicks = !empty($meta['vitals']) ? ' data-conversion="' . e($this->app->url('conversion')) . '"' : '';
         $h[] = '<script src="' . e($this->app->url('image/web.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::SCRIPT_TEXTS) . $clicks . '></script>';
+        // sliders (carousel arrows and dots, automatic change, gallery slideshow): a script of their own, kept by Front\PageFrame only on a page with a slider
+        $h[] = '<script src="' . e($this->app->url('image/slider.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::SLIDER_SCRIPT_TEXTS) . '></script>';
         // forms (steps, conditions, the estimate): a script of their own, kept by Front\PageFrame only on a page with a form
         $h[] = '<script src="' . e($this->app->url('image/forms.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::FORM_SCRIPT_TEXTS) . '></script>';
         // collection lists (filters and pages swapped without a reload): a script of their own, kept by Front\PageFrame only on a page with a list
@@ -443,13 +445,16 @@ final class Seo
      */
     public const array SCRIPT_TEXTS = ['Previous photo', 'Next photo', 'Close',
         'Added to the enquiry.', 'Show the enquiry', 'Enquiry', 'Compare', 'Clear', 'Quantity', 'Remove', 'You can compare up to four products.',
-        'Previous month', 'Next month', 'No free times on this day.', 'Choose a service first.', 'Loading…', 'Chosen time: %s', 'Slide %s of %s'];
+        'Previous month', 'Next month', 'No free times on this day.', 'Choose a service first.', 'Loading…', 'Chosen time: %s'];
+
+    /** Texts that image/slider.js shows to the visitor. */
+    public const array SLIDER_SCRIPT_TEXTS = ['Slide %s of %s', 'Pause slideshow', 'Resume slideshow'];
 
     /** Texts that image/forms.js shows to the visitor. */
     public const array FORM_SCRIPT_TEXTS = ['Back', 'Next', 'Step', 'about %s', 'from %s'];
 
     /**
-     * The data-texts attribute for the <script> tag with image/web.js or image/forms.js: translations of the script texts (source =>
+     * The data-texts attribute for the <script> tag with image/web.js, image/slider.js or image/forms.js: translations of the script texts (source =>
      * translation) as JSON. No extra request and no inline script; the English version needs nothing – the script has English built in.
      *
      * @param list<string> $texts

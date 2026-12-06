@@ -20,7 +20,7 @@ final class FileSizeTest extends TestCase
      * the entry; do not raise a number, move code out instead.
      */
     private const array CEILINGS = [
-        'image/web.js' => 1013,
+        'image/web.js' => 970,
         'system/src/Admin/Modules/Pages.php' => 1081,
         'system/src/Core/Booking.php' => 1400,
         'system/src/Core/WpImport.php' => 1363,
