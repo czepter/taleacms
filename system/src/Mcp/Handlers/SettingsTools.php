@@ -384,7 +384,7 @@ trait SettingsTools
             $out['page'] = $page === null ? null : SearchInsights::forPath($db, SearchInsights::pageKeys($this->app, [$page], $root)[(int) $page['page_id']], $root);
         }
 
-        return $out;
+        return $out + \Talea\Mcp\Untrusted::mark(['queries', 'opportunities', 'page']); // what people typed into a search engine
     }
 
     /** list_changes (2.2): the change log, people and Claude told apart */

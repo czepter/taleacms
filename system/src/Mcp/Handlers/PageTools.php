@@ -232,8 +232,9 @@ trait PageTools
                 $db->all('SELECT news_id, title, deleted_at FROM {news} WHERE deleted_at IS NOT NULL' . ($auth->canPublish() ? '' : ' AND author_id = ' . (int) $auth->id()) . ' ORDER BY deleted_at DESC LIMIT 100'));
         }
         if ($auth->hasModule('collections')) {
-            $out['collection_items'] = array_map(fn (array $r): array => ['id' => (int) $r['item_id'], 'collection' => $r['collection'], 'name' => $r['name'], 'deleted_at' => substr((string) $r['deleted_at'], 0, 16)],
-                $db->all('SELECT p.item_id, p.name, p.deleted_at, k.slug AS collection FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC LIMIT 100'));
+            $out['collection_items'] = array_map(fn (array $r): array => ['id' => (int) $r['item_id'], 'collection' => $r['collection'], 'name' => $r['name'], 'deleted_at' => substr((string) $r['deleted_at'], 0, 16)]
+                + ($r['submitted_via'] !== null ? \Talea\Mcp\Untrusted::mark(['name']) : []), // an item a visitor sent in carries the name they typed
+                $db->all('SELECT p.item_id, p.name, p.submitted_via, p.deleted_at, k.slug AS collection FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC LIMIT 100'));
         }
         if ($auth->hasModule('enquiries') && \Talea\Core\Extensions::isEnabled($this->app->settings(), 'enquiries')) {
             // no person in this list: reading enquiries is list_enquiries, which the change log records

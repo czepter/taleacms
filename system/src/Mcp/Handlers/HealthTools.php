@@ -60,7 +60,8 @@ trait HealthTools
         }
         $events = Events::since($db, $since, $types, $limit, $severity);
 
+        // the messages can carry what outsiders sent: the address of a page nobody found (notfound.spike), the subject of a mail that failed
         return ['events' => $events, 'next_since_id' => $events !== [] ? end($events)['id'] : $since, 'more' => count($events) === $limit,
-            'types' => array_keys(Events::types())];
+            'types' => array_keys(Events::types())] + \Talea\Mcp\Untrusted::mark(['events']);
     }
 }
