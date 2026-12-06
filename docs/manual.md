@@ -676,11 +676,23 @@ ones, so no connection breaks.
 
 **Settings → Backups:** automatic database backups (updates are not made here: in Talea an update is a new container image, see
 [DEPLOYMENT.md](DEPLOYMENT.md)) – every day something changed on the
-site, otherwise once a week; the last 10 are kept. **Off-site copies** upload each backup to an FTPS server or S3 storage
+site, otherwise once a week; the last 10 are kept, and none older than 30 days (the newest always stays). **Off-site copies** upload each backup to an FTPS server or S3 storage
 (Amazon S3, Backblaze B2, Wasabi, Cloudflare R2) and copy the `media/` folder to the same place – only new and changed
 files, in the background, so even a large media library gets there bit by bit. The tab shows whether the copy is complete. A copy
 that fails (the database or the media) is an alert (`backup.failed`) like a failed backup, and System status shows the reason without
-passwords or paths. Restoring a backup keeps the file it restores, even when it is the oldest.
+passwords or paths. Restoring a backup keeps the file it restores, even when it is the oldest. The off-site copies of the database that Talea
+uploaded are deleted from the target after 90 days (the setting *Keep off-site backups for*, 0 keeps them all): the newest copy always stays, a
+copy counts as deleted only when the storage confirms it, and a file Talea did not upload is never touched. Copies uploaded before this setting
+existed are not on Talea's list and stay until you remove them yourself.
+
+**What a restore does not take back.** A restore plays an older database back, but it keeps what protects the site and its people as they are today:
+user accounts with their role, sections, e-mail, password, two-factor codes and passkeys; Claude connections, tokens and OAuth clients; the signing key
+and the connections to outside services (assistant, mail server, mailing service, CAPTCHA, webhooks, backup targets); and the queues of mail, webhooks and
+newsletters, so nothing that was already sent goes out a second time. An account that was removed since the backup comes back **blocked**. A restore of a
+file from another installation (after losing the hosting) takes the accounts from the file instead. People whose data you erased, and people who
+unsubscribed, stay erased and unsubscribed: Talea keeps a one-way fingerprint of their address (never the address) in a small table that is
+not part of any backup, and removes them again from whatever a restore brought back. The **Restore** button says how many changes, enquiries and
+subscribers are lost since that backup and what is kept. Because backups can hold erased data for up to 30 days, the result of an erasure says so.
 
 To **restore a site after losing the hosting**: install Talea on the new hosting with the same table prefix, upload the
 latest database backup over FTP into `storage/backups/`, copy the `media/` folder back from the FTPS or S3 copy, then click
