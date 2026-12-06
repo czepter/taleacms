@@ -363,6 +363,16 @@ function stepFont(doc, node, id, direction) {
 	C.announce(T('Font size step %s.').replace('%s', steps[index].key));
 }
 
+/** How far the floating Add / Structure panel reaches into the canvas, in the canvas's own pixels: nothing may be placed under it. */
+C.covered = (win) => {
+	const panel = document.querySelector('.bd-left');
+	const frame = win.frameElement;
+	if (!panel || !frame) { return 0; }
+	const p = panel.getBoundingClientRect();
+	if (!p.width) { return 0; } // closed: display none
+	return Math.max(0, p.right - frame.getBoundingClientRect().left) / previewScale();
+};
+
 C.toolbar = (doc, picks, main) => {
 	const many = picks.length > 1;
 	const p = main.n.p;
@@ -424,7 +434,7 @@ C.toolbar = (doc, picks, main) => {
 		const box = tb.getBoundingClientRect();
 		const w = box.width * 1; // already in the canvas's own pixels
 		const h = box.height;
-		const left = Math.max(4 * m, Math.min(union.left, doc.documentElement.clientWidth + win.scrollX - w - 4 * m));
+		const left = Math.max(4 * m + C.covered(win) + win.scrollX, Math.min(union.left, doc.documentElement.clientWidth + win.scrollX - w - 4 * m));
 		let top = union.top - h - 6 * m;
 		if (top < win.scrollY + 4 * m) { top = Math.min(union.bottom - h, Math.max(top, win.scrollY + 4 * m)); } // the top of the element is scrolled away: the toolbar stays in view
 		if (top < 4 * m) { top = union.bottom + 6 * m; }
@@ -433,6 +443,10 @@ C.toolbar = (doc, picks, main) => {
 	};
 	C.items.push({ el: tb, place: () => { const u = C.page(main.node); union.left = many ? union.left : u.left; union.top = many ? union.top : u.top; union.right = many ? union.right : u.right; union.bottom = many ? union.bottom : u.bottom; place(); } });
 	place();
+	if (!C.panelWatch) { // opening or closing the left panel moves the edge the toolbar keeps clear of
+		C.panelWatch = new MutationObserver(() => { if (!state.gesture) { C.placeAll(); } });
+		C.panelWatch.observe(document.getElementById('builder'), { attributes: true, attributeFilter: ['class'] });
+	}
 	if (!C.scrollBound || C.scrollBound !== doc) {
 		C.scrollBound = doc;
 		let frame = 0;
