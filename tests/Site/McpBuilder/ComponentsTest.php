@@ -104,6 +104,24 @@ final class ComponentsTest extends SiteTestCase
         $this->assertStringNotContainsString('data-tl-focus', $this->site()->client('focus-visitor')->get("/z-html?build=draft&editor=1&component=$component&use=use1")->body, 'a visitor never gets the draft');
     }
 
+    /** The preview of the whole site shows every draft: a component's too, in every use; a visitor and a single-page link still get the published one */
+    public function testWholeSitePreviewShowsTheComponentDraft(): void
+    {
+        $page = $this->site()->publicId('pages', $this->zPage());
+        $this->site()->mcp('save_build', ['id' => $page, 'build' => ['v' => 1, 'children' => [
+            ['id' => 'use1', 'type' => 'component', 'content' => ['component' => $this->site()->publicId('components', self::$idm)]],
+        ]]]);
+        preg_match('/preview_key=([^&]+)/', $this->site()->admin()->get('/admin.php?module=appearance&action=preview_site')->redirect, $key);
+        $this->assertNotEmpty($key[1] ?? '', 'a whole-site preview link');
+
+        $preview = $this->site()->client('site-preview')->get('/z-html?preview_key=' . $key[1])->body;
+        $this->assertStringContainsString('Draft Default heading', $preview, 'the whole-site preview shows the component draft');
+        $this->assertStringNotContainsString('data-tl-id', $preview, 'without editor markers');
+
+        $this->site()->clearPageCache();
+        $this->assertStringNotContainsString('Draft Default heading', $this->visit('/z-html'), 'a visitor sees the published component');
+    }
+
     public function testFormInsideAComponentCanBeSubmitted(): void
     {
         $this->componentAction('build_save', ['build' => json_encode(['v' => 1, 'children' => [['id' => 'kse1', 'type' => 'section', 'children' => [['id' => 'kfo1', 'type' => 'form', 'content' => ['name' => 'Enquiry from a component']]]]]], JSON_UNESCAPED_UNICODE)]);

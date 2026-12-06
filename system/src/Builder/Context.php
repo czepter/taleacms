@@ -75,6 +75,9 @@ final class Context
     /** A draft is being shown (the builder's canvas or ?build=draft for whoever may see it): a placed form shows its form's draft too. */
     public bool $draft = false;
 
+    /** The whole-site preview (a signed link for the whole site): components show their draft too, as the header and footer do. */
+    public bool $allDrafts = false;
+
     /** Where the build being rendered comes from: „page:<id>“ or „part:<typ>:<jazyk>“ (the form finds its fields by it). */
     public string $source = '';
 

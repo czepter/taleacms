@@ -43,14 +43,15 @@ final class Component extends Element
         if ($focused) {
             $k->focus = null;
         }
-        $build = $component === null ? null : \Talea\Builder\Build::fromJson($focused ? ($component['build_draft'] ?? $component['build']) : ($component['build'] ?? $component['build_draft']));
+        // the whole-site preview shows every draft, so a component's too (a component never published has only its draft anyway)
+        $build = $component === null ? null : \Talea\Builder\Build::fromJson($focused || $k->allDrafts ? ($component['build_draft'] ?? $component['build']) : ($component['build'] ?? $component['build_draft']));
         if ($build === null) {
             return $k->editor ? '<p>' . e(t('Choose a component in the Content panel.')) . '</p>' : '';
         }
         if (in_array($id, $k->nesting, true) || count($k->nesting) >= Components::MAX_NESTING) {
             return ''; // a component inside itself would render forever
         }
-        // inside, only the published version is used, without editor markers (the component is selected as a whole), except the focused use;
+        // inside, only the published version is used (the draft only in the focused use and the whole-site preview), without editor markers (the component is selected as a whole), except the focused use;
         // a component can be on a page several times, hence the style through a class as in a collection list
         [$item, $editor, $loop] = [$k->item, $k->editor, $k->inLoop];
         $k->nesting[] = $id;
