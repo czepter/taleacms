@@ -398,6 +398,7 @@ final class PageFrame
     {
         if ($this->context === null) {
             $this->context = new \Talea\Builder\Context($this->app);
+            $this->context->allDrafts = $this->sitePreview;
             // path of the shown page already for the content (filter and pagination links of a collection list, active
             // navigation item)
             $this->context->path = (string) parse_url($this->app->url(ltrim($this->app->request->path(), '/')), PHP_URL_PATH);
