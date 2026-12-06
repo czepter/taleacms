@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Admin\Modules;
 
 use Talea\Admin\MessageSettings;
+use Talea\Admin\SensitiveSettings;
 use Talea\Admin\SettingValues;
 use Talea\Admin\Module;
 use Talea\Core\Response;
@@ -149,6 +150,40 @@ class Settings extends Module
         return array_map('strval', $this->db->pairs('SELECT slug, name FROM {collections} ORDER BY name'));
     }
 
+    /**
+     * Fields a save did not apply: they are highlighted and show the given values (what the person typed) when the tab opens again.
+     *
+     * @param list<string> $fields
+     * @param array<string, string> $values
+     */
+    private function retain(string $tab, array $fields, array $values): void
+    {
+        $kept = $this->app->session->get('settings_invalid');
+        $kept = is_array($kept) && ($kept['tab'] ?? '') === $tab ? $kept : ['tab' => $tab, 'fields' => [], 'values' => []];
+        $this->app->session->set('settings_invalid', ['tab' => $tab, 'fields' => [...$kept['fields'], ...$fields], 'values' => $values + $kept['values']]);
+    }
+
+    /**
+     * Sensitive settings that came without a proof (SensitiveSettings): the old values stay, and what the person typed goes back into
+     * the form – except a secret, which is never printed back.
+     *
+     * @param list<string> $keys
+     * @param array<string, string> $before
+     */
+    private function keepRefused(string $tab, array $keys, array $before): void
+    {
+        $settings = $this->app->settings();
+        $types = $this->fields($tab);
+        $typed = [];
+        foreach ($keys as $key) {
+            if (!str_starts_with($types[$key] ?? '', 'secret')) {
+                $typed[$key] = $settings->get($key);
+            }
+            $settings->set($key, $before[$key]);
+        }
+        $this->retain($tab, $keys, $typed);
+    }
+
     /** Invalid values: a message with the field names as the user sees them, and the entered values back into the highlighted fields. */
     private function rejectInvalid(string $tab, array $errors, array $given): Response
     {
@@ -281,6 +316,7 @@ class Settings extends Module
         $urlBefore = $settings->get('site_url');
         $instructionsBefore = $settings->get('claude_instructions'); // a change goes to the change log with both texts (#149)
         $override = []; // values saved instead of what the form sent
+        $proofBefore = SensitiveSettings::snapshot($settings, array_keys($this->fields($tab))); // code, connections, webhooks and backups need a fresh proof (SensitiveSettings)
         if ($tab === 'analytics' && $this->request->postBool('disconnect')) {
             // "Disconnect" on a service's page empties its fields
             foreach (\Talea\Admin\AnalyticsServices::services(\Talea\Admin\AnalyticsServices::resolve($this->request->post('service'))) as $service) {
@@ -345,18 +381,25 @@ class Settings extends Module
             }
             $settings->set($key, $clean);
         }
-        // two refusals on the General tab are checked together: one must not let the other's change through unconfirmed
+        // the refusals of this save are decided by one proof: a wrong password counts once, and one refusal must not let the other's change through
         $refused = [];
-        if ($tab === 'general' && (self::weakensTwoFactor($twoFactorBefore, $settings->get('require_2fa')) || ($passkeyOnlyBefore && !$settings->bool('passkey_only')))
-            && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
-            // making two-factor sign-in optional for more people, or turning passkey-only off for the site, needs a fresh proof (#332, #333)
-            $settings->set('require_2fa', $twoFactorBefore);
-            $settings->set('passkey_only', $passkeyOnlyBefore ? '1' : '0');
-            $refused[] = t('The other settings are saved, but sign-in was not weakened: %s', t($refusal));
+        $weakens = $tab === 'general' && (self::weakensTwoFactor($twoFactorBefore, $settings->get('require_2fa')) || ($passkeyOnlyBefore && !$settings->bool('passkey_only')));
+        $changed = SensitiveSettings::changed($settings, $proofBefore);
+        if (($weakens || $changed !== []) && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            if ($weakens) {
+                // making two-factor sign-in optional for more people, or turning passkey-only off for the site, needs a fresh proof (#332, #333)
+                $settings->set('require_2fa', $twoFactorBefore);
+                $settings->set('passkey_only', $passkeyOnlyBefore ? '1' : '0');
+                $refused[] = t('The other settings are saved, but sign-in was not weakened: %s', t($refusal));
+            }
+            if ($changed !== []) {
+                $this->keepRefused($tab, $changed, $proofBefore);
+                $refused[] = t('The other settings are saved, but these were not changed (%s): %s', SensitiveSettings::describe($changed), t($refusal));
+            }
         }
         if (($fallbacks = \Talea\Core\SiteUrl::passkeyFallbacks($this->db, $urlBefore, $settings->get('site_url'))) > 0 && !$this->request->postBool('site_url_confirm')) {
             $settings->set('site_url', $urlBefore); // passkeys work only on the host they were registered for: confirm first
-            $this->app->session->set('settings_invalid', ['tab' => $tab, 'fields' => ['site_url'], 'values' => ['site_url' => $this->request->post('site_url')]]);
+            $this->retain($tab, ['site_url'], ['site_url' => $this->request->post('site_url')]);
             $refused[] = t('The new address has another host name. Passkeys work only on the host they were registered for: %d account(s) would sign in with the password and the second step until they add a passkey again. Tick “Change the host name anyway” and save again.', $fallbacks);
         }
         if ($refused !== []) {
@@ -463,12 +506,16 @@ class Settings extends Module
         return $this->back(t('Backup %s is ready.', $file), '', ['tab' => 'backups']);
     }
 
+    /** A button, not a link: a backup holds the whole site, so it is downloaded only on purpose (POST). */
     protected function actionDownloadBackup(): Response
     {
+        if (!$this->request->isPost()) {
+            return $this->back('', '', ['tab' => 'backups']);
+        }
         if (Backup::refusedInDemo()) {
             return $this->error(\Talea\Core\Demo::refusal(), 403);
         }
-        $path = Backup::path($this->request->get('file'), $this->db); // also refused here for a further owner
+        $path = Backup::path($this->request->post('file'), $this->db); // also refused here for a further owner
         if ($path === null) {
             return $this->error('Backup does not exist.', 404);
         }
@@ -491,6 +538,9 @@ class Settings extends Module
     {
         if (!$this->request->isPost()) {
             return $this->back('', '', ['tab' => 'backups']);
+        }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was restored: %s', t($refusal)), '', ['tab' => 'backups'], 'error'); // the whole database is replaced
         }
         $file = $this->request->post('file');
         try {
@@ -687,6 +737,9 @@ class Settings extends Module
     /** A new signing secret – the receivers must get it too, calls signed with the old one stop being accepted. */
     protected function actionNewWebhookSecret(): Response
     {
+        if ($this->request->isPost() && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('The secret was not changed: %s', t($refusal)), '', ['tab' => 'webhooks'], 'error');
+        }
         if ($this->request->isPost()) {
             $this->app->settings()->set('webhook_secret', '');
             \Talea\Core\Webhook::secret($this->app->settings());

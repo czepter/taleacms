@@ -152,6 +152,9 @@ if ($show('head_code')) $field('head_code', 'Custom code in the head', 'code', '
 <p class="help"><?= e(t('Talea sends these events to the data layer for your tags: generate_lead (a form was sent), sign_up (newsletter), popup_conversion, click_phone, click_email and file_download.')) ?>
 	<a href="<?= e($siteUrl . 'image/gtm-talea.json') ?>" download><?= e(t('Download a container template with these triggers')) ?></a></p>
 <?php endif ?>
+<?php if (array_intersect($fields, Talea\Admin\SensitiveSettings::CODE) !== []): ?>
+<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'analytics-proof', 'help' => t('Needed to change code or script addresses that run on every page – unless you signed in less than 10 minutes ago.')]) ?>
+<?php endif ?>
 <p class="buttons">
 	<button class="btn" type="submit"><?= e(t($connecting ? 'Connect' : 'Save settings')) ?></button>
 	<a class="navigation" href="<?= e($address($connecting ? '&service=connect' : '')) ?>"><?= e(t($connecting ? 'Back' : 'Cancel')) ?></a>
