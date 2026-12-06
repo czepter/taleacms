@@ -100,15 +100,56 @@
 		});
 	}
 
-	/** Empty paragraphs out, non-breaking spaces into spaces – on the nodes, never with a regular expression on the markup. */
+	var BLOCKS = ['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BODY', 'DD', 'DETAILS', 'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+		'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL'];
+	var MEDIA = ['IMG', 'SVG', 'PICTURE', 'VIDEO', 'AUDIO', 'IFRAME', 'INPUT', 'CANVAS'];
+
+	/** The character next to a text node in the same line of text (forward or back); null at the edge of a block or at a line break. Same rule as Core\Html::tidyNoBreakSpaces. */
+	function neighbour(from, forward) {
+		var node = from;
+		for (;;) {
+			var next = forward ? node.nextSibling : node.previousSibling;
+			if (!next) {
+				node = node.parentNode;
+				if (!node || node.nodeType !== 1 || BLOCKS.indexOf(node.tagName) !== -1) { return null; }
+				continue;
+			}
+			node = next;
+			var content;
+			if (next.nodeType === 1) {
+				if (next.tagName === 'BR' || BLOCKS.indexOf(next.tagName) !== -1) { return null; }
+				content = next.textContent;
+				if (content === '' && MEDIA.indexOf(next.tagName) !== -1) { return '|'; }
+			} else if (next.nodeType === 3) {
+				content = next.data;
+			} else { continue; }
+			if (content !== '') { return forward ? content.charAt(0) : content.charAt(content.length - 1); }
+		}
+	}
+
+	/**
+	 * Empty paragraphs out; a non-breaking space stays where it was put on purpose (v&nbsp;Praze, 10&nbsp;kg) and goes where typing leaves
+	 * one behind: next to another space and at the edge of a paragraph or a line. On the nodes, never with a regular expression on the markup.
+	 */
 	function tidy(box) {
 		Array.prototype.slice.call(box.querySelectorAll('p')).forEach(function (p) {
 			if (Array.prototype.every.call(p.childNodes, function (c) { return (c.nodeType === 3 && /^\s*$/.test(c.data)) || (c.nodeType === 1 && c.tagName === 'BR'); })) { p.remove(); }
 		});
 		var walker = box.ownerDocument.createTreeWalker(box, 4); // NodeFilter.SHOW_TEXT
-		for (var t = walker.nextNode(); t; t = walker.nextNode()) {
-			if (t.data.indexOf('\u00a0') !== -1) { t.data = t.data.replace(/\u00a0/g, ' '); }
-		}
+		var nodes = [];
+		for (var t = walker.nextNode(); t; t = walker.nextNode()) { nodes.push(t); }
+		nodes.forEach(function (t) {
+			var data = t.data;
+			if (data.indexOf('\u00a0') === -1) { return; }
+			if (t.parentNode.closest && t.parentNode.closest('pre, code')) { t.data = data.replace(/\u00a0/g, ' '); return; }
+			data = data.replace(/[ \t\r\n\u00a0]+/g, function (run) { return run.indexOf('\u00a0') !== -1 && /[ \t\r\n]/.test(run) ? ' ' : run; });
+			[true, false].forEach(function (leading) {
+				if (!(leading ? data.charAt(0) === '\u00a0' : data.charAt(data.length - 1) === '\u00a0')) { return; }
+				var other = neighbour(t, !leading);
+				if (other === null || /^\s$/.test(other)) { data = data.replace(leading ? /^\u00a0+/ : /\u00a0+$/, ''); }
+			});
+			if (data !== t.data) { t.data = data; }
+		});
 	}
 
 	// Parsed in the inert document behind <template>: in the admin page itself a pasted <img onerror> would load and run before
