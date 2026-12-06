@@ -28,8 +28,9 @@ $urls = array_keys($state['urls']);
 <?php endforeach ?>
 </tbody></table></div>
 <?php if (count($urls) > 40): ?><p class="small-text"><?= e(t('… and %s more.', count($urls) - 40)) ?></p><?php endif ?>
-<form method="post" action="<?= e($module->url('web_run')) ?>"><?= $csrf ?><input type="hidden" name="id" value="<?= e($state['id']) ?>">
+<form class="form" method="post" action="<?= e($module->url('web_run')) ?>"><?= $csrf ?><input type="hidden" name="id" value="<?= e($state['id']) ?>">
 <?= $app->view->render('admin/transfer/starters', ['choices' => $starters, 'result' => null]) ?>
+<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'import-proof', 'help' => t('Needed to import or export a site – unless you signed in less than 10 minutes ago.')]) ?>
 	<p><button class="btn" type="submit"><?= e(t('Import %s pages', count($urls))) ?></button></p></form>
 <?php endif ?>
 <?php elseif ($state['phase'] === 'import'): ?>

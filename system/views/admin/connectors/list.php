@@ -64,6 +64,7 @@
 	<div class="row"><label for="c-<?= e($key . '-' . $name) ?>"><?= e(t($label)) ?></label><div><input class="textfield wide" id="c-<?= e($key . '-' . $name) ?>" name="config[<?= e($name) ?>]" value="<?= e($config[$name] ?? '') ?>" maxlength="500"><?php if ($hint !== ''): ?> <span class="help"><?= e(t($hint)) ?></span><?php endif ?></div></div>
 <?php endif ?>
 <?php endforeach ?>
+	<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'save-' . $key, 'help' => t('Needed to change a connection – unless you signed in less than 10 minutes ago.')]) ?>
 	<p class="buttons"><button class="navigation" type="submit"><?= e(t('Save')) ?></button></p>
 </form>
 </details>
@@ -80,7 +81,9 @@
 <?php endif ?>
 <div class="buttons">
 <?php if ($class::AUTH === 'oauth' && !$st['connected'] && $st['has_app']): ?>
-	<form class="inline" method="post" action="<?= e($module->url('connect')) ?>"><?= $csrf ?><input type="hidden" name="service" value="<?= e($key) ?>"><button class="btn" type="submit"><?= e(t('Connect %s', $class::NAME)) ?></button></form>
+	<form class="form" method="post" action="<?= e($module->url('connect')) ?>"><?= $csrf ?><input type="hidden" name="service" value="<?= e($key) ?>">
+	<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'connect-' . $key, 'help' => t('Needed to change a connection – unless you signed in less than 10 minutes ago.')]) ?>
+	<button class="btn" type="submit"><?= e(t('Connect %s', $class::NAME)) ?></button></form>
 <?php endif ?>
 <?php if ($key === Talea\Connectors\Google::KEY && $st['connected']): ?>
 	<form class="inline" method="post" action="<?= e($module->url('gbp_locations')) ?>"><?= $csrf ?><button class="navigation" type="submit"><?= e(t('Load my locations')) ?></button></form>

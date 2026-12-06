@@ -121,7 +121,9 @@ $phase = [
 <?php if (!$hasZip): ?>
 <p class="notice"><?= e(t('The PHP zip extension is missing on the server, so the export contains data only (JSON). Download the media/ folder over FTP.')) ?></p>
 <?php endif ?>
-<form method="post" action="<?= e($module->url('export')) ?>"><?= $csrf ?><p><button class="btn" type="submit"><?= e(t('Create export')) ?></button></p></form>
+<form class="form" method="post" action="<?= e($module->url('export')) ?>"><?= $csrf ?>
+<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'export-proof', 'help' => t('Needed to import or export a site – unless you signed in less than 10 minutes ago.')]) ?>
+<p><button class="btn" type="submit"><?= e(t('Create export')) ?></button></p></form>
 <?php if ($exports !== []): ?>
 <div class="tab-wrap">
 <table class="listing">
@@ -132,7 +134,7 @@ $phase = [
 	<td><?= e($x['file']) ?></td>
 	<td class="number"><?= e(Talea\Core\Files::size($x['size'])) ?></td>
 	<td class="number"><?= e(format_date(date('Y-m-d H:i:s', $x['time']), true)) ?></td>
-	<td class="actions"><a href="<?= e($module->url('download', ['file' => $x['file']])) ?>"><?= e(t('Download')) ?></a>
+	<td class="actions"><form class="inline" method="post" action="<?= e($module->url('download')) ?>"><?= $csrf ?><input type="hidden" name="file" value="<?= e($x['file']) ?>"><button class="navigation" type="submit"><?= e(t('Download')) ?></button></form>
 		<form class="inline" method="post" action="<?= e($module->url('delete_export')) ?>" data-confirm="<?= e(t('Delete the export %s?', $x['file'])) ?>"><?= $csrf ?><input type="hidden" name="file" value="<?= e($x['file']) ?>"><button class="navigation danger" type="submit"><?= e(t('Delete')) ?></button></form></td>
 </tr>
 <?php endforeach ?>
