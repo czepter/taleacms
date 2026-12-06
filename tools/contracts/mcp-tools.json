@@ -2078,6 +2078,21 @@
             "openWorldHint": false
         }
     },
+    "save_collection_items": {
+        "parameters": {
+            "collection": "string",
+            "items": "array"
+        },
+        "required": [
+            "collection",
+            "items"
+        ],
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
     "save_component": {
         "parameters": {
             "id": "string",

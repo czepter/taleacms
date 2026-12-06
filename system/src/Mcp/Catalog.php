@@ -84,6 +84,7 @@ final class Catalog
         'list_collection_items' => ['read', ''],
         // 3.2: a drafts-only connection saves hidden items only (Handlers\CollectionTools)
         'save_collection_item' => ['draft', ''],
+        'save_collection_items' => ['draft', ''],
         'delete_collection_item' => ['destructive', ''],
         'list_item_versions' => ['read', ''],
         'restore_item_version' => ['write', ''],
