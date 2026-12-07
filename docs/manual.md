@@ -449,9 +449,10 @@ tests too, and sends to subscribers only when you ask.
   never written to; the newsletter counts them as *Skipped*, so recipients = sent + failed + skipped. A refused mailbox
   (an address that does not exist) is remembered as bounced – but only when the mail server accepted other mail in the same
   run, so a wrong server setting never fills the list. In **Subscribers** each such address says why it gets nothing, and an
-  administrator can send to an *unsubscribed* or *bounced* address again; an *erased* one stays erased until the person
-  subscribes again by the link. Who is kept off the lists is stored as one-way fingerprints, never as addresses, and a restored
-  backup does not bring anyone back.
+  administrator can send to an *unsubscribed* or *bounced* address again; an *erased* one stays erased for good – it never
+  receives a confirmation or a newsletter again, and the sign-up form answers the same for every address, so nobody learns who
+  was erased. Who is kept off the lists is stored as one-way fingerprints, never as addresses, and a restored backup does not
+  bring anyone back.
 - **Pause, resume, cancel.** A sending newsletter can be paused (Claude may do that too) and resumed or cancelled by a person with
   the publishing permission; cancelling drops what was not sent. When 5 of the last 50 e-mails fail at the mail server, the
   newsletter pauses itself and the author gets an e-mail – check **Settings → Mail**, then resume it.

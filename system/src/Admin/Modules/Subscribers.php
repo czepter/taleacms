@@ -48,7 +48,8 @@ final class Subscribers extends Module
 
     /**
      * An administrator puts an address back on the lists: the entry "unsubscribed" or "bounced" is lifted (the person asked to, or the mailbox works
-     * again). "Erased" is never lifted here: it is the proof that a person's data was erased, and only the person subscribing again by the link does.
+     * again). "Erased" is never lifted, here or anywhere else: it is the proof that a person's data was erased, so an erased address never subscribes again
+     * (the sign-up answers the same for every address, so nobody learns who was erased).
      */
     protected function actionLift(): Response
     {
