@@ -350,19 +350,22 @@ final class Forms
                 return $redirectUri($answer);
             }
         }
-        \Talea\Core\EnquiryStatus::endWaitingOfAddress($db, $email, $idp); // a new enquiry from the address is the customer's answer
         if ($link !== null) {
             \Talea\Core\FormLinks::finish($db, $link, 0, $consent);
         }
         \Talea\Core\Events::record($db, 'enquiry.received', 'info', t('Form “%s” sent from %s', mb_substr((string) $element['content']['name'], 0, 80), mb_substr($back, 0, 120)),
             ['enquiry' => $idp, 'form' => (string) $element['id'], 'source' => $source]); // the form and the page, never the sender
         \Talea\Core\Triage::afterSubmit($this->app, $idp); // what is certain is sorted at once (a job application, 2.12)
-        if ($newsWording !== '' && $email !== '' && !\Talea\Core\Triage::spam($this->app, $idp)) {
+        $spam = \Talea\Core\Triage::spam($this->app, $idp);
+        if (!$spam) {
+            \Talea\Core\EnquiryStatus::endWaitingOfAddress($db, $email, $idp); // a new enquiry from the address is the customer's answer – spam in their name is not
+        }
+        if ($newsWording !== '' && $email !== '' && !$spam) {
             // a tick on the news box only sends the confirmation e-mail (double opt-in); the wording, the page and the form are the proof
             (new Subscription($this->app))->fromForm($email, $newsWording, $back, (string) $element['content']['name'], $source);
         }
         // spam the assistant recognised is kept under the Spam filter and sends nothing; the sender sees the usual thank-you
-        if (!\Talea\Core\Triage::spam($this->app, $idp)) {
+        if (!$spam) {
             $this->notify($idp, $element, $data, $email, $campaign, $about, $types, $seatState === 'waiting' ? t('Request:') . ' ' : '');
             \Talea\Core\Webhook::enquiryReceived($this->app, $idp, (string) $element['content']['name'], $data, $email, $back, $campaign, $landing, $referrer, (string) $element['id'], $about);
             // a sheet and the CRM (2.13): through the connector queue, never while the visitor waits
