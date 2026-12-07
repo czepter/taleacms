@@ -26,6 +26,12 @@ final class SearchSnippet
         return trim((string) preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags(str_replace(['<', '>'], [' <', '> '], $html)), ENT_QUOTES | ENT_HTML5)));
     }
 
+    /** The same piece as plain text, without the marks (for Claude: MCP search_site). */
+    public static function excerpt(string $text, array $tokens): string
+    {
+        return html_entity_decode(strip_tags(self::html($text, $tokens)), ENT_QUOTES | ENT_HTML5);
+    }
+
     /**
      * @param string $text the plain text (plain())
      * @param list<string> $tokens the folded words of the query (Search::tokens)

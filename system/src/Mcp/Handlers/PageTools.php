@@ -67,6 +67,17 @@ trait PageTools
         $siteSettings = $this->app->settings();
 
         $home = $siteSettings->int('home_page');
+        $search = '';
+        $searchParams = [];
+        if (trim((string) ($a['search'] ?? '')) !== '') {
+            $q = mb_substr(trim((string) $a['search']), 0, 100);
+            if (!\Talea\Core\Search::isQuery($q)) {
+                throw new \InvalidArgumentException('"search" needs at least 3 characters (one is enough in Chinese, Japanese and Korean).');
+            }
+            \Talea\Core\Search::complete($db, 50);
+            [$match, $searchParams] = \Talea\Core\Search::condition($db->dialect(), $q);
+            $search = ' AND ' . $match;
+        }
 
         // the URL of a language version has a prefix (/de/…); the translation of the home page is the root of its version (/de/)
         return array_map(fn (array $r): array => ['id' => (int) $r['page_id'], 'title' => $r['title'], 'url' => $this->app->request->origin()
@@ -75,7 +86,7 @@ trait PageTools
             // the search score (null without a focus keyword) and the keyword it was checked against
             'seo_score' => $r['seo_score'] === null ? null : (int) $r['seo_score'], 'focus_keyword' => \Talea\Core\SeoFields::keywords((string) $r['focus_keywords'])[0] ?? ''],
             // without the Pages section (news author) only published pages – it can link to those, it does not see drafts
-            $db->all('SELECT page_id, title, slug, visible, in_menu, language, translation_of, seo_score, focus_keywords, layout_pending FROM {pages} WHERE deleted_at IS NULL' . $auth->pageListScope() . ' ORDER BY language, sort_order, title'));
+            $db->all('SELECT page_id, title, slug, visible, in_menu, language, translation_of, seo_score, focus_keywords, layout_pending FROM {pages} WHERE deleted_at IS NULL' . $auth->pageListScope() . $search . ' ORDER BY language, sort_order, title', $searchParams));
     }
 
     /** get_page */

@@ -26,7 +26,7 @@ use Talea\Builder\HtmlConverter;
 final class Tools
 {
     use BuildTargets;
-    use Handlers\PageTools, Handlers\BuilderTools, Handlers\LookTools, Handlers\CollectionTools, Handlers\NewsTools, Handlers\MediaTools, Handlers\EnquiryAndPopupTools, Handlers\SettingsTools, Handlers\UpkeepTools, Handlers\NewsletterTools, Handlers\MigrationTools, Handlers\HealthTools, Handlers\FleetTools, Handlers\FactTools, Handlers\BlueprintTools, Handlers\NotebookTools, Handlers\MemberTools, Handlers\RequestTools, Handlers\AgentRunTools, Handlers\BookingTools, Handlers\PendingReviewTools, Handlers\ExperimentTools, Handlers\ReportTools, Handlers\SiteTools, Handlers\RegistrationTools, Handlers\ShortLinkTools;
+    use Handlers\PageTools, Handlers\BuilderTools, Handlers\LookTools, Handlers\CollectionTools, Handlers\NewsTools, Handlers\MediaTools, Handlers\EnquiryAndPopupTools, Handlers\SettingsTools, Handlers\UpkeepTools, Handlers\NewsletterTools, Handlers\MigrationTools, Handlers\HealthTools, Handlers\FleetTools, Handlers\FactTools, Handlers\BlueprintTools, Handlers\NotebookTools, Handlers\MemberTools, Handlers\RequestTools, Handlers\AgentRunTools, Handlers\BookingTools, Handlers\PendingReviewTools, Handlers\ExperimentTools, Handlers\ReportTools, Handlers\SiteTools, Handlers\RegistrationTools, Handlers\ShortLinkTools, Handlers\SearchTools;
 
     /** The largest file uploaded via MCP (base64 in one tool call). */
     private const int MAX_UPLOAD = 12 * 1024 * 1024;
@@ -127,7 +127,8 @@ final class Tools
         ];
         $tools = [
             ['site_info', 'Site name, home page, theme, numbers of pages and news, the role of the signed-in user and their permissions.', $s([])],
-            ['list_pages', 'Pages of the site (Home, About, Services, Contact…) with their addresses, search score (0–100, null without a focus keyword) and focus keyword.', $s([])],
+            ['list_pages', 'Pages of the site (Home, About, Services, Contact…) with their addresses, search score (0–100, null without a focus keyword) and focus keyword. With "search" only the pages whose published text contains those words (hidden pages too, not unpublished changes), in the usual order.', $s(['search' => $text('words the page must contain (at least 3 characters; the same folding as the site search: capitals, accents and ß/ss do not matter) – optional')])],
+            ['search_site', 'Searches the site as a visitor would: one ranked list across pages, collection items and news with a short excerpt, the address and the total number of matches. Only what visitors can find (published, not hidden from search engines, not password protected, not for members only), never drafts or hidden pages – for those use list_pages with "search".', $s(['query' => $text('the words to look for, at least 3 characters (one character is enough in Chinese, Japanese and Korean)'), 'language' => $text('language version to search (code such as de or pt-br; empty = the default language)'), 'limit' => $number('how many results to return, 1–20 (default 10)')], ['query'])],
             ['get_page', 'The whole page including its HTML content.', $s(['id' => $pid('Page ID')], ['id'])],
             ['create_page', 'Creates a page (editors and administrators). Without "visible": true it stays hidden.', $s($page, ['title'])],
             ['update_page', 'Changes the given fields of a page; the others stay.', $s(['id' => $pid('Page ID')] + $page, ['id'])],

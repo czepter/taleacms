@@ -24,6 +24,7 @@ final class Catalog
         // Site and pages
         'site_info' => ['read', ''],
         'list_pages' => ['read', ''],
+        'search_site' => ['read', ''],
         'get_page' => ['read', ''],
         'create_page' => ['draft', ''],
         'update_page' => ['draft', ''],

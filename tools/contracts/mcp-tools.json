@@ -1468,7 +1468,9 @@
         }
     },
     "list_pages": {
-        "parameters": [],
+        "parameters": {
+            "search": "string"
+        },
         "required": [],
         "annotations": {
             "readOnlyHint": true,
@@ -2313,6 +2315,21 @@
         "required": [],
         "annotations": {
             "readOnlyHint": false,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
+    "search_site": {
+        "parameters": {
+            "language": "string",
+            "limit": "integer",
+            "query": "string"
+        },
+        "required": [
+            "query"
+        ],
+        "annotations": {
+            "readOnlyHint": true,
             "destructiveHint": false,
             "openWorldHint": false
         }

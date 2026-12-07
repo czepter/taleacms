@@ -90,6 +90,30 @@ final class SiteSearchTest extends SiteTestCase
     }
 
     #[Depends('testTheContentIsCreated')]
+    public function testClaudeSearchesTheSiteLikeAVisitor(): void
+    {
+        $site = $this->site();
+        $found = $site->mcpResult('search_site', ['query' => 'zebra']);
+        $this->assertSame(4, $found['total']);
+        $this->assertSame('Animals overview', $found['results'][3]['title'] ?? null, 'the same ranking as the public search');
+        $this->assertSame('page', $found['results'][3]['kind']);
+        $this->assertStringEndsWith('/animals', $found['results'][3]['url']);
+        $this->assertStringContainsString('zebra', $found['results'][3]['excerpt']);
+        $this->assertStringNotContainsString('<mark>', $found['results'][3]['excerpt'], 'the excerpt is plain text');
+        $this->assertContains('results', $found['untrusted'] ?? [], 'text from the site is marked as untrusted');
+        $this->assertCount(2, $site->mcpResult('search_site', ['query' => 'zebra', 'limit' => 2])['results']);
+        $this->assertSame('Hauptstra' . "\u{df}" . 'e guide', $site->mcpResult('search_site', ['query' => 'LODZ'])['results'][0]['title'], 'folded like the site search');
+        $this->assertStringContainsString('at least 3 characters', $site->mcpText('search_site', ['query' => 'ab']), 'a query that is too short is refused with the reason');
+        $titles = array_column($site->mcpResult('list_pages', ['search' => 'zebra']), 'title');
+        $this->assertContains('Draft zebra', $titles, 'list_pages with search also lists what visitors cannot find');
+        $this->assertContains('Unlisted zebra', $titles);
+        $this->assertNotContains('Trashed zebra', $titles);
+        $this->assertNotContains('Zebra keeper', $titles, 'pages only');
+        $this->assertNotContains('Mandarin', $titles);
+        $this->assertGreaterThan(count($titles), count($site->mcpResult('list_pages')), 'without search every page');
+    }
+
+    #[Depends('testTheContentIsCreated')]
     public function testWhatAPageHidesIsNotSearchable(): void
     {
         $site = $this->site();
