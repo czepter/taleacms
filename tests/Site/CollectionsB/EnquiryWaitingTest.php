@@ -18,7 +18,9 @@ final class EnquiryWaitingTest extends SiteTestCase
 
     private function stateOf(int $id): string
     {
-        return (string) $this->site()->value("SELECT CONCAT(status, '|', CASE WHEN waiting_since IS NULL THEN '-' ELSE 'since' END) FROM tl_enquiries WHERE enquiry_id = ?", [$id]);
+        $site = $this->site();
+
+        return $site->value('SELECT status FROM tl_enquiries WHERE enquiry_id = ?', [$id]) . '|' . ($site->value('SELECT waiting_since FROM tl_enquiries WHERE enquiry_id = ?', [$id]) === null ? '-' : 'since');
     }
 
     private function moveTo(int $id, int $status): void
