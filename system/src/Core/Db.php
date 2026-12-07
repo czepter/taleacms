@@ -26,6 +26,9 @@ final class Db
     /** table => primary key column of the same tables (the integer key that never leaves the database layer). */
     public const array PRIMARY_KEYS = ['users' => 'user_id', 'categories' => 'category_id', 'news' => 'news_id', 'tags' => 'tag_id', 'media' => 'media_id', 'media_folders' => 'folder_id', 'pages' => 'page_id', 'collections' => 'collection_id', 'collection_items' => 'item_id', 'popups' => 'popup_id', 'components' => 'component_id', 'forms' => 'form_id', 'sections' => 'section_id', 'enquiries' => 'enquiry_id', 'subscribers' => 'subscriber_id', 'newsletters' => 'id', 'redirects' => 'redirect_id', 'short_links' => 'short_link_id', 'api_tokens' => 'token_id', 'user_passkeys' => 'passkey_id', 'bookings' => 'id', 'booking_services' => 'id', 'booking_staff' => 'id', 'requests' => 'id', 'fleet_sites' => 'id', 'experiments' => 'experiment_id', 'members' => 'member_id', 'member_groups' => 'group_id', 'monthly_reports' => 'report_id', 'sites' => 'site_id', 'owners' => 'owner_id', 'page_templates' => 'page_template_id', 'form_links' => 'id', 'saved_replies' => 'reply_id'];
 
+    /** Tables whose search_text (Core\Search) goes stale when one of these columns is written: update() empties it. */
+    private const array SEARCHED_COLUMNS = ['pages' => ['title', 'text', 'build'], 'collection_items' => ['name', 'data']];
+
     public const array PUBLIC_ID_TABLES = ['users', 'categories', 'news', 'tags', 'media', 'media_folders', 'pages', 'collections', 'collection_items', 'popups', 'components', 'forms', 'sections', 'enquiries', 'subscribers', 'newsletters', 'redirects', 'short_links', 'api_tokens', 'user_passkeys', 'bookings', 'booking_services', 'booking_staff', 'requests', 'fleet_sites', 'experiments', 'members', 'member_groups', 'monthly_reports', 'sites', 'owners', 'page_templates', 'form_links', 'saved_replies'];
 
     /** Tables shared by every site of the owner: always under the owner prefix. Every other table exists once per site prefix. */
@@ -481,6 +484,10 @@ final class Db
      */
     public function update(string $table, array $data, array $where): int
     {
+        // a page or an item whose text changed is not indexed any more: Core\Search::complete() (or the code that saved it) fills the index again
+        if (isset(self::SEARCHED_COLUMNS[$table]) && !array_key_exists('search_text', $data) && array_intersect(self::SEARCHED_COLUMNS[$table], array_keys($data)) !== []) {
+            $data['search_text'] = null;
+        }
         $set = implode(', ', array_map(fn (string $c): string => $this->quoteName($c) . ' = ?', array_keys($data)));
         $cond = implode(' AND ', array_map(fn (string $c): string => $this->quoteName($c) . ' = ?', array_keys($where)));
         $sql = sprintf('UPDATE {%s} SET %s WHERE %s', $table, $set, $cond);

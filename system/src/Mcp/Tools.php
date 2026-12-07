@@ -715,6 +715,7 @@ final class Tools
             }
         }
         \Talea\Core\SeoScore::refresh($this->app, 'page', $id);
+        \Talea\Core\Search::indexPage($db, $id);
         $saved = $this->page($id);
 
         return ['id' => $id, 'status' => $saved['visible'] ? 'published' : ($saved['publish_at'] !== null ? 'hidden, will be published ' . substr((string) $saved['publish_at'], 0, 16) : 'hidden')]

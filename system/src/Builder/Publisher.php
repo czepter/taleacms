@@ -26,6 +26,7 @@ final class Publisher
         $text = Build::asText(Build::fromJson($new) ?? []);
         $app->db()->update('pages', ['build' => $new, 'build_draft' => null, 'updated_at' => date('Y-m-d H:i:s')] + ($text !== '' || str_contains($new, '"conditions"') ? ['text' => $text] : []), ['page_id' => $page['page_id']]);
         \Talea\Core\SeoScore::refresh($app, 'page', (int) $page['page_id']);
+        \Talea\Core\Search::indexPage($app->db(), (int) $page['page_id']); // found at once, not after the next fill
         \Talea\Front\Cache::clear();
     }
 

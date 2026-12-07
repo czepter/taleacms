@@ -575,6 +575,9 @@ final class Build
                     'faq' => implode('', array_map(fn (array $f): string => '<h3>' . e($f['question'] ?? '') . '</h3>' . ($f['answer'] ?? '') . "\n", $o['items'] ?? [])),
                     'video' => ($o['url'] ?? '') !== '' ? '<p><a href="' . e($o['url']) . '">' . e(($o['title'] ?? '') !== '' ? $o['title'] : $o['url']) . "</a></p>\n" : '',
                     'divider' => "<hr>\n",
+                    // tabs and a gallery's captions are content: every tab panel is on the page, a photo's description is what it shows
+                    'tabs' => implode('', array_map(fn (array $t): string => ($t['name'] ?? '') === '' ? '' : '<h3>' . e($t['name']) . '</h3>' . ($t['content'] ?? '') . "\n", $o['tabs'] ?? [])),
+                    'gallery' => implode('', array_map(fn (string $c): string => '<figure><figcaption>' . e($c) . "</figcaption></figure>\n", array_filter(array_merge([(string) ($o['caption'] ?? '')], array_map(fn (array $f): string => (string) ($f['alt'] ?? ''), $o['photos'] ?? [])), fn (string $c): bool => $c !== ''))),
                     // the counter states a number (or a fact token, 2.10) with its label – content, so facts see it too
                     'counter' => (string) ($o['number'] ?? '') !== '' ? '<p>' . e((string) ($o['prefix'] ?? '') . (string) $o['number'] . (string) ($o['suffix'] ?? '')) . ((string) ($o['caption'] ?? '') !== '' ? ' ' . e((string) $o['caption']) : '') . "</p>\n" : '',
                     // 2.12: plans, points and milestones are content too – search and the .md version see the prices and features

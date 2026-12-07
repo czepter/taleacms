@@ -45,7 +45,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
         'connector_log' => 'operational', 'connector_queue' => 'operational', 'fleet_pairing' => 'secrets', 'fleet_sites' => 'the console\'s own sites', 'fleet_kits' => 'the console\'s kits',
         // statistics, logs and history of this site
         'stats_days' => 'statistics', 'stats_pages' => 'statistics', 'stats_news' => 'statistics', 'stats_sources' => 'statistics', 'stats_devices' => 'statistics', 'stats_campaigns' => 'statistics',
-        'stats_conversions' => 'statistics', 'stats_experiments' => 'statistics', 'stats_visitors' => 'statistics', 'web_vitals' => 'statistics', 'search_stats' => 'statistics',
+        'stats_conversions' => 'statistics', 'stats_experiments' => 'statistics', 'stats_visitors' => 'statistics', 'web_vitals' => 'statistics', 'search_stats' => 'statistics', 'stats_searches' => 'statistics',
         'events' => 'statistics', 'not_found' => 'statistics', 'ip_checks' => 'operational', 'document_downloads' => 'statistics', 'monthly_reports' => 'reports of this site',
         'change_log' => 'history', 'page_revisions' => 'history', 'news_revisions' => 'history', 'build_revisions' => 'history', 'look_versions' => 'history', 'fact_history' => 'history',
         'agent_sessions' => 'history', 'agent_journal' => 'history', 'agent_runs' => 'history', 'agent_schedules' => 'set up per site in Claude', 'requests' => 'the team\'s work list',
