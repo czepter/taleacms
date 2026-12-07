@@ -38,6 +38,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
         'newsletter_queue' => 'mailings to subscribers', 'members' => 'personal data (accounts are invited again)', 'member_group_links' => 'personal data',
         'member_tokens' => 'secrets', 'member_sessions' => 'secrets', 'consents' => 'personal data', 'draft_comments' => 'comments of reviewers on drafts', 'mail' => 'the mail queue',
         'suppressions' => 'fingerprints of erased and unsubscribed people: never exported, never cloned',
+        'saved_replies' => 'the team\'s answers to enquiries: written by hand per site, not content of the public site',
         // accounts, secrets, connections
         'users' => 'accounts', 'user_passkeys' => 'secrets', 'user_permissions' => 'accounts', 'user_remember_tokens' => 'secrets', 'user_devices' => 'accounts', 'user_sites' => 'accounts',
         'role' => 'accounts', 'api_tokens' => 'secrets', 'oauth_clients' => 'secrets', 'oauth_codes' => 'secrets', 'handoff_tokens' => 'secrets', 'connectors' => 'secrets',
