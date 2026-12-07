@@ -220,6 +220,25 @@ final class Backup
     }
 
     /**
+     * The age limit for the folders of the further owners (OwnerFiles::folder): the install's own folder is pruned by its backups and by
+     * createAutomatic(), a client's folder only when that client makes another backup – so the daily job walks them all, and what an
+     * erasure promises about backups holds for every owner.
+     */
+    public static function pruneOwners(Db $db): void
+    {
+        foreach (Owners::prefixes($db) as $prefix) {
+            if ($prefix === $db->installPrefix) {
+                continue;
+            }
+            try {
+                self::prune(OwnerFiles::folder($db->forOwner($prefix)));
+            } catch (\LogicException) {
+                // an owner that has no folder yet
+            }
+        }
+    }
+
+    /**
      * Restores the database from a backup created by this class. A statement in the backup always ends with a semicolon at
      * the end of a line (values are written by Dialect::dumpLiteral, line breaks in texts are encoded in them), so it can be read line
      * by line without loading the whole file into memory. What protects the site today is kept (Core\RestoreGuard).
@@ -547,6 +566,7 @@ final class Backup
             return;
         }
         self::prune(self::FOLDER); // the age limit holds even when no backup is made any more
+        self::pruneOwners($db);
         if (!$settings->bool('auto_backups')) {
             return;
         }

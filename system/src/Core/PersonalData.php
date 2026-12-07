@@ -130,7 +130,8 @@ final class PersonalData
     /**
      * Erases what the site keeps about the address (see the class comment); returns the counts of what was removed and
      * the ids of published testimonial items that stay. The address is remembered as a fingerprint (Core\Suppression): a restore of an
-     * older backup erases the person again, and `backups_kept_days` tells how long backups made before may still hold the data.
+     * older backup erases the person again, and `backups_kept_days` tells how long backups made before may still hold the data
+     * (keptDays(): the longest a copy lives, local or off site; 0 = off-site copies are kept indefinitely).
      *
      * @return array{erased: array<string, int>, kept_testimonials: list<int>, backups_kept_days: int}
      */
@@ -145,7 +146,28 @@ final class PersonalData
         \Talea\Admin\ChangeLog::write($app, 'enquiries', 'personal_data_erase', self::mask($email) . ' ' . (string) json_encode($erased));
         Events::record($db, 'personal_data.erased', 'info', t('Personal data of one address were erased on request.'), $erased);
 
-        return ['erased' => $erased, 'kept_testimonials' => $kept, 'backups_kept_days' => Backup::MAX_AGE_DAYS];
+        return ['erased' => $erased, 'kept_testimonials' => $kept, 'backups_kept_days' => self::keptDays(RemoteBackup::isOn($app->settings()), $app->settings()->int('remote_backup_keep_days'))];
+    }
+
+    /**
+     * How long a backup made before an erasure may still hold the data: the age limit of the backups on this server, or the retention of the
+     * off-site copies when they are switched on and live longer. 0 = never deleted (the off-site retention is 0 = keep them all).
+     */
+    public static function keptDays(bool $offsiteOn, int $offsiteDays): int
+    {
+        if (!$offsiteOn) {
+            return Backup::MAX_AGE_DAYS;
+        }
+
+        return $offsiteDays <= 0 ? 0 : max(Backup::MAX_AGE_DAYS, $offsiteDays);
+    }
+
+    /** The sentence that tells it, for the result of an erasure in the administration. */
+    public static function keptText(int $days): string
+    {
+        return $days === 0
+            ? t('Backups made before, including the copies kept off site, may still hold the data indefinitely; a restore of such a backup erases the person again.')
+            : t('Backups made before may still hold the data for up to %d days; a restore of such a backup erases the person again.', $days);
     }
 
     /**

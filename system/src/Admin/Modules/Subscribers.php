@@ -68,6 +68,7 @@ final class Subscribers extends Module
     {
         $o = $this->request->isPost() ? $this->db->one('SELECT email, status FROM {subscribers} WHERE subscriber_id = ?', [$this->idParam('subscriber_id')]) : null;
         if ($o !== null) {
+            Suppression::add($this->db, (string) $o['email'], Suppression::UNSUBSCRIBED); // a restore of an older backup must not put them back on the list
             $this->db->delete('subscribers', ['subscriber_id' => $this->idParam('subscriber_id')]);
             if ((int) $o['status'] === 1) {
                 \Talea\Core\Newsletter::enqueue($this->app, (string) $o['email'], 'remove'); // from the mailing service too
