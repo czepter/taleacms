@@ -106,7 +106,7 @@ final class NewsletterSendingTest extends SiteTestCase
 
         $id = $this->send('Skips the suppressed');
         $this->assertSame('sending|6|0|0|3', $this->counts($id), 'the audience is 6 confirmed subscribers, 3 of them are kept off the list: they are skipped at the start');
-        $this->assertSame(1, (int) $site->value('SELECT COUNT(*) FROM tl_newsletter_starts WHERE newsletter = (SELECT public_id FROM tl_newsletters WHERE id = ?)', [$id]), 'the start is remembered outside the backups, so a restore never sends it again');
+        $this->assertSame(1, (int) $site->value('SELECT COUNT(*) FROM tl_newsletter_starts WHERE newsletter = ?', [$site->publicId('newsletters', $id)]), 'the start is remembered outside the backups, so a restore never sends it again');
         $this->keep('late@example.com', 'unsubscribed'); // an address kept after the start, before its turn: skipped at its turn
         $site->runTasks();
 
