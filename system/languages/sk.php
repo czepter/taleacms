@@ -415,6 +415,7 @@ Odkaz platí %d dní.
     'If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.' => 'Ak ste o odber nežiadali, e-mail ignorujte – bez potvrdenia vám nič posielať nebudeme.',
     'If you no longer want it, please tell us by replying to this e-mail.' => 'Ak oň už nemáte záujem, dajte nám prosím vedieť odpoveďou na tento e-mail.',
     'If you subscribe to our newsletter, we keep your e-mail address and the time of your consent. You confirm the subscription in an e-mail (double opt-in) and can unsubscribe with one click in every newsletter; after that we delete the address.' => 'Keď sa prihlásite na odber newslettera, uchovávame vašu e-mailovú adresu a čas súhlasu. Odber potvrdíte v e-maile (double opt-in) a odhlásiť sa môžete jedným kliknutím v každom newsletteri; adresu potom vymažeme.',
+    'If you subscribed by ticking the box next to a form, we also keep the wording of that box, the page and the form as proof of your consent.' => 'Ak ste sa prihlásili zaškrtnutím políčka pri formulári, uchovávame ako doklad vášho súhlasu aj znenie tohto políčka, stránku a formulár.',
     'Image' => 'Obrázok',
     'Import page (JSON)' => 'Import stránky (JSON)',
     'In fifteen years we have completed hundreds of projects across the country.' => 'Za pätnásť rokov sme dokončili stovky zákaziek po celom Slovensku.',

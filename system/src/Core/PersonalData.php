@@ -70,7 +70,7 @@ final class PersonalData
     public static function find(Db $db, string $email): array
     {
         $like = '%' . addcslashes($email, '%_\\') . '%';
-        $subscriber = $db->one('SELECT subscriber_id, email, status, source, campaign, landing_page, created_at, confirmed_at, sync FROM {subscribers} WHERE LOWER(email) = ?', [$email]);
+        $subscriber = $db->one('SELECT subscriber_id, email, status, source, campaign, landing_page, created_at, confirmed_at, sync, language, consent_text, consent_page, consent_form FROM {subscribers} WHERE LOWER(email) = ?', [$email]);
         try {
             $bookings = $db->all('SELECT b.id, b.public_id, b.starts_at, b.ends_at, b.name, b.email, b.phone, b.note, b.status, b.created_at, s.name AS service, p.name AS staff FROM {bookings} b LEFT JOIN {booking_services} s ON s.id = b.service_id LEFT JOIN {booking_staff} p ON p.id = b.staff_id WHERE LOWER(b.email) = ? ORDER BY b.id', [$email]);
         } catch (\Throwable) {

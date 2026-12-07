@@ -48,21 +48,50 @@ final class Subscription
         if (mb_strlen($email) > 190 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
             return 'error';
         }
+        [$landing, $visitCampaign] = Forms::attribution($r); // with the visitor's consent to marketing (2.3)
+        $this->register($email, mb_substr($r->post('back'), 0, 255), Forms::campaign($r->referer(), $r->origin()) ?: $visitCampaign, $landing);
+
+        return 'ok';
+    }
+
+    /**
+     * A tick on the news box of a form (Builder\FormNews): the address gets the confirmation link, like a sign-up from the element. The wording of
+     * the box, the page and the form are kept as the proof of the consent; they are replaced when the person signs up again.
+     */
+    public function fromForm(string $email, string $wording, string $page, string $form, string $source): void
+    {
+        $email = mb_strtolower(trim($email));
+        if (mb_strlen($email) > 190 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            return;
+        }
+        [$landing, $visitCampaign] = Forms::attribution($this->app->request);
+        $this->register($email, mb_substr($page, 0, 255), Forms::campaign($this->app->request->referer(), $this->app->request->origin()) ?: $visitCampaign, $landing,
+            ['consent_text' => mb_substr($wording, 0, 500), 'consent_page' => mb_substr($page, 0, 255), 'consent_form' => mb_substr($form, 0, 120)]);
+    }
+
+    /**
+     * Saves or renews an unconfirmed address and sends the link. Silent about everything: an erased address gets nothing, an address that is already
+     * subscribed gets nothing more, and nobody learns which.
+     *
+     * @param array<string, string> $proof the consent of a form: wording, page and form (empty for the sign-up element)
+     */
+    private function register(string $email, string $source, string $campaign, string $landing, array $proof = []): void
+    {
         $db = $this->app->db();
         if (\Talea\Core\Suppression::has($db, $email, \Talea\Core\Suppression::ERASED)) {
-            return 'ok'; // erased on the person's request: nothing is written to this address, not even a confirmation (and nobody learns it)
+            return; // erased on the person's request: nothing is written to this address, not even a confirmation (and nobody learns it)
         }
         $subscriber = $db->one('SELECT * FROM {subscribers} WHERE email = ?', [$email]);
         if ($subscriber !== null && (int) $subscriber['status'] === 1) {
-            return 'ok'; // already subscribed – we send nothing more
+            return; // already subscribed – we send nothing more
         }
         $token = bin2hex(random_bytes(16));
         if ($subscriber === null) {
-            [$landing, $visitCampaign] = Forms::attribution($r); // with the visitor's consent to marketing (2.3)
-            $db->insert('subscribers', ['email' => $email, 'token' => $token, 'created_at' => date('Y-m-d H:i:s'), 'source' => mb_substr($r->post('back'), 0, 255),
-                'campaign' => Forms::campaign($r->referer(), $r->origin()) ?: $visitCampaign, 'landing_page' => $landing, 'language' => \Talea\Core\Language::siteColumn()]);
+            $db->insert('subscribers', ['email' => $email, 'token' => $token, 'created_at' => date('Y-m-d H:i:s'), 'source' => $source, 'campaign' => $campaign, 'landing_page' => $landing,
+                'language' => \Talea\Core\Language::siteColumn()] + $proof);
         } else {
-            $db->update('subscribers', ['token' => $token, 'created_at' => date('Y-m-d H:i:s'), 'language' => \Talea\Core\Language::siteColumn()], ['subscriber_id' => (int) $subscriber['subscriber_id']]);
+            // a new request is a new consent: the proof of the earlier one goes with it
+            $db->update('subscribers', ['token' => $token, 'created_at' => date('Y-m-d H:i:s'), 'language' => \Talea\Core\Language::siteColumn()] + $proof + ['consent_text' => null, 'consent_page' => '', 'consent_form' => ''], ['subscriber_id' => (int) $subscriber['subscriber_id']]);
         }
         $siteSettings = $this->app->settings();
         $link = $this->address('subscribe?confirm=' . $token);
@@ -70,7 +99,6 @@ final class Subscription
             t('Hello,') . "\n\n" . t('to confirm your subscription to news from %s, click the link:', $siteSettings->get('site_name')) . "\n" . $link . "\n\n"
             . t('If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.') . "\n");
 
-        return 'ok';
     }
 
     /**

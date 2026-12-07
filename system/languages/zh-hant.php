@@ -445,6 +445,7 @@ The link works for %d days.
     'If you no longer want it, please tell us by replying to this e-mail.' => '如果您不再需要，請回覆此郵件告知我們。',
     'If you sign up or are invited as a member, we keep your e-mail address, your name if you give it, the groups you belong to and the time of your last sign-in. A cookie keeps you signed in on your device for up to 30 days; it is strictly necessary for the sign-in. We delete your account when you ask us to.' => '如果您註冊或受邀成為會員，我們會保存您的電子郵件地址、您的姓名（若有提供）、您所屬的群組以及您上次登入的時間。Cookie 會讓您在裝置上保持登入最長 30 天，這是登入所必需的。只要您提出要求，我們就會刪除您的帳戶。',
     'If you subscribe to our newsletter, we keep your e-mail address and the time of your consent. You confirm the subscription in an e-mail (double opt-in) and can unsubscribe with one click in every newsletter; after that we delete the address.' => '如果您訂閱我們的電子報，我們會保存您的電子郵件地址和您同意的時間。您需透過電子郵件確認訂閱（雙重確認），並可在每封電子報中一鍵取消訂閱；之後我們會刪除該地址。',
+    'If you subscribed by ticking the box next to a form, we also keep the wording of that box, the page and the form as proof of your consent.' => '如果您透過勾選表單旁的核取方塊訂閱，我們還會保存該核取方塊的文字、所在頁面與表單，作為您同意的證明。',
     'Image' => '圖片',
     'Import page (JSON)' => '匯入頁面（JSON）',
     'Imprint' => '網站資訊',

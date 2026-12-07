@@ -445,6 +445,7 @@ The link works for %d days.
     'If you no longer want it, please tell us by replying to this e-mail.' => 'إذا لم تعد ترغب فيه، فأخبرنا بالرد على هذه الرسالة.',
     'If you sign up or are invited as a member, we keep your e-mail address, your name if you give it, the groups you belong to and the time of your last sign-in. A cookie keeps you signed in on your device for up to 30 days; it is strictly necessary for the sign-in. We delete your account when you ask us to.' => 'إذا سجّلت أو دُعيت كعضو، فإننا نحتفظ بعنوان بريدك الإلكتروني واسمك إن قدمته والمجموعات التي تنتمي إليها ووقت آخر تسجيل دخول. يُبقيك ملف تعريف ارتباط مسجّل الدخول على جهازك لمدة تصل إلى 30 يومًا؛ وهو ضروري تمامًا لتسجيل الدخول. نحذف حسابك عند طلبك ذلك.',
     'If you subscribe to our newsletter, we keep your e-mail address and the time of your consent. You confirm the subscription in an e-mail (double opt-in) and can unsubscribe with one click in every newsletter; after that we delete the address.' => 'إذا اشتركت في نشرتنا البريدية، نحتفظ بعنوان بريدك الإلكتروني ووقت موافقتك. تؤكد الاشتراك عبر رسالة بريد إلكتروني (التأكيد المزدوج) ويمكنك إلغاء الاشتراك بنقرة واحدة في كل نشرة؛ وبعد ذلك نحذف العنوان.',
+    'If you subscribed by ticking the box next to a form, we also keep the wording of that box, the page and the form as proof of your consent.' => 'إذا اشتركت بتحديد المربع الموجود بجانب نموذج، فإننا نحتفظ أيضًا بنص ذلك المربع والصفحة والنموذج كإثبات على موافقتك.',
     'Image' => 'صورة',
     'Import page (JSON)' => 'استيراد صفحة (JSON)',
     'Imprint' => 'بيانات الناشر',

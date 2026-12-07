@@ -106,10 +106,11 @@ final class Subscribers extends Module
     {
         $f = fopen('php://temp', 'w+');
         fwrite($f, "\xEF\xBB\xBF");
-        fputcsv($f, [t('Email'), t('Subscribed'), t('Confirmed'), t('Unsubscribe link')], ';', '"', '');
+        fputcsv($f, [t('Email'), t('Subscribed'), t('Confirmed'), t('Unsubscribe link'), t('Consent: wording'), t('Consent: page'), t('Consent: form')], ';', '"', '');
         foreach ($this->db->all('SELECT * FROM {subscribers} WHERE status = 1 ORDER BY subscriber_id') as $o) {
             $row = array_map(fn (string $v): string => preg_match('/^[=+\-@\t\r]/', $v) ? "'" . $v : $v,
-                [(string) $o['email'], (string) $o['created_at'], (string) $o['confirmed_at'], \Talea\Front\Subscription::unsubscribeLink($this->app, (string) $o['token'])]);
+                [(string) $o['email'], (string) $o['created_at'], (string) $o['confirmed_at'], \Talea\Front\Subscription::unsubscribeLink($this->app, (string) $o['token']),
+                    (string) $o['consent_text'], (string) $o['consent_page'], (string) $o['consent_form']]);
             fputcsv($f, $row, ';', '"', '');
         }
         rewind($f);

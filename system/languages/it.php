@@ -425,6 +425,7 @@ Il link è valido %d giorni.
     'If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.' => 'Se non ha richiesto l’iscrizione, ignori questa e-mail – senza conferma non Le invieremo nulla.',
     'If you no longer want it, please tell us by replying to this e-mail.' => 'Se non lo desidera più, ce lo comunichi rispondendo a questa e-mail.',
     'If you subscribe to our newsletter, we keep your e-mail address and the time of your consent. You confirm the subscription in an e-mail (double opt-in) and can unsubscribe with one click in every newsletter; after that we delete the address.' => 'Se ti iscrivi alla nostra newsletter, conserviamo il tuo indirizzo e-mail e il momento del consenso. Confermi l’iscrizione via e-mail (double opt-in) e puoi annullarla con un clic in ogni newsletter; dopodiché cancelliamo l’indirizzo.',
+    'If you subscribed by ticking the box next to a form, we also keep the wording of that box, the page and the form as proof of your consent.' => 'Se ti sei iscritto/a spuntando la casella accanto a un modulo, conserviamo anche il testo di quella casella, la pagina e il modulo come prova del tuo consenso.',
     'Image' => 'Immagine',
     'Import page (JSON)' => 'Importa pagina (JSON)',
     'Imprint' => 'Note legali',

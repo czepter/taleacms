@@ -71,7 +71,10 @@ echo $app->view->render('admin/list/head', ['count' => (string) $total,
 <tbody>
 <?php foreach ($subscribers as $o): ?>
 <tr>
-	<td class="cell-main"><div class="cell-text"><span class="cell-title"><?= bdi($o['email']) ?></span><?= (string) $o['source'] !== '' ? '<span class="cell-sub">' . e($o['source']) . '</span>' : '' ?></div></td>
+	<td class="cell-main"><div class="cell-text"><span class="cell-title"><?= bdi($o['email']) ?></span><?= (string) $o['source'] !== '' ? '<span class="cell-sub">' . e($o['source']) . '</span>' : '' ?>
+<?php if ((string) $o['consent_text'] !== ''): // the proof of a consent given at a form: what the person ticked, where ?>
+		<span class="cell-sub"><?= e(t('Ticked at the form “%s”: “%s”', (string) $o['consent_form'], (string) $o['consent_text'])) ?></span>
+<?php endif ?></div></td>
 	<td><?= $app->view->render('admin/list/status', (int) $o['status'] === 1 ? ['kind' => 'live', 'label' => t('confirmed')] : ['kind' => 'hidden', 'label' => t('awaiting confirmation')]) ?>
 <?php foreach ($o['kept'] as $reason => $date): ?>
 		<span class="tag" title="<?= e(format_date($date, true)) ?>"><?= e(t(match ($reason) { 'erased' => 'no newsletters: data erased', 'bounced' => 'no newsletters: address bounced', default => 'no newsletters: unsubscribed' })) ?></span>

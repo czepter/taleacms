@@ -430,6 +430,29 @@ opens; links to your site carry `utm` parameters, so **Statistics** show the vis
 recipients is kept only while sending – afterwards only the counts and dates remain. Claude can draft newsletters and send
 tests too, and sends to subscribers only when you ask.
 
+- **Who is written to.** Addresses that unsubscribed, were erased on request (Enquiries → Personal data) or bounced for good are
+  never written to; the newsletter counts them as *Skipped*, so recipients = sent + failed + skipped. A refused mailbox
+  (an address that does not exist) is remembered as bounced – but only when the mail server accepted other mail in the same
+  run, so a wrong server setting never fills the list. In **Subscribers** each such address says why it gets nothing, and an
+  administrator can send to an *unsubscribed* or *bounced* address again; an *erased* one stays erased until the person
+  subscribes again by the link. Who is kept off the lists is stored as one-way fingerprints, never as addresses, and a restored
+  backup does not bring anyone back.
+- **Pause, resume, cancel.** A sending newsletter can be paused (Claude may do that too) and resumed or cancelled by a person with
+  the publishing permission; cancelling drops what was not sent. When 5 of the last 50 e-mails fail at the mail server, the
+  newsletter pauses itself and the author gets an e-mail – check **Settings → Mail**, then resume it.
+- **The sender in the footer.** Every newsletter names who sends it – company name, postal address, company ID and register entry from
+  **Business details** – says why the reader gets it (your own wording in **Settings → Mail**, one for each language version) and links
+  the privacy policy of the newsletter's language version, next to the unsubscribe link. Without the company name and the postal
+  address nothing is sent.
+- **Audience.** On a site with language versions a newsletter goes to everyone or to the subscribers who signed up in one language
+  version. The number on the Send button is the number sent: when it changed before the click, nothing is sent and you confirm
+  again. A scheduled newsletter keeps its audience and is counted again at its time; if the site no longer has that audience, it
+  goes back to a draft with the reason and is never widened to everyone.
+- **A news box on a form.** Add a field of the type *checkbox (news sign-up)* to a form with an e-mail field: one optional box with
+  your own wording, never ticked beforehand and never required. A tick only sends the confirmation e-mail; the person is a subscriber
+  after the link in it. The wording they saw, the page and the form are kept as the proof of the consent and shown in **Subscribers**,
+  in the CSV and in the personal data export.
+
 ## 8. Company details
 
 **Business details:** registered name, business type, company ID, VAT ID, address, phone, **opening hours** (one per

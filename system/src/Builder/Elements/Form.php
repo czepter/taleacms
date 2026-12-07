@@ -10,6 +10,7 @@ use Talea\Builder\Context;
 use Talea\Builder\Element;
 use Talea\Builder\FormAttributes;
 use Talea\Builder\FormLogic;
+use Talea\Builder\FormNews;
 
 /**
  * Enquiry / contact form: its fields and what happens after sending. It lives in a form's own build (Builder\FormRecords) and
@@ -33,7 +34,7 @@ final class Form extends Element
     /** Form field types. */
     public const array FIELD_TYPES = ['text' => 'text', 'email' => 'email', 'tel' => 'phone', 'textarea' => 'longer text', 'select' => 'choice from a list',
         'radio' => 'single choice (radio buttons)', 'checkboxes' => 'several choices (checkboxes)', 'date' => 'date', 'number' => 'number', 'file' => 'attachment (file)',
-        'checkbox' => 'checkbox (consent)', 'hidden' => 'hidden value (e.g. the product the form is about)', 'basket' => 'enquiry basket (products added with Add to enquiry)',
+        'checkbox' => 'checkbox (consent)', 'news' => 'checkbox (news sign-up, optional – one per form)', 'hidden' => 'hidden value (e.g. the product the form is about)', 'basket' => 'enquiry basket (products added with Add to enquiry)',
         'step' => 'new step (a multi-step form – the label is the step title)', 'estimate' => 'price estimate (adds up the prices of the answers)',
         'timerange' => 'time range (from – to, counts as hours)'];
 
@@ -299,6 +300,7 @@ final class Form extends Element
             $content['collection'] = $content['item_name'] = '';
             $content['mapping'] = [];
         }
+        $content['fields'] = FormNews::sanitize($content['fields'] ?? [], $place, $errors, ($content['destination'] ?? 'enquiry') === 'enquiry');
         $content['logic'] = FormLogic::sanitize($content['logic'] ?? null, array_values($content['fields'] ?? []), $place . '.logic', $errors);
 
         return $content;
@@ -538,7 +540,7 @@ final class Form extends Element
                 [$stepTitle, $current] = [(string) $field['label'], ''];
                 continue;
             }
-            if ($seatsField !== '' && $field['type'] === 'checkbox') {
+            if ($seatsField !== '' && in_array($field['type'], ['checkbox', 'news'], true)) {
                 $current .= $seatsField; // before the consent checkbox
                 $seatsField = '';
             }
@@ -546,7 +548,7 @@ final class Form extends Element
                 'basket' => self::basketField($field, $i, $p['id'], $i === $invalid, $k),
                 'estimate' => self::estimateField($field, $o['fields'], $afterContact),
                 default => self::fields($field, $i, $p['id'], $i === $invalid, \Talea\Core\Privacy::policyUrl($k->app->settings()), $k, !$afterContact,
-                    $field['type'] === 'checkbox' ? null : $filled[(string) ($field['key'] ?? '')] ?? null), // the consent is never filled in for the person (an older draft may hold one)
+                    in_array($field['type'], ['checkbox', 'news'], true) ? null : $filled[(string) ($field['key'] ?? '')] ?? null), // a consent is never filled in for the person (an older draft may hold one)
             };
             // a field a rule shows or skips (2.12): the script (data-logic) hides it as the answers change; without the script it is always shown
             $one = $one !== '' && isset($targets[$i]) ? '<div class="tl-condition" data-field="' . $i . '">' . $one . '</div>' : $one;
@@ -721,7 +723,7 @@ final class Form extends Element
         $marking = $error ? ' aria-invalid="true" aria-describedby="' . $id . '-error" autofocus' : '';
         $code = $k !== null && $field['type'] === 'file' ? \Talea\Core\FormUploads::fieldMessage($k->app->request->get('result')) : '';
         $message = $error ? '<span class="tl-field-error" id="' . $id . '-error">' . e($code !== '' ? $code : ($field['type'] === 'email' ? t('Enter a valid e-mail address.') : t('Please fill in this field correctly.'))) . '</span>' : '';
-        if ($field['type'] === 'checkbox') {
+        if ($field['type'] === 'checkbox' || $field['type'] === 'news') {
             $link = $privacyPolicy !== '' ? ' <a class="tl-field-policy" href="' . e($privacyPolicy) . '" target="_blank" rel="noopener" aria-label="' . e(t('Privacy policy') . ' (' . t('open in a new window') . ')') . '">' . e(t('Privacy policy')) . ' <span aria-hidden="true">↗</span></a>' : '';
 
             return '<p class="tl-field tl-field-consent"><label><input type="checkbox" name="' . $displayName . '" value="1"' . ($given === ['1'] ? ' checked' : '') . $required . $marking . '> <span>' . $labelText . $star . '</span></label>' . $link . $message . '</p>';

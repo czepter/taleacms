@@ -445,6 +445,7 @@ The link works for %d days.
     'If you no longer want it, please tell us by replying to this e-mail.' => '如果您不再需要，请回复此邮件告知我们。',
     'If you sign up or are invited as a member, we keep your e-mail address, your name if you give it, the groups you belong to and the time of your last sign-in. A cookie keeps you signed in on your device for up to 30 days; it is strictly necessary for the sign-in. We delete your account when you ask us to.' => '如果您注册或受邀成为会员，我们会保存您的电子邮件地址、您的姓名（如您提供）、您所属的群组以及您最近一次登录的时间。Cookie 会让您在设备上保持登录最长 30 天；这是登录所必需的。如您要求，我们会删除您的账户。',
     'If you subscribe to our newsletter, we keep your e-mail address and the time of your consent. You confirm the subscription in an e-mail (double opt-in) and can unsubscribe with one click in every newsletter; after that we delete the address.' => '如果您订阅我们的新闻通讯，我们会保存您的电子邮件地址和您同意的时间。您需要通过电子邮件确认订阅（双重确认），并可在每期新闻通讯中一键退订；退订后我们会删除该地址。',
+    'If you subscribed by ticking the box next to a form, we also keep the wording of that box, the page and the form as proof of your consent.' => '如果您通过勾选表单旁的复选框订阅，我们还会保存该复选框的文字、所在页面和表单，作为您同意的证明。',
     'Image' => '图片',
     'Import page (JSON)' => '导入页面（JSON）',
     'Imprint' => '版权信息',

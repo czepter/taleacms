@@ -2777,6 +2777,7 @@ window.TALEA_TRANSLATIONS = {
 	"category created": "Kategorie angelegt",
 	"centre (with free positioning)": "zentrieren (bei freier Positionierung)",
 	"checkbox (consent)": "Kontrollkästchen (Einwilligung)",
+	"checkbox (news sign-up, optional – one per form)": "Kontrollkästchen (News-Anmeldung, optional – eines je Formular)",
 	"checked %s": "geprüft am %s",
 	"choice from a list": "Auswahl aus einer Liste",
 	"choose from media or paste a URL": "aus den Medien auswählen oder URL einfügen",
