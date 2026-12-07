@@ -1218,6 +1218,37 @@ await step('builder (editing): a Style-panel value reaches the draft and the can
   expect(find(build.children, 'ch1').style?.base?.text_align === 'center', 'the saved draft lacks the text alignment');
 });
 
+await step('builder (editing): a decorative image hides its description; background size and position are Style choices', async () => {
+  await openBuilder(page, 'editing');
+  await pick(page, 'cimg');
+  const alt = page.locator('label.bd-field', { hasText: 'Description for blind users (alt)' });
+  await alt.waitFor({ timeout: 5000 });
+  await page.locator('label.bd-tick', { hasText: 'Decorative image' }).locator('input').check();
+  await alt.waitFor({ state: 'detached', timeout: 5000 }); // the switch takes the description field away
+  await idle(page);
+  await until(page, () => { const i = window.taleaBuilder.previewDoc().querySelector('[data-tl-id="cimg"] img, img[data-tl-id="cimg"]'); return !!i && i.getAttribute('alt') === '' && i.getAttribute('aria-hidden') === 'true'; }, null, 'the canvas prints the image with an empty alt and aria-hidden');
+  expect(find((await savedBuild(page, 'editing')).children, 'cimg').content.decorative === true, 'the saved draft lacks the decorative switch');
+  // a section: the two new choices sit in the Background group, and a value reaches the draft for the phone only
+  await openBuilder(page, 'editing');
+  await pick(page, 'cs1', true);
+  await page.getByRole('tab', { name: 'Style' }).first().click();
+  await page.evaluate(() => window.taleaBuilder.applyChange(() => { window.taleaBuilder.state.build.children[0].style = { base: { background_image: 'media/2026/05/gt-b.jpg' } }; }));
+  await idle(page);
+  await device(page, 'Mobile', 'mobile');
+  await pick(page, 'cs1', true);
+  await page.getByRole('tab', { name: 'Style' }).first().click();
+  const size = page.locator('#bd-v-background_size');
+  await page.locator('details', { hasText: 'Background image size' }).first().evaluate((d) => { d.open = true; });
+  await size.waitFor({ timeout: 5000 });
+  expect((await size.locator('option').allTextContents()).join('|').includes('whole image'), 'the size choice does not offer the whole image');
+  await size.selectOption('contain');
+  await page.locator('#bd-v-background_position').selectOption('top left');
+  await idle(page);
+  const style = find((await savedBuild(page, 'editing')).children, 'cs1').style;
+  expect(style.mobile?.background_size === 'contain' && style.mobile?.background_position === 'top left' && !style.base?.background_size, `the saved style is ${JSON.stringify(style)}`);
+  await device(page, 'Desktop', 'base');
+});
+
 await step('builder (editing): an element dragged from the Add panel lands where it is dropped on the canvas', async () => {
   await openBuilder(page, 'editing');
   await page.locator('.bd-rail button[aria-label="Add elements and sections"]').click();

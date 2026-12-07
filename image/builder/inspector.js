@@ -369,7 +369,7 @@ function field(def, value, change, options) {
 				inputEl.value = o.url; imagePreview.src = o.url; imagePreview.hidden = false; change(o.url);
 				// the description for blind users from the Media library, when the element has none yet (can be overwritten)
 				const p = options && options.element;
-				if (p && 'alt' in p.content && !p.content.alt && o.name) { applyChange(() => { p.content.alt = o.name; }); redrawRight(); }
+				if (p && 'alt' in p.content && !p.content.alt && !p.content.decorative && o.name) { applyChange(() => { p.content.alt = o.name; }); redrawRight(); }
 			}) }, T('Media'));
 			wrapper.append(el('span', { class: 'bd-field-row' }, inputEl, btn), imagePreview);
 			return wrapper;

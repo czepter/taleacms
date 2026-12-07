@@ -96,6 +96,16 @@ page**, on the left the **Add / Structure** panel, on the right the properties o
   on mouse hover (and keyboard focus) and when pressed – separately for tablet and mobile too. A **typography style**
   (Section heading, Lead…) sets the font in one choice; compose a shadow or border with the pencil ✎ next to the field.
   Grids have a **grid editor**: columns, rows and named areas. **Copy style / Paste style** moves the look to another element.
+  A **background image** fills the area by default. Under **Background and border**, **Background image size** shows it whole
+  (*whole image*), at its *original size* or as a *repeating pattern*, and **Background image position** puts it in the centre,
+  at a side or in a corner – each differently on tablet and phone. A position set there wins over the focal point you drag on
+  the canvas; leave it empty to keep the focal point. Backgrounds that set neither look exactly as before.
+- **Links in a text:** a Text element's **Links in the text** shows its links as the site does, without underline until the
+  pointer or keyboard focus reaches them, or in the colour of the text around them.
+- **Decorative images:** switch **Decorative image** on an Image, Gallery or Hotspots image that adds nothing to the content (a
+  pattern, a flourish). It prints an empty description and is hidden from screen readers, so the description field and the
+  pre-publish check for it go away. An image that is a link still needs a description: a link has to have a name, so it is
+  flagged. Imports and *build from HTML* never mark an image decorative; that is your decision.
 - **Classes:** in the **Advanced** tab, give an element a class (e.g. `karta`). A class style applies to every element with
   that class across the site – ideal for a repeated look.
 - **Shortcuts:** Ctrl+Z undo, Ctrl+Shift+Z redo, Ctrl+D duplicate, Ctrl+C / Ctrl+V copy and paste (even between pages),

@@ -117,7 +117,10 @@ builder, collections, forms, bookings and a connection to language models (MCP).
 - **Element** = a class in `Builder\Elements\` (extends `Element`, listed in `Build::ELEMENTS`): content fields (`properties()`),
   allowed tags, base CSS in layer `builder` through `:where()`. **Style** (`Builder\Style::PROPERTIES`) has the states
   `base`/`tablet` (≤1023 px)/`mobile` (≤767 px)/`hover`; values are tokens or safe free values. A class's own CSS goes through
-  `Style::customCss()` (no `url()`, blocks or `@`). Class names starting with `tl-` are Talea's own (the elements' markup, the hooks of
+  `Style::customCss()` (no `url()`, blocks or `@`). A background image's `background_size`/`background_position` (per state, only with a
+  `background_image`) change nothing for a style that sets neither: the output of existing builds stays byte-identical. A **decorative** Image,
+  Gallery or Hotspots (`content.decorative`) prints `Element::altAttributes()` (empty alt + `aria-hidden`), drops its alt check (a decorative
+  image that is a link is still flagged) and is never set by an import or `build_from_html`. Class names starting with `tl-` are Talea's own (the elements' markup, the hooks of
   the site's scripts): `Build::CLASS_PATTERN` refuses them as user classes (editor, class manager, MCP, imports, with
   `Build::RESERVED_CLASS_NOTE`), `Renderer` drops them from a stored build (`Build::userClasses`) and `Html::safe` from rich text
   (`Html::textClasses`).
