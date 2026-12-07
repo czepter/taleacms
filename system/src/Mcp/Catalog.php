@@ -170,6 +170,7 @@ final class Catalog
         'triage_enquiries' => ['read', 'enquiries'],
         'create_form_link' => ['write', 'enquiries'],
         'list_form_links' => ['read', 'enquiries'],
+        'list_saved_replies' => ['read', 'enquiries'],
         'update_form_link' => ['write', 'enquiries'],
         'review_form_answer' => ['write', 'enquiries'],
         'get_blueprint' => ['read', ''],

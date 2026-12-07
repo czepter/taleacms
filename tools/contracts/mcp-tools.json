@@ -1529,6 +1529,17 @@
             "openWorldHint": false
         }
     },
+    "list_saved_replies": {
+        "parameters": {
+            "language": "string"
+        },
+        "required": [],
+        "annotations": {
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
     "list_schema_types": {
         "parameters": {
             "type": "string"

@@ -110,7 +110,8 @@ final class Enquiries extends Module
             'users' => $this->listAssignees((int) $p['assigned_to']), 'assignedPublicId' => $this->publicId((int) $p['assigned_to'], 'users'),
             // the inbox beside the open enquiry: the latest ones that are not spam (the full list with filters is the list screen)
             'inbox' => $this->db->all("SELECT public_id, created_at, form, email, status, category, data FROM {enquiries} WHERE category <> 'spam' AND deleted_at IS NULL ORDER BY enquiry_id DESC LIMIT " . self::INBOX),
-            'kinds' => \Talea\Core\Triage::names($this->app->settings())]);
+            'kinds' => \Talea\Core\Triage::names($this->app->settings()),
+            'savedReplies' => \Talea\Core\SavedReplies::all($this->db, \Talea\Core\SavedReplies::languageOf($this->app->settings(), (string) $p['page'], $this->request->basePath()))]);
     }
 
     /**
@@ -185,6 +186,58 @@ final class Enquiries extends Module
 
         return new Response((string) file_get_contents($path), 200, ['Content-Type' => 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff',
             'Content-Disposition' => "attachment; filename*=UTF-8''" . rawurlencode($displayName)]);
+    }
+
+    /**
+     * Saved replies (#364, Core\SavedReplies): one list per language version. Everyone with Enquiries sees and uses them;
+     * administrators and editors write them.
+     */
+    protected function actionReplies(): Response
+    {
+        $s = $this->app->settings();
+        $languages = \Talea\Core\SavedReplies::languages($s);
+        $language = in_array($this->request->get('language'), $languages, true) ? $this->request->get('language') : '';
+
+        return $this->view('replies', t('Saved replies'), ['language' => $language, 'languages' => $languages, 'replies' => \Talea\Core\SavedReplies::all($this->db, $language),
+            'canWrite' => $this->canWriteReplies(), 'max' => \Talea\Core\SavedReplies::MAX]);
+    }
+
+    private function canWriteReplies(): bool
+    {
+        return $this->app->auth()->isAdmin() || $this->app->auth()->isEditor();
+    }
+
+    protected function actionReplySave(): Response
+    {
+        $language = $this->request->post('language');
+        if (!$this->request->isPost() || !$this->canWriteReplies()) {
+            return $this->back('Only administrators and editors can change the saved replies.', 'replies', [], 'error');
+        }
+        $error = \Talea\Core\SavedReplies::save($this->db, $this->app->settings(), $language, $this->request->post('reply'), $this->request->post('name'), $this->request->post('body'));
+
+        return $error === null ? $this->back('Saved.', 'replies', array_filter(['language' => $language])) : $this->back($error, 'replies', array_filter(['language' => $language]), 'error');
+    }
+
+    protected function actionReplyDelete(): Response
+    {
+        if ($this->request->isPost() && $this->canWriteReplies()) {
+            \Talea\Core\SavedReplies::delete($this->db, $this->request->post('reply'));
+        }
+
+        return $this->back('The saved reply was deleted.', 'replies', array_filter(['language' => $this->request->post('language')]));
+    }
+
+    /** Puts a saved reply, with the customer's name, the topic and the company filled in, into the enquiry's drafted reply. */
+    protected function actionReplyUse(): Response
+    {
+        $id = $this->idParam();
+        $enquiry = $this->db->one('SELECT * FROM {enquiries} WHERE enquiry_id = ? AND deleted_at IS NULL', [$id]);
+        $reply = $this->db->byPublicId('saved_replies', $this->request->post('reply'));
+        if ($this->request->isPost() && $enquiry !== null && $reply !== null) {
+            $this->db->update('enquiries', ['suggested_reply' => mb_substr(\Talea\Core\SavedReplies::fill((string) $reply['body'], \Talea\Core\SavedReplies::valuesFor($this->app->settings(), $enquiry)), 0, 5000)], ['enquiry_id' => $id]);
+        }
+
+        return $this->back($reply !== null ? 'The saved reply is in the drafted reply. Read it, then reply by e-mail.' : 'The saved reply does not exist.', 'detail', ['id' => $this->publicId($id)], $reply !== null ? 'ok' : 'error');
     }
 
     /** Who sorts an enquiry by hand, as triaged_by records it. */

@@ -13,6 +13,7 @@
  * @var string $assignedPublicId the public id of who handles it ('' = nobody)
  * @var list<array<string, mixed>> $inbox the latest enquiries (not spam) for the column beside this one
  * @var array<string, string> $kinds key => name of the site's kinds (Core\Triage::names)
+ * @var list<array<string, mixed>> $savedReplies the saved replies of the enquiry's language version (Core\SavedReplies)
  */
 use Talea\Admin\Modules\Enquiries;
 
@@ -148,6 +149,17 @@ $pageLink = $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank"
 	<textarea class="textbox low" id="suggested-reply" name="suggested_reply" rows="5" form="enquiry-handling"><?= e((string) ($p['suggested_reply'] ?? '')) ?></textarea>
 	<span class="help"><?= e(t('Talea never sends the draft by itself. Read it, then reply by e-mail.')) ?></span>
 </div>
+<?php if ($savedReplies !== [] && !$anonymised): ?>
+<form class="enquiry-after" method="post" action="<?= e($module->url('reply_use')) ?>"<?= trim((string) ($p['suggested_reply'] ?? '')) !== '' ? ' data-confirm="' . e(t('Replace the drafted reply with the saved reply?')) . '"' : '' ?>><?= $csrf ?><input type="hidden" name="id" value="<?= e($p['public_id']) ?>">
+	<label for="saved-reply"><?= e(t('Saved reply')) ?></label>
+	<select id="saved-reply" name="reply">
+<?php foreach ($savedReplies as $reply): ?>
+		<option value="<?= e($reply['public_id']) ?>"><?= e($reply['name']) ?></option>
+<?php endforeach ?>
+	</select>
+	<button class="navigation" type="submit"><?= e(t('Fill the drafted reply')) ?></button>
+</form>
+<?php endif ?>
 <?php if ($p['email'] !== '' && !$anonymised): ?>
 <form class="enquiry-after" method="post" action="<?= e($module->url('status')) ?>"><?= $csrf ?><input type="hidden" name="enquiry_id" value="<?= e($p['public_id']) ?>">
 	<label for="after-reply"><?= e(t('After replying')) ?></label>

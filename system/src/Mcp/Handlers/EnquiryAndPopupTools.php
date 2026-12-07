@@ -129,6 +129,30 @@ trait EnquiryAndPopupTools
         return ['id' => $id, 'changed' => array_keys($changes)];
     }
 
+    /** list_saved_replies (#364): read-only, Claude never writes them */
+    private function toolListSavedReplies(string $name, array $a): mixed
+    {
+        $s = $this->app->settings();
+        if (!\Talea\Core\Extensions::isEnabled($s, 'enquiries') || !$this->app->auth()->hasModule('enquiries')) {
+            throw new \DomainException('Saved replies can be read only by users with access to Enquiries (the Forms and enquiries extension must be on).');
+        }
+        $default = Language::defaults($s);
+        $wanted = (string) ($a['language'] ?? '');
+        $out = [];
+        foreach (\Talea\Core\SavedReplies::languages($s) as $column) {
+            $code = $column === '' ? $default : $column;
+            if ($wanted !== '' && $wanted !== $code) {
+                continue;
+            }
+            foreach (\Talea\Core\SavedReplies::all($this->app->db(), $column) as $reply) {
+                $out[] = ['id' => (string) $reply['public_id'], 'language' => $code, 'name' => (string) $reply['name'], 'text' => (string) $reply['body']];
+            }
+        }
+
+        return ['replies' => $out, 'placeholders' => array_map(static fn (string $key): string => '{' . $key . '}', array_keys(\Talea\Core\SavedReplies::PLACEHOLDERS)),
+            'note' => 'Read-only. Use a reply as the base of draft_reply in update_enquiry: replace {name} with the customer\'s name, {topic} with what the form was about and {company} with the company name. Only a person changes the saved replies (Enquiries → Saved replies).'];
+    }
+
     /** create_form_link (2.12) */
     private function toolCreateFormLink(string $name, array $a): mixed
     {

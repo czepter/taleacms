@@ -38,7 +38,7 @@ $preview = function (string $data): string {
 };
 echo $app->view->render('admin/list/head', ['count' => (string) $total,
     // retention and sorting live in Settings → Enquiries (administrators)
-    'links' => $app->auth()->isAdmin() ? [[$module->url('personal'), t('Personal data request')], [$app->url('admin.php?module=settings&tab=enquiries'), t('Settings')]] : [],
+    'links' => [[$module->url('replies'), t('Saved replies')], ...($app->auth()->isAdmin() ? [[$module->url('personal'), t('Personal data request')], [$app->url('admin.php?module=settings&tab=enquiries'), t('Settings')]] : [])],
     'secondary' => $total > 0 ? '<a class="navigation" href="' . e($module->url('csv')) . '">' . e(t('Export (CSV)')) . '</a>' : '']);
 $kinds = '<select name="category" aria-label="' . e(t('Kind')) . '" data-submit-on-change>';
 $kindNames = Talea\Core\Triage::names($app->settings());
