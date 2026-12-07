@@ -359,7 +359,7 @@ starts from a template; change the wording, the subject or both, per language. P
 whose placeholder is missing is added at the end. **Back to the template** removes your change, and **Send me a test** mails the
 saved text to your own address with example values. Texts that were set on the Bookings screen moved here unchanged.
 
-Submitted messages are in **Enquiries → Inbox**: status (new, read, resolved), reply by email, CSV export. A deleted enquiry
+Submitted messages are in **Enquiries → Inbox**: status (new, read, waiting for the customer, resolved), reply by email, CSV export. A deleted enquiry
 goes to the **Trash** tab of the inbox and can be restored for 30 days; then it is deleted for good with its attachments. **Enquiries → Forms**
 lists every form of the site – on which page, site part, pop-up or item template it stands, whether it is published or only in a
 draft – with its answers; open a form to see its answers as a table, one column per field. A form that is no longer on any page
@@ -369,6 +369,27 @@ Menu button says something waits. When the form is on the
 page an ad or a newsletter links to, the enquiry also shows the **campaign** from the address (`utm_source`, `utm_medium`, `utm_campaign`…) –
 in the admin, the notification email, the CSV and the webhook, without cookies. Enquiries
 contain personal data, so they are deleted automatically after a set number of months (24 by default).
+
+**Waiting for the customer.** After you replied by e-mail, choose **After replying → Waiting for the customer’s answer** at the
+enquiry (the other choices are *Resolved* and *Still open*). The enquiry moves to its own tab, shows how many days it has been
+waiting, and still counts as open work. It comes back to *read* when you press **Customer answered**, or by itself when a new
+enquiry from the same e-mail address arrives; marking it as spam or anonymising it ends the waiting too. Claude sees the state
+(`waiting`, and `waiting_days`) in `list_enquiries` and sets it with `update_enquiry`.
+
+**Saved replies.** **Enquiries → Saved replies** keeps short answers you use again and again, up to 30 for each language
+version. Open an enquiry, choose one under *Saved reply* and press **Fill the drafted reply**: the text goes into the
+drafted reply with `{name}` (the customer), `{topic}` (what the form was about) and `{company}` filled in. Talea never sends
+it; you read it and reply by e-mail. Administrators and editors write the replies; Claude can read them with
+`list_saved_replies` and use one as the base of the draft it saves with `update_enquiry`.
+
+**Files in forms.** A **File** field takes one file up to 10 MB, but never more than the server accepts
+(`upload_max_filesize` and `post_max_size`). The visitor's browser checks the size before sending. A request the server
+drops because it is too large (PHP then receives no form at all) no longer loses the answers silently: the visitor is sent
+back to the form with a message that names both limits, and a file that is too large, of a type the form does not take or
+missing says so at its field. Site audit, the builder's check and Claude's check warn when a form allows larger files than
+the server accepts, and **System status** warns when the PHP extension *fileinfo* is missing (without it a file's type is
+recognised only by its first bytes, for PDF, images, ZIP and Office files). Each download of a file from an enquiry is written to the
+**Change log** with the person and the file.
 
 **Where leads came from.** Turn on **Settings → Cookies → Remember where leads came from** and every enquiry and newsletter
 sign-up also records the **first page of the visit**, its campaign and the site that sent the visitor – even when the form
