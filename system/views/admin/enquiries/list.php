@@ -13,6 +13,7 @@
  * @var string $kind the triage kind shown ('' = all but spam, '-' = not sorted yet; spam has its own tab)
  * @var int $spam enquiries marked as spam
  * @var int $inTrash enquiries in the trash
+ * @var int $waiting enquiries waiting for the customer (Core\EnquiryStatus)
  * @var string $search
  * @var array<int, string> $users
  * @var array<int, array<string, mixed>> $sites the sites of an "all sites" list by number (empty = this site only)
@@ -46,8 +47,9 @@ foreach (array_diff_key(['' => t('All kinds'), '-' => t('Not sorted')] + $kindNa
 }
 $kinds .= '</select>';
 echo $app->view->render('admin/list/toolbar', ['tabsLabel' => t('Enquiry status'),
-    'tabs' => [...array_map(fn (string $key, string $name): array => ['label' => t($name), 'url' => $module->url('', array_filter(['status' => $key, 'category' => $kind]) + $here), 'active' => $filter === $key],
-        ['', 'open', 'mine', 'resolved'], ['All', 'To do', 'Mine', 'Resolved']),
+    'tabs' => [...array_map(fn (string $key, string $name): array => ['label' => t($name), 'url' => $module->url('', array_filter(['status' => $key, 'category' => $kind]) + $here), 'active' => $filter === $key]
+            + ($key === 'waiting' ? ['count' => $waiting] : []),
+        ['', 'open', 'waiting', 'mine', 'resolved'], ['All', 'To do', 'Waiting for the customer', 'Mine', 'Resolved']),
         ['label' => $kindNames['spam'] ?? t('Spam'), 'count' => $spam, 'url' => $module->url('', ['status' => 'spam'] + $here), 'active' => $spamTab],
         ['label' => t('Trash'), 'count' => $inTrash, 'url' => $module->url('', ['status' => 'trash'] + $here), 'active' => $trash]],
     'action' => $app->url('admin.php'), 'hidden' => ['module' => 'enquiries'] + array_filter(['status' => $filter]), 'filters' => ($trash || $spamTab ? '' : $kinds) . ($sitesFilter ?? ''),
@@ -107,7 +109,10 @@ echo $app->view->render('admin/list/toolbar', ['tabsLabel' => t('Enquiry status'
 	<td class="cell-select"><?php if ($siteOf($p) === null): ?><input type="checkbox" name="selected[]" value="<?= e($p['public_id']) ?>" form="bulk" aria-label="<?= e(t('Select %s', $who)) ?>"><?php endif ?></td>
 	<td><div class="cell-row"><?php if ($status === 0): ?><span class="unread-dot"><span class="visually-hidden"><?= e(t('New')) ?></span></span><?php endif ?><div class="cell-text"><?= $siteTag($p) ?><?= $siteOf($p) !== null ? '<span class="cell-title">' . bdi($who) . '</span>' : '<a class="cell-title" href="' . e($detail) . '">' . bdi($who) . '</a>' ?><span class="cell-sub"><?= implode(' · ', $sub) ?></span></div></div></td>
 	<td class="cell-main"><div class="cell-row"><?= $p['category'] !== '' ? '<span class="tag">' . e($kindNames[$p['category']] ?? $p['category']) . '</span>' : '' ?><?= (int) $p['priority'] === 3 ? '<span class="tag tag-warning">' . e(t('urgent')) . '</span>' : '' ?><a class="cell-sub cell-preview" href="<?= e($detail) ?>"><?= bdi($preview((string) $p['data'])) ?></a></div></td>
-	<td><?= $app->view->render('admin/list/status', ['kind' => [0 => 'hidden', 1 => 'draft', 2 => 'live'][$status] ?? 'draft', 'label' => t(Enquiries::STATUSES[$status] ?? '')]) ?>
+	<td><?= $app->view->render('admin/list/status', ['kind' => [0 => 'hidden', 1 => 'draft', 2 => 'live', 3 => 'draft'][$status] ?? 'draft', 'label' => t(Enquiries::STATUSES[$status] ?? '')]) ?>
+<?php if ($status === 3): ?>
+		<span class="cell-sub"><?= e(t('%d days', Talea\Core\EnquiryStatus::days($p['waiting_since'] ?? null))) ?></span>
+<?php endif ?>
 <?php if ((string) $p['seat_state'] !== ''): [$stateKind, $stateLabel] = Talea\Core\Registrations::stateBadge((string) $p['seat_state']); ?>
 		<?= $app->view->render('admin/list/status', ['kind' => $stateKind, 'label' => $stateLabel]) ?>
 <?php endif ?></td>

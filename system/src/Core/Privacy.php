@@ -344,6 +344,7 @@ final class Privacy
         }
         $rows = $db->all('SELECT enquiry_id, data FROM {enquiries} WHERE anonymised_at IS NULL AND enquiry_id IN (' . implode(',', $ids) . ')');
         \Talea\Admin\Modules\Enquiries::deleteAttachments($rows);
+        EnquiryStatus::endWaiting($db, array_column($rows, 'enquiry_id'));
         foreach ($rows as $r) {
             $db->update('enquiries', ['data' => (string) json_encode(self::anonymiseData(json_decode((string) $r['data'], true) ?: []), JSON_UNESCAPED_UNICODE),
                 'email' => '', 'suggested_reply' => null, 'note' => null, 'landing_page' => '', 'referrer' => '', 'anonymised_at' => date('Y-m-d H:i:s')], ['enquiry_id' => $r['enquiry_id']]);

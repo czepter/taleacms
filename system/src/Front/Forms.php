@@ -346,6 +346,7 @@ final class Forms
                 return $redirectUri($answer);
             }
         }
+        \Talea\Core\EnquiryStatus::endWaitingOfAddress($db, $email, $idp); // a new enquiry from the address is the customer's answer
         if ($link !== null) {
             \Talea\Core\FormLinks::finish($db, $link, 0, $consent);
         }

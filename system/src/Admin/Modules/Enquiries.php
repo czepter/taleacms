@@ -8,7 +8,7 @@ use Talea\Admin\Module;
 use Talea\Core\Response;
 
 /**
- * Enquiries and messages from the site's forms (the Form element in the builder, Front\Forms). Status: 0 new, 1 read, 2 handled.
+ * Enquiries and messages from the site's forms (the Form element in the builder, Front\Forms). Status: 0 new, 1 read, 2 handled, 3 waiting for the customer (Core\EnquiryStatus).
  * They contain personal data – they delete themselves after the set number of months and can be exported to CSV.
  * Deleting moves an enquiry to the trash (deleted_at): it is left out of every list, count and report and is removed with its
  * attachments after 30 days (emptyTrash) unless someone restores it.
@@ -23,7 +23,7 @@ final class Enquiries extends Module
     public const string ICON = 'enquiries';
     public const string TABLE = 'enquiries';
 
-    public const array STATUSES = [0 => 'new', 1 => 'read', 2 => 'resolved'];
+    public const array STATUSES = [0 => 'new', 1 => 'read', 2 => 'resolved', 3 => 'waiting for the customer'];
     private const int PER_PAGE = 50;
 
     /** How many enquiries the inbox column beside an open enquiry lists. */
@@ -34,7 +34,8 @@ final class Enquiries extends Module
         $filter = $this->request->get('status');
         $trash = $filter === 'trash';
         $conditions = match ($filter) {
-            'open' => ['status < 2'],
+            'open' => ['status <> 2'], // waiting for the customer is still open work
+            'waiting' => ['status = 3'],
             'resolved' => ['status = 2'],
             'mine' => ['assigned_to = ' . (int) $this->app->auth()->id()],
             'spam' => ["category = 'spam'"],
@@ -65,7 +66,7 @@ final class Enquiries extends Module
         }
         $whereParts = 'WHERE ' . implode(' AND ', $conditions); // never empty: the trash condition is always there
         $pageNumber = max(1, $this->request->getInt('page', 1));
-        $columns = 'enquiry_id, public_id, created_at, form, page, topic, email, status, category, priority, data, assigned_to, deleted_at, seat_state';
+        $columns = 'enquiry_id, public_id, created_at, form, page, topic, email, status, waiting_since, category, priority, data, assigned_to, deleted_at, seat_state';
         $order = ($trash ? 'deleted_at DESC, ' : '') . 'created_at DESC, enquiry_id DESC';
         $paging = ' LIMIT ' . self::PER_PAGE . ' OFFSET ' . (($pageNumber - 1) * self::PER_PAGE);
         // multisite: "all sites" is the enquiries of every set-up site, one list (UNION ALL), each row with its site; the other numbers are sums
@@ -86,6 +87,7 @@ final class Enquiries extends Module
         return $this->view('list', 'Enquiries', [
             'enquiries' => $rows, 'total' => $total,
             'filter' => $filter, 'kind' => $kind, 'spam' => $count("category = 'spam' AND deleted_at IS NULL"),
+            'waiting' => $count("status = 3 AND category <> 'spam' AND deleted_at IS NULL"),
             'inTrash' => $count('deleted_at IS NOT NULL'), 'search' => $search, 'pageNumber' => $pageNumber, 'perPage' => self::PER_PAGE,
             'users' => $this->db->pairs("SELECT user_id, CASE WHEN name = '' THEN username ELSE name END FROM {users} WHERE blocked = FALSE ORDER BY 2"),
             'sites' => $all ? array_column($sites, null, 'site_id') : [], 'sitesFilter' => Sites::inboxFilter($this->app, $all),
@@ -207,6 +209,7 @@ final class Enquiries extends Module
             $before = \Talea\Core\Triage::categories($this->db, $ids);
             $this->db->run('UPDATE {enquiries} SET category = ?, triaged_by = ?, triaged_at = ? WHERE enquiry_id IN (' . $v . ')',
                 [$bulk === 'spam' ? 'spam' : '', mb_substr($this->person(), 0, 40), date('Y-m-d H:i:s')]);
+            $bulk === 'spam' && \Talea\Core\EnquiryStatus::endWaiting($this->db, $ids);
             \Talea\Core\Triage::afterCategories($this->app, $before);
 
             return $bulk === 'spam' ? $this->back(t('Enquiries marked as spam: %d.', count($ids))) : $this->back(t('Enquiries marked as not spam: %d.', count($ids)), '', ['status' => 'spam']);
@@ -217,7 +220,7 @@ final class Enquiries extends Module
 
             return $this->back(t('Enquiries moved to the trash: %d. They can be restored for 30 days (Enquiries → Trash).', $moved));
         }
-        $this->db->run('UPDATE {enquiries} SET status = 2 WHERE enquiry_id IN (' . $v . ')');
+        \Talea\Core\EnquiryStatus::set($this->db, $ids, \Talea\Core\EnquiryStatus::RESOLVED);
 
         return $this->back(t('Enquiries resolved: %d.', count($ids)));
     }
@@ -238,10 +241,15 @@ final class Enquiries extends Module
     {
         if ($this->request->isPost()) {
             $state = $this->request->postInt('status');
-            $this->db->update('enquiries', ['status' => isset(self::STATUSES[$state]) ? $state : 1], ['enquiry_id' => $this->idParam('enquiry_id')]);
+            \Talea\Core\EnquiryStatus::set($this->db, [$this->idParam('enquiry_id')], isset(self::STATUSES[$state]) ? $state : 1);
         }
 
-        return $this->back($this->request->postInt('status') === 2 ? 'The enquiry is resolved.' : 'The enquiry is open again.');
+        // "After replying" under the drafted reply: resolved, waiting for the customer, or still open
+        return $this->back(match ($this->request->postInt('status')) {
+            2 => 'The enquiry is resolved.',
+            3 => 'The enquiry waits for the customer. It comes back when you mark that the customer answered, or when a new enquiry from the same address arrives.',
+            default => 'The enquiry is open again.',
+        });
     }
 
     protected function actionDelete(): Response

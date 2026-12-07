@@ -227,7 +227,7 @@ final class Forms extends Module
         $where = [...$where, "category <> 'spam'", 'deleted_at IS NULL'];
         $filter = $this->request->get('status');
         $where[] = match ($filter) {
-            'open' => 'status < 2',
+            'open' => 'status <> 2',
             'resolved' => 'status = 2',
             default => 'TRUE',
         };
@@ -239,7 +239,7 @@ final class Forms extends Module
         }
         $sql = ' FROM {enquiries} WHERE ' . implode(' AND ', $where);
         $pageNumber = max(1, $this->request->getInt('page', 1));
-        $all = $this->db->one("SELECT COUNT(*) AS total, SUM(CASE WHEN status < 2 THEN 1 ELSE 0 END) AS open, SUM(CASE WHEN created_at >= NOW() - INTERVAL 30 DAY THEN 1 ELSE 0 END) AS recent FROM {enquiries} WHERE "
+        $all = $this->db->one("SELECT COUNT(*) AS total, SUM(CASE WHEN status <> 2 THEN 1 ELSE 0 END) AS open, SUM(CASE WHEN created_at >= NOW() - INTERVAL 30 DAY THEN 1 ELSE 0 END) AS recent FROM {enquiries} WHERE "
             . implode(' AND ', $identity) . " AND category <> 'spam' AND deleted_at IS NULL", $identityParams) ?? [];
 
         $days = in_array($this->request->getInt('days'), [7, 30, 365], true) ? $this->request->getInt('days') : 30;
