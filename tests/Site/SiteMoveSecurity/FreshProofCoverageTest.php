@@ -231,6 +231,34 @@ final class FreshProofCoverageTest extends SiteTestCase
         $this->assertGreaterThan($before, (int) $site->value('SELECT COUNT(*) FROM tl_news'), 'with the password the import runs');
     }
 
+    public function testTheStarterChoicesOfAWebImportStayInThePreviewWhenTheProofIsMissing(): void
+    {
+        $site = $this->site();
+        $starters = json_decode((string) $site->settingValue('starter_pages'), true);
+        $this->assertNotEmpty($starters, 'the installation recorded its starter pages');
+        $home = (int) $site->settingValue('home_page');
+        $slug = (string) $site->value('SELECT slug FROM tl_pages WHERE page_id <> ? AND public_id IN (' . implode(',', array_fill(0, count($starters), '?')) . ') ORDER BY page_id', [$home, ...array_keys($starters)]);
+        $this->assertNotSame('', $slug, 'a starter page that is not the home page');
+        $id = substr(sha1('web-import-test'), 0, 16);
+        $state = ['id' => $id, 'web' => 'https://old.example', 'domain' => 'old.example', 'phase' => 'preview', 'queue' => [], 'maps' => [], 'maps_done' => true, 'position' => 0,
+            'urls' => ['https://old.example/' . $slug . '/' => 1], 'options' => ['language' => '', 'images' => true, 'redirects' => true, 'news' => true, 'keep_starters' => null],
+            'starters' => ['replaced' => [], 'kept' => [], 'renamed' => []], 'errors' => [], 'created' => date('Y-m-d H:i:s'),
+            'result' => \Talea\Core\WebImport::newState('https://old.example')['result']];
+        $folder = $site->path('storage/import');
+        @mkdir($folder, 0775, true);
+        file_put_contents($folder . '/web-' . $id . '.json', json_encode($state));
+
+        $stale = $this->stale();
+        $preview = '/admin.php?module=transfer&action=web_progress&id=' . $id;
+        $this->assertMatchesRegularExpression('/name="replace_starter\[\]" value="[0-9a-f-]{36}" checked/', $stale->get($preview)->body, 'untouched starter page: replaced by default');
+
+        $this->post($stale, '/admin.php?module=transfer&action=web_run', ['id' => $id]); // nothing ticked, no proof
+        $body = $stale->get($preview)->body;
+        $this->assertStringContainsString('Nothing was imported or exported', $body);
+        $this->assertStringContainsString('name="replace_starter[]"', $body);
+        $this->assertDoesNotMatchRegularExpression('/name="replace_starter\[\]" value="[0-9a-f-]{36}" checked/', $body, 'the unticked choice stays unticked');
+    }
+
     public function testAPageHeadCodeNeedsAProofInBothForms(): void
     {
         $site = $this->site();
