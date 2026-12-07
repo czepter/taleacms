@@ -54,11 +54,33 @@ final class Forms
     {
     }
 
+    /**
+     * A request over post_max_size: PHP dropped the whole body, so there is no form, no source and no `back` to read. The form named itself
+     * in its address (Core\FormUploads); the visitor goes back to the page they came from (the Referer, only from this site) with the result
+     * code and nothing is stored or sent. A request that names no form goes to the page without a code.
+     */
+    private function bodyTooLarge(): Response
+    {
+        $r = $this->app->request;
+        $referer = $r->referer();
+        $path = str_starts_with($referer, $r->origin() . '/') ? (string) parse_url($referer, PHP_URL_PATH) : '';
+        $back = preg_match('#^/[^\s\\\\]*$#', $path) && !str_starts_with($path, '//') ? $path : $this->app->url('');
+        $id = $r->get('form');
+        if (preg_match('/^[a-z0-9]{3,16}$/', $id) !== 1) {
+            return Response::redirect($back, 303);
+        }
+
+        return Response::redirect($back . '?form=' . $id . '&result=too_large#form-' . $id, 303);
+    }
+
     public function process(): Response
     {
         $r = $this->app->request;
         if (!$r->isPost()) {
             return new Response('', 405, ['Allow' => 'POST']);
+        }
+        if (\Talea\Core\Files::bodyTooLarge($r)) {
+            return $this->bodyTooLarge();
         }
         $posted = $r->post('source'); // as the page printed it (public ids): the antispam signature covers this form
         $source = self::internalSource($this->app->db(), $posted);
@@ -171,15 +193,22 @@ final class Forms
             }
             if ($field['type'] === 'file') {
                 $file = $_FILES[$name] ?? null;
-                $uploaded = is_array($file) && ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK && is_uploaded_file((string) $file['tmp_name']);
+                $error = is_array($file) ? (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
+                if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
+                    return $redirectUri('file_large', $i); // over upload_max_filesize: PHP kept the rest of the form, the visitor only has to choose a smaller file
+                }
+                $uploaded = is_array($file) && $error === UPLOAD_ERR_OK && is_uploaded_file((string) $file['tmp_name']);
                 $extension = $uploaded ? strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION)) : '';
                 // the content counts, not the name: a CV must be what its extension says, and no attachment may be HTML, a script or a program
-                $mime = $uploaded ? (string) (new \finfo(FILEINFO_MIME_TYPE))->file((string) $file['tmp_name']) : '';
-                if ($uploaded && (!Form::attachmentAllowed($field, $extension, $mime) || (int) $file['size'] > Form::MAX_ATTACHMENT || \Talea\Core\Files::forbiddenContent((string) $file['tmp_name']))) {
-                    return $redirectUri('field', $i);
+                $mime = $uploaded ? \Talea\Core\Files::mime((string) $file['tmp_name']) : '';
+                if ($uploaded && (int) $file['size'] > \Talea\Core\FormUploads::limits()[0]) {
+                    return $redirectUri('file_large', $i);
+                }
+                if ($uploaded && (!Form::attachmentAllowed($field, $extension, $mime) || \Talea\Core\Files::forbiddenContent((string) $file['tmp_name']))) {
+                    return $redirectUri('file_type', $i);
                 }
                 if (!$uploaded && $field['required']) {
-                    return $redirectUri('field', $i);
+                    return $redirectUri('file_required', $i);
                 }
                 $data[] = [$field['label'], $uploaded ? mb_substr(basename((string) $file['name']), 0, 120) . ' (' . \Talea\Core\Files::size((int) $file['size']) . ')' : '', 'name' => $name];
                 if ($uploaded) {

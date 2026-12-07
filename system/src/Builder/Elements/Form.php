@@ -445,7 +445,8 @@ final class Form extends Element
     public static function messages(string $code): string
     {
         return match ($code) {
-            'field' => t('Please check the highlighted field.'),
+            'field', 'file_large', 'file_type', 'file_required' => t('Please check the highlighted field.'),
+            'too_large' => \Talea\Core\FormUploads::tooLarge(),
             'limit' => t('Too many messages have come from your address in a short time. Please try again later.'),
             'too_fast' => t('The form was sent before we could check that a person is sending it. Please wait a moment and send it again.'),
             'verification' => t('The form could not be verified. Reload the page and try again.'),
@@ -513,7 +514,7 @@ final class Form extends Element
             }
             $html .= '<details class="tl-form-history"><summary>' . e(t('Saved versions (%d)', count($k->linkDrafts))) . '</summary><ol>' . $items . '</ol></details>';
         }
-        $invalid = $result === 'field' ? $r->getInt('field', -1) : -1;
+        $invalid = $result === 'field' || in_array($result, \Talea\Core\FormUploads::FILE_CODES, true) ? $r->getInt('field', -1) : -1;
         // a full course with a waiting list keeps its form: the holder's note on top, the button joins the list
         $html .= $waitingList ? '<p class="tl-form-note">' . e($page('course_full')) . '</p>' : '';
         $seatsField = $isCourse && (int) ($reg[2] ?? 1) > 1 ? self::seatsField((int) $reg[2], $p['id']) : '';
@@ -567,9 +568,11 @@ final class Form extends Element
         $antispam = new Antispam($k->app->db(), $k->app->settings());
 
         // data-form: after an error image/forms.js puts back into the fields what the visitor filled in (only their browser keeps it)
-        $files = in_array('file', array_column($o['fields'], 'type'), true) ? ' enctype="multipart/form-data"' : '';
+        // a form with files names itself in its address: a request over post_max_size arrives empty (Core\FormUploads), and the total goes to the script
+        $hasFiles = \Talea\Core\FormUploads::hasFileField($o);
+        $files = $hasFiles ? ' enctype="multipart/form-data"' . (\Talea\Core\FormUploads::limits()[1] > 0 ? ' data-max-total="' . \Talea\Core\FormUploads::limits()[1] . '" data-too-large-total="' . e(\Talea\Core\FormUploads::tooLarge()) . '"' : '') : '';
 
-        return '<form' . Text::withClass($a, $widths !== [] ? 'tl-form tl-form-layout' : 'tl-form') . $id . ' method="post" action="' . e($k->url('form')) . '"' . $files . ' data-form="' . e($p['id']) . '"'
+        return '<form' . Text::withClass($a, $widths !== [] ? 'tl-form tl-form-layout' : 'tl-form') . $id . ' method="post" action="' . e($k->url('form') . ($hasFiles ? '?form=' . rawurlencode($p['id']) : '')) . '"' . $files . ' data-form="' . e($p['id']) . '"'
             . ' data-fields="' . e((string) json_encode(array_map(static fn (array $f, int $n): string => self::fieldName($f, $n), $o['fields'], array_keys($o['fields'])), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) . '"'
             . ($logic !== [] ? ' data-logic="' . e((string) json_encode($logic, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION)) . '"' : '') . '>'
             . '<input type="hidden" name="source" value="' . e($k->source) . '"><input type="hidden" name="element" value="' . e($p['id']) . '">'
@@ -715,7 +718,8 @@ final class Form extends Element
         $labelText = e($field['label']);
         // a field the server rejected: marked and with a message that aria-describedby points to
         $marking = $error ? ' aria-invalid="true" aria-describedby="' . $id . '-error" autofocus' : '';
-        $message = $error ? '<span class="tl-field-error" id="' . $id . '-error">' . e($field['type'] === 'email' ? t('Enter a valid e-mail address.') : t('Please fill in this field correctly.')) . '</span>' : '';
+        $code = $k !== null && $field['type'] === 'file' ? \Talea\Core\FormUploads::fieldMessage($k->app->request->get('result')) : '';
+        $message = $error ? '<span class="tl-field-error" id="' . $id . '-error">' . e($code !== '' ? $code : ($field['type'] === 'email' ? t('Enter a valid e-mail address.') : t('Please fill in this field correctly.'))) . '</span>' : '';
         if ($field['type'] === 'checkbox') {
             $link = $privacyPolicy !== '' ? ' <a class="tl-field-policy" href="' . e($privacyPolicy) . '" target="_blank" rel="noopener" aria-label="' . e(t('Privacy policy') . ' (' . t('open in a new window') . ')') . '">' . e(t('Privacy policy')) . ' <span aria-hidden="true">↗</span></a>' : '';
 
@@ -793,7 +797,9 @@ final class Form extends Element
             'date' => '<input id="' . $id . '" name="' . $displayName . '" type="date"' . $valueAttribute . $required . $marking . '>',
             'number' => '<input id="' . $id . '" name="' . $displayName . '" type="number" step="any" inputmode="decimal"' . $valueAttribute
                 . ($amounts && self::price($field['unit_price'] ?? '') != 0.0 ? ' data-price-per="' . self::price($field['unit_price']) . '"' : '') . $required . $marking . '>',
-            'file' => '<input id="' . $id . '" name="' . $displayName . '" type="file" accept=".' . implode(',.', self::attachmentExtensions($field)) . '"' . $required . $marking . '>'
+            'file' => '<input id="' . $id . '" name="' . $displayName . '" type="file" accept=".' . implode(',.', self::attachmentExtensions($field)) . '"' . $required . $marking
+                // the browser checks the size before sending (image/forms.js): the text is the server's, with the limit of this server
+                . ' data-max="' . \Talea\Core\FormUploads::limits()[0] . '" data-too-large="' . e(\Talea\Core\FormUploads::fieldMessage('file_large')) . '">'
                 . '<small class="tl-field-help">' . e(($field['accept'] ?? 'any') === 'cv' ? t('Up to %d MB: PDF, Word, OpenDocument or an image.', (int) (self::MAX_ATTACHMENT / 1048576))
                     : t('Up to %d MB: PDF, image, document or ZIP.', (int) (self::MAX_ATTACHMENT / 1048576))) . '</small>',
             // phone: the same rule as on the server (Front\Forms), the browser checks it right away; the pattern is valid with the v flag too
