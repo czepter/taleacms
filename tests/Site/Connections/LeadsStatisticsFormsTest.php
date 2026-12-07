@@ -328,8 +328,10 @@ PHP);
         $this->assertSame('down@example.cz', $site->value("SELECT GROUP_CONCAT(email) FROM tl_enquiries WHERE email IN ('down@example.cz','closed@example.cz')"),
             "CAPTCHA: when the provider is down the owner's choice decides");
 
-        $site->mcp('update_settings', ['settings' => ['captcha_secret' => 'stolen', 'captcha_provider' => 'hcaptcha']]);
+        $site->mcp('update_settings', ['settings' => ['captcha_secret' => 'stolen', 'captcha_provider' => 'hcaptcha', 'captcha_site_key' => 'other', 'captcha_fail_open' => '1']]);
         $this->assertSame('test-secret', $site->settingValue('captcha_secret'), 'CAPTCHA: Claude cannot set the secret key');
+        $this->assertSame(['recaptcha', 'test-site', '0'], [$site->settingValue('captcha_provider'), $site->settingValue('captcha_site_key'), $site->settingValue('captcha_fail_open')],
+            'CAPTCHA: nor switch the service, its site key or what happens when it is down – the administration asks for a proof for them');
         $this->assertStringNotContainsString('test-secret', $this->answerRaw($site->mcp('update_settings', [])), 'CAPTCHA: Claude cannot read the secret key');
         $site->exec("DELETE FROM tl_settings WHERE name LIKE 'captcha_%'");
     }

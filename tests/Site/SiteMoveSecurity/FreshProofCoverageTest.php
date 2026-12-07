@@ -126,6 +126,38 @@ final class FreshProofCoverageTest extends SiteTestCase
         $this->assertSame('', $site->settingValue('webhook_url'), 'a credential sign-in in the last ten minutes is proof enough');
     }
 
+    public function testTheSiteAddressNeedsAProof(): void
+    {
+        // reset and invitation links are built from the site address: a stolen session must not point it at another host
+        $site = $this->site();
+        $stale = $this->stale();
+        $address = $site->settingValue('site_url');
+
+        $this->saveSettings($stale, 'general', ['site_name' => 'Renamed while stale', 'site_url' => 'https://attacker.example']);
+        $this->assertSame($address, $site->settingValue('site_url'), 'the address is not changed without proof');
+        $this->assertSame('Renamed while stale', $site->settingValue('site_name'), 'the rest of the tab is saved');
+        $this->assertStringContainsString('(the site address)', $stale->get('/admin.php?module=settings&tab=general')->body, 'the refusal says what was not changed');
+
+        $this->saveSettings($stale, 'address', ['redirect_to_site_url' => '1']);
+        $this->assertSame('0', $site->settingValue('redirect_to_site_url'), 'nor the redirect to it');
+        $this->saveSettings($stale, 'address', ['redirect_to_site_url' => '1', 'current_password' => $site->password]);
+        $this->assertSame('1', $site->settingValue('redirect_to_site_url'), 'with the password it is saved');
+        $site->setting('redirect_to_site_url', '0');
+
+        $stale->get('/admin.php?module=settings&tab=general'); // the messages of the attempts so far are read
+        $this->saveSettings($stale, 'general', ['site_url' => $address]);
+        $this->assertStringNotContainsString('(the site address)', $stale->get('/admin.php?module=settings&tab=general')->body, 'the same address needs no proof');
+    }
+
+    public function testTheCaptchaFallbackNeedsAProof(): void
+    {
+        $site = $this->site();
+        $stale = $this->stale();
+        $before = $site->settingValue('captcha_fail_open');
+        $this->saveSettings($stale, 'cookies', ['cookies_mode' => 'builtin']); // an unticked flag is off
+        $this->assertSame($before, $site->settingValue('captcha_fail_open'), 'what happens when the CAPTCHA is down is not changed without proof');
+    }
+
     public function testANewWebhookSecretNeedsAProof(): void
     {
         $site = $this->site();
