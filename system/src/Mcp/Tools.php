@@ -303,7 +303,7 @@ final class Tools
                 $s(['template' => $text('template key from list_site_templates')], ['template'])],
             ['list_look_versions', 'Earlier published looks (the last 20), with what the next publishing changed. restore_look_version brings one back into the draft.', $s([])],
             ['restore_look_version', 'Loads an earlier published look into the draft look (administrators) – check it with preview_link site: true, then publish_look.', $s(['id' => $number('version ID from list_look_versions')], ['id'])],
-            ['list_newsletters', 'Newsletters (Newsletter extension; users with the Newsletters section): drafts, scheduled, being sent and sent, with counts of recipients, sent and failed e-mails, the number of confirmed subscribers and sending_problem – why the site cannot send now (no SMTP server, cron not running).', $s([])],
+            ['list_newsletters', 'Newsletters (Newsletter extension; users with the Newsletters section): drafts, scheduled, being sent and sent, with counts of recipients, sent and failed e-mails, the number of confirmed subscribers and sending_problem – why the site cannot send now (no SMTP server, cron not running, no company name or postal address in Business details). Each newsletter carries its audience (all, or a language of the site) and, once sent, its result: recipients = sent + failed + skipped (skipped = addresses that unsubscribed, were erased or bounced). audiences: how many people each audience is now.', $s([])],
             ['draft_newsletter', 'Creates a newsletter draft (without id) or changes a draft or a scheduled one (with id). There is no e-mail builder: one template styled by the design system (colours, fonts, logo) with the subject, an introduction, news items, an optional button and the company footer with an unsubscribe link. Returns the plain-text version to check; the admin shows the HTML preview.',
                 $s(['id' => $pid('newsletter ID – only when changing it'), 'subject' => $text('subject of the e-mail, also its heading'), 'preheader' => $text('preview text next to the subject in the inbox (optional)'),
                     'intro' => $text('introduction as plain text; an empty line starts a new paragraph, web addresses become links'),
@@ -311,10 +311,13 @@ final class Tools
                     'news_count' => $number('how many of the latest news items, 1–' . \Talea\Core\Mailing::MAX_NEWS . ', default 3'),
                     'news_ids' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'chosen news item public ids (UUID) in order (list_news), with news_mode chosen'],
                     'button_label' => $text('button text (optional, with button_url)'), 'button_url' => $text('button link: a path on the site (/contact) or https://…'),
-                    'language' => $text('language of the footer texts and the latest news on a multilingual site (code; empty = default)')])],
+                    'language' => $text('language of the footer texts and the latest news on a multilingual site (code; empty = default)'),
+                    'audience' => $text('who gets it: all (every confirmed subscriber) or a language code of the site (only those who signed up in that language version). Default: all on a site with one language, otherwise the newsletter\'s language. See audiences in list_newsletters')])],
             ['send_test_newsletter', 'Sends the newsletter as a test to the connected user\'s own e-mail address – subscribers get nothing. Use it before asking the user to send.', $s(['id' => $pid('newsletter ID')], ['id'])],
-            ['send_newsletter', 'Sends the newsletter to all confirmed subscribers now, or schedules it with at. It cannot be taken back: only with the publishing permission and ONLY when the user explicitly asks to send it. Needs an SMTP server and a running cron (sending_problem in list_newsletters). unschedule: true turns a scheduled one back into a draft.',
-                $s(['id' => $pid('newsletter ID'), 'at' => $text('YYYY-MM-DD HH:MM to schedule; empty = now'), 'unschedule' => ['type' => 'boolean', 'description' => 'true = cancel the scheduled sending']], ['id'])],
+            ['send_newsletter', 'Sends the newsletter to the confirmed subscribers of its audience now, or schedules it with at. It cannot be taken back: only with the publishing permission and ONLY when the user explicitly asks to send it. Needs an SMTP server, a running cron and the company name and postal address in Business details (sending_problem in list_newsletters). Say who it goes to: audience must be the newsletter\'s audience and recipients the number of people the user was told it goes to (audiences in list_newsletters; the people on the suppression list are not counted) – both are part of the confirmation, and when the number changed in between, nothing is sent and the user is asked again. unschedule: true turns a scheduled one back into a draft. A sending newsletter is paused with pause_newsletter; resuming or cancelling it is for a person in the administration.',
+                $s(['id' => $pid('newsletter ID'), 'at' => $text('YYYY-MM-DD HH:MM to schedule; empty = now'), 'audience' => $text('the audience of the newsletter (all or a language code) – required to send'),
+                    'recipients' => $number('how many subscribers the user was told it goes to – required to send'), 'unschedule' => ['type' => 'boolean', 'description' => 'true = cancel the scheduled sending']], ['id'])],
+            ['pause_newsletter', 'Pauses a newsletter that is being sent: nothing more goes out and the queue keeps its place. Use it when something is wrong in what is going out (a typo, a wrong link) and tell the user at once. Claude cannot resume or cancel it – a person does that in Newsletters in the administration.', $s(['id' => $pid('newsletter ID')], ['id'])],
             ['delete_newsletter', 'Deletes a newsletter – a draft, a scheduled or a sent one (not one being sent). Only when the user explicitly asks.', $s(['id' => $pid('newsletter ID')], ['id'])],
             ['migration_report', 'Checks a moved site before it goes live (administrators, read-only, 2.7): the old site\'s pages are found like for import_website, and every old address is looked up here – a page, news item or item at the same path, or a redirect. It reports addresses that would end in 404, pages that exist but are not published, redirect chains, and pages that lost their search engine description, their form or most of their images; at the end the checks of the whole site (mail, backups, company details, indexing, cookie bar…). '
                 . 'One call = one batch (about 15 s): start with url, then call again with report_id until the phase is "done".',
@@ -837,7 +840,7 @@ final class Tools
     private function newsletter(array $n): array
     {
         $output = ['id' => (int) $n['id'], 'subject' => $n['subject'], 'status' => $n['status']];
-        foreach (['preheader', 'intro', 'news_mode', 'news_count', 'news_ids', 'button_label', 'button_url', 'language'] as $key) {
+        foreach (['preheader', 'intro', 'news_mode', 'news_count', 'news_ids', 'button_label', 'button_url', 'language', 'audience'] as $key) {
             if (array_key_exists($key, $n)) {
                 $output[$key] = match ($key) {
                     'news_count' => (int) $n[$key],
@@ -849,9 +852,13 @@ final class Tools
         if ($n['status'] === 'scheduled') {
             $output['scheduled_at'] = substr((string) $n['scheduled_at'], 0, 16);
         }
-        if (in_array($n['status'], ['sending', 'sent'], true)) {
-            $output += ['recipients' => (int) $n['recipients'], 'sent' => (int) $n['sent_count'], 'failed' => (int) $n['failed_count'],
+        if (in_array($n['status'], ['sending', 'paused', 'sent', 'cancelled'], true)) {
+            $output += ['recipients' => (int) $n['recipients'], 'sent' => (int) $n['sent_count'], 'failed' => (int) $n['failed_count'], 'skipped' => (int) ($n['skipped_count'] ?? 0),
                 'started_at' => substr((string) $n['started_at'], 0, 16), 'finished_at' => $n['finished_at'] !== null ? substr((string) $n['finished_at'], 0, 16) : null];
+        }
+
+        if (($n['notice'] ?? '') !== '' && isset(\Talea\Core\Mailing::NOTICES[$n['notice']])) {
+            $output['notice'] = \Talea\Core\Mailing::NOTICES[$n['notice']]; // why it stopped on its own (English)
         }
 
         return $output + ['admin' => $this->app->request->origin() . $this->app->url('admin.php?module=newsletters&action=edit&id=' . $this->pid('newsletters', (int) $n['id']))];

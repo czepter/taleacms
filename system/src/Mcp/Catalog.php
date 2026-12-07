@@ -243,6 +243,7 @@ final class Catalog
         'draft_newsletter' => ['draft', 'newsletter_signup'],
         'send_test_newsletter' => ['write', 'newsletter_signup'],
         'send_newsletter' => ['destructive', 'newsletter_signup'],
+        'pause_newsletter' => ['write', 'newsletter_signup'],
         'delete_newsletter' => ['destructive', 'newsletter_signup'],
     ];
 

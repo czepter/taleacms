@@ -69,7 +69,7 @@ final class NewsletterSendingTest extends SiteTestCase
     {
         $site = $this->site();
         $draft = $site->mcpResult('draft_newsletter', ['subject' => $subject, 'intro' => 'Hello, here is our news.', 'news_mode' => 'none']);
-        $site->mcpConfirmedResult('send_newsletter', ['id' => $draft['id']]);
+        $site->mcpConfirmedResult('send_newsletter', ['id' => $draft['id'], 'audience' => 'all', 'recipients' => (int) $draft['audiences']['all']]);
 
         return $site->rowId($draft['id']);
     }

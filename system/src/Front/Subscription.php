@@ -49,6 +49,9 @@ final class Subscription
             return 'error';
         }
         $db = $this->app->db();
+        if (\Talea\Core\Suppression::has($db, $email, \Talea\Core\Suppression::ERASED)) {
+            return 'ok'; // erased on the person's request: nothing is written to this address, not even a confirmation (and nobody learns it)
+        }
         $subscriber = $db->one('SELECT * FROM {subscribers} WHERE email = ?', [$email]);
         if ($subscriber !== null && (int) $subscriber['status'] === 1) {
             return 'ok'; // already subscribed – we send nothing more
@@ -57,9 +60,9 @@ final class Subscription
         if ($subscriber === null) {
             [$landing, $visitCampaign] = Forms::attribution($r); // with the visitor's consent to marketing (2.3)
             $db->insert('subscribers', ['email' => $email, 'token' => $token, 'created_at' => date('Y-m-d H:i:s'), 'source' => mb_substr($r->post('back'), 0, 255),
-                'campaign' => Forms::campaign($r->referer(), $r->origin()) ?: $visitCampaign, 'landing_page' => $landing]);
+                'campaign' => Forms::campaign($r->referer(), $r->origin()) ?: $visitCampaign, 'landing_page' => $landing, 'language' => \Talea\Core\Language::siteColumn()]);
         } else {
-            $db->update('subscribers', ['token' => $token, 'created_at' => date('Y-m-d H:i:s')], ['subscriber_id' => (int) $subscriber['subscriber_id']]);
+            $db->update('subscribers', ['token' => $token, 'created_at' => date('Y-m-d H:i:s'), 'language' => \Talea\Core\Language::siteColumn()], ['subscriber_id' => (int) $subscriber['subscriber_id']]);
         }
         $siteSettings = $this->app->settings();
         $link = $this->address('subscribe?confirm=' . $token);

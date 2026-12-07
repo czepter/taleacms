@@ -674,6 +674,7 @@
     },
     "draft_newsletter": {
         "parameters": {
+            "audience": "string",
             "button_label": "string",
             "button_url": "string",
             "id": "string",
@@ -1640,6 +1641,19 @@
             "openWorldHint": false
         }
     },
+    "pause_newsletter": {
+        "parameters": {
+            "id": "string"
+        },
+        "required": [
+            "id"
+        ],
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
     "preview_link": {
         "parameters": {
             "collection": "string",
@@ -2337,8 +2351,10 @@
     "send_newsletter": {
         "parameters": {
             "at": "string",
+            "audience": "string",
             "confirmation": "string",
             "id": "string",
+            "recipients": "integer",
             "unschedule": "boolean"
         },
         "required": [
