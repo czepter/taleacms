@@ -36,10 +36,17 @@ final class SavedReplies
         return ['', ...Language::additional($s)];
     }
 
+    /** The lock that serialises adding a reply to one language version of this site (the table prefix: the sites of one database each have their list). */
+    public static function lockName(Db $db, string $language): string
+    {
+        return 'saved-replies-' . $db->prefix . $language;
+    }
+
     /**
-     * Adds ($publicId empty) or changes a reply. Returns an error text for t(), or null when saved.
+     * Adds ($publicId empty) or changes a reply. Returns an error text for t(), or null when saved. Adding counts and inserts under a lock,
+     * so two people saving at the same moment cannot pass the limit; $wait is how many seconds to wait for it.
      */
-    public static function save(Db $db, Settings $s, string $language, string $publicId, string $name, string $body): ?string
+    public static function save(Db $db, Settings $s, string $language, string $publicId, string $name, string $body, int $wait = 5): ?string
     {
         $name = mb_substr(trim($name), 0, self::NAME_MAX);
         $body = mb_substr(trim(str_replace("\r\n", "\n", $body)), 0, self::BODY_MAX);
@@ -50,11 +57,19 @@ final class SavedReplies
             return 'A saved reply needs a name and a text.';
         }
         if ($publicId === '') {
-            if ((int) $db->value('SELECT COUNT(*) FROM {saved_replies} WHERE language = ?', [$language]) >= self::MAX) {
-                return t('There can be %d saved replies for each language version.', self::MAX);
+            $lock = self::lockName($db, $language);
+            if (!$db->lock($lock, $wait)) {
+                return 'Another person is saving a reply right now – try again in a moment.';
             }
-            $db->insert('saved_replies', ['language' => $language, 'name' => $name, 'body' => $body,
-                'position' => (int) $db->value('SELECT COALESCE(MAX(position), 0) + 1 FROM {saved_replies} WHERE language = ?', [$language]), 'created_at' => date('Y-m-d H:i:s')]);
+            try {
+                if ((int) $db->value('SELECT COUNT(*) FROM {saved_replies} WHERE language = ?', [$language]) >= self::MAX) {
+                    return t('There can be %d saved replies for each language version.', self::MAX);
+                }
+                $db->insert('saved_replies', ['language' => $language, 'name' => $name, 'body' => $body,
+                    'position' => (int) $db->value('SELECT COALESCE(MAX(position), 0) + 1 FROM {saved_replies} WHERE language = ?', [$language]), 'created_at' => date('Y-m-d H:i:s')]);
+            } finally {
+                $db->unlock($lock);
+            }
 
             return null;
         }

@@ -6,7 +6,7 @@ namespace Talea\Tests\Support;
 
 /**
  * A small "old site" on 127.0.0.1 for the website import tests: PHP's built-in server over a folder (TALEA_IMPORT_LOCAL lets the
- * downloader reach it). Files are put in with put(); a path that is not there answers 404.
+ * downloader reach it). Files are put in with put(); a path that is not there answers 404; ?sleep=<ms> makes the answer slow.
  */
 final class LocalOldSite
 {
@@ -25,7 +25,8 @@ final class LocalOldSite
 $path = rawurldecode((string) parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH));
 $file = __DIR__ . '/site' . $path;
 if (!str_contains($path, '..') && is_file($file)) {
-    header('Content-Type: application/octet-stream');
+    usleep(max(0, min(5000, (int) ($_GET['sleep'] ?? 0))) * 1000); // ?sleep=300 answers after 300 ms: a slow old host
+    header('Content-Type: ' . (['png' => 'image/png', 'jpg' => 'image/jpeg', 'gif' => 'image/gif'][strtolower(pathinfo($file, PATHINFO_EXTENSION))] ?? 'application/octet-stream'));
     readfile($file);
 
     return;

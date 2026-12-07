@@ -51,8 +51,11 @@ longer signs you in, only a passkey, or the password with a passkey or a backup 
 changes. An older passkey that only works after the password offers **Register again**. Sensitive changes to other people –
 a password, e-mail address or two-factor reset, a new administrator, giving someone every section, weakening the two-factor
 or passkey-only setting – ask the administrator to confirm, and so do the changes that steer the whole site or its data: the head code of the site or of a
-page, script addresses and cookie code, the connections to the assistant, the mailing service, the mail server and the CAPTCHA, webhooks, backup
-settings, restoring a backup, connecting a connector and importing or exporting a site. A save that is refused keeps the other fields; what you typed
+page, script addresses and cookie code, the connections to the assistant, the mailing service, the mail server and the CAPTCHA (including what
+happens to forms while it is down), webhooks, backup settings, the site address (reset and invitation links are built from it), restoring a backup,
+connecting a connector and importing or exporting a site – also the backups, exports and archive imports of the Sites and Owners screens. An operator's
+row in a client's site has no password: it is asked to open the site again from the owner console. Claude cannot change the CAPTCHA settings, and the
+site address only over a full-access connection. A save that is refused keeps the other fields; what you typed
 stays in the form while you confirm: no confirmation is needed within 10 minutes of signing in, otherwise
 type your password or press **Confirm with your passkey**. An administrator's own row in Users has no password or e-mail field:
 those are changed in My account. If everyone with a passkey is locked out, see "Locked out by passkey-only sign-in" in
@@ -96,6 +99,17 @@ page**, on the left the **Add / Structure** panel, on the right the properties o
   on mouse hover (and keyboard focus) and when pressed – separately for tablet and mobile too. A **typography style**
   (Section heading, Lead…) sets the font in one choice; compose a shadow or border with the pencil ✎ next to the field.
   Grids have a **grid editor**: columns, rows and named areas. **Copy style / Paste style** moves the look to another element.
+  A **background image** fills the area by default. Under **Background and border**, **Background image size** shows it whole
+  (*whole image*), at its *original size* or as a *repeating pattern*, and **Background image position** puts it in the centre,
+  at a side or in a corner – each differently on tablet and phone. A position set there wins over the focal point you drag on
+  the canvas; leave it empty to keep the focal point. Backgrounds that set neither look exactly as before.
+- **Links in a text:** a Text element's **Links in the text** shows its links as the site does, without underline until the
+  pointer or keyboard focus reaches them, or in the colour of the text around them.
+- **Decorative images:** switch **Decorative image** on an Image, Gallery or Hotspots image that adds nothing to the content (a
+  pattern, a flourish). It prints an empty description and is hidden from screen readers, so the description field and the
+  pre-publish check for it go away. An image that is a link still needs a description: a link has to have a name, so it is
+  flagged, in the pre-publish check as well as in the page check and the SEO marks of the preview. Imports and *build from HTML*
+  never mark an image decorative; that is your decision.
 - **Classes:** in the **Advanced** tab, give an element a class (e.g. `karta`). A class style applies to every element with
   that class across the site – ideal for a repeated look.
 - **Shortcuts:** Ctrl+Z undo, Ctrl+Shift+Z redo, Ctrl+D duplicate, Ctrl+C / Ctrl+V copy and paste (even between pages),
@@ -112,6 +126,8 @@ page**, on the left the **Add / Structure** panel, on the right the properties o
   A page with a date, sign-in or URL parameter condition is assembled for every visit instead of being served from the page cache.
   In a collection's detail template, inside a Collection list and in a component, **Only when one of these fields has a value**
   shows an element only when at least one of the ticked fields of the item is filled – "Phone:" does not stand over nothing.
+  Outside an item (an ordinary page, a header or footer) nothing is ever filled, so the element never appears: the check before publishing
+  says so, and names a field the item does not have (a typo).
   The item template Talea generates for a collection without its own template uses it for every field line.
 - **Saving and publishing:** changes save continuously as a **draft** – visitors see the published version until you
   press **Publish**. **Discard changes** restores the published version; **Versions** lists the last 20 publications.
@@ -434,16 +450,18 @@ tests too, and sends to subscribers only when you ask.
   never written to; the newsletter counts them as *Skipped*, so recipients = sent + failed + skipped. A refused mailbox
   (an address that does not exist) is remembered as bounced – but only when the mail server accepted other mail in the same
   run, so a wrong server setting never fills the list. In **Subscribers** each such address says why it gets nothing, and an
-  administrator can send to an *unsubscribed* or *bounced* address again; an *erased* one stays erased until the person
-  subscribes again by the link. Who is kept off the lists is stored as one-way fingerprints, never as addresses, and a restored
-  backup does not bring anyone back.
+  administrator can send to an *unsubscribed* or *bounced* address again; an *erased* one stays erased for good – it never
+  receives a confirmation or a newsletter again, and the sign-up form answers the same for every address, so nobody learns who
+  was erased. Who is kept off the lists is stored as one-way fingerprints, never as addresses, and a restored backup does not
+  bring anyone back.
 - **Pause, resume, cancel.** A sending newsletter can be paused (Claude may do that too) and resumed or cancelled by a person with
   the publishing permission; cancelling drops what was not sent. When 5 of the last 50 e-mails fail at the mail server, the
   newsletter pauses itself and the author gets an e-mail – check **Settings → Mail**, then resume it.
 - **The sender in the footer.** Every newsletter names who sends it – company name, postal address, company ID and register entry from
   **Business details** – says why the reader gets it (your own wording in **Settings → Mail**, one for each language version) and links
   the privacy policy of the newsletter's language version, next to the unsubscribe link. Without the company name and the postal
-  address nothing is sent.
+  address nothing is sent – also not at the planned time of a scheduled newsletter: if the details were cleared in the meantime it
+  goes back to a draft and says why. Addresses that bounce for good do not count towards the 5 failures that pause a send.
 - **Audience.** On a site with language versions a newsletter goes to everyone or to the subscribers who signed up in one language
   version. The number on the Send button is the number sent: when it changed before the click, nothing is sent and you confirm
   again. A scheduled newsletter keeps its audience and is counted again at its time; if the site no longer has that audience, it
@@ -478,9 +496,9 @@ German has two forms of address, informal (du) and formal (Sie), chosen separate
 asks too). The texts for visitors follow **Settings → General → Form of address in German**, so you can use "du" in the admin and
 still address your customers with "Sie". Claude writes German texts for visitors in the form of address of the site, whatever the admin speaks to you.
 
-**Site search.** `/search` gives one list of pages, collection items and news, best match first, with the found words marked in a short excerpt and a true count (“Showing the best 100 of 340”). Capitals, accents and the German ß do not matter (“strasse” finds Straße, “lodz” finds Łódź), Cyrillic, Greek and Chinese, Japanese and Korean text are searched as they are, and there is no word stemming. A query needs three characters (one is enough in Chinese, Japanese and Korean). Only what a visitor may see is found: published, not hidden from search engines, not password protected, not for members only, in the language version of the page. What a page shows only to signed-in people or only on certain dates or addresses is not part of its searchable text. After an update the site fills its search in the background, a slice a minute; System status says how much is still missing. Claude searches the same way with `search_site`, and `list_pages` takes a `search` to find pages (hidden ones too).
+**Site search.** `/search` gives one list of pages, collection items and news, best match first, with the found words marked in a short excerpt and a true count (“Showing the best 100 of 340”). Capitals, accents and the German ß do not matter (“strasse” finds Straße, “lodz” finds Łódź), Cyrillic, Greek and Chinese, Japanese and Korean text are searched as they are, and there is no word stemming. A query needs a word of three characters (one is enough in Chinese, Japanese and Korean). Only what a visitor may see is found: published, not hidden from search engines (news too), not password protected, not for members only, in the language version of the page. What a page shows only to signed-in people or only on certain dates or addresses is not part of its searchable text. After an update the site fills its search in the background, a slice a minute; System status says how much is still missing. Claude searches the same way with `search_site`, and `list_pages` takes a `search` to find pages (hidden ones too).
 
-**What visitors search for.** **Statistics** list the most searched words and the words that found nothing – the content your site is missing. Only the words are kept, without cookies and without anything about the visitor, for 400 days; signed-in people, crawlers and previews are not counted, and nothing is counted while Statistics are switched off. `get_stats` gives Claude the same lists.
+**What visitors search for.** **Statistics** list the most searched words and the words that found nothing – the content your site is missing. Only the words are kept, without cookies and without anything about the visitor, for 400 days; signed-in people, crawlers and previews are not counted, a visitor adds at most 100 searches a day, phone numbers and other long numbers are not kept, and nothing is counted while Statistics are switched off. `get_stats` gives Claude the same lists.
 
 System addresses are the same in every language: `/news`, `/news/category/…`, `/news/tag/…` and `/search`. With a custom
 news address (**Settings → General → News URL**) `/news` redirects permanently to it, so old links and search rankings keep working.
@@ -637,11 +655,28 @@ changed titles and says plainly when the old site could not be reached.
 
 **What comes over from an old page.** Besides text and images, forms, questions and answers, tabs, videos, maps, embedded
 booking pages, forms and players and counters become their builder elements; a form the old page draws with a script, a
-video file or a frame of an unknown service leaves a bracketed placeholder where it was, and **Needs your attention** lists
-them. PDF and office documents the page links to on the old site go into Media together with the images (at most 10 a
-page, 200 an import), the old page's `<title>` becomes its SEO title when it differs from the heading, and its share image
-the page's image. Claude reads an old page section by section with `read_old_page` (colours, fonts, HTML) to rebuild its
+video or sound file that could not be brought over or a frame of an unknown service leaves a bracketed placeholder where it
+was, and **Needs your attention** lists them. PDF and office documents the page links to on the old site go into Media
+together with the images, and so do its video and sound files (`<video>`, `<audio>` and links to mp4, webm, mp3, m4a, ogg
+and wav files): they play in the Video element and never point at the old host again (at most 10 files a page, 200 an
+import, 15 MB each, only from the old site's own domain; a larger file or one on another host is left out with a note). The
+old page's `<title>` becomes its SEO title when it differs from the heading, and its share image the page's image. Claude reads an old page section by section with `read_old_page` (colours, fonts, HTML) to rebuild its
 layout.
+
+**A page that stalls the import.** When the server stops the import twice on the same page without that page getting any
+further, the page is skipped, named in the result (in the admin and as `stalled` in `import_website`) and the rest of the
+site comes in; a heavy page that keeps downloading files is finished, not skipped. **Old addresses already in use** are
+listed too (`addresses_in_use` over MCP): when something on this site (a live page, news item, category, collection item, redirect or system address)
+already answers at an old address, no redirect is written and no link is changed, so you decide which one keeps the address.
+
+**Deleting files from Media.** A file with an imported name (spaces, accents, brackets) can be deleted like any other. When
+the server does not let the file go, its row stays in Media with a message instead of disappearing from the list while the
+file lingers on the disk.
+
+**The migration report** (**Check the move**, `migration_report`) recognises an old blog address as the news list, a
+category or a tag page, counts a news item's lead image among its images and no longer takes a list wrapped in a form for a
+contact form. The `migrate_site` prompt ends with one block of known limits (file sizes, own-domain files only, forms drawn
+by scripts, accounts and shops) to hand over to the owner.
 
 **Administration → Import and export → WordPress:** upload a WordPress export (Tools → Export, an XML file). The import
 turns posts into news, pages optionally **straight into the builder**, downloads images into Media and creates redirects
@@ -736,11 +771,18 @@ existed are not on Talea's list and stay until you remove them yourself.
 **What a restore does not take back.** A restore plays an older database back, but it keeps what protects the site and its people as they are today:
 user accounts with their role, sections, e-mail, password, two-factor codes and passkeys; Claude connections, tokens and OAuth clients; the signing key
 and the connections to outside services (assistant, mail server, mailing service, CAPTCHA, webhooks, backup targets); and the queues of mail, webhooks and
-newsletters, so nothing that was already sent goes out a second time. An account that was removed since the backup comes back **blocked**. A restore of a
-file from another installation (after losing the hosting) takes the accounts from the file instead. People whose data you erased, and people who
-unsubscribed, stay erased and unsubscribed: Talea keeps a one-way fingerprint of their address (never the address) in a small table that is
+newsletters, so nothing that was already sent goes out a second time. A newsletter that went out is remembered (outside every backup) and is a draft
+again if the file brings it back as scheduled or sending, also when you deleted it after it was sent. News items that were announced are not announced again,
+and a member you removed does not come back. An account that was removed since the backup comes back **blocked**. Which installation a file belongs to is
+told by an identity every backup carries in its header, not by whose accounts are in it, so a backup of this site keeps today's accounts even when every
+account of today is newer than the backup. A restore of a file from another installation (after losing the hosting) takes the accounts from the file instead
+and the site goes on as the installation it was; a backup made before this identity existed is taken for this installation's. A site that was dropped since the
+backup comes back without any queue and with no newsletter that could start. People whose data you erased, and people who
+unsubscribed or whom you removed from the subscribers, stay erased and unsubscribed: Talea keeps a one-way fingerprint of their address (never the address) in a small table that is
 not part of any backup, and removes them again from whatever a restore brought back. The **Restore** button says how many changes, enquiries and
-subscribers are lost since that backup and what is kept. Because backups can hold erased data for up to 30 days, the result of an erasure says so.
+subscribers are lost since that backup and what is kept. Because backups can hold erased data for up to 30 days – and the off-site copies for as long as
+*Keep off-site backups for* says, or indefinitely when it is 0 – the result of an erasure names the longer of the two. The age limit applies to the
+backups of every client (owner) as well.
 
 To **restore a site after losing the hosting**: install Talea on the new hosting with the same table prefix, upload the
 latest database backup over FTP into `storage/backups/`, copy the `media/` folder back from the FTPS or S3 copy, then click
@@ -788,7 +830,8 @@ site is set up and how much space it takes.
   (administrators with a full-access connection only; a connection limited to drafts or to reading cannot change sites).
 - **Backups:** a backup holds every site and a restore puts all of them back. A client (an owner other than the first) has backups
   of its own under **Sites → Backups and exports**: content only – accounts, host names and connections are not part of a backup or a
-  restore – and a restore works while the same sites exist. The same screen exports a site (with the uploaded files of the account).
+  restore – and a restore works while the same sites exist. The same screen exports a site (with the uploaded files of the account). As in Settings,
+restoring, exporting and importing an archive ask you to confirm with your password or passkey, and a download is a button, never a link.
 - **Moving a site to another owner (operators):** **Owners → Move a site** (Claude: `transfer_site`, on the first owner's connection only). Choose the
   site and the owner that gets it, and read the report first: what moves (pages, news, collection items, enquiries, members, bookings, subscribers,
   media files and their size, host names, the secrets such as the mail password and the AI key), which shared components and facts become the site's own

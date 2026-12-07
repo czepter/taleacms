@@ -287,6 +287,7 @@ Der Link gilt %d Tage.
     '[A form was here: switch on Enquiries and add a form.]' => '[Hier war ein Formular: Schalte Anfragen ein und füge ein Formular hinzu.]',
     '[Embedded content from %s: add it again with an Embed element.]' => '[Eingebetteter Inhalt von %s: Füge ihn mit einem Einbettungs-Element erneut hinzu.]',
     '[Form from the old page: its fields could not be read. Add a form with the same fields.]' => '[Formular der alten Seite: seine Felder konnten nicht gelesen werden. Füge ein Formular mit denselben Feldern hinzu.]',
+    '[Sound from the old page: upload it to Media and add a Video element.]' => '[Ton der alten Seite: Lade ihn in die Medien hoch und füge ein Video-Element hinzu.]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[Hier kommt die Startseite der umgezogenen Website hin: Veröffentliche die importierte Startseite und lege sie als Startseite fest.]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[Video der alten Seite: Lade es in die Medien hoch und füge ein Video-Element hinzu.]',
     '[Your quick check]' => '[Dein Schnellcheck]',

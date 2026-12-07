@@ -303,7 +303,9 @@ trait EnquiryAndPopupTools
 
         $note = $result['kept_testimonials'] !== [] ? 'Published testimonials of the person stay (collection items ' . implode(', ', $result['kept_testimonials']) . ') – ask the user whether to remove them too. ' : '';
 
-        return $result + ['note' => $note . 'Backups made before may still hold the data for up to ' . $result['backups_kept_days'] . ' days; a restore of such a backup erases the person again.'];
+        $kept = $result['backups_kept_days'] === 0 ? 'indefinitely (the copies kept off site are never deleted: backups_kept_days is 0)' : 'for up to ' . $result['backups_kept_days'] . ' days';
+
+        return $result + ['note' => $note . 'Backups made before may still hold the data ' . $kept . '; a restore of such a backup erases the person again.'];
     }
 
     private function personalDataEmail(array $a): string

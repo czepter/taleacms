@@ -249,7 +249,12 @@ trait BuildTargets
     {
         $page = $target['kind'] === 'page';
         $components = $page ? \Talea\Builder\Components::builds($this->app->db()) : [];
-        $findings = [...\Talea\Builder\Check::builds($build, $page, components: $components, item: in_array($target['kind'], ['collection', 'component'], true)), ...\Talea\Builder\SampleContent::findings($build)];
+        $keys = match ($target['kind']) {
+            'collection' => \Talea\Builder\Check::itemKeys((array) ($target['row']['fields'] ?? []), true),
+            'component' => \Talea\Builder\Check::itemKeys((array) ($target['row']['properties'] ?? []), false),
+            default => null,
+        };
+        $findings = [...\Talea\Builder\Check::builds($build, $page, components: $components, item: $keys !== null, itemKeys: $keys), ...\Talea\Builder\SampleContent::findings($build)];
         // a form that adds to a collection: a mapping a visitor cannot fill loses the answer (Core\CollectionSubmission::mappingProblems)
         foreach (Build::elementsOfType($build, static fn (string $class): bool => $class === \Talea\Builder\Elements\Form::class) as $id => $form) {
             foreach (\Talea\Core\CollectionSubmission::mappingProblems($this->app->db(), (array) ($form['content'] ?? [])) as $message) {
