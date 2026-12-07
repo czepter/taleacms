@@ -7,6 +7,7 @@ namespace Talea\Tests\Integration;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Talea\Core\Settings;
 use Talea\Core\Suppression;
+use Talea\Core\Vault;
 use Talea\Tests\Support\DatabaseTestCase;
 
 /** The table of one-way fingerprints of erased, unsubscribed and bounced addresses (Core\Suppression). */
@@ -89,5 +90,36 @@ final class SuppressionTest extends DatabaseTestCase
         $this->assertSame([Suppression::fingerprint($db, 'jane@example.com') => '2026-05-01 00:00:00'], Suppression::listed($db, Suppression::ERASED));
         $this->assertSame([Suppression::fingerprint($db, 'john@example.com') => '2026-06-01 00:00:00'], Suppression::listed($db, Suppression::UNSUBSCRIBED));
         $this->assertSame([], Suppression::listed($db, Suppression::BOUNCED));
+    }
+
+    public function testAKeyThatCannotBeOpenedIsNeverReplacedAndNothingBreaks(): void
+    {
+        $db = $this->db();
+        (new Settings($db))->setStored('suppression_key', Vault::PREFIX . base64_encode(random_bytes(60))); // sealed with a key that is not in use
+        $before = (new Settings($db))->raw('suppression_key');
+
+        $this->assertNull(Suppression::fingerprint($db, 'jane@example.com'), 'no fingerprint without the key');
+        $this->assertFalse(Suppression::add($db, 'jane@example.com', Suppression::ERASED), 'nothing is remembered, nothing is thrown');
+        $this->assertFalse(Suppression::has($db, 'jane@example.com'));
+        $this->assertSame([], Suppression::entries($db, 'jane@example.com'));
+        $this->assertSame($before, (new Settings($db))->raw('suppression_key'), 'the stored key is not overwritten by a new one');
+        $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {suppressions}'));
+        $this->assertSame(1, (int) $db->value("SELECT COUNT(*) FROM {events} WHERE type = 'suppression.key_unreadable'"), 'the failure is logged once, not once per call');
+        $this->assertSame('error', Vault::status(new Settings($db))[0], 'System status flags the secret that cannot be read');
+    }
+
+    public function testAKeyThatTheRowHoldsEmptyIsMadeAndAnExistingOneIsKeptByASecondReader(): void
+    {
+        $db = $this->db();
+        $db->run("DELETE FROM {settings} WHERE name = 'suppression_key'");
+        $db->run("INSERT INTO {settings} (name, value) VALUES ('suppression_key', '')");
+        $first = Suppression::fingerprint($db, 'jane@example.com');
+        $this->assertNotNull($first);
+        $stored = (new Settings($db))->raw('suppression_key');
+        $this->assertNotSame('', $stored, 'an empty row is filled');
+        // a second process that read the setting as empty before the first one wrote it: its insert is ignored, it reads the first key
+        $db->insertIgnore('settings', ['name' => 'suppression_key', 'value' => 'a key that lost the race']);
+        $this->assertSame($first, Suppression::fingerprint($db, 'jane@example.com'));
+        $this->assertSame($stored, (new Settings($db))->raw('suppression_key'));
     }
 }

@@ -48,7 +48,8 @@ final class Subscribers extends Module
 
     /**
      * An administrator puts an address back on the lists: the entry "unsubscribed" or "bounced" is lifted (the person asked to, or the mailbox works
-     * again). "Erased" is never lifted here: it is the proof that a person's data was erased, and only the person subscribing again by the link does.
+     * again). "Erased" is never lifted, here or anywhere else: it is the proof that a person's data was erased, so an erased address never subscribes again
+     * (the sign-up answers the same for every address, so nobody learns who was erased).
      */
     protected function actionLift(): Response
     {
@@ -68,6 +69,7 @@ final class Subscribers extends Module
     {
         $o = $this->request->isPost() ? $this->db->one('SELECT email, status FROM {subscribers} WHERE subscriber_id = ?', [$this->idParam('subscriber_id')]) : null;
         if ($o !== null) {
+            Suppression::add($this->db, (string) $o['email'], Suppression::UNSUBSCRIBED); // a restore of an older backup must not put them back on the list
             $this->db->delete('subscribers', ['subscriber_id' => $this->idParam('subscriber_id')]);
             if ((int) $o['status'] === 1) {
                 \Talea\Core\Newsletter::enqueue($this->app, (string) $o['email'], 'remove'); // from the mailing service too

@@ -48,7 +48,7 @@ final class NewElementsTest extends SiteTestCase
             ]]],
         ]]]]]);
 
-        $this->assertStringContainsString('content.plans.link', $answer, 'MCP: save_build reports the rejected plan link (inside an item)');
+        $this->assertStringContainsString('content.plans[1].link', $answer, 'MCP: save_build reports the rejected plan link (inside an item, with its number)');
     }
 
     public function testTheBuildIsStoredInEnglishKeys(): void

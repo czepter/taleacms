@@ -515,6 +515,7 @@ O link é válido por %d dias.
     '[Form from the old page: its fields could not be read. Add a form with the same fields.]' => '[Formulário da página antiga: não foi possível ler os campos. Adicione um formulário com os mesmos campos.]',
     '[ID]' => '[CNPJ]',
     '[Postcode and city]' => '[CEP e cidade]',
+    '[Sound from the old page: upload it to Media and add a Video element.]' => '[Áudio da página antiga: envie-o para Mídia e adicione um elemento Vídeo.]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[A página inicial do site migrado vai aqui: publique a página inicial importada e defina-a como página inicial.]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[Vídeo da página antiga: envie-o para Mídia e adicione um elemento Vídeo.]',
     'after scrolling half the page' => 'depois de rolar meia página',

@@ -492,10 +492,13 @@ final class Db
         $cond = implode(' AND ', array_map(fn (string $c): string => $this->quoteName($c) . ' = ?', array_keys($where)));
         $sql = sprintf('UPDATE {%s} SET %s WHERE %s', $table, $set, $cond);
         $before = $this->journal !== null && AgentJournal::journaled($table) ? $this->journal->rowsWhere($table, $cond, array_values($where)) : null;
+        // what depends on the row (the text of a component in the pages that use it, the fields of a collection in its items) is stale after the write
+        $stale = SearchStale::watches($table, $data) ? SearchStale::before($this, $table, $data, $cond, array_values($where)) : [];
         $count = $this->withoutJournal(fn (): int => $this->run($sql, [...array_values($data), ...array_values($where)])->rowCount());
         if ($before !== null) {
             $this->journal?->record($table, $before);
         }
+        $stale !== [] && SearchStale::after($this, $table, $stale);
 
         return $count;
     }
@@ -508,10 +511,12 @@ final class Db
         }
         $cond = implode(' AND ', array_map(fn (string $c): string => $this->quoteName($c) . ' = ?', array_keys($where)));
         $before = $this->journal !== null && AgentJournal::journaled($table) ? $this->journal->rowsWhere($table, $cond, array_values($where)) : null;
+        $stale = $table === 'components' ? SearchStale::beforeDelete($this, $table, $cond, array_values($where)) : []; // the pages that showed its text
         $count = $this->withoutJournal(fn (): int => $this->run(sprintf('DELETE FROM {%s} WHERE %s', $table, $cond), array_values($where))->rowCount());
         if ($before !== null) {
             $this->journal?->record($table, $before);
         }
+        $stale !== [] && SearchStale::after($this, $table, $stale);
 
         return $count;
     }

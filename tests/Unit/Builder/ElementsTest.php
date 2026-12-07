@@ -41,7 +41,7 @@ final class ElementsTest extends TestCase
             ['type' => 'timeline', 'id' => 'to1', 'content' => ['milestones' => [['date' => '2020', 'name' => 'Start', 'content' => '<p onclick="x">Text</p>'], ['date' => '', 'name' => '', 'content' => '<p>skip</p>'], ['date' => 'Today', 'name' => '', 'content' => '']]]],
         ]]);
         [$f9Pricing, $f9Hotspots, $f9BeforeAfter, $f9Timeline] = $f9Build['children'];
-        $this->assertSame(['', '/order', '', ['children[0].content.plans.link', 'children[2].content.after_image'], 100, 0, 100, '', '<p>Text</p>', ''], [
+        $this->assertSame(['', '/order', '', ['children[0].content.plans[0].link', 'children[2].content.after_image'], 100, 0, 100, '', '<p>Text</p>', ''], [
             $f9Pricing['content']['plans'][0]['link'], $f9Pricing['content']['plans'][1]['link'], $f9Pricing['content']['plans'][1]['period'], array_keys($f9Errors),
             $f9Hotspots['content']['points'][0]['x'], $f9Hotspots['content']['points'][0]['y'], $f9BeforeAfter['content']['divider_position'], $f9BeforeAfter['content']['after_image'], $f9Timeline['content']['milestones'][0]['content'], $f9Timeline['content']['milestones'][0]['src']], '2.12 sanitize: a plan link is checked like a button, the hotspot position is clamped to 0–100, the divider too, timeline HTML is cleaned, item defaults filled in');
         $this->assertSame([[true, 'One'], [false, 'Two'], [false, 'Three']], \Talea\Builder\Elements\PricingTable::features("One\n- Two\n  \n-\n -Three "), '2.12 PricingTable::features – a line starting with "-" is not included, blank lines and a bare dash are skipped');

@@ -2166,6 +2166,8 @@ window.TALEA_TRANSLATIONS = {
 	"The device did not confirm that a user was present.": "Das Gerät hat die Anwesenheit eines Benutzers nicht bestätigt.",
 	"The device offered an algorithm the system does not support.": "Das Gerät hat einen Algorithmus angeboten, den das System nicht unterstützt.",
 	"The device's public key could not be read.": "Der öffentliche Schlüssel des Geräts konnte nicht gelesen werden.",
+	"The display condition “filled” names %s, which this item does not have – check the spelling.": "Die Anzeigebedingung „ausgefüllt“ nennt %s, was dieser Eintrag nicht hat – bitte die Schreibweise prüfen.",
+	"The display condition “filled” needs an item (a collection item template, a Collection list or a component) – there is none here, so this element never appears.": "Die Anzeigebedingung „ausgefüllt“ braucht einen Eintrag (eine Vorlage für Sammlungseinträge, eine Sammlungsliste oder eine Komponente) – hier gibt es keinen, deshalb erscheint dieses Element nie.",
 	"The domain of the old site does not exist or points to an internal network.": "Die Domain der alten Website existiert nicht oder verweist auf ein internes Netzwerk.",
 	"The draft could not be saved.": "Der Entwurf konnte nicht gespeichert werden.",
 	"The dropdown opens": "Das Dropdown öffnet sich",

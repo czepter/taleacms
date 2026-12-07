@@ -237,7 +237,7 @@ final class HtmlConverter
             $htmlTag === 'blockquote' => $this->quote($el),
             $htmlTag === 'hr' => Build::fresh('divider'),
             $htmlTag === 'form' => $this->form($el),
-            in_array($htmlTag, ['iframe', 'video'], true) && ($video = $this->video($el)) !== null => $video,
+            in_array($htmlTag, ['iframe', 'video', 'audio'], true) && ($video = $this->video($el)) !== null => $video,
             $htmlTag === 'iframe' && ($frame = $this->mapOrEmbed($el)) !== false => $frame, // null: a map that could not be read (noted)
             in_array($htmlTag, ['svg', 'iframe', 'video', 'picture', 'audio'], true) => $this->customHtml($el),
             default => Build::fresh('text', ['html' => '<p>' . trim($el->innerHTML) . '</p>']),
@@ -450,6 +450,10 @@ final class HtmlConverter
         }
         if (preg_match('#(?:player\.vimeo\.com/video/|//vimeo\.com/)(\d+)#', $src, $m)) {
             return Build::fresh('video', ['url' => 'https://vimeo.com/' . $m[1], 'title' => $title]);
+        }
+        if (in_array(strtolower($el->localName), ['video', 'audio'], true) && preg_match('#^/(?!/)[^?\#]*\.(?:mp4|webm|m4v|mp3|m4a|ogg|oga|wav|aac)$#i', $src)) {
+            // a file on this site (Media): the Video element plays video and sound
+            return Build::fresh('video', ['url' => $src, 'title' => $title]);
         }
 
         return null;
@@ -728,6 +732,8 @@ final class HtmlConverter
         if (!isset(Style::STATUSES[$state])) {
             return;
         }
+        $sizeWord = false; // background-size and background-repeat share one style word: a size read in this rule is kept, the pattern is left out
+        $repeatAt = null;
         foreach (preg_split('/;(?![^(]*\))/', $declarations) ?: [] as $d) {
             if (!str_contains($d, ':')) {
                 continue;
@@ -737,6 +743,20 @@ final class HtmlConverter
             if ($properties === null) {
                 $this->messages[] = 'Class .' . $className . ' (' . $state . '): the builder cannot do the declaration “' . mb_substr(trim($d), 0, 60) . '” in this state – left out.';
                 continue;
+            }
+            $property = strtolower($property);
+            if ($property === 'background-size') {
+                $sizeWord = true;
+                if ($repeatAt !== null) {
+                    $this->messages[] = 'Class .' . $className . ' (' . $state . '): “' . $repeatAt . '” is left out – a background has one size word in the builder (' . $properties['background_size'] . '), it cannot also repeat.';
+                    $repeatAt = null;
+                }
+            } elseif ($property === 'background-repeat') {
+                if ($sizeWord) {
+                    $this->messages[] = 'Class .' . $className . ' (' . $state . '): the declaration “' . mb_substr(trim($d), 0, 60) . '” is left out – the builder keeps the size word of this rule (' . ($this->classStyles[$className][$state]['background_size'] ?? '') . ').';
+                    continue;
+                }
+                $repeatAt = mb_substr(trim($d), 0, 60);
             }
             $this->classStyles[$className][$state] = array_merge($this->classStyles[$className][$state] ?? [], $properties);
         }

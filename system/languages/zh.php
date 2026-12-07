@@ -1224,6 +1224,7 @@ The link works for %d days.
     '[Question 3]' => '[问题 3]',
     '[Role, company]' => '[职位，公司]',
     '[Role]' => '[职位]',
+    '[Sound from the old page: upload it to Media and add a Video element.]' => '[旧页面中的音频：请上传到媒体库并添加“视频”元素。]',
     '[Street and number]' => '[街道和门牌号]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[迁移后网站的首页将放在这里：发布导入的首页，并将其设为首页。]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[旧页面中的视频：请上传到媒体库并添加“视频”元素。]',

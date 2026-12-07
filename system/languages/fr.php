@@ -1156,6 +1156,7 @@ Le lien est valable %d jours.
     '[Question 3]' => '[Question 3]',
     '[Role, company]' => '[Fonction, entreprise]',
     '[Role]' => '[Fonction]',
+    '[Sound from the old page: upload it to Media and add a Video element.]' => '[Son de l’ancienne page : téléversez-le dans Médias et ajoutez un élément Vidéo.]',
     '[Street and number]' => '[Rue et numéro]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[La page d’accueil du site déplacé viendra ici : publiez la page d’accueil importée et définissez-la comme page d’accueil.]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[Vidéo de l’ancienne page : téléversez-la dans Médias et ajoutez un élément Vidéo.]',

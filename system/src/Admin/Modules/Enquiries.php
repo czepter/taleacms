@@ -223,11 +223,15 @@ final class Enquiries extends Module
 
     protected function actionReplyDelete(): Response
     {
-        if ($this->request->isPost() && $this->canWriteReplies()) {
-            \Talea\Core\SavedReplies::delete($this->db, $this->request->post('reply'));
+        $params = array_filter(['language' => $this->request->post('language')]);
+        if (!$this->request->isPost() || !$this->canWriteReplies()) {
+            return $this->back('Only administrators and editors can change the saved replies.', 'replies', $params, 'error');
+        }
+        if (!\Talea\Core\SavedReplies::delete($this->db, $this->request->post('reply'))) {
+            return $this->back('The saved reply does not exist.', 'replies', $params, 'error');
         }
 
-        return $this->back('The saved reply was deleted.', 'replies', array_filter(['language' => $this->request->post('language')]));
+        return $this->back('The saved reply was deleted.', 'replies', $params);
     }
 
     /** Puts a saved reply, with the customer's name, the topic and the company filled in, into the enquiry's drafted reply. */
@@ -426,7 +430,7 @@ final class Enquiries extends Module
             if ($result['kept_testimonials'] !== []) {
                 $message .= ' ' . t('A testimonial the person sent stays in References – remove it there if they ask.');
             }
-            $message .= ' ' . t('Backups made before may still hold the data for up to %d days; a restore of such a backup erases the person again.', $result['backups_kept_days']);
+            $message .= ' ' . \Talea\Core\PersonalData::keptText($result['backups_kept_days']);
 
             return $this->back($message, 'personal');
         }

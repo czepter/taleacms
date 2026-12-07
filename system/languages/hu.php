@@ -1224,6 +1224,7 @@ A link %d napig érvényes.
     '[Question 3]' => '[3. kérdés]',
     '[Role, company]' => '[Beosztás, cég]',
     '[Role]' => '[Beosztás]',
+    '[Sound from the old page: upload it to Media and add a Video element.]' => '[Hang a régi oldalról: töltse fel a Médiába, és adjon hozzá Videó elemet.]',
     '[Street and number]' => '[Utca és házszám]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[Ide kerül az áthelyezett weboldal főoldala: tegye közzé az importált főoldalt, és állítsa be kezdőoldalnak.]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[Videó a régi oldalról: töltse fel a Médiába, és adjon hozzá Videó elemet.]',
