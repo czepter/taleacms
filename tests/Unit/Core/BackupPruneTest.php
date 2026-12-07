@@ -45,7 +45,7 @@ final class BackupPruneTest extends TestCase
     {
         $oldest = '';
         for ($n = 1; $n <= 11; $n++) {
-            $name = $this->make($n, 1_700_000_000 + $n * 60);
+            $name = $this->make($n, time() - 86400 + $n * 60);
             $oldest = $oldest === '' ? $name : $oldest;
         }
         Backup::prune($this->dir, $oldest);
@@ -61,7 +61,7 @@ final class BackupPruneTest extends TestCase
     {
         $first = '';
         for ($n = 1; $n <= 11; $n++) {
-            $name = $this->make($n, 1_700_000_000);
+            $name = $this->make($n, time() - 86400);
             $first = $first === '' ? $name : $first;
         }
         Backup::prune($this->dir);

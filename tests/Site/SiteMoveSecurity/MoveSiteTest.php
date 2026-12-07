@@ -79,11 +79,11 @@ final class MoveSiteTest extends SiteTestCase
         $site->exec("DELETE FROM tl_facts WHERE fact_key IN ('n55promo', 'n55note')");
 
         $page = $site->admin()->get('/admin.php?module=transfer');
-        preg_match('/export-[0-9]*-[0-9]*\.zip/', $page->body, $m);
+        preg_match('/export-[0-9a-z-]+\.zip/', $page->body, $m);
         $export = $m[0] ?? '';
         $this->assertNotSame('', $export, 'the export is listed');
         $zipFile = $site->workDir('move') . '/presun.zip';
-        file_put_contents($zipFile, $site->admin()->get('/admin.php?module=transfer&action=download&file=' . $export)->body);
+        file_put_contents($zipFile, $site->admin()->postAdmin('/admin.php?module=transfer&action=download', ['file' => $export])->body);
         $site->exec("DELETE FROM tl_booking_services WHERE name = 'Move test'");
 
         $zip = new \ZipArchive();

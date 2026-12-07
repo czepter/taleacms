@@ -19,7 +19,7 @@ final class SiteHealth
     public static function site(Db $siteDb): array
     {
         return [
-            'enquiries' => (int) $siteDb->value("SELECT COUNT(*) FROM {enquiries} WHERE status < 2 AND deleted_at IS NULL AND category <> 'spam'"),
+            'enquiries' => (int) $siteDb->value("SELECT COUNT(*) FROM {enquiries} WHERE status <> 2 AND deleted_at IS NULL AND category <> 'spam'"),
             'broken_links' => (int) $siteDb->value('SELECT COUNT(*) FROM {broken_links}'),
         ];
     }

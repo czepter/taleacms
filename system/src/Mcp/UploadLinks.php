@@ -60,7 +60,7 @@ final class UploadLinks
             return self::error(403, 'The connection may no longer upload files.');
         }
         $arguments = ['filename' => $link['filename'], 'alt' => $link['alt'], 'folder' => $link['folder_id']];
-        $refusal = \Talea\Core\Guardrails::refusal($app, 'upload_file', Catalog::access('upload_file'), $arguments, (string) $user['connection_name']);
+        $refusal = \Talea\Core\Guardrails::refusal($app, 'upload_file', Catalog::access('upload_file'), $arguments);
         if ($refusal !== null) {
             return self::error(403, $refusal);
         }
@@ -83,7 +83,7 @@ final class UploadLinks
             return $size === 0 ? self::error(400, 'The request has no file: send it as the body, e.g. curl -T photo.jpg <link>.')
                 : self::error(413, 'The file is larger than the server allows (' . \Talea\Core\Files::limitText() . ').');
         }
-        $db->journal = \Talea\Core\AgentJournal::start($db, (string) $user['connection_name'], 'upload_file');
+        $db->journal = \Talea\Core\AgentJournal::start($db, (string) $user['connection_name'], 'upload_file', userId: (int) $user['user_id']);
         try {
             $result = (new Tools($app))->receiveUpload($arguments, $temporary);
         } catch (\InvalidArgumentException | \DomainException $e) {

@@ -328,8 +328,10 @@ PHP);
         $this->assertSame('down@example.cz', $site->value("SELECT GROUP_CONCAT(email) FROM tl_enquiries WHERE email IN ('down@example.cz','closed@example.cz')"),
             "CAPTCHA: when the provider is down the owner's choice decides");
 
-        $site->mcp('update_settings', ['settings' => ['captcha_secret' => 'stolen', 'captcha_provider' => 'hcaptcha']]);
+        $site->mcp('update_settings', ['settings' => ['captcha_secret' => 'stolen', 'captcha_provider' => 'hcaptcha', 'captcha_site_key' => 'other', 'captcha_fail_open' => '1']]);
         $this->assertSame('test-secret', $site->settingValue('captcha_secret'), 'CAPTCHA: Claude cannot set the secret key');
+        $this->assertSame(['recaptcha', 'test-site', '0'], [$site->settingValue('captcha_provider'), $site->settingValue('captcha_site_key'), $site->settingValue('captcha_fail_open')],
+            'CAPTCHA: nor switch the service, its site key or what happens when it is down – the administration asks for a proof for them');
         $this->assertStringNotContainsString('test-secret', $this->answerRaw($site->mcp('update_settings', [])), 'CAPTCHA: Claude cannot read the secret key');
         $site->exec("DELETE FROM tl_settings WHERE name LIKE 'captcha_%'");
     }
@@ -436,8 +438,8 @@ PHP);
         $this->assertSame('done', $this->fieldOf($text, 'phase'), 'website import finished');
         $attention = json_decode($text, true)['attention'] ?? [];
         $this->assertCount(2, $attention, 'website import: the video file and the document that is no document need the owner');
-        $this->assertStringContainsString('A video file was not brought over', (string) ($attention[0] ?? ''), 'website import: and says so');
-        $this->assertStringContainsString('fake.pdf could not be brought over', (string) ($attention[1] ?? ''), 'website import: a document that could not be brought over is reported (#339)');
+        $this->assertStringContainsString('A video file was not brought over', (string) ($attention[1] ?? ''), 'website import: and says so');
+        $this->assertStringContainsString('fake.pdf could not be brought over', (string) ($attention[0] ?? ''), 'website import: a document that could not be brought over is reported (#339)');
 
         $this->assertSame('About us:0|Our first post:0:2024-05-06', $site->value("SELECT CONCAT((SELECT CONCAT(title, ':', visible) FROM tl_pages WHERE slug = 'our-story'), '|', (SELECT CONCAT(title, ':', visible, ':', DATE(published_at)) FROM tl_news WHERE title = 'Our first post'))"),
             'website import: pages hidden, the post as a hidden news item');

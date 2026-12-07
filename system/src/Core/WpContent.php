@@ -22,7 +22,7 @@ final class WpContent
     ];
 
     /** Tags the editor does not know but that have a close replacement. */
-    private const array TAG_REPLACEMENTS = ['h1' => 'h2', 'h5' => 'h4', 'h6' => 'h4'];
+    public const array TAG_REPLACEMENTS = ['h1' => 'h2', 'h5' => 'h4', 'h6' => 'h4'];
 
     /** These tags disappear together with their content (for other disallowed ones at least their text stays). */
     private const array DISCARD = ['script', 'style', 'iframe', 'object', 'embed', 'applet', 'form', 'noscript', 'svg', 'math', 'template', 'head', 'title', 'meta', 'link', 'base',
@@ -261,11 +261,11 @@ final class WpContent
         }
         self::sanitizeNode($doc, $body, $mediaIds);
         self::normalizeRoot($doc, $body);
+        Html::tidyNoBreakSpaces($body); // v&nbsp;Praze stays; a no-break space beside a space or at the edge of a paragraph is a layout habit and goes
         $output = '';
         foreach ($body->childNodes as $n) {
             $output .= Html::outer($n) . ($n instanceof \Dom\Element ? "\n" : '');
         }
-        $output = str_replace(['&nbsp;', "\u{00A0}"], ' ', $output);
 
         // cleanup outside code samples: line breaks at the edge of a paragraph and empty lines mean nothing
         return trim(self::outsideCode($output, fn (string $part): string => (string) preg_replace(['#<p>(?:\s*<br>)+\s*#', '#(?:\s*<br>)+\s*</p>#', "/\n{2,}/"], ['<p>', '</p>', "\n"], $part)));

@@ -101,6 +101,9 @@ final class Style
             'linear-gradient(180deg, transparent, rgb(0 0 0 / 0.55))' => 'darken at the bottom (over a photo)',
         ]],
         'background_focal' => ['background-position', 'focal', 'background', 'Background focal point', null],
+        'background_size' => ['background-size', 'choice', 'background', 'Background image size', ['cover' => 'fill the area', 'contain' => 'whole image', 'auto' => 'original size', 'repeat' => 'repeat as a pattern']],
+        'background_position' => ['background-position', 'choice', 'background', 'Background image position', ['center' => 'centre', 'top' => 'top', 'bottom' => 'bottom', 'left' => 'left', 'right' => 'right',
+            'top left' => 'top left', 'top right' => 'top right', 'bottom left' => 'bottom left', 'bottom right' => 'bottom right']],
         'background_attachment' => ['background-attachment', 'choice', 'background', 'Background image on scroll', ['fixed' => 'stays fixed (parallax)', 'scroll' => 'scrolls with content']],
         'overlay' => ['--tl-overlay', 'color', 'background', 'Image overlay (colour)', null],
         'border' => ['border', 'border', 'background', 'Border', ['none' => 'none', '1px solid var(--tl-color-line)' => 'thin', '2px solid currentColor' => 'strong', '2px solid var(--tl-color-primary)' => 'in the primary colour']],
@@ -111,7 +114,7 @@ final class Style
         'shadow' => ['box-shadow', 'shadow', 'background', 'Shadow', null],
         'opacity' => ['opacity', 'choice', 'background', 'Opacity', ['1' => 'none', '0.8' => '80 %', '0.6' => '60 %', '0.4' => '40 %']],
         'overflow' => ['overflow', 'choice', 'background', 'Overflow', ['hidden' => 'clip', 'visible' => 'keep']],
-        'position' => ['position', 'choice', 'advanced', 'Placement', ['relative' => 'normal (anchor for nested)', 'sticky' => 'sticky on scroll', 'absolute' => 'free within parent', 'fixed' => 'fixed in window']],
+        'position' => ['position', 'choice', 'advanced', 'Placement', ['static' => 'static (in the flow)', 'relative' => 'normal (anchor for nested)', 'sticky' => 'sticky on scroll', 'absolute' => 'free within parent', 'fixed' => 'fixed in window']],
         'top' => ['top', 'space', 'advanced', 'From top', null],
         'bottom' => ['bottom', 'space', 'advanced', 'From bottom', null],
         // the start and end sides (left and right in a left-to-right language, mirrored in Arabic); the stored keys keep their names
@@ -162,6 +165,9 @@ final class Style
 
     /** The states where a focal point may be set (Build::sanitize drops the others): the image does not change on hover. */
     public const array FOCAL_STATES = ['base', 'tablet', 'mobile'];
+
+    /** The CSS value of a stored background size word (a pattern is size auto plus background-repeat). */
+    public const array BACKGROUND_SIZES = ['cover' => 'cover', 'contain' => 'contain', 'auto' => 'auto', 'repeat' => 'auto'];
 
     /** The layer scale of a Compose section: name => z-index. */
     public const array LAYERS = ['below' => -1, 'base' => 0, 'above' => 1, 'top' => 2];
@@ -218,7 +224,7 @@ final class Style
         [, $type, , , $options] = self::PROPERTIES[$key];
 
         return match ($type) {
-            'choice' => isset($options[$value]) ? ($key === 'layer' ? (string) self::LAYERS[$value] : $value) : null,
+            'choice' => isset($options[$value]) ? ($key === 'layer' ? (string) self::LAYERS[$value] : ($key === 'background_size' && $value === 'repeat' ? 'auto' : $value)) : null,
             'space' => isset(DesignSystem::SPACES[$value]) ? 'var(--tl-space-' . $value . ')' : (preg_match(self::LENGTH_PATTERN, $value) ? $value : null),
             'length' => preg_match(self::LENGTH_PATTERN, $value) ? $value : null,
             'step' => in_array($value, DesignSystem::STEPS, true) ? 'var(--tl-step-' . $value . ')' : (preg_match(self::LENGTH_PATTERN, $value) ? $value : null),
@@ -255,6 +261,15 @@ final class Style
         // the background shorthand with only a color (background: #EFECE5) is the background color
         if ($property === 'background' && preg_match('/^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([^()]*\)|var\(--tl-color-[a-z0-9-]+\)|[a-z]+)$/i', $value)) {
             $property = 'background-color';
+        }
+        if ($property === 'background-size') {
+            return in_array($value, ['cover', 'contain', 'auto'], true) ? ['background_size' => $value] : null; // a measured size has no word
+        }
+        if ($property === 'background-repeat') {
+            return $value === 'repeat' ? ['background_size' => 'repeat'] : null; // the other values are what the words already say
+        }
+        if ($property === 'background-position' && ($word = self::positionWord($value)) !== null) {
+            return ['background_position' => $word];
         }
         if (in_array($property, ['align-items', 'align-self', 'justify-content'], true)) {
             $value = ['flex-start' => 'start', 'flex-end' => 'end'][$value] ?? $value;
@@ -332,6 +347,23 @@ final class Style
         }
 
         return null;
+    }
+
+    /** A background position of keywords ("left top", "center bottom") as the builder's word ("top left", "bottom"); null = not keywords. */
+    private static function positionWord(string $value): ?string
+    {
+        $words = preg_split('/\s+/', strtolower(trim($value))) ?: [];
+        if (count($words) > 2 || array_diff($words, ['center', 'top', 'bottom', 'left', 'right']) !== []) {
+            return null;
+        }
+        $vertical = array_values(array_intersect($words, ['top', 'bottom']));
+        $horizontal = array_values(array_intersect($words, ['left', 'right']));
+        if (count($vertical) > 1 || count($horizontal) > 1) {
+            return null;
+        }
+        $word = trim(implode(' ', array_merge($vertical, $horizontal)));
+
+        return $word === '' ? 'center' : $word;
     }
 
     /** Color: a design system token, or a safely written custom color. */
@@ -417,6 +449,8 @@ final class Style
             $rows = [];
             $image = null;
             $focal = null;
+            $size = null;
+            $position = null;
             $gradient = null;
             $animations = [];
             if (isset($properties['text_style'])) {
@@ -453,6 +487,14 @@ final class Style
                     $focal = $css; // written below: it replaces the centre of the background image, or stands alone in a state without one
                     continue;
                 }
+                if ($key === 'background_size') {
+                    $size = $value; // the stored word: "repeat" is written as size auto + repeat below
+                    continue;
+                }
+                if ($key === 'background_position') {
+                    $position = $css; // a side or corner set on purpose wins over the focal point of the same state
+                    continue;
+                }
                 $rows[] = $property . ': ' . $css;
                 if ($key === 'gradient') {
                     $gradient = $css; // over a background image of the same state it is a layer on the photo (darken at the bottom), not lost
@@ -475,10 +517,20 @@ final class Style
                 }
                 // the background image always covers the area; an optional overlay (--tl-overlay) goes over it for text legibility
                 $rows[] = 'background-image: ' . ($gradient !== null ? $gradient . ', ' : '') . 'linear-gradient(var(--tl-overlay, transparent), var(--tl-overlay, transparent)), url("' . $image . '")';
-                $rows[] = 'background-size: cover';
-                $rows[] = 'background-position: ' . ($focal ?? 'center');
-            } elseif ($focal !== null) {
-                $rows[] = 'background-position: ' . $focal;
+                $rows[] = 'background-size: ' . self::BACKGROUND_SIZES[$size ?? 'cover'];
+                $rows[] = 'background-position: ' . ($position ?? $focal ?? 'center');
+            } else {
+                // a state without an image of its own changes how the image of the larger size sits
+                if ($size !== null) {
+                    $rows[] = 'background-size: ' . self::BACKGROUND_SIZES[$size];
+                }
+                if ($position !== null || $focal !== null) {
+                    $rows[] = 'background-position: ' . ($position ?? $focal);
+                }
+            }
+            if ($size !== null) {
+                // an image that is not covering must not tile unless a pattern was asked for; "cover" set on purpose also undoes a pattern of a larger size
+                $rows[] = 'background-repeat: ' . ($size === 'repeat' ? 'repeat' : 'no-repeat');
             }
             if ($focal !== null) {
                 $rows[] = '--tl-bg-focal: ' . $focal; // a section's background video follows the same point

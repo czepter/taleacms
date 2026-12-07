@@ -157,9 +157,13 @@ final class Users extends Module
         }
         $reactivated = $before !== null && (bool) $before['blocked'] && !$data['blocked'];
         $totpReset = !$isSelf && $r->postBool('totp_reset');
-        $this->db->transaction(function () use (&$id, $data, $modules, $sites, $sitesShown, $limited, $reactivated, $totpReset, $r): void {
+        $emailChanged = $before !== null && strcasecmp((string) $before['email'], (string) $data['email']) !== 0;
+        $this->db->transaction(function () use (&$id, $data, $modules, $sites, $sitesShown, $limited, $reactivated, $totpReset, $emailChanged, $r): void {
             if ($id > 0) {
                 $this->db->update('users', $data, ['user_id' => $id]);
+                if ($emailChanged) {
+                    \Talea\Admin\PasswordReset::clearLink($this->db, $id); // an invitation sent to a wrong address ends with it
+                }
                 if ($totpReset) {
                     $this->db->delete('user_passkeys', ['user_id' => $id]); // a passkey is a second factor too: the account is left with the password only
                     $this->app->auth()->forgetOtherDevices($id); // and a remembered sign-in must not outlive the lost phone
@@ -306,7 +310,7 @@ final class Users extends Module
         }
         $token = $this->idParam('token_id', 'api_tokens');
         $client = $this->request->post('client_id');
-        $removed = $token > 0 ? $this->db->delete('api_tokens', ['token_id' => $token, 'user_id' => $id]) : ($client !== '' ? $this->db->delete('api_tokens', ['user_id' => $id, 'client_id' => $client]) : 0);
+        $removed = $token > 0 ? $this->db->delete('api_tokens', ['token_id' => $token, 'user_id' => $id]) : ($client !== '' ? \Talea\Front\OAuth::revokeClient($this->db, $id, $client) : 0);
 
         return $this->back($removed > 0 ? 'The connection has been revoked – Claude can no longer sign in with it.' : 'The connection no longer exists.', 'edit', ['id' => $this->publicId($id)], $removed > 0 ? 'ok' : 'error');
     }

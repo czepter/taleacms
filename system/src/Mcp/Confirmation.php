@@ -27,21 +27,21 @@ final class Confirmation
 
     /**
      * tool => [when a call acts, what it does]. Conditions: confirm = confirm is true; send = send is not empty;
-     * unless_unschedule = every call but taking a scheduled newsletter back; registration_action = a known action;
-     * always = every call.
+     * newsletter_send = a newsletter that goes out: not taking a scheduled one back, and with the audience and the number of subscribers the
+     * user was shown (a call without them is refused by the tool and needs no code); registration_action = a known action; always = every call.
      *
      * @var array<string, array{0: string, 1: 'email'|'erase'}>
      */
     public const array TOOLS = [
         'cancel_booking' => ['confirm', 'email'], 'confirm_booking' => ['confirm', 'email'], 'decline_booking' => ['confirm', 'email'],
         'propose_booking_times' => ['confirm', 'email'], 'update_registration' => ['registration_action', 'email'], 'cancel_course' => ['always', 'email'],
-        'send_newsletter' => ['unless_unschedule', 'email'], 'create_form_link' => ['send', 'email'],
+        'send_newsletter' => ['newsletter_send', 'email'], 'create_form_link' => ['send', 'email'],
         'erase_personal_data' => ['confirm', 'erase'], 'undo_agent_session' => ['confirm', 'erase'], 'delete_media' => ['always', 'erase'],
         'delete_collection' => ['always', 'erase'], 'delete_enquiry' => ['always', 'erase'],
     ];
 
     /** The conditions of TOOLS that needed() knows (ConfirmationTest fails on any other). */
-    public const array CONDITIONS = ['confirm', 'send', 'unless_unschedule', 'registration_action', 'always'];
+    public const array CONDITIONS = ['confirm', 'send', 'newsletter_send', 'registration_action', 'always'];
 
     /** What update_registration does with these actions: each may e-mail the person. */
     private const array REGISTRATION_ACTIONS = ['confirm', 'decline', 'cancel', 'promote'];
@@ -70,7 +70,7 @@ final class Confirmation
         return match ($condition) {
             'confirm' => ($arguments['confirm'] ?? null) === true,
             'send' => !empty($arguments['send']),
-            'unless_unschedule' => empty($arguments['unschedule']),
+            'newsletter_send' => empty($arguments['unschedule']) && is_string($arguments['audience'] ?? null) && $arguments['audience'] !== '' && is_int($arguments['recipients'] ?? null),
             'registration_action' => in_array($arguments['action'] ?? null, self::REGISTRATION_ACTIONS, true),
             'always' => true,
             default => true,

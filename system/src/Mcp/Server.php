@@ -268,7 +268,7 @@ final class Server
                 $arguments = \Talea\Mcp\PublicIds::in($this->app->db(), $name, $arguments, false);
             }
             // the site owner's guardrails (2.15) hold for every connection, on top of its access
-            $refusal = \Talea\Core\Guardrails::refusal($this->app, $name, Catalog::access($name), $arguments, (string) ($this->app->auth()->connection()['name'] ?? ''));
+            $refusal = \Talea\Core\Guardrails::refusal($this->app, $name, Catalog::access($name), $arguments);
             if ($refusal !== null) {
                 return ['content' => [['type' => 'text', 'text' => $refusal]], 'isError' => true];
             }
@@ -285,7 +285,7 @@ final class Server
             // every content row a change touches is journaled, so the whole Claude session can be undone (2.17, Core\AgentJournal)
             $db = $this->app->db();
             $db->journal = $tools->isWriteTool($name) && $name !== 'undo_agent_session'
-                ? \Talea\Core\AgentJournal::start($db, (string) ($this->app->auth()->connection()['name'] ?? 'Claude'), $name) : null;
+                ? \Talea\Core\AgentJournal::start($db, (string) ($this->app->auth()->connection()['name'] ?? 'Claude'), $name, userId: $this->app->auth()->id()) : null;
             try {
                 $result = $tools->call($name, $arguments);
                 $result = \Talea\Mcp\PublicIds::out($this->app->db(), $name, $result, $arguments);

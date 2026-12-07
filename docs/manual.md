@@ -50,10 +50,24 @@ backup codes when they run low, and choose **Sign in with a passkey only**: then
 longer signs you in, only a passkey, or the password with a passkey or a backup code – and the same holds for confirming
 changes. An older passkey that only works after the password offers **Register again**. Sensitive changes to other people –
 a password, e-mail address or two-factor reset, a new administrator, giving someone every section, weakening the two-factor
-or passkey-only setting – ask the administrator to confirm: no confirmation is needed within 10 minutes of signing in, otherwise
+or passkey-only setting – ask the administrator to confirm, and so do the changes that steer the whole site or its data: the head code of the site or of a
+page, script addresses and cookie code, the connections to the assistant, the mailing service, the mail server and the CAPTCHA (including what
+happens to forms while it is down), webhooks, backup settings, the site address (reset and invitation links are built from it), restoring a backup,
+connecting a connector and importing or exporting a site – also the backups, exports and archive imports of the Sites and Owners screens. An operator's
+row in a client's site has no password: it is asked to open the site again from the owner console. Claude cannot change the CAPTCHA settings, and the
+site address only over a full-access connection. A save that is refused keeps the other fields; what you typed
+stays in the form while you confirm: no confirmation is needed within 10 minutes of signing in, otherwise
 type your password or press **Confirm with your passkey**. An administrator's own row in Users has no password or e-mail field:
 those are changed in My account. If everyone with a passkey is locked out, see "Locked out by passkey-only sign-in" in
 docs/DEPLOYMENT.md.
+
+Changing the authenticator app or a passkey, turning two-factor sign-in off, or an administrator resetting someone's two-factor
+sign-in signs that account out everywhere else, as a new password does (the browser you did it in stays). A backup code works
+typed in capitals, with spaces or without its dashes. A link to set a password – an invitation, a reset, one an administrator
+sent – ends when the account signs in or its e-mail address changes, and a reset request from the sign-in page does not replace
+an invitation that is still valid. A failed sign-in is written to the change log without what was typed; a wrong second-step
+code is logged too, and when an account is locked after ten wrong tries the alert e-mail (Settings → System status) tells the
+administrators.
 
 ## 2. Page builder
 
@@ -85,6 +99,17 @@ page**, on the left the **Add / Structure** panel, on the right the properties o
   on mouse hover (and keyboard focus) and when pressed – separately for tablet and mobile too. A **typography style**
   (Section heading, Lead…) sets the font in one choice; compose a shadow or border with the pencil ✎ next to the field.
   Grids have a **grid editor**: columns, rows and named areas. **Copy style / Paste style** moves the look to another element.
+  A **background image** fills the area by default. Under **Background and border**, **Background image size** shows it whole
+  (*whole image*), at its *original size* or as a *repeating pattern*, and **Background image position** puts it in the centre,
+  at a side or in a corner – each differently on tablet and phone. A position set there wins over the focal point you drag on
+  the canvas; leave it empty to keep the focal point. Backgrounds that set neither look exactly as before.
+- **Links in a text:** a Text element's **Links in the text** shows its links as the site does, without underline until the
+  pointer or keyboard focus reaches them, or in the colour of the text around them.
+- **Decorative images:** switch **Decorative image** on an Image, Gallery or Hotspots image that adds nothing to the content (a
+  pattern, a flourish). It prints an empty description and is hidden from screen readers, so the description field and the
+  pre-publish check for it go away. An image that is a link still needs a description: a link has to have a name, so it is
+  flagged, in the pre-publish check as well as in the page check and the SEO marks of the preview. Imports and *build from HTML*
+  never mark an image decorative; that is your decision.
 - **Classes:** in the **Advanced** tab, give an element a class (e.g. `karta`). A class style applies to every element with
   that class across the site – ideal for a repeated look.
 - **Shortcuts:** Ctrl+Z undo, Ctrl+Shift+Z redo, Ctrl+D duplicate, Ctrl+C / Ctrl+V copy and paste (even between pages),
@@ -99,6 +124,11 @@ page**, on the left the **Add / Structure** panel, on the right the properties o
 - **Display conditions** (Advanced): show an element only between two dates (a promo banner), only to visitors or signed-in users,
   only in chosen language versions, or only when the address has a URL parameter (`?utm_campaign=jaro`, `?variant=b`).
   A page with a date, sign-in or URL parameter condition is assembled for every visit instead of being served from the page cache.
+  In a collection's detail template, inside a Collection list and in a component, **Only when one of these fields has a value**
+  shows an element only when at least one of the ticked fields of the item is filled – "Phone:" does not stand over nothing.
+  Outside an item (an ordinary page, a header or footer) nothing is ever filled, so the element never appears: the check before publishing
+  says so, and names a field the item does not have (a typo).
+  The item template Talea generates for a collection without its own template uses it for every field line.
 - **Saving and publishing:** changes save continuously as a **draft** – visitors see the published version until you
   press **Publish**. **Discard changes** restores the published version; **Versions** lists the last 20 publications.
   **Share** creates a link to the draft for a colleague or client: it opens without signing in, is valid for 1–7 days and is not indexed by search engines.
@@ -245,7 +275,9 @@ a `{{heading}}` tag. For each use, fill in the values in the Content panel; an e
    `{{url}}` (item page) or your own field tags into texts, images and links. The Content panel shows the available tags.
 
 The list supports **sorting** (also by a field, e.g. price), a **fixed filter**, **filter buttons** for visitors and
-**pagination**. When you enable **item pages** for a collection, each item gets an address `/collection/item`; design that
+**pagination**. On an item page the filter value can be a field of the item (`{{group}}`, related items); when that item
+leaves the field empty, the list shows its empty text (or nothing) instead of the whole collection. The builder's check and
+the site audit warn about such a filter on a page that has no item to read from. When you enable **item pages** for a collection, each item gets an address `/collection/item`; design that
 page in the builder via **Detail template**.
 
 On a site with **language versions**, give each item a language. A translated item keeps the same address, e.g.
@@ -343,7 +375,7 @@ starts from a template; change the wording, the subject or both, per language. P
 whose placeholder is missing is added at the end. **Back to the template** removes your change, and **Send me a test** mails the
 saved text to your own address with example values. Texts that were set on the Bookings screen moved here unchanged.
 
-Submitted messages are in **Enquiries → Inbox**: status (new, read, resolved), reply by email, CSV export. A deleted enquiry
+Submitted messages are in **Enquiries → Inbox**: status (new, read, waiting for the customer, resolved), reply by email, CSV export. A deleted enquiry
 goes to the **Trash** tab of the inbox and can be restored for 30 days; then it is deleted for good with its attachments. **Enquiries → Forms**
 lists every form of the site – on which page, site part, pop-up or item template it stands, whether it is published or only in a
 draft – with its answers; open a form to see its answers as a table, one column per field. A form that is no longer on any page
@@ -353,6 +385,27 @@ Menu button says something waits. When the form is on the
 page an ad or a newsletter links to, the enquiry also shows the **campaign** from the address (`utm_source`, `utm_medium`, `utm_campaign`…) –
 in the admin, the notification email, the CSV and the webhook, without cookies. Enquiries
 contain personal data, so they are deleted automatically after a set number of months (24 by default).
+
+**Waiting for the customer.** After you replied by e-mail, choose **After replying → Waiting for the customer’s answer** at the
+enquiry (the other choices are *Resolved* and *Still open*). The enquiry moves to its own tab, shows how many days it has been
+waiting, and still counts as open work. It comes back to *read* when you press **Customer answered**, or by itself when a new
+enquiry from the same e-mail address arrives; marking it as spam or anonymising it ends the waiting too. Claude sees the state
+(`waiting`, and `waiting_days`) in `list_enquiries` and sets it with `update_enquiry`.
+
+**Saved replies.** **Enquiries → Saved replies** keeps short answers you use again and again, up to 30 for each language
+version. Open an enquiry, choose one under *Saved reply* and press **Fill the drafted reply**: the text goes into the
+drafted reply with `{name}` (the customer), `{topic}` (what the form was about) and `{company}` filled in. Talea never sends
+it; you read it and reply by e-mail. Administrators and editors write the replies; Claude can read them with
+`list_saved_replies` and use one as the base of the draft it saves with `update_enquiry`.
+
+**Files in forms.** A **File** field takes one file up to 10 MB, but never more than the server accepts
+(`upload_max_filesize` and `post_max_size`). The visitor's browser checks the size before sending. A request the server
+drops because it is too large (PHP then receives no form at all) no longer loses the answers silently: the visitor is sent
+back to the form with a message that names both limits, and a file that is too large, of a type the form does not take or
+missing says so at its field. Site audit, the builder's check and Claude's check warn when a form allows larger files than
+the server accepts, and **System status** warns when the PHP extension *fileinfo* is missing (without it a file's type is
+recognised only by its first bytes, for PDF, images, ZIP and Office files). Each download of a file from an enquiry is written to the
+**Change log** with the person and the file.
 
 **Where leads came from.** Turn on **Settings → Cookies → Remember where leads came from** and every enquiry and newsletter
 sign-up also records the **first page of the visit**, its campaign and the site that sent the visitor – even when the form
@@ -393,6 +446,31 @@ opens; links to your site carry `utm` parameters, so **Statistics** show the vis
 recipients is kept only while sending – afterwards only the counts and dates remain. Claude can draft newsletters and send
 tests too, and sends to subscribers only when you ask.
 
+- **Who is written to.** Addresses that unsubscribed, were erased on request (Enquiries → Personal data) or bounced for good are
+  never written to; the newsletter counts them as *Skipped*, so recipients = sent + failed + skipped. A refused mailbox
+  (an address that does not exist) is remembered as bounced – but only when the mail server accepted other mail in the same
+  run, so a wrong server setting never fills the list. In **Subscribers** each such address says why it gets nothing, and an
+  administrator can send to an *unsubscribed* or *bounced* address again; an *erased* one stays erased for good – it never
+  receives a confirmation or a newsletter again, and the sign-up form answers the same for every address, so nobody learns who
+  was erased. Who is kept off the lists is stored as one-way fingerprints, never as addresses, and a restored backup does not
+  bring anyone back.
+- **Pause, resume, cancel.** A sending newsletter can be paused (Claude may do that too) and resumed or cancelled by a person with
+  the publishing permission; cancelling drops what was not sent. When 5 of the last 50 e-mails fail at the mail server, the
+  newsletter pauses itself and the author gets an e-mail – check **Settings → Mail**, then resume it.
+- **The sender in the footer.** Every newsletter names who sends it – company name, postal address, company ID and register entry from
+  **Business details** – says why the reader gets it (your own wording in **Settings → Mail**, one for each language version) and links
+  the privacy policy of the newsletter's language version, next to the unsubscribe link. Without the company name and the postal
+  address nothing is sent – also not at the planned time of a scheduled newsletter: if the details were cleared in the meantime it
+  goes back to a draft and says why. Addresses that bounce for good do not count towards the 5 failures that pause a send.
+- **Audience.** On a site with language versions a newsletter goes to everyone or to the subscribers who signed up in one language
+  version. The number on the Send button is the number sent: when it changed before the click, nothing is sent and you confirm
+  again. A scheduled newsletter keeps its audience and is counted again at its time; if the site no longer has that audience, it
+  goes back to a draft with the reason and is never widened to everyone.
+- **A news box on a form.** Add a field of the type *checkbox (news sign-up)* to a form with an e-mail field: one optional box with
+  your own wording, never ticked beforehand and never required. A tick only sends the confirmation e-mail; the person is a subscriber
+  after the link in it. The wording they saw, the page and the form are kept as the proof of the consent and shown in **Subscribers**,
+  in the CSV and in the personal data export.
+
 ## 8. Company details
 
 **Business details:** registered name, business type, company ID, VAT ID, address, phone, **opening hours** (one per
@@ -418,6 +496,10 @@ German has two forms of address, informal (du) and formal (Sie), chosen separate
 asks too). The texts for visitors follow **Settings → General → Form of address in German**, so you can use "du" in the admin and
 still address your customers with "Sie". Claude writes German texts for visitors in the form of address of the site, whatever the admin speaks to you.
 
+**Site search.** `/search` gives one list of pages, collection items and news, best match first, with the found words marked in a short excerpt and a true count (“Showing the best 100 of 340”). Capitals, accents and the German ß do not matter (“strasse” finds Straße, “lodz” finds Łódź), Cyrillic, Greek and Chinese, Japanese and Korean text are searched as they are, and there is no word stemming. A query needs a word of three characters (one is enough in Chinese, Japanese and Korean). Only what a visitor may see is found: published, not hidden from search engines (news too), not password protected, not for members only, in the language version of the page. What a page shows only to signed-in people or only on certain dates or addresses is not part of its searchable text. After an update the site fills its search in the background, a slice a minute; System status says how much is still missing. Claude searches the same way with `search_site`, and `list_pages` takes a `search` to find pages (hidden ones too).
+
+**What visitors search for.** **Statistics** list the most searched words and the words that found nothing – the content your site is missing. Only the words are kept, without cookies and without anything about the visitor, for 400 days; signed-in people, crawlers and previews are not counted, a visitor adds at most 100 searches a day, phone numbers and other long numbers are not kept, and nothing is counted while Statistics are switched off. `get_stats` gives Claude the same lists.
+
 System addresses are the same in every language: `/news`, `/news/category/…`, `/news/tag/…` and `/search`. With a custom
 news address (**Settings → General → News URL**) `/news` redirects permanently to it, so old links and search rankings keep working.
 
@@ -437,7 +519,9 @@ switcher** element to the footer (a dropdown that opens upwards) and turn off *L
 Administrators set up the AI under **Settings → AI**. Enable the **writing assistant** under **Features** – it uses your own key. Then choose a provider
 (Anthropic Claude, OpenAI, Google Gemini, Mistral), enter the API key and model under **Settings → AI → Your own AI key**. The **Instructions for the AI**
 and the **Guardrails for the AI** are on the same screen; the instructions (brand voice, words to use or avoid) hold for the writing assistant and for
-every Claude connection alike. Connecting Claude is a screen of its own for everyone who signs in: **AI → Claude connection**.
+every Claude connection alike. The hourly limit of changes counts everything one person's Claude connections change together, and
+each person's changes form their own sessions to undo (**Change log → AI sessions**), even when two colleagues name their connections alike.
+Connecting Claude is a screen of its own for everyone who signs in: **AI → Claude connection**.
 The assistant only suggests. Text goes to the provider only when you click an assistant button.
 
 - In the builder: **✨ Create a section with AI** (describe what it should contain) and **Rewrite with AI** on element text
@@ -527,7 +611,15 @@ drafts, keeps to your instructions, asks you instead of inventing facts and asks
 or sent.
 
 **Settings over the connection.** Besides the site name and company details, Claude can switch extensions and language
-versions, the cookie bar, SEO switches, analytics codes and the code in `<head>` – when you ask for it.
+versions, the cookie bar, SEO switches, analytics codes and the code in `<head>` – when you ask for it. A switch takes yes or no, on or
+off, true or false, 1 or 0; any other word is refused with the list of the allowed ones instead of switching the setting off.
+
+**What a save leaves out.** Every save of a build over the connection (`save_build`, `edit_build`, `build_from_html`,
+`insert_section`, `restore_build_version`) answers with `errors` as before and, only when the validator left something out or
+changed it, with `dropped`: one entry per item with the element's id, the path and the reason – an unknown element type,
+style, link or class, but also what used to go unnoticed (a content field the element does not have, such as a misspelt key; a
+text cut at its limit; a choice replaced by its default; tags an HTML field does not allow). A clean save has no `dropped`.
+`save_collection_items` saves up to 50 items of one collection in one call, each checked on its own.
 
 ## 11. Moving from WordPress or another Talea site
 
@@ -563,11 +655,28 @@ changed titles and says plainly when the old site could not be reached.
 
 **What comes over from an old page.** Besides text and images, forms, questions and answers, tabs, videos, maps, embedded
 booking pages, forms and players and counters become their builder elements; a form the old page draws with a script, a
-video file or a frame of an unknown service leaves a bracketed placeholder where it was, and **Needs your attention** lists
-them. PDF and office documents the page links to on the old site go into Media together with the images (at most 10 a
-page, 200 an import), the old page's `<title>` becomes its SEO title when it differs from the heading, and its share image
-the page's image. Claude reads an old page section by section with `read_old_page` (colours, fonts, HTML) to rebuild its
+video or sound file that could not be brought over or a frame of an unknown service leaves a bracketed placeholder where it
+was, and **Needs your attention** lists them. PDF and office documents the page links to on the old site go into Media
+together with the images, and so do its video and sound files (`<video>`, `<audio>` and links to mp4, webm, mp3, m4a, ogg
+and wav files): they play in the Video element and never point at the old host again (at most 10 files a page, 200 an
+import, 15 MB each, only from the old site's own domain; a larger file or one on another host is left out with a note). The
+old page's `<title>` becomes its SEO title when it differs from the heading, and its share image the page's image. Claude reads an old page section by section with `read_old_page` (colours, fonts, HTML) to rebuild its
 layout.
+
+**A page that stalls the import.** When the server stops the import twice on the same page without that page getting any
+further, the page is skipped, named in the result (in the admin and as `stalled` in `import_website`) and the rest of the
+site comes in; a heavy page that keeps downloading files is finished, not skipped. **Old addresses already in use** are
+listed too (`addresses_in_use` over MCP): when something on this site (a live page, news item, category, collection item, redirect or system address)
+already answers at an old address, no redirect is written and no link is changed, so you decide which one keeps the address.
+
+**Deleting files from Media.** A file with an imported name (spaces, accents, brackets) can be deleted like any other. When
+the server does not let the file go, its row stays in Media with a message instead of disappearing from the list while the
+file lingers on the disk.
+
+**The migration report** (**Check the move**, `migration_report`) recognises an old blog address as the news list, a
+category or a tag page, counts a news item's lead image among its images and no longer takes a list wrapped in a form for a
+contact form. The `migrate_site` prompt ends with one block of known limits (file sizes, own-domain files only, forms drawn
+by scripts, accounts and shops) to hand over to the owner.
 
 **Administration → Import and export → WordPress:** upload a WordPress export (Tools → Export, an XML file). The import
 turns posts into news, pages optionally **straight into the builder**, downloads images into Media and creates redirects
@@ -624,9 +733,16 @@ what it finds.
 open, the groups that are fine are folded with a tick. It also shows when the personal-data clean-up last ran (a warning after
 two days without a run), the errors of the last 24 hours and, apart, PHP notices about outdated functions, which never stop a page.
 
+**Private files.** Once a day the site writes a harmless test file into `storage/` and `storage/backups/` and asks its own address for it, and for
+`config.php`. If the web server hands any of them out, System status shows an error (and an alert is recorded), because backups, exports and
+secrets would be open to everyone: block `storage/` and `config.php` in the server's configuration (see docs/DEPLOYMENT.md). The test files are
+removed again. If the server cannot reach its own address the row is a warning, not a pass; before the first run it says so.
+
 **Encryption key.** System status shows where the site's key is. With `TALEA_SECRET_KEY` set, the stored passwords and keys
 (mail, backups, captcha, AI, newsletter, webhook signing secret) and the authenticator-app secrets are encrypted in the
 database and in backups; without it System status warns that they are readable. A restored database needs the same variable.
+If the CAPTCHA's secret key cannot be read any more, the CAPTCHA stays on, cannot check answers, and System status flags it:
+forms are accepted on the built-in protection alone or refused, as **Settings → Privacy and cookies** says for an unreachable provider.
 
 **Addresses not found.** When visitors repeatedly land on an address that does not exist, the start screen says so and
 **Review the addresses** opens the list in Redirects. For each one choose **Redirect** (the form is filled in, add the
@@ -643,18 +759,39 @@ ones, so no connection breaks.
 
 **Settings → Backups:** automatic database backups (updates are not made here: in Talea an update is a new container image, see
 [DEPLOYMENT.md](DEPLOYMENT.md)) – every day something changed on the
-site, otherwise once a week; the last 10 are kept. **Off-site copies** upload each backup to an FTPS server or S3 storage
+site, otherwise once a week; the last 10 are kept, and none older than 30 days (the newest always stays). **Off-site copies** upload each backup to an FTPS server or S3 storage
 (Amazon S3, Backblaze B2, Wasabi, Cloudflare R2) and copy the `media/` folder to the same place – only new and changed
 files, in the background, so even a large media library gets there bit by bit. The tab shows whether the copy is complete. A copy
 that fails (the database or the media) is an alert (`backup.failed`) like a failed backup, and System status shows the reason without
-passwords or paths. Restoring a backup keeps the file it restores, even when it is the oldest.
+passwords or paths. Restoring a backup keeps the file it restores, even when it is the oldest. The off-site copies of the database that Talea
+uploaded are deleted from the target after 90 days (the setting *Keep off-site backups for*, 0 keeps them all): the newest copy always stays, a
+copy counts as deleted only when the storage confirms it, and a file Talea did not upload is never touched. Copies uploaded before this setting
+existed are not on Talea's list and stay until you remove them yourself.
+
+**What a restore does not take back.** A restore plays an older database back, but it keeps what protects the site and its people as they are today:
+user accounts with their role, sections, e-mail, password, two-factor codes and passkeys; Claude connections, tokens and OAuth clients; the signing key
+and the connections to outside services (assistant, mail server, mailing service, CAPTCHA, webhooks, backup targets); and the queues of mail, webhooks and
+newsletters, so nothing that was already sent goes out a second time. A newsletter that went out is remembered (outside every backup) and is a draft
+again if the file brings it back as scheduled or sending, also when you deleted it after it was sent. News items that were announced are not announced again,
+and a member you removed does not come back. An account that was removed since the backup comes back **blocked**. Which installation a file belongs to is
+told by an identity every backup carries in its header, not by whose accounts are in it, so a backup of this site keeps today's accounts even when every
+account of today is newer than the backup. A restore of a file from another installation (after losing the hosting) takes the accounts from the file instead
+and the site goes on as the installation it was; a backup made before this identity existed is taken for this installation's. A site that was dropped since the
+backup comes back without any queue and with no newsletter that could start. People whose data you erased, and people who
+unsubscribed or whom you removed from the subscribers, stay erased and unsubscribed: Talea keeps a one-way fingerprint of their address (never the address) in a small table that is
+not part of any backup, and removes them again from whatever a restore brought back. The **Restore** button says how many changes, enquiries and
+subscribers are lost since that backup and what is kept. Because backups can hold erased data for up to 30 days – and the off-site copies for as long as
+*Keep off-site backups for* says, or indefinitely when it is 0 – the result of an erasure names the longer of the two. The age limit applies to the
+backups of every client (owner) as well.
 
 To **restore a site after losing the hosting**: install Talea on the new hosting with the same table prefix, upload the
 latest database backup over FTP into `storage/backups/`, copy the `media/` folder back from the FTPS or S3 copy, then click
 **Restore** at that backup in Settings → Backups and sign in with the accounts from the backup.
 
 **Import and export → Export of the whole site** creates an open package with the content and media – for moving (see
-above) or keeping your content outside Talea. Enquiries, subscribers and accounts are not exported.
+above) or keeping your content outside Talea. Enquiries, subscribers and accounts are not exported. Downloading a backup or an export is a button, not a link: a link someone sends you or a page you visit cannot start it.
+
+**Draft previews** (`?build=draft`, also the preview links you share) load scripts only from the site itself: a script from another server does not run there.
 
 Kaleta's public read-only API of 1.x (`/api/news`) ended in 2.0. Use the JSON Feed (`/feed.json`) or RSS for news, the
 Claude connection (MCP) for working with the site, webhooks for events and the site export to take your content out.
@@ -693,7 +830,8 @@ site is set up and how much space it takes.
   (administrators with a full-access connection only; a connection limited to drafts or to reading cannot change sites).
 - **Backups:** a backup holds every site and a restore puts all of them back. A client (an owner other than the first) has backups
   of its own under **Sites → Backups and exports**: content only – accounts, host names and connections are not part of a backup or a
-  restore – and a restore works while the same sites exist. The same screen exports a site (with the uploaded files of the account).
+  restore – and a restore works while the same sites exist. The same screen exports a site (with the uploaded files of the account). As in Settings,
+restoring, exporting and importing an archive ask you to confirm with your password or passkey, and a download is a button, never a link.
 - **Moving a site to another owner (operators):** **Owners → Move a site** (Claude: `transfer_site`, on the first owner's connection only). Choose the
   site and the owner that gets it, and read the report first: what moves (pages, news, collection items, enquiries, members, bookings, subscribers,
   media files and their size, host names, the secrets such as the mail password and the AI key), which shared components and facts become the site's own

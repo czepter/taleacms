@@ -13,6 +13,7 @@
  * @var string $assignedPublicId the public id of who handles it ('' = nobody)
  * @var list<array<string, mixed>> $inbox the latest enquiries (not spam) for the column beside this one
  * @var array<string, string> $kinds key => name of the site's kinds (Core\Triage::names)
+ * @var list<array<string, mixed>> $savedReplies the saved replies of the enquiry's language version (Core\SavedReplies)
  */
 use Talea\Admin\Modules\Enquiries;
 
@@ -22,6 +23,7 @@ $position = array_search($p['public_id'], array_column($inbox, 'public_id'), tru
 $newer = $position !== false && $position > 0 ? $inbox[$position - 1]['public_id'] : null;
 $older = $position !== false && isset($inbox[$position + 1]) ? $inbox[$position + 1]['public_id'] : null;
 $resolved = (int) $p['status'] === 2;
+$waiting = (int) $p['status'] === Talea\Core\EnquiryStatus::WAITING;
 $anonymised = ($p['anonymised_at'] ?? null) !== null;
 $sender = $p['email'] !== '' ? $p['email'] : ($p['form'] !== '' ? $p['form'] : t('Enquiry'));
 $today = date('Y-m-d');
@@ -55,9 +57,12 @@ $pageLink = $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank"
 <?php if ($p['email'] !== ''): ?>
 	<a class="btn" href="mailto:<?= e($p['email']) ?>?subject=<?= e(rawurlencode('Re: ' . $p['form'])) ?><?= ($p['suggested_reply'] ?? '') !== '' ? '&amp;body=' . e(rawurlencode((string) $p['suggested_reply'])) : '' ?>"><?= $icon('reply') ?><?= e(t(($p['suggested_reply'] ?? '') !== '' ? 'Reply by email with the draft' : 'Reply by email')) ?></a>
 <?php endif ?>
+<?php if ($waiting): ?>
+	<form class="inline" method="post" action="<?= e($module->url('status')) ?>"><?= $csrf ?><input type="hidden" name="enquiry_id" value="<?= e($p['public_id']) ?>"><input type="hidden" name="status" value="1"><button class="navigation" type="submit"><?= $icon('reply') ?><?= e(t('Customer answered')) ?></button></form>
+<?php endif ?>
 	<form class="inline" method="post" action="<?= e($module->url('status')) ?>"><?= $csrf ?><input type="hidden" name="enquiry_id" value="<?= e($p['public_id']) ?>"><input type="hidden" name="status" value="<?= $resolved ? 1 : 2 ?>"><button class="navigation" type="submit"><?= $icon($resolved ? 'restore' : 'check') ?><?= e(t($resolved ? 'Reopen' : 'Mark as resolved')) ?></button></form>
 	<span class="enquiry-bar-end">
-		<span class="status <?= $p['category'] === 'spam' ? 'status-error' : ($resolved ? 'status-live' : 'status-draft') ?>"><?= e($p['category'] === 'spam' ? ($kinds['spam'] ?? t('Spam')) : t(Enquiries::STATUSES[(int) $p['status']])) ?></span>
+		<span class="status <?= $p['category'] === 'spam' ? 'status-error' : ($resolved ? 'status-live' : 'status-draft') ?>"><?= e($p['category'] === 'spam' ? ($kinds['spam'] ?? t('Spam')) : t(Enquiries::STATUSES[(int) $p['status']]) . ($waiting ? ' · ' . t('%d days', Talea\Core\EnquiryStatus::days($p['waiting_since'] ?? null)) : '')) ?></span>
 <?php if ((string) ($p['seat_state'] ?? '') !== ''): [$stateKind, $stateLabel] = Talea\Core\Registrations::stateBadge((string) $p['seat_state']); ?>
 		<span class="status status-<?= e($stateKind) ?>"><?= e($stateLabel) ?></span>
 <?php endif ?>
@@ -144,6 +149,28 @@ $pageLink = $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank"
 	<textarea class="textbox low" id="suggested-reply" name="suggested_reply" rows="5" form="enquiry-handling"><?= e((string) ($p['suggested_reply'] ?? '')) ?></textarea>
 	<span class="help"><?= e(t('Talea never sends the draft by itself. Read it, then reply by e-mail.')) ?></span>
 </div>
+<?php if ($savedReplies !== [] && !$anonymised): ?>
+<form class="enquiry-after" method="post" action="<?= e($module->url('reply_use')) ?>"<?= trim((string) ($p['suggested_reply'] ?? '')) !== '' ? ' data-confirm="' . e(t('Replace the drafted reply with the saved reply?')) . '"' : '' ?>><?= $csrf ?><input type="hidden" name="id" value="<?= e($p['public_id']) ?>">
+	<label for="saved-reply"><?= e(t('Saved reply')) ?></label>
+	<select id="saved-reply" name="reply">
+<?php foreach ($savedReplies as $reply): ?>
+		<option value="<?= e($reply['public_id']) ?>"><?= e($reply['name']) ?></option>
+<?php endforeach ?>
+	</select>
+	<button class="navigation" type="submit"><?= e(t('Fill the drafted reply')) ?></button>
+</form>
+<?php endif ?>
+<?php if ($p['email'] !== '' && !$anonymised): ?>
+<form class="enquiry-after" method="post" action="<?= e($module->url('status')) ?>"><?= $csrf ?><input type="hidden" name="enquiry_id" value="<?= e($p['public_id']) ?>">
+	<label for="after-reply"><?= e(t('After replying')) ?></label>
+	<select id="after-reply" name="status">
+		<option value="2"><?= e(t('Resolved')) ?></option>
+		<option value="3"<?= $waiting ? ' selected' : '' ?>><?= e(t('Waiting for the customer’s answer')) ?></option>
+		<option value="1"><?= e(t('Still open')) ?></option>
+	</select>
+	<button class="navigation" type="submit"><?= e(t('Apply')) ?></button>
+</form>
+<?php endif ?>
 <?php if ($testimonials !== []): ?>
 <div class="enquiry-testimonials">
 	<h2><?= e(t('Testimonial')) ?></h2>

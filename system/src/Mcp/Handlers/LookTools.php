@@ -72,14 +72,18 @@ trait LookTools
             \Talea\Core\Look::setClass($siteSettings, $className, ['style' => $style, 'css' => $css]) ? $inDraft[] = $className : $stored[] = $className;
         }
         $deleted = [];
+        $dropped = []; // what was asked for and did not happen (the CSS left out is in notes)
         foreach (is_array($a['delete'] ?? null) ? $a['delete'] : [] as $className) {
             if (is_string($className) && isset(\Talea\Core\Look::classes($db, $siteSettings, true)[$className])) {
                 \Talea\Core\Look::setClass($siteSettings, $className, null);
                 $deleted[] = $className;
+            } else {
+                $dropped[] = ['class' => is_string($className) ? $className : null, 'message' => 'There is no such class – nothing was deleted (list_classes).'];
             }
         }
 
         return ['saved' => $stored, 'look_draft' => $inDraft, 'deleted' => $deleted, 'notes' => $conversion['notes']]
+            + ($dropped !== [] ? ['dropped' => $dropped] : [])
             + ($inDraft !== [] || $deleted !== [] ? ['note' => 'Changes of existing classes and deletions are in the draft look – check them with preview_link site: true, publish with publish_look.'] : []);
     }
 

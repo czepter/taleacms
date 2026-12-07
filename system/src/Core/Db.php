@@ -24,9 +24,12 @@ final class Db
 {
     /** Tables whose rows are addressed from outside by a public UUID v4 (column public_id); insert() fills it. The integer key never leaves the database layer. */
     /** table => primary key column of the same tables (the integer key that never leaves the database layer). */
-    public const array PRIMARY_KEYS = ['users' => 'user_id', 'categories' => 'category_id', 'news' => 'news_id', 'tags' => 'tag_id', 'media' => 'media_id', 'media_folders' => 'folder_id', 'pages' => 'page_id', 'collections' => 'collection_id', 'collection_items' => 'item_id', 'popups' => 'popup_id', 'components' => 'component_id', 'forms' => 'form_id', 'sections' => 'section_id', 'enquiries' => 'enquiry_id', 'subscribers' => 'subscriber_id', 'newsletters' => 'id', 'redirects' => 'redirect_id', 'short_links' => 'short_link_id', 'api_tokens' => 'token_id', 'user_passkeys' => 'passkey_id', 'bookings' => 'id', 'booking_services' => 'id', 'booking_staff' => 'id', 'requests' => 'id', 'fleet_sites' => 'id', 'experiments' => 'experiment_id', 'members' => 'member_id', 'member_groups' => 'group_id', 'monthly_reports' => 'report_id', 'sites' => 'site_id', 'owners' => 'owner_id', 'page_templates' => 'page_template_id', 'form_links' => 'id'];
+    public const array PRIMARY_KEYS = ['users' => 'user_id', 'categories' => 'category_id', 'news' => 'news_id', 'tags' => 'tag_id', 'media' => 'media_id', 'media_folders' => 'folder_id', 'pages' => 'page_id', 'collections' => 'collection_id', 'collection_items' => 'item_id', 'popups' => 'popup_id', 'components' => 'component_id', 'forms' => 'form_id', 'sections' => 'section_id', 'enquiries' => 'enquiry_id', 'subscribers' => 'subscriber_id', 'newsletters' => 'id', 'redirects' => 'redirect_id', 'short_links' => 'short_link_id', 'api_tokens' => 'token_id', 'user_passkeys' => 'passkey_id', 'bookings' => 'id', 'booking_services' => 'id', 'booking_staff' => 'id', 'requests' => 'id', 'fleet_sites' => 'id', 'experiments' => 'experiment_id', 'members' => 'member_id', 'member_groups' => 'group_id', 'monthly_reports' => 'report_id', 'sites' => 'site_id', 'owners' => 'owner_id', 'page_templates' => 'page_template_id', 'form_links' => 'id', 'saved_replies' => 'reply_id'];
 
-    public const array PUBLIC_ID_TABLES = ['users', 'categories', 'news', 'tags', 'media', 'media_folders', 'pages', 'collections', 'collection_items', 'popups', 'components', 'forms', 'sections', 'enquiries', 'subscribers', 'newsletters', 'redirects', 'short_links', 'api_tokens', 'user_passkeys', 'bookings', 'booking_services', 'booking_staff', 'requests', 'fleet_sites', 'experiments', 'members', 'member_groups', 'monthly_reports', 'sites', 'owners', 'page_templates', 'form_links'];
+    /** Tables whose search_text (Core\Search) goes stale when one of these columns is written: update() empties it. */
+    private const array SEARCHED_COLUMNS = ['pages' => ['title', 'text', 'build'], 'collection_items' => ['name', 'data']];
+
+    public const array PUBLIC_ID_TABLES = ['users', 'categories', 'news', 'tags', 'media', 'media_folders', 'pages', 'collections', 'collection_items', 'popups', 'components', 'forms', 'sections', 'enquiries', 'subscribers', 'newsletters', 'redirects', 'short_links', 'api_tokens', 'user_passkeys', 'bookings', 'booking_services', 'booking_staff', 'requests', 'fleet_sites', 'experiments', 'members', 'member_groups', 'monthly_reports', 'sites', 'owners', 'page_templates', 'form_links', 'saved_replies'];
 
     /** Tables shared by every site of the owner: always under the owner prefix. Every other table exists once per site prefix. */
     public const array OWNER_TABLES = ['users', 'user_passkeys', 'user_permissions', 'user_remember_tokens', 'user_devices', 'role', 'media', 'media_folders', 'components', 'facts', 'fact_history', 'api_tokens', 'oauth_clients', 'oauth_codes', 'agent_sessions', 'agent_journal', 'sites', 'site_domains', 'handoff_tokens', 'user_sites'];
@@ -481,14 +484,21 @@ final class Db
      */
     public function update(string $table, array $data, array $where): int
     {
+        // a page or an item whose text changed is not indexed any more: Core\Search::complete() (or the code that saved it) fills the index again
+        if (isset(self::SEARCHED_COLUMNS[$table]) && !array_key_exists('search_text', $data) && array_intersect(self::SEARCHED_COLUMNS[$table], array_keys($data)) !== []) {
+            $data['search_text'] = null;
+        }
         $set = implode(', ', array_map(fn (string $c): string => $this->quoteName($c) . ' = ?', array_keys($data)));
         $cond = implode(' AND ', array_map(fn (string $c): string => $this->quoteName($c) . ' = ?', array_keys($where)));
         $sql = sprintf('UPDATE {%s} SET %s WHERE %s', $table, $set, $cond);
         $before = $this->journal !== null && AgentJournal::journaled($table) ? $this->journal->rowsWhere($table, $cond, array_values($where)) : null;
+        // what depends on the row (the text of a component in the pages that use it, the fields of a collection in its items) is stale after the write
+        $stale = SearchStale::watches($table, $data) ? SearchStale::before($this, $table, $data, $cond, array_values($where)) : [];
         $count = $this->withoutJournal(fn (): int => $this->run($sql, [...array_values($data), ...array_values($where)])->rowCount());
         if ($before !== null) {
             $this->journal?->record($table, $before);
         }
+        $stale !== [] && SearchStale::after($this, $table, $stale);
 
         return $count;
     }
@@ -501,10 +511,12 @@ final class Db
         }
         $cond = implode(' AND ', array_map(fn (string $c): string => $this->quoteName($c) . ' = ?', array_keys($where)));
         $before = $this->journal !== null && AgentJournal::journaled($table) ? $this->journal->rowsWhere($table, $cond, array_values($where)) : null;
+        $stale = $table === 'components' ? SearchStale::beforeDelete($this, $table, $cond, array_values($where)) : []; // the pages that showed its text
         $count = $this->withoutJournal(fn (): int => $this->run(sprintf('DELETE FROM {%s} WHERE %s', $table, $cond), array_values($where))->rowCount());
         if ($before !== null) {
             $this->journal?->record($table, $before);
         }
+        $stale !== [] && SearchStale::after($this, $table, $stale);
 
         return $count;
     }

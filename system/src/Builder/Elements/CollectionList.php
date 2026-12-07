@@ -99,7 +99,10 @@ final class CollectionList extends Element
         if ($period !== null) {
             $k->withoutCache = true;
         }
-        [$items, $total] = Collections::items($db, (int) $collection['collection_id'], Language::siteColumn(), (int) $o['count'] + ($withoutCurrent ? 1 : 0), (string) $o['sort'], $filter, $pageNumber, (string) $o['sort_field'], $period);
+        // related content on an item page whose item leaves the field empty: nothing to relate to – not the whole collection
+        $unfilled = $filterField !== '' && $selected === '' && str_contains((string) ($p['filter_written'] ?? $o['filter_value']), '{{') && $filterValue === '' && $custom !== null && $k->inLoop === 0;
+        [$items, $total] = $unfilled ? [[], 0]
+            : Collections::items($db, (int) $collection['collection_id'], Language::siteColumn(), (int) $o['count'] + ($withoutCurrent ? 1 : 0), (string) $o['sort'], $filter, $pageNumber, (string) $o['sort_field'], $period);
         $k->surroundings[$p['id']] = ['before' => self::filters($filterValues, $selected, $filterParam, $k, $labels), 'after' => $o['pagination'] ? self::pagination($total, (int) $o['count'], $pageNumber, $pageParam, $selected !== '' ? [$filterParam => $selected] : [], $k) : ''];
         // a document library (2.11) adds {{latest}} – the stable address of the current file – to every card
         $values = array_map(fn (array $item): array => Collections::values($collection, $item, $k->url(...), $db) + \Talea\Core\Documents::values($k->app, $collection, $item, false), $items);

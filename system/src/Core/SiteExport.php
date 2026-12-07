@@ -7,7 +7,7 @@ namespace Talea\Core;
 /**
  * Export of the whole site into one archive – so that the content never stays locked in Talea.
  *
- * The archive storage/backups/export-YYYYMMDD-HHMMSS.zip contains content.json (pages, categories, tags, news, redirects,
+ * The archive storage/backups/export-YYYYMMDD-HHMMSS-<random>.zip contains content.json (pages, categories, tags, news, redirects,
  * the media library and public settings), README.txt describing the format and the folder media/.
  *
  * What is NEVER in the export: passwords, API keys, tokens, SMTP and FTP details, admin user accounts.
@@ -31,7 +31,7 @@ final class SiteExport
     public const array SETTINGS = ['site_name', 'site_description', 'keywords', 'site_url', 'logo', 'favicon', 'design_system', 'company_name', 'company_type', 'company_id', 'company_vat_id', 'company_register', 'company_representative', 'company_street', 'company_city', 'company_postcode', 'company_country', 'company_phone', 'company_hours', 'company_map', 'company_gps', 'dark_mode',
         'footer_text', 'social_facebook', 'social_instagram', 'social_x', 'social_youtube', 'social_linkedin',
         'time_zone', 'site_language', 'additional_languages', 'home_page', 'news_slug', 'company_email', 'theme_switcher', 'news_per_page', 'extensions', 'share_image', 'share_image_auto',
-        'cookies_policy_url', 'cookies_text', 'schema_org', 'robots_extra', 'llms_txt', 'maintenance_text', 'share_buttons', 'article_outline', 'related_news_auto',
+        'cookies_policy_url', 'cookies_text', 'newsletter_footer', 'schema_org', 'robots_extra', 'llms_txt', 'maintenance_text', 'share_buttons', 'article_outline', 'related_news_auto',
         'screen_mode', 'screen_seconds', 'screen_collections', 'screen_news', 'screen_hours', 'screen_clock',
         'seo_separator', 'seo_title_home', 'seo_title_page', 'seo_title_news', 'seo_title_item', 'seo_title_category', 'seo_title_tag', 'seo_description_page', 'seo_description_news', 'seo_description_item',
         'seo_capitalize', 'seo_robots', 'seo_hide_empty_terms', 'seo_card', // the screen mode without its secret (2.11)
@@ -53,6 +53,9 @@ final class SiteExport
     /** What a member group restricts (content_groups.content_type) => the table of that content. */
     public const array GATED = ['page' => 'pages', 'news' => 'news', 'item' => 'collection_items'];
 
+    /** The name of an export file: the time, a further owner's site and a random part (exports made before it had none). */
+    private const string NAME = '/^export-\d{8}-\d{6}(-s\d+)?(-[0-9a-f]{16})?\.(zip|json)$/';
+
     /** News item columns that are only operational (search index, link check…) and do not belong in the export. */
     private const array EXCLUDED_ARTICLE_COLUMNS = ['search_text', 'links_checked_at', 'announced_at', 'author_id', 'author_name'];
 
@@ -69,7 +72,8 @@ final class SiteExport
             throw new \RuntimeException('The folder storage/backups cannot be created - check the write permissions.');
         }
         @set_time_limit(300);
-        $base = $folder . '/export-' . date('Ymd-His') . (Owners::isFirst($db) ? '' : '-s' . Sites::currentId($db));
+        // a random part in the name: the folder may be reachable from the web, and a name made of the time alone can be guessed
+        $base = $folder . '/export-' . date('Ymd-His') . (Owners::isFirst($db) ? '' : '-s' . Sites::currentId($db)) . '-' . bin2hex(random_bytes(8));
         $json = $base . '.json';
         self::writeContent($db, $settings, $json);
         if (!class_exists(\ZipArchive::class)) {
@@ -134,7 +138,7 @@ final class SiteExport
     {
         $folder = self::folder($for);
 
-        return preg_match('/^export-\d{8}-\d{6}(-s\d+)?\.(zip|json)$/', $file) && is_file($folder . '/' . $file) ? $folder . '/' . $file : null;
+        return preg_match(self::NAME, $file) && is_file($folder . '/' . $file) ? $folder . '/' . $file : null;
     }
 
     /* ---------- content.json ---------- */
@@ -274,6 +278,7 @@ final class SiteExport
     private static function mapped(Db $db, string $table, iterable $rows, array $refs, array $json): \Generator
     {
         foreach ($rows as $row) {
+            unset($row['search_text']); // derived: the new site fills its own search text from the content
             yield self::row($db, $table, $row, $refs, $json);
         }
     }
@@ -424,7 +429,7 @@ final class SiteExport
     {
         $exports = [];
         foreach (glob($folder . '/export-*') ?: [] as $path) {
-            if (preg_match('/^export-\d{8}-\d{6}(-s\d+)?\.(zip|json)$/', basename($path)) === 1) {
+            if (preg_match(self::NAME, basename($path)) === 1) {
                 $exports[] = ['file' => basename($path), 'time' => (int) filemtime($path)];
             }
         }

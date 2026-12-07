@@ -34,6 +34,22 @@ final class BuildCheckTest extends TestCase
         $this->assertSame([], \Talea\Builder\Check::builds(['v' => 1, 'children' => [$form]], false), 'a form without broken rules is fine');
     }
 
+    public function testAFilterNothingCanFillIsReported(): void
+    {
+        $list = static fn (string $id, string $value, array $children = []): array => ['id' => $id, 'type' => 'collection_list', 'content' => ['collection' => 'team', 'filter_field' => 'role', 'filter_value' => $value], 'children' => $children];
+        $message = 'The list is filtered by a value from an item, but there is no item here (only an item page, another list or a component has one) – nothing fills the filter and every item shows.';
+        $page = ['v' => 1, 'children' => [['id' => 's', 'type' => 'section', 'children' => [
+            $list('a', '{{role}}'),                 // an ordinary page has no item
+            $list('b', 'Carpenter'),                // a fixed value is fine
+            $list('c', '{{role}}', [$list('d', '{{role}}')]), // the outer list is flagged, the inner reads the outer item
+        ]]]];
+        $this->assertSame([['id' => 'a', 'message' => $message], ['id' => 'c', 'message' => $message]], \Talea\Builder\Check::builds($page, false), 'Check: {{field}} as a filter value on a page, outside any item');
+        $this->assertSame([], \Talea\Builder\Check::builds($page, false, item: true), 'Check: in an item template or a component the same filter has an item to read');
+        $withoutField = $page;
+        $withoutField['children'][0]['children'][0]['content']['filter_field'] = '';
+        $this->assertSame(['c'], array_column(\Talea\Builder\Check::builds($withoutField, false), 'id'), 'Check: a list without a filter field is not filtered at all');
+    }
+
     public function testTheH1OfAComponentCountsForThePage(): void
     {
         $hero = ['v' => 1, 'children' => [['id' => 'h', 'type' => 'heading', 'tag' => 'h1', 'content' => ['text' => '{{title}}']]]];
@@ -46,5 +62,30 @@ final class BuildCheckTest extends TestCase
         $this->assertSame(['a'], array_column(\Talea\Builder\Check::builds($page, true), 'id'), 'Without the component builds the h1 is missing');
         $self = ['v' => 1, 'children' => [['id' => 'loop', 'type' => 'component', 'content' => ['component' => 8]]]];
         $this->assertSame([], \Talea\Builder\Check::outline($self, [8 => $self]), 'A component inside itself ends');
+    }
+
+    public function testAFilledConditionWithoutAnItemOrWithAnUnknownFieldIsReported(): void
+    {
+        $filled = static fn (string $id, array $keys, array $children = [], string $type = 'text'): array => ['id' => $id, 'type' => $type, 'conditions' => ['filled' => $keys], 'content' => ['collection' => 'team'], 'children' => $children];
+        $page = ['v' => 1, 'children' => [['id' => 's', 'type' => 'section', 'children' => [
+            $filled('a', ['phone']),                                              // an ordinary page has no item
+            ['id' => 'b', 'type' => 'text', 'content' => []],                       // no condition, no finding
+            $filled('c', [], [], 'text'),                                          // an empty condition is dropped by the validator, nothing to say
+            $filled('d', ['phone'], [$filled('e', ['phone'])], 'collection_list'), // the list's own item is there for the children, not for the list itself
+        ]]]];
+        $outside = array_column(\Talea\Builder\Check::builds($page, false), 'id');
+        $this->assertSame(['a', 'd'], $outside, 'Check: filled on a page, outside any item, shows nothing');
+        $this->assertSame([], \Talea\Builder\Check::builds($page, false, item: true), 'Check: an item template or a component has an item (fields unknown here)');
+
+        $known = \Talea\Builder\Check::itemKeys([['key' => 'phone'], ['key' => 'price']], true);
+        $template = ['v' => 1, 'children' => [['id' => 's', 'type' => 'section', 'children' => [
+            $filled('f', ['phone', 'phnoe']),            // a typo
+            $filled('g', ['name', 'price_raw', 'phone_url']), // built-in values and derived keys are known
+            $filled('h', ['phone'], [$filled('i', ['anything'])], 'collection_list'), // a list's item belongs to another collection: its keys are not checked here
+        ]]]];
+        $found = \Talea\Builder\Check::builds($template, false, item: true, itemKeys: $known);
+        $this->assertSame(['f'], array_column($found, 'id'));
+        $this->assertStringContainsString('phnoe', $found[0]['message']);
+        $this->assertStringNotContainsString('phone,', $found[0]['message'], 'only the unknown keys are named');
     }
 }

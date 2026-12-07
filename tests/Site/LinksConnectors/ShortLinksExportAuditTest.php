@@ -50,10 +50,10 @@ final class ShortLinksExportAuditTest extends \Talea\Tests\Site\Support\SiteTest
         $site->exec('UPDATE tl_pages SET deleted_at = NOW() WHERE page_id = ?', [$old]);
 
         $site->admin()->post('/admin.php?module=transfer&action=export', ['_csrf' => $site->csrf()]);
-        preg_match_all('/export-[0-9]*-[0-9]*\.zip/', $site->admin()->get('/admin.php?module=transfer')->body, $m);
+        preg_match_all('/export-[0-9a-z-]+\.zip/', $site->admin()->get('/admin.php?module=transfer')->body, $m);
         $file = max($m[0]);
         $zipFile = $site->workDir('links') . '/' . $file;
-        file_put_contents($zipFile, $site->admin()->get('/admin.php?module=transfer&action=download&file=' . $file)->body);
+        file_put_contents($zipFile, $site->admin()->postAdmin('/admin.php?module=transfer&action=download', ['file' => $file])->body);
         $zip = new \ZipArchive();
         $this->assertTrue($zip->open($zipFile) === true);
         $content = json_decode((string) $zip->getFromName('content.json'), true);

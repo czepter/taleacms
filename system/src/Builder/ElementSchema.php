@@ -74,7 +74,7 @@ final class ElementSchema
                 'column_line' => 'a grid line 1–13 (Compose section children)', 'row_line' => 'a grid line 1–40 (Compose section children)',
             ],
             'node' => '{"id":"(optional, keep it when editing)","type":"…","tag":"(one of the tags; the first is the default)","content":{…},"style":{"base":{…},"tablet":{…},"mobile":{…},"hover":{…}},"classes":["…"],"anchor":"id-for-links","children":[…]}; leave out empty fields and default values',
-            'conditions' => 'optional "conditions" of a node: {"signed_in":"yes|no","from":"YYYY-MM-DD","to":"YYYY-MM-DD","languages":["","de"] ("" = the default language),"url_parameter":{"name":"utm_campaign","value":"jaro"}} – the element is rendered only when all of them hold',
+            'conditions' => 'optional "conditions" of a node: {"signed_in":"yes|no","from":"YYYY-MM-DD","to":"YYYY-MM-DD","languages":["","de"] ("" = the default language),"url_parameter":{"name":"utm_campaign","value":"jaro"},"filled":["phone","email"] (inside a collection item template, a Collection list or a component: shown only when at least one of these fields has a value)} – the element is rendered only when all of them hold',
             'rules' => $schema['rules'],
         ];
     }
@@ -173,6 +173,9 @@ final class ElementSchema
                 'A repeated look (cards, labels) belongs in a class, not in the style of every element.',
                 'Grid columns: a number (“3”), “auto:16rem” (as many as fit) or a ratio (“2fr 1fr”).',
                 'Free placement: a Section with content.layout “compose” is a fixed 12-column grid (row unit = space “l”). Its direct children get grid_column_start/grid_column_end (lines 1–13), grid_row_start/grid_row_end (lines 1–40) and layer (below|base|above|top); only there may elements overlap. Tablet and phone stack the children in source order (content.stack_from “phone” keeps the grid on a tablet; the tablet state then places the children). Placement properties anywhere else are dropped.',
+                'A background image is sized and placed by background_size (cover fills the area and is the default, contain shows the whole image, auto its original size, repeat tiles it) and background_position (centre, a side or a corner); each can differ on tablet and phone. Without background_position the focal point background_focal places it. Both need a background_image on the element.',
+                'Mark an Image, Gallery or Hotspots image content.decorative true only when it adds nothing to the content (a pattern, a flourish): it prints an empty alt and aria-hidden, so leave the description empty. A decorative image that is a link has no name – describe it instead. Never mark a photo that carries information.',
+                'A Text element shows its links as the site does; content.link_style “subtle” takes the underline away until hover, “text_colour” keeps the colour of the text around them.',
             ],
         ];
     }

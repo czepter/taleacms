@@ -18,13 +18,15 @@ final class Check
      * @param bool $headings check the heading outline (a page should have one h1 and not skip levels)
      * @param int $max at most this many findings (the site audit wants them all)
      * @param array<int, array<string, mixed>> $components published builds of the components by id (Components::builds), for their headings
+     * @param bool $item the build is shown for an item: the template of a collection's items or a component (its {{fields}} have values)
+     * @param list<string>|null $itemKeys the keys that item has (itemKeys()): a "filled" display condition naming another key is reported; null = not known
      * @return list<array{id: ?string, message: string}>
      */
-    public static function builds(array $build, bool $headings, int $max = self::MAX, array $components = []): array
+    public static function builds(array $build, bool $headings, int $max = self::MAX, array $components = [], bool $item = false, ?array $itemKeys = null): array
     {
         $findings = [];
         $tags = static fn (mixed $x): bool => is_string($x) && str_contains($x, '{{');
-        $walk = static function (array $children) use (&$walk, &$findings, $tags): void {
+        $walk = static function (array $children, bool $item, ?array $keys) use (&$walk, &$findings, $tags): void {
             foreach ($children as $p) {
                 if (!is_array($p)) {
                     continue;
@@ -32,15 +34,32 @@ final class Check
                 $o = is_array($p['content'] ?? null) ? $p['content'] : [];
                 $id = isset($p['id']) ? (string) $p['id'] : null;
                 $type = $p['type'] ?? '';
+                if ($type === 'collection_list' && ($o['filter_field'] ?? '') !== '' && $tags($o['filter_value'] ?? null) && !$item) {
+                    // a {{field}} as the filter value reads the item the page shows (related content): without an item the filter is ignored
+                    $findings[] = ['id' => $id, 'message' => t('The list is filtered by a value from an item, but there is no item here (only an item page, another list or a component has one) – nothing fills the filter and every item shows.')];
+                }
+                if (is_array($p['conditions']['filled'] ?? null) && $p['conditions']['filled'] !== []) {
+                    // "filled" reads the item around the element (Renderer::anyFilled): without one nothing is ever filled and the element never shows
+                    if (!$item) {
+                        $findings[] = ['id' => $id, 'message' => t('The display condition “filled” needs an item (a collection item template, a Collection list or a component) – there is none here, so this element never appears.')];
+                    } elseif ($keys !== null && ($unknown = array_values(array_filter($p['conditions']['filled'], static fn (mixed $f): bool => !self::knownKey((string) $f, $keys)))) !== []) {
+                        $findings[] = ['id' => $id, 'message' => t('The display condition “filled” names %s, which this item does not have – check the spelling.', implode(', ', array_map(static fn (mixed $f): string => '“' . $f . '”', $unknown)))];
+                    }
+                }
                 if ($type === 'button' && in_array($o['link'] ?? '', ['', '#'], true)) {
                     $findings[] = ['id' => $id, 'message' => t('The button “%s” leads nowhere – add a link.', self::text($o['text'] ?? ''))];
                 }
                 if ($type === 'image' && ($o['src'] ?? '') === '') {
                     $findings[] = ['id' => $id, 'message' => t('No image selected – it will not appear on the site.')];
+                } elseif ($type === 'image' && !empty($o['decorative'])) {
+                    // a decorative image needs no description, but a link needs a name and the image is hidden from screen readers
+                    if (($o['link'] ?? '') !== '') {
+                        $findings[] = ['id' => $id, 'message' => t('A decorative image cannot be a link: a link needs a name. Describe the image or take the link away.')];
+                    }
                 } elseif ($type === 'image' && ($o['alt'] ?? '') === '' && !$tags($o['src'])) {
                     $findings[] = ['id' => $id, 'message' => t('The image has no description for blind visitors (alt).')];
                 }
-                if ($type === 'gallery') {
+                if ($type === 'gallery' && empty($o['decorative'])) {
                     $photos = array_filter(is_array($o['photos'] ?? null) ? $o['photos'] : [], static fn (mixed $f): bool => is_array($f) && ($f['src'] ?? '') !== '');
                     if (($o['label'] ?? '') === '' && ($photos !== [] || ($o['folder'] ?? '') !== '')) {
                         $findings[] = ['id' => $id, 'message' => t('The gallery has no name for screen readers.')];
@@ -59,6 +78,10 @@ final class Check
                     }
                 }
                 if ($type === 'form') {
+                    // a file field promises 10 MB; a server that takes less loses the visitor's whole request (Core\FormUploads)
+                    if (\Talea\Core\FormUploads::hasFileField($o) && ($problem = \Talea\Core\FormUploads::problem()) !== null) {
+                        $findings[] = ['id' => $id, 'message' => $problem];
+                    }
                     // a rule kept with broken: true (FormLogic::sanitize) does nothing on the site until it is fixed
                     $broken = array_filter(is_array($o['logic']['rules'] ?? null) ? $o['logic']['rules'] : [], static fn (mixed $r): bool => is_array($r) && !empty($r['broken']));
                     if ($broken !== []) {
@@ -67,11 +90,13 @@ final class Check
                     }
                 }
                 if (is_array($p['children'] ?? null)) {
-                    $walk($p['children']);
+                    // inside a list the item is the list's own (another collection: its keys are not known here)
+                    $inList = $type === 'collection_list';
+                    $walk($p['children'], $item || $inList, $inList ? null : $keys);
                 }
             }
         };
-        $walk(is_array($build['children'] ?? null) ? $build['children'] : []);
+        $walk(is_array($build['children'] ?? null) ? $build['children'] : [], $item, $item ? $itemKeys : null);
         if ($headings) {
             $outline = self::outline($build, $components);
             $h1 = array_values(array_filter($outline, static fn (array $n): bool => $n[1] === 1));
@@ -89,6 +114,23 @@ final class Check
         }
 
         return array_slice($findings, 0, $max);
+    }
+
+    /**
+     * The keys an item's {{tags}} and "filled" conditions can name: its field keys and, for a collection, the built-in values.
+     *
+     * @param list<mixed> $fields the collection's fields (arrays) or the component's properties
+     * @return list<string>
+     */
+    public static function itemKeys(array $fields, bool $builtin): array
+    {
+        return [...($builtin ? ['name', 'url', 'date', 'seo'] : []), ...array_values(array_filter(array_map(static fn (mixed $f): string => is_array($f) ? (string) ($f['key'] ?? '') : '', $fields), static fn (string $k): bool => $k !== ''))];
+    }
+
+    /** A key of the item, or one the item derives from a field (Collections::values: {{photos_count}}, {{price_raw}}, {{start_iso}} …). */
+    private static function knownKey(string $key, array $keys): bool
+    {
+        return in_array($key, $keys, true) || (preg_match('/^(.+)_(?:url|seo|iso|name|raw|line|count)$/', $key, $m) === 1 && in_array($m[1], $keys, true));
     }
 
     /**

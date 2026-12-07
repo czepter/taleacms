@@ -475,6 +475,7 @@ final class Library
             // a named mailing service is a processor; a generic webhook is described by the administrator
             $service = (\Talea\Core\Newsletter::SERVICES[$get('newsletter_service')][1] ?? false) ? \Talea\Core\Newsletter::SERVICES[$get('newsletter_service')][0] : '';
             $html .= $o('Newsletter', $x('If you subscribe to our newsletter, we keep your e-mail address and the time of your consent. You confirm the subscription in an e-mail (double opt-in) and can unsubscribe with one click in every newsletter; after that we delete the address.'),
+                $x('If you subscribed by ticking the box next to a form, we also keep the wording of that box, the page and the form as proof of your consent.'),
                 $service !== '' ? $x('We send the newsletter through %s, who processes the addresses for us.', $service) : '');
         }
         if ($on('members')) {

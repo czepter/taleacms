@@ -56,7 +56,7 @@ final class Vault
      * The settings that hold a password or key of an outside service: sealed while the key comes from TALEA_SECRET_KEY (Settings::get opens
      * them, Settings::set seals them). Not a password of the site's own (tasks_token and the like are addresses): they stay plain.
      */
-    public const array SETTINGS = ['smtp_password', 'backup_password', 'captcha_secret', 'ai_key', 'webhook_secret', 'newsletter_key'];
+    public const array SETTINGS = ['smtp_password', 'backup_password', 'captcha_secret', 'ai_key', 'webhook_secret', 'newsletter_key', 'suppression_key'];
 
     /**
      * The key for settings and seeds: only the one derived from TALEA_SECRET_KEY. With the key in the database, sealing would protect nothing

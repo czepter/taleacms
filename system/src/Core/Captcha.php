@@ -23,12 +23,28 @@ final class Captcha
 
     private static bool $scriptPrinted = false;
 
-    /** The configured provider, or null when the CAPTCHA is off or not fully set up. */
+    /**
+     * The configured provider, or null when the CAPTCHA is off or not fully set up. A secret that is stored but cannot be opened
+     * (TALEA_SECRET_KEY changed, Core\Vault) reads as '' and still counts as set: the CAPTCHA stays on, verify() cannot check
+     * an answer and captcha_fail_open decides – a lost key must not switch the protection of every form off unseen.
+     */
     public static function provider(Settings $s): ?string
     {
         $provider = $s->get('captcha_provider');
 
-        return isset(self::PROVIDERS[$provider]) && $s->get('captcha_site_key') !== '' && $s->get('captcha_secret') !== '' ? $provider : null;
+        return isset(self::PROVIDERS[$provider]) && $s->get('captcha_site_key') !== '' && ($s->get('captcha_secret') !== '' || $s->unreadable('captcha_secret')) ? $provider : null;
+    }
+
+    /** System status: why the CAPTCHA cannot check answers – its secret key is stored but cannot be read with the current TALEA_SECRET_KEY – or null. */
+    public static function secretProblem(Settings $s): ?string
+    {
+        if (self::provider($s) === null || !$s->unreadable('captcha_secret')) {
+            return null;
+        }
+
+        return $s->bool('captcha_fail_open')
+            ? t('The secret key of the CAPTCHA cannot be read with the current key (TALEA_SECRET_KEY changed or missing), so answers cannot be checked: forms are accepted on the built-in protection alone. Enter the key again in Settings → Privacy and cookies.')
+            : t('The secret key of the CAPTCHA cannot be read with the current key (TALEA_SECRET_KEY changed or missing), so answers cannot be checked: forms are refused. Enter the key again in Settings → Privacy and cookies.');
     }
 
     /** The widget for inside a form (with the provider's script the first time on the page); '' when the CAPTCHA is off. */
@@ -62,6 +78,9 @@ final class Captcha
             return true;
         }
         [, , $field, $url] = self::PROVIDERS[$provider];
+        if ($s->get('captcha_secret') === '') {
+            return null; // the secret cannot be read: nothing to check an answer with (provider())
+        }
         $answer = $r->post($field);
         if ($answer === '' || strlen($answer) > 4096) {
             return false;

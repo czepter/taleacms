@@ -123,7 +123,10 @@ final class ContentCheck
         }
 
         preg_match_all('#<img\b[^>]*>#i', $html, $images);
-        $withoutAlt = count(array_filter($images[0], fn (string $tag): bool => !preg_match('/\balt\s*=\s*("[^"]*[^\s"][^"]*"|\'[^\']*[^\s\'][^\']*\')/i', $tag)));
+        // a decorative image (empty alt and aria-hidden, Builder\Elements\Image) is meant to have no description - unless it is the
+        // only content of a link: the screen reader skips it, so the link has no name
+        $withoutAlt = count(array_filter($images[0], fn (string $tag): bool => !preg_match('/\baria-hidden\s*=\s*"true"/i', $tag) && !preg_match('/\balt\s*=\s*("[^"]*[^\s"][^"]*"|\'[^\']*[^\s\'][^\']*\')/i', $tag)));
+        $withoutAlt += preg_match_all('#<a\b[^>]*>\s*<img\b[^>]*\baria-hidden\s*=\s*"true"[^>]*>\s*</a>#i', $html);
         $add('images_alt', $withoutAlt === 0, $withoutAlt === 0 ? t('Every image has a description (alt).') : t('%d images have no description for blind visitors (alt).', $withoutAlt));
 
         $samples = SampleContent::inText($html);
@@ -277,7 +280,12 @@ final class ContentCheck
                     continue;
                 }
                 $content = is_array($p['content'] ?? null) ? $p['content'] : [];
-                if (($p['type'] ?? '') === 'image' && trim((string) ($content['src'] ?? '')) !== '' && trim((string) ($content['alt'] ?? '')) === '') {
+                if (($p['type'] ?? '') === 'image' && trim((string) ($content['src'] ?? '')) !== '' && !empty($content['decorative'])) {
+                    // a decorative image needs no description, but one that is a link has no name (Builder\Check says the same)
+                    if (trim((string) ($content['link'] ?? '')) !== '') {
+                        $marks[$p['id']] = t('A decorative image cannot be a link: a link needs a name. Describe the image or take the link away.');
+                    }
+                } elseif (($p['type'] ?? '') === 'image' && trim((string) ($content['src'] ?? '')) !== '' && trim((string) ($content['alt'] ?? '')) === '') {
                     $marks[$p['id']] = t('Image without description (alt)');
                 } elseif (($p['type'] ?? '') === 'heading' && ($p['tag'] ?? '') === 'h1') {
                     if ($h1++ > 0) {

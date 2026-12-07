@@ -8,7 +8,9 @@ use Talea\Core\Antispam;
 use Talea\Builder\Build;
 use Talea\Builder\Context;
 use Talea\Builder\Element;
+use Talea\Builder\FormAttributes;
 use Talea\Builder\FormLogic;
+use Talea\Builder\FormNews;
 
 /**
  * Enquiry / contact form: its fields and what happens after sending. It lives in a form's own build (Builder\FormRecords) and
@@ -32,7 +34,7 @@ final class Form extends Element
     /** Form field types. */
     public const array FIELD_TYPES = ['text' => 'text', 'email' => 'email', 'tel' => 'phone', 'textarea' => 'longer text', 'select' => 'choice from a list',
         'radio' => 'single choice (radio buttons)', 'checkboxes' => 'several choices (checkboxes)', 'date' => 'date', 'number' => 'number', 'file' => 'attachment (file)',
-        'checkbox' => 'checkbox (consent)', 'hidden' => 'hidden value (e.g. the product the form is about)', 'basket' => 'enquiry basket (products added with Add to enquiry)',
+        'checkbox' => 'checkbox (consent)', 'news' => 'checkbox (news sign-up, optional – one per form)', 'hidden' => 'hidden value (e.g. the product the form is about)', 'basket' => 'enquiry basket (products added with Add to enquiry)',
         'step' => 'new step (a multi-step form – the label is the step title)', 'estimate' => 'price estimate (adds up the prices of the answers)',
         'timerange' => 'time range (from – to, counts as hours)'];
 
@@ -298,7 +300,8 @@ final class Form extends Element
             $content['collection'] = $content['item_name'] = '';
             $content['mapping'] = [];
         }
-        $content['logic'] = FormLogic::sanitize($content['logic'] ?? null, array_values($content['fields'] ?? []), $place . '.logic', $errors);
+        $content['fields'] = FormNews::sanitize($content['fields'] ?? [], $place, $errors, ($content['destination'] ?? 'enquiry') === 'enquiry');
+        $content['logic'] = FormLogic::sanitize($content['logic'] ?? null, $content['fields'], $place . '.logic', $errors);
 
         return $content;
     }
@@ -445,7 +448,8 @@ final class Form extends Element
     public static function messages(string $code): string
     {
         return match ($code) {
-            'field' => t('Please check the highlighted field.'),
+            'field', 'file_large', 'file_type', 'file_required' => t('Please check the highlighted field.'),
+            'too_large' => \Talea\Core\FormUploads::tooLarge(),
             'limit' => t('Too many messages have come from your address in a short time. Please try again later.'),
             'too_fast' => t('The form was sent before we could check that a person is sending it. Please wait a moment and send it again.'),
             'verification' => t('The form could not be verified. Reload the page and try again.'),
@@ -513,7 +517,7 @@ final class Form extends Element
             }
             $html .= '<details class="tl-form-history"><summary>' . e(t('Saved versions (%d)', count($k->linkDrafts))) . '</summary><ol>' . $items . '</ol></details>';
         }
-        $invalid = $result === 'field' ? $r->getInt('field', -1) : -1;
+        $invalid = $result === 'field' || in_array($result, \Talea\Core\FormUploads::FILE_CODES, true) ? $r->getInt('field', -1) : -1;
         // a full course with a waiting list keeps its form: the holder's note on top, the button joins the list
         $html .= $waitingList ? '<p class="tl-form-note">' . e($page('course_full')) . '</p>' : '';
         $seatsField = $isCourse && (int) ($reg[2] ?? 1) > 1 ? self::seatsField((int) $reg[2], $p['id']) : '';
@@ -536,7 +540,7 @@ final class Form extends Element
                 [$stepTitle, $current] = [(string) $field['label'], ''];
                 continue;
             }
-            if ($seatsField !== '' && $field['type'] === 'checkbox') {
+            if ($seatsField !== '' && in_array($field['type'], ['checkbox', 'news'], true)) {
                 $current .= $seatsField; // before the consent checkbox
                 $seatsField = '';
             }
@@ -544,7 +548,7 @@ final class Form extends Element
                 'basket' => self::basketField($field, $i, $p['id'], $i === $invalid, $k),
                 'estimate' => self::estimateField($field, $o['fields'], $afterContact),
                 default => self::fields($field, $i, $p['id'], $i === $invalid, \Talea\Core\Privacy::policyUrl($k->app->settings()), $k, !$afterContact,
-                    $field['type'] === 'checkbox' ? null : $filled[(string) ($field['key'] ?? '')] ?? null), // the consent is never filled in for the person (an older draft may hold one)
+                    in_array($field['type'], ['checkbox', 'news'], true) ? null : $filled[(string) ($field['key'] ?? '')] ?? null), // a consent is never filled in for the person (an older draft may hold one)
             };
             // a field a rule shows or skips (2.12): the script (data-logic) hides it as the answers change; without the script it is always shown
             $one = $one !== '' && isset($targets[$i]) ? '<div class="tl-condition" data-field="' . $i . '">' . $one . '</div>' : $one;
@@ -567,9 +571,11 @@ final class Form extends Element
         $antispam = new Antispam($k->app->db(), $k->app->settings());
 
         // data-form: after an error image/forms.js puts back into the fields what the visitor filled in (only their browser keeps it)
-        $files = in_array('file', array_column($o['fields'], 'type'), true) ? ' enctype="multipart/form-data"' : '';
+        // a form with files names itself in its address: a request over post_max_size arrives empty (Core\FormUploads), and the total goes to the script
+        $hasFiles = \Talea\Core\FormUploads::hasFileField($o);
+        $files = $hasFiles ? ' enctype="multipart/form-data"' . (\Talea\Core\FormUploads::limits()[1] > 0 ? ' data-max-total="' . \Talea\Core\FormUploads::limits()[1] . '" data-too-large-total="' . e(\Talea\Core\FormUploads::tooLarge()) . '"' : '') : '';
 
-        return '<form' . Text::withClass($a, $widths !== [] ? 'tl-form tl-form-layout' : 'tl-form') . $id . ' method="post" action="' . e($k->url('form')) . '"' . $files . ' data-form="' . e($p['id']) . '"'
+        return '<form' . Text::withClass($a, $widths !== [] ? 'tl-form tl-form-layout' : 'tl-form') . $id . ' method="post" action="' . e($k->url('form') . ($hasFiles ? '?form=' . rawurlencode($p['id']) : '')) . '"' . $files . ' data-form="' . e($p['id']) . '"'
             . ' data-fields="' . e((string) json_encode(array_map(static fn (array $f, int $n): string => self::fieldName($f, $n), $o['fields'], array_keys($o['fields'])), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) . '"'
             . ($logic !== [] ? ' data-logic="' . e((string) json_encode($logic, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION)) . '"' : '') . '>'
             . '<input type="hidden" name="source" value="' . e($k->source) . '"><input type="hidden" name="element" value="' . e($p['id']) . '">'
@@ -715,8 +721,9 @@ final class Form extends Element
         $labelText = e($field['label']);
         // a field the server rejected: marked and with a message that aria-describedby points to
         $marking = $error ? ' aria-invalid="true" aria-describedby="' . $id . '-error" autofocus' : '';
-        $message = $error ? '<span class="tl-field-error" id="' . $id . '-error">' . e($field['type'] === 'email' ? t('Enter a valid e-mail address.') : t('Please fill in this field correctly.')) . '</span>' : '';
-        if ($field['type'] === 'checkbox') {
+        $code = $k !== null && $field['type'] === 'file' ? \Talea\Core\FormUploads::fieldMessage($k->app->request->get('result')) : '';
+        $message = $error ? '<span class="tl-field-error" id="' . $id . '-error">' . e($code !== '' ? $code : ($field['type'] === 'email' ? t('Enter a valid e-mail address.') : t('Please fill in this field correctly.'))) . '</span>' : '';
+        if ($field['type'] === 'checkbox' || $field['type'] === 'news') {
             $link = $privacyPolicy !== '' ? ' <a class="tl-field-policy" href="' . e($privacyPolicy) . '" target="_blank" rel="noopener" aria-label="' . e(t('Privacy policy') . ' (' . t('open in a new window') . ')') . '">' . e(t('Privacy policy')) . ' <span aria-hidden="true">↗</span></a>' : '';
 
             return '<p class="tl-field tl-field-consent"><label><input type="checkbox" name="' . $displayName . '" value="1"' . ($given === ['1'] ? ' checked' : '') . $required . $marking . '> <span>' . $labelText . $star . '</span></label>' . $link . $message . '</p>';
@@ -761,8 +768,8 @@ final class Form extends Element
                 }
                 $checked = in_array((string) $m, $given, true) ? ' checked' : '';
                 $input = $multiple
-                    ? '<input type="checkbox" name="' . $displayName . '[]" value="' . e((string) $m) . '"' . ($amounts ? self::priceAttribute($price) : '') . $checked . $marking . '>'
-                    : '<input type="radio" name="' . $displayName . '" value="' . e((string) $m) . '"' . ($amounts ? self::priceAttribute($price) : '') . $checked . ($j === 0 ? $required . $marking : '') . '>';
+                    ? '<input type="checkbox" name="' . $displayName . '[]" value="' . e((string) $m) . '"' . ($amounts ? FormAttributes::priceData($price) : '') . $checked . $marking . '>'
+                    : '<input type="radio" name="' . $displayName . '" value="' . e((string) $m) . '"' . ($amounts ? FormAttributes::priceData($price) : '') . $checked . ($j === 0 ? $required . $marking : '') . '>';
                 $options .= '<label>' . $input . $picture . ($tiles ? '<span>' . e((string) $m) . '</span>' : ' ' . e((string) $m)) . '</label>';
                 $j++;
             }
@@ -780,41 +787,30 @@ final class Form extends Element
             $step = self::price($field['step'] ?? '');
             $step = $step > 0 ? $step : 1.0;
 
-            return '<p class="tl-field tl-range"><label for="' . $id . '">' . $labelText . $star . '</label><span class="tl-range-row"><input id="' . $id . '" name="' . $displayName . '" type="range" min="' . self::plain($min) . '" max="' . self::plain($max)
-                . '" step="' . self::plain($step) . '" value="' . self::plain($min) . '"'
+            return '<p class="tl-field tl-range"><label for="' . $id . '">' . $labelText . $star . '</label><span class="tl-range-row"><input id="' . $id . '" name="' . $displayName . '" type="range" min="' . FormAttributes::number($min) . '" max="' . FormAttributes::number($max)
+                . '" step="' . FormAttributes::number($step) . '" value="' . FormAttributes::number($min) . '"'
                 . ($amounts && self::price($field['unit_price'] ?? '') != 0.0 ? ' data-price-per="' . self::price($field['unit_price']) . '"' : '') . $required . $marking
-                . '><output for="' . $id . '">' . self::plain($min) . '</output></span>' . $message . '</p>';
+                . '><output for="' . $id . '">' . FormAttributes::number($min) . '</output></span>' . $message . '</p>';
         }
         $label = '<label for="' . $id . '">' . $labelText . $star . '</label>';
         $input = match ($field['type']) {
             'textarea' => '<textarea id="' . $id . '" name="' . $displayName . '" maxlength="5000"' . $required . $marking . '>' . e((string) ($given[0] ?? '')) . '</textarea>',
             'select' => '<select id="' . $id . '" name="' . $displayName . '"' . $required . $marking . '><option value="">' . e(t('— choose —')) . '</option>'
-                . implode('', array_map(fn (string|int $m, float $price): string => '<option' . ($amounts ? self::priceAttribute($price) : '') . (in_array((string) $m, $given, true) ? ' selected' : '') . '>' . e((string) $m) . '</option>', array_keys($prices = self::optionPrices($field)), $prices)) . '</select>',
+                . implode('', array_map(fn (string|int $m, float $price): string => '<option' . ($amounts ? FormAttributes::priceData($price) : '') . (in_array((string) $m, $given, true) ? ' selected' : '') . '>' . e((string) $m) . '</option>', array_keys($prices = self::optionPrices($field)), $prices)) . '</select>',
             'date' => '<input id="' . $id . '" name="' . $displayName . '" type="date"' . $valueAttribute . $required . $marking . '>',
             'number' => '<input id="' . $id . '" name="' . $displayName . '" type="number" step="any" inputmode="decimal"' . $valueAttribute
                 . ($amounts && self::price($field['unit_price'] ?? '') != 0.0 ? ' data-price-per="' . self::price($field['unit_price']) . '"' : '') . $required . $marking . '>',
-            'file' => '<input id="' . $id . '" name="' . $displayName . '" type="file" accept=".' . implode(',.', self::attachmentExtensions($field)) . '"' . $required . $marking . '>'
+            'file' => '<input id="' . $id . '" name="' . $displayName . '" type="file" accept=".' . implode(',.', self::attachmentExtensions($field)) . '"' . $required . $marking
+                // the browser checks the size before sending (image/forms.js): the text is the server's, with the limit of this server
+                . ' data-max="' . \Talea\Core\FormUploads::limits()[0] . '" data-too-large="' . e(\Talea\Core\FormUploads::fieldMessage('file_large')) . '">'
                 . '<small class="tl-field-help">' . e(($field['accept'] ?? 'any') === 'cv' ? t('Up to %d MB: PDF, Word, OpenDocument or an image.', (int) (self::MAX_ATTACHMENT / 1048576))
                     : t('Up to %d MB: PDF, image, document or ZIP.', (int) (self::MAX_ATTACHMENT / 1048576))) . '</small>',
             // phone: the same rule as on the server (Front\Forms), the browser checks it right away; the pattern is valid with the v flag too
             'tel' => '<input id="' . $id . '" name="' . $displayName . '" type="tel" autocomplete="tel" maxlength="30" pattern="' . self::PHONE_PATTERN . '" title="' . e(t('Phone number, for example +44 20 7946 0958.')) . '"' . $valueAttribute . $required . $marking . '>',
-            default => '<input id="' . $id . '" name="' . $displayName . '" type="' . ($field['type'] === 'email' ? 'email" autocomplete="email' : 'text' . self::autocomplete($field['label'])) . '" maxlength="300"' . $valueAttribute . $required . $marking . '>',
+            default => '<input id="' . $id . '" name="' . $displayName . '" type="' . ($field['type'] === 'email' ? 'email" autocomplete="email' : 'text' . FormAttributes::autocomplete($field['label'])) . '" maxlength="300"' . $valueAttribute . $required . $marking . '>',
         };
 
         return '<p class="tl-field">' . $label . $input . $message . '</p>';
-    }
-
-    /**
-     * Autocomplete of a text field by its label (WCAG 1.3.5): name and company. The field type stays "text",
-     * so that forms built earlier keep working.
-     */
-    private static function autocomplete(string $labelText): string
-    {
-        return match (true) {
-            (bool) preg_match('/^(vaše |celé |your |full )?(jméno|name)\b/iu', trim($labelText)) => '" autocomplete="name', // check-english: allow
-            (bool) preg_match('/^(firma|společnost|název firmy|company|organi[sz]ation)\b/iu', trim($labelText)) => '" autocomplete="organization', // check-english: allow
-            default => '',
-        };
     }
 
     /** @return list<string> options of a select or radio buttons */
@@ -866,18 +862,6 @@ final class Form extends Element
 
         return '<p class="tl-field tl-estimate" data-estimate data-base="' . $base . '" data-currency="' . e($currency) . '"><span>' . e((string) $field['label']) . '</span> <output aria-live="polite">'
             . e(self::money($base, $currency, $prefix)) . '</output><small class="tl-field-help">' . e(t('An estimate from your answers – the final price follows in our reply.')) . '</small></p>';
-    }
-
-    /** A number for an attribute: 10 not 10.0. */
-    private static function plain(float $n): string
-    {
-        return $n == floor($n) && abs($n) < 1e12 ? (string) (int) $n : (string) $n;
-    }
-
-    /** The price of an option for the estimate script; nothing without one. */
-    private static function priceAttribute(float $price): string
-    {
-        return $price != 0.0 ? ' data-price="' . $price . '"' : '';
     }
 
     /** A price written by the administrator ("1 200", "12,50") as a number; 0 when empty or not a number. */

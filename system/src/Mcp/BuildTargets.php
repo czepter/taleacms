@@ -195,7 +195,7 @@ trait BuildTargets
         $this->mayPublish(['publish' => $publish]);
         $db = $this->app->db();
         $this->familyPartLock($target);
-        [$build, $errors] = Build::sanitize($input, $this->app->auth()->canWriteCode(), Build::fromJson($target['draft'] ?? $target['build']));
+        [$build, $errors, $dropped] = Build::sanitize($input, $this->app->auth()->canWriteCode(), Build::fromJson($target['draft'] ?? $target['build']));
         if ($target['kind'] === 'form') {
             $build = \Talea\Builder\FormRecords::definitionBuild($build); // a form's build is its one form element
         }
@@ -236,7 +236,9 @@ trait BuildTargets
 
         return $this->describeTarget($target) + ['status' => $publish ? 'published' : 'draft – shown on the site after publishing', 'elements' => $this->countElements($build['children']),
             'errors' => $errors, 'preview' => $publish ? $this->targetUrl($target) : $this->targetPreviewUrl($target, 60),
-            'builder_url' => $this->app->request->origin() . $this->app->url('admin.php?' . $params)] + $this->checkTarget($target, $build);
+            'builder_url' => $this->app->request->origin() . $this->app->url('admin.php?' . $params)]
+            + ($dropped !== [] ? ['dropped' => $dropped] : []) // what the sanitizer left out or changed, with the element's id and path; a clean save has no such key
+            + $this->checkTarget($target, $build);
     }
 
     /**
@@ -247,7 +249,12 @@ trait BuildTargets
     {
         $page = $target['kind'] === 'page';
         $components = $page ? \Talea\Builder\Components::builds($this->app->db()) : [];
-        $findings = [...\Talea\Builder\Check::builds($build, $page, components: $components), ...\Talea\Builder\SampleContent::findings($build)];
+        $keys = match ($target['kind']) {
+            'collection' => \Talea\Builder\Check::itemKeys((array) ($target['row']['fields'] ?? []), true),
+            'component' => \Talea\Builder\Check::itemKeys((array) ($target['row']['properties'] ?? []), false),
+            default => null,
+        };
+        $findings = [...\Talea\Builder\Check::builds($build, $page, components: $components, item: $keys !== null, itemKeys: $keys), ...\Talea\Builder\SampleContent::findings($build)];
         // a form that adds to a collection: a mapping a visitor cannot fill loses the answer (Core\CollectionSubmission::mappingProblems)
         foreach (Build::elementsOfType($build, static fn (string $class): bool => $class === \Talea\Builder\Elements\Form::class) as $id => $form) {
             foreach (\Talea\Core\CollectionSubmission::mappingProblems($this->app->db(), (array) ($form['content'] ?? [])) as $message) {

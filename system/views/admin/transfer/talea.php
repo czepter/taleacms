@@ -61,6 +61,7 @@ $rowsDone = array_sum(array_map(fn (array $v): int => (int) ($v['ok'] ?? 0) + (i
 <input type="hidden" name="file" value="<?= e($state['file']) ?>">
 <p><?= e(t('While the import runs, every visitor sees the maintenance notice and the administration shows only its progress.')) ?></p>
 <p><label><input type="checkbox" name="confirmation" value="1" required> <?= e(t('Replace the content of this site with the export. A database backup is made first.')) ?></label></p>
+<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'import-proof', 'help' => t('Needed to import or export a site – unless you signed in less than 10 minutes ago.')]) ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Import')) ?>"></p>
 </form>
 <?php endif ?>

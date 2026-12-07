@@ -782,8 +782,11 @@ final class Kernel
 
                 return Response::redirect($this->resolveAfterSignIn());
             }
+            // never what was typed: a password put into the name field, or a code, must not stay in the log
             if ($error !== null && !$secondStep) {
-                ChangeLog::write($app, 'signed_in', 'failed_attempt', 'account: ' . mb_substr($app->request->post('username'), 0, 40));
+                ChangeLog::write($app, 'signed_in', 'failed_attempt', 'password');
+            } elseif ($error === t('The code is not correct.')) {
+                ChangeLog::write($app, 'signed_in', 'failed_attempt', 'second step: wrong code');
             }
         }
 

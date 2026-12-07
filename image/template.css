@@ -146,8 +146,11 @@
 	@container (min-width: 34rem) {
 		.news-card h2 { font-size: var(--step-2); }
 	}
-	.listing-pages { margin-bottom: var(--space); }
-	.listing-pages p { margin: 0.2em 0 0.9em; color: var(--text-muted); font-size: 0.92em; }
+	.search-results { margin-bottom: var(--space); padding-inline-start: 0; list-style: none; }
+	.search-results li { margin-bottom: 0.9em; }
+	.search-results time { margin-inline-start: 0.6em; color: var(--text-muted); font-size: 0.85em; }
+	.search-results p { margin: 0.2em 0 0; color: var(--text-muted); font-size: 0.92em; }
+	.search-results mark { padding: 0 0.15em; border-radius: 0.2em; background: color-mix(in oklch, var(--accent) 22%, transparent); color: var(--text); }
 
 	.search { display: flex; gap: 0.5rem; max-width: 30rem; margin: 1em 0; }
 	.search input { flex: 1; min-width: 0; padding: 0.65rem 0.9rem; border: 1px solid var(--line); border-radius: 999px; background: var(--base); color: inherit; font: inherit; }

@@ -670,6 +670,7 @@ final class Media extends Module
         }
         $count = 0;
         $skipped = 0;
+        $stuck = 0;
         $before = [];
         $elsewhere = $move ? [] : self::findUsagesElsewhere($this->db);
         foreach ($this->request->postList('selected') as $id) {
@@ -682,11 +683,14 @@ final class Media extends Module
                 $before[(int) $image['media_id']] = $image['folder_id'] === null ? null : (int) $image['folder_id'];
             } elseif (isset($elsewhere[(int) $image['media_id']]) || $this->db->value('SELECT 1 FROM {media_usage} WHERE media_id = ? LIMIT 1', [$image['media_id']]) !== null) {
                 $skipped++; // a used file would disappear from the site – it is deleted once it is not used anywhere
+            } elseif (!\Talea\Core\Files::remove($image['image_path'], $image['thumb_path'])) {
+                $stuck++; // the server would not remove the file: its row stays, so it is still there to see and to try again
             } else {
-                Images::delete($image['image_path'], $image['thumb_path']);
-                \Talea\Core\Files::delete($image['image_path']);
                 $count += $this->db->delete('media', ['media_id' => $image['media_id']]);
             }
+        }
+        if ($stuck > 0) {
+            $this->app->session->flash('error', t('%d files could not be removed from the server and stay in Media. Check the write permissions of the media folder and try again.', $stuck));
         }
 
         if ($skipped > 0) {

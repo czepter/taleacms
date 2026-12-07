@@ -112,5 +112,9 @@ Everything else waits for 1.1.
 
 ## Deferred
 
+- **Form uploads are not encrypted at rest, for now.** Talea has no CV flow of its own, and an upload sits in `storage/attachments/`,
+  which the web server does not serve and only a signed-in person with the Enquiries right can open. Sealing the files (`Core\Vault` seals
+  settings and TOTP secrets) would cost a key to lose, slower reads and a migration for no reader today; revisit it if forms that collect
+  documents of a sensitive kind (CVs, medical forms) become a feature.
 - Client galleries (private link or member login, favourites, download) as a bundled add-on after launch.
 - Cyrillic and Greek font subsets, on request.

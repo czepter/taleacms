@@ -8,6 +8,8 @@ use Talea\Core\App;
 use Talea\Core\Language;
 use Talea\Core\Response;
 use Talea\Core\Extensions;
+use Talea\Core\Search;
+use Talea\Core\SearchStats;
 use Talea\Core\View;
 
 /** The news on the public site: the listing, categories, tags, a news item, search, the RSS feed and the Markdown versions. */
@@ -132,40 +134,38 @@ final class NewsPages
 
     public function search(): Response
     {
-        $q = mb_substr($this->app->request->get('q'), 0, 100);
+        $q = trim(mb_substr($this->app->request->get('q'), 0, 100));
+        $valid = Search::isQuery($q);
         // search is the site's most expensive query and is not cached: at most 30 searches per minute from one address
         $antispam = new \Talea\Core\Antispam($this->app->db(), $this->app->settings());
-        if (mb_strlen($q) >= 3) {
+        if ($valid) {
             if ($antispam->count($this->app->request->ip(), 'search', 0, 1) >= 30) {
                 return new Response(t('Too many searches in a row. Please try again in a moment.'), 429, ['Content-Type' => 'text/plain; charset=utf-8', 'Retry-After' => '60']);
             }
             $antispam->write($this->app->request->ip(), 'search', 0);
         }
         $pageNumber = max(1, $this->app->request->getInt('page', 1));
-        [$news, $total] = mb_strlen($q) >= 3 && Extensions::isEnabled($this->app->settings(), 'news') ? $this->news->search($q, $pageNumber) : [[], 0];
-        // pages and collection items with their own page – regardless of diacritics, with a snippet (news are found by the
-        // fulltext above)
-        $pages = [];
-        if (mb_strlen($q) >= 3 && $pageNumber === 1) {
-            $db = $this->app->db();
-            $home = $this->frame->homePageId();
-            $candidates = array_map(fn (array $s): array => ['title' => $s['title'], 'url' => (int) $s['page_id'] === $home ? '' : $s['slug'], 'text' => (string) $s['text']],
-                $db->all('SELECT page_id, title, slug, text FROM {pages} WHERE visible = TRUE AND noindex = FALSE AND password_hash IS NULL AND deleted_at IS NULL AND ' . \Talea\Core\Members::notGated('page', 'page_id') . ' AND language = ? ORDER BY sort_order LIMIT 500', [Language::siteColumn()]));
-            foreach ($db->all('SELECT p.name, p.slug, p.data, k.slug AS collection, k.fields FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.detail = TRUE AND p.visible = TRUE AND p.noindex = FALSE AND ' . \Talea\Core\Members::notGated('item', 'p.item_id') . ' AND p.language = ? ORDER BY p.sort_order LIMIT 2000', [Language::siteColumn()]) as $p) {
-                $data = json_decode((string) $p['data'], true);
-                // only text fields are searched – image paths and link URLs would add noise to the results and snippets
-                $textFields = array_column(array_filter(json_decode((string) $p['fields'], true) ?: [], fn (array $f): bool => in_array($f['type'] ?? '', ['text', 'lines', 'html'], true)), 'key');
-                $candidates[] = ['title' => $p['name'], 'url' => $p['collection'] . '/' . $p['slug'],
-                    'text' => implode(' ', array_filter(array_intersect_key(is_array($data) ? $data : [], array_flip($textFields)), 'is_string'))];
-            }
-            $pages = array_map(fn (array $v): array => ['title' => $v['title'], 'slug' => $v['url'], 'snippet' => $v['snippet']], \Talea\Core\Search::find($q, $candidates));
+        $search = new SiteSearch($this->app->db(), Extensions::isEnabled($this->app->settings(), 'news'));
+        $found = $valid ? $search->run($q, Language::siteColumn(), $this->frame->homePageId()) : ['results' => [], 'total' => 0, 'shown' => 0];
+        if ($valid && $pageNumber === 1) {
+            SearchStats::record($this->app, $q, $found['total']); // the first page of a search only: the next pages are the same search
         }
+        $perPage = $this->news->perPage();
+        $results = $search->snippets(array_slice($found['results'], ($pageNumber - 1) * $perPage, $perPage), $q);
+        $this->frame->pastEnd = $pageNumber > 1 && $results === [];
 
-        return $this->frame->page(
-            t('Search'),
-            $this->frame->view->render('list', ['heading' => t('Search'), 'description' => '', 'searched' => $q, 'foundPages' => $pages] + $this->listVariables($news, $total, $pageNumber, 'search', ['q' => $q])),
-            ['noindex' => true],
-        );
+        return $this->frame->page(t('Search'), $this->frame->view->render('search', [
+            'heading' => t('Search'),
+            'searched' => $q,
+            'valid' => $valid,
+            'results' => $results,
+            'total' => $found['total'],
+            'shown' => $found['shown'],
+            'page' => $pageNumber,
+            'pagesCount' => max(1, (int) ceil($found['shown'] / $perPage)),
+            'pageUrl' => fn (int $s): string => $this->app->url('search') . '?' . http_build_query(['q' => $q] + ($s > 1 ? ['page' => $s] : [])),
+            'url' => $this->app->url(...),
+        ]), ['noindex' => true]);
     }
 
     public function rss(): Response
@@ -236,8 +236,6 @@ final class NewsPages
             'page' => $pageNumber,
             'pagesCount' => max(1, (int) ceil($total / $this->news->perPage())),
             'pageUrl' => fn (int $s): string => $this->app->url($path) . (($query = http_build_query($params + ($s > 1 ? ['page' => $s] : []))) !== '' ? '?' . $query : ''),
-            'searched' => null,
-            'foundPages' => [],
             'url' => $this->app->url(...),
         ];
     }

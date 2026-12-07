@@ -62,8 +62,7 @@ final class RightToLeftTest extends TestCase
         $this->assertSame(Search::normalize('مدرسة'), Search::normalize('مدرسه'), 'ta marbuta is read as ha');
         $this->assertSame(Search::normalize('ٱلله'), Search::normalize('الله'), 'alef wasla is a plain alef');
         $this->assertSame('cafe 12', Search::normalize('Café, 12!'), 'Latin text gives the tokens it always did');
-        $results = Search::find('الخدمات', [['title' => 'صفحة الخدمات', 'url' => '/a', 'text' => '<p>نقدم الخدمات</p>'], ['title' => 'Home', 'url' => '/b', 'text' => 'x']]);
-        $this->assertSame(['/a'], array_column($results, 'url'));
+        $this->assertSame('نقدم <mark>الخدمات</mark>', \Talea\Core\SearchSnippet::html(\Talea\Core\SearchSnippet::plain('<p>نقدم الخدمات</p>'), Search::tokens('الخدمات')));
     }
 
     public function testBdiIsolatesAndEscapes(): void

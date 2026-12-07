@@ -114,9 +114,10 @@ final class CollectionsTest extends SiteTestCase
         $this->site()->mcp('save_collection_item', ['collection' => 'team', 'name' => 'Susan Green', 'values' => ['role' => 'Managing director'], 'visible' => true]);
         $this->site()->mcp('save_build', ['collection' => 'team', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'children' => [
             ['type' => 'heading', 'tag' => 'h1', 'content' => ['text' => 'Profile: {{name}}']],
-            ['type' => 'collection_list', 'content' => ['collection' => 'team', 'filter_field' => 'role', 'filter_value' => '{{role}}', 'exclude_current' => true], 'children' => [
+            ['type' => 'collection_list', 'content' => ['collection' => 'team', 'filter_field' => 'role', 'filter_value' => '{{role}}', 'exclude_current' => true, 'empty_text' => 'No colleagues in this role.'], 'children' => [
                 ['type' => 'heading', 'tag' => 'h3', 'content' => ['text' => 'Colleague: {{name}}']],
             ]],
+            ['type' => 'text', 'conditions' => ['filled' => ['role', 'bio']], 'content' => ['html' => '<p>Contact line: {{role}}</p>']],
         ]]]]]);
         $this->site()->clearPageCache();
 
@@ -126,6 +127,14 @@ final class CollectionsTest extends SiteTestCase
         $this->assertStringNotContainsString('Colleague: Jana', $body, 'not the item itself');
         $this->assertStringNotContainsString('Colleague: Petr', $body, 'not an item with another function');
         $this->assertStringNotContainsString('Colleague: Zuzana', $this->visit('/team/peter-smith'), 'the filter follows the shown item');
+
+        // an item that leaves the filter field empty has nobody to relate to: the empty text, not the whole collection
+        $empty = $this->visit('/team/zdenek');
+        $this->assertStringNotContainsString('Colleague:', $empty, 'an empty {{field}} filter does not list every item');
+        $this->assertStringContainsString('No colleagues in this role.', $empty, 'it shows the empty text');
+        $this->assertStringNotContainsString('No colleagues in this role.', $body, 'an item with a value does not');
+        $this->assertStringNotContainsString('Contact line', $empty, 'display condition "filled": the element is gone when the item has no value in any of the fields');
+        $this->assertStringContainsString('Contact line: Managing director', $body, '... and stays when one of them has a value');
     }
 
     public function testCollectionInSeveralLanguages(): void

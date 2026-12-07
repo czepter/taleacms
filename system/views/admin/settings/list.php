@@ -56,6 +56,9 @@ $saveConfirm = $tab === 'enquiries' ? ' data-confirm="' . e(t('Enquiries older t
 <?= $csrf ?>
 <input type="hidden" name="tab" value="<?= e($tab) ?>">
 <?php require __DIR__ . '/' . $tab . '.php'; ?>
+<?php if (!in_array($tab, ['analytics', 'general'], true) && Talea\Admin\SensitiveSettings::among(array_keys($values)) !== []): // code, connections, webhooks, backups and the address: the analytics pages and General place the row themselves ?>
+<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'settings-proof', 'help' => t('Needed to change code, connections, webhooks, backup settings or the site address, to renew the webhook secret or to restore a backup – unless you signed in less than 10 minutes ago.')]) ?>
+<?php endif ?>
 <?php if (!in_array($tab, ['health', 'console', 'analytics'], true)): // the analytics pages bring their own buttons ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Save settings')) ?>"<?= $saveConfirm ?>></p>
 <?php endif ?>

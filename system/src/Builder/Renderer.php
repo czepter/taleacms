@@ -72,7 +72,7 @@ final class Renderer
     /**
      * Whether an element with the (sanitized) display conditions is shown to this visitor: every condition must hold.
      *
-     * @param array{signed_in?: string, from?: string, to?: string, languages?: list<string>, url_parameter?: array{name: string, value?: string}} $conditions
+     * @param array{signed_in?: string, from?: string, to?: string, languages?: list<string>, url_parameter?: array{name: string, value?: string}, filled?: list<string>} $conditions
      */
     public static function meetsConditions(array $conditions, Context $k): bool
     {
@@ -82,6 +82,10 @@ final class Renderer
         }
         // the language version being displayed, as the "language" column has it: '' = the site's default language
         if (isset($conditions['languages']) && !in_array($k->app->languagePrefix, $conditions['languages'], true)) {
+            return false;
+        }
+        // the current item (collection item or component): at least one of the fields has a value; outside an item nothing is filled
+        if (isset($conditions['filled']) && !self::anyFilled($conditions['filled'], $k->item)) {
             return false;
         }
         if (isset($conditions['url_parameter']['name'])) {
@@ -97,6 +101,26 @@ final class Renderer
         }
 
         return true;
+    }
+
+    /**
+     * Whether at least one of the fields has a value in the item ({{field}} values as Collections::values gives them). A value counts
+     * when something remains of it: formatted text without any text in it, or a line of only spaces, is empty.
+     *
+     * @param list<string> $fields
+     * @param array<string, array{0: string, 1: string}>|null $item
+     */
+    public static function anyFilled(array $fields, ?array $item): bool
+    {
+        foreach ($fields as $key) {
+            [$value, $type] = $item[$key] ?? ['', 'text'];
+            $plain = $type === 'html' ? html_entity_decode(strip_tags((string) $value), ENT_QUOTES | ENT_HTML5) : (string) $value;
+            if (trim((string) preg_replace('/[\s\x{00A0}]+/u', ' ', $plain)) !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function renderElement(array $p, Context $k): string
@@ -125,7 +149,12 @@ final class Renderer
         $p['content'] = (is_array($p['content'] ?? null) ? $p['content'] : []) + array_map(fn (array $field): mixed => $field['default'] ?? '', $className::properties());
         $k->types[$className::TYPE] = true;
         if ($k->item !== null) {
+            // a list keeps the filter as it was written: whether it asked the item for a value (and got none) is told by the {{field}} in it
+            $filterWritten = (string) ($p['content']['filter_value'] ?? '');
             $p['content'] = self::fillItem($className::properties(), $p['content'] ?? [], $k->item);
+            if ($className === Elements\CollectionList::class) {
+                $p['filter_written'] = $filterWritten;
+            }
         }
         $children = match (true) {
             $className === Elements\CollectionList::class => Elements\CollectionList::repeat($p, $k, fn (): string => self::renderChildren($p['children'] ?? [], $k)),

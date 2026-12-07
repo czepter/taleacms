@@ -230,7 +230,7 @@ function contentPanel(panel, p, s) {
 	const listCollection = p.type === 'collection_list' ? (D.collections || []).find((k) => k.slug === p.content.collection) || null : null;
 	// a property with the condition „when“ ({other property: value or list}) is offered only when it holds; its note says why in its place
 	const holds = (def) => !def.when || Object.entries(def.when).every(([k, v]) => (Array.isArray(v) ? v : [v]).includes(p.content[k] ?? (s.properties[k] || {}).default));
-	const steers = (key) => properties.some(([, d]) => d.when && key in d.when);
+	const steers = (key) => properties.some(([, d]) => (d.when && key in d.when) || (d.fields && Object.values(d.fields).some((f) => f.when && ('@' + key) in f.when)));
 	properties.forEach(([key, def]) => panel.append(!holds(def) ? (def.note ? el('p', { class: 'bd-field-note' }, T(def.note)) : '')
 		: p.type === 'form' && key === 'collection' ? formCollectionField(def, p)
 		: p.type === 'form' && key === 'mapping' ? formMappingField(def, p)
@@ -369,7 +369,7 @@ function field(def, value, change, options) {
 				inputEl.value = o.url; imagePreview.src = o.url; imagePreview.hidden = false; change(o.url);
 				// the description for blind users from the Media library, when the element has none yet (can be overwritten)
 				const p = options && options.element;
-				if (p && 'alt' in p.content && !p.content.alt && o.name) { applyChange(() => { p.content.alt = o.name; }); redrawRight(); }
+				if (p && 'alt' in p.content && !p.content.alt && !p.content.decorative && o.name) { applyChange(() => { p.content.alt = o.name; }); redrawRight(); }
 			}) }, T('Media'));
 			wrapper.append(el('span', { class: 'bd-field-row' }, inputEl, btn), imagePreview);
 			return wrapper;
@@ -430,7 +430,11 @@ function itemField(def, previous, change, options) {
 	}).filter(Boolean).join(' · ');
 	items.forEach((item, i) => {
 		// a field with the condition „when“ ({siblings: hodnota}) shows only when another field of the item has the given value (options only for a select)
-		const visible = (d) => !d.when || Object.entries(d.when).every(([pk, pv]) => (Array.isArray(pv) ? pv.includes(item[pk]) : item[pk] === pv));
+		// a key starting with "@" reads the element's own content ("@decorative": the switch of the whole gallery), not a sibling
+		const visible = (d) => !d.when || Object.entries(d.when).every(([pk, pv]) => {
+			const v = pk[0] === '@' ? ((options && options.element && options.element.content[pk.slice(1)]) ?? false) : item[pk];
+			return Array.isArray(pv) ? pv.includes(v) : v === pv;
+		});
 		let label = null;
 		let media = null; // the picture or icon rows of the options follow the options as they are typed
 		const control = ([k, d]) => (k === 'option_media' ? (media = optionMediaField(d, item, (h) => { item[k] = h; save(); })) : field(d, item[k], (h) => {
@@ -729,6 +733,19 @@ function advancedPanel(panel, p, s) {
 				if (e.target.checked) { list.push(l.code); }
 				setCondition('languages', list.length ? list : null);
 			} }), l.name))));
+	}
+	// the item's fields (collection item template, Collection list, component): shown only when at least one of the ticked fields has a value
+	const itemCollection = elementCollection(p.id);
+	const chosenFields = Array.isArray(cond.filled) ? cond.filled : [];
+	if ((itemCollection && itemCollection.fields.length) || chosenFields.length) {
+		const known = (itemCollection ? itemCollection.fields : []).map((f) => [f.key, f.label]);
+		chosenFields.forEach((key) => { if (!known.some((f) => f[0] === key)) { known.push([key, key]); } });
+		panel.append(el('div', { class: 'bd-field' }, el('span', {}, T('Only when one of these fields has a value (none checked = always)')),
+			known.map(([key, label]) => el('label', { class: 'bd-tick' }, el('input', { type: 'checkbox', checked: chosenFields.includes(key), onchange: (e) => {
+				const list = chosenFields.filter((k) => k !== key);
+				if (e.target.checked) { list.push(key); }
+				setCondition('filled', list.length ? list : null);
+			} }), label))));
 	}
 	// a query parameter of the page address: a campaign link (?utm_campaign=jaro) or a variant (?variant=b)
 	const parameter = cond.url_parameter || {};

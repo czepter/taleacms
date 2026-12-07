@@ -37,8 +37,13 @@ final class NewsRepository
     /** @param string $base path to the installation ("" or "/web") - prepended to URLs of images from media/ */
     public function __construct(private readonly Db $db, private readonly Settings $settings, private readonly string $base = '')
     {
-        // gated news (Core\Members) is in no list, search, feed or related list – only its own page shows it
-        $this->published = self::PUBLISHED . " AND c.language = '" . \Talea\Core\Language::siteColumn() . "' AND " . \Talea\Core\Members::notGated('news', 'c.news_id');
+        $this->published = self::publishedIn(\Talea\Core\Language::siteColumn());
+    }
+
+    /** SQL condition (alias c): the news item is published, in this language version (a column value, '' = the default) and not gated – gated news is in no list, search, feed or related list, only its own page shows it. */
+    public static function publishedIn(string $language): string
+    {
+        return self::PUBLISHED . " AND c.language = '" . str_replace("'", "''", $language) . "' AND " . \Talea\Core\Members::notGated('news', 'c.news_id');
     }
 
     /**
@@ -92,26 +97,6 @@ final class NewsRepository
     public function withTag(int $ids, int $pageNumber): array
     {
         return $this->query($this->published . ' AND EXISTS (SELECT 1 FROM {news_tags} cs WHERE cs.news_id = c.news_id AND cs.tag_id = ?)', [$ids], 'c.published_at DESC, c.news_id DESC', $pageNumber);
-    }
-
-    /** @return array{0: list<array<string, mixed>>, 1: int} */
-    public function search(string $q, int $pageNumber): array
-    {
-        // index without diacritics (Core\Search): "cafe" finds "café"; short words and parts of words are searched in the title
-        \Talea\Core\Search::complete($this->db); // news from before the index are filled in automatically
-        $like = '%' . addcslashes($q, '%_\\') . '%';
-        $words = \Talea\Core\Search::words($q);
-        $dialect = $this->db->dialect();
-        if ($words === []) {
-            return $this->query($this->published . ' AND ' . $dialect->likeInsensitive('c.title'), [$like], 'c.published_at DESC, c.news_id DESC', $pageNumber);
-        }
-
-        return $this->query(
-            $this->published . ' AND (' . $dialect->fulltextMatch(['search_text']) . ' OR ' . $dialect->likeInsensitive('c.title') . ')',
-            [$dialect->fulltextQuery($words), $like],
-            'c.published_at DESC, c.news_id DESC',
-            $pageNumber,
-        );
     }
 
     /** @return array<string, mixed>|null */

@@ -15,10 +15,16 @@ final class Text extends Element
     public const string DESCRIPTION = 'Paragraphs, lists, links and tables from the editor.';
     public const string ICON = 'text';
     public const array HTML_TAGS = ['div'];
+    /** The look of the links inside the text: as the site shows them, no underline until hover, or in the colour of the text around them. */
+    public const array LINK_STYLES = ['default' => 'as the site shows links', 'subtle' => 'no underline, underlined on hover', 'text_colour' => 'in the text colour'];
+    private const array LINK_CLASSES = ['subtle' => ' tl-text--links-subtle', 'text_colour' => ' tl-text--links-text'];
 
     public static function properties(): array
     {
-        return ['html' => ['type' => 'html', 'label' => 'Text', 'default' => '<p>' . t('Write your text here. A few sentences telling visitors what they will find here are enough.') . '</p>']];
+        return [
+            'html' => ['type' => 'html', 'label' => 'Text', 'default' => '<p>' . t('Write your text here. A few sentences telling visitors what they will find here are enough.') . '</p>'],
+            'link_style' => ['type' => 'choice', 'label' => 'Links in the text', 'default' => 'default', 'options' => self::LINK_STYLES],
+        ];
     }
 
     public static function baseCss(): string
@@ -28,14 +34,17 @@ final class Text extends Element
 .tl-text img { max-width: 100%; height: auto; }
 .tl-text pre { max-width: 100%; overflow-x: auto; }
 .tl-text :is(h2, h3)[id] { scroll-margin-top: 6rem; }
-:where(.build) mark { background: none; color: var(--tl-color-secondary); }';
+:where(.build) mark { background: none; color: var(--tl-color-secondary); }
+:where(.tl-text--links-subtle a) { text-decoration: none; }
+:where(.tl-text--links-subtle a:is(:hover, :focus-visible)) { text-decoration: underline; }
+:where(.tl-text--links-text a) { color: inherit; }';
     }
 
     public static function render(array $p, string $a, string $children, Context $k): string
     {
         $html = $k->inLoop === 0 ? self::anchors($p['content']['html'], $k) : $p['content']['html'];
 
-        return '<div' . self::withClass($a, 'tl-text') . '>' . $html . '</div>';
+        return '<div' . self::withClass($a, 'tl-text' . (self::LINK_CLASSES[$p['content']['link_style'] ?? 'default'] ?? '')) . '>' . $html . '</div>';
     }
 
     /**
