@@ -347,8 +347,9 @@ trait MediaTools
         if ($usedAt !== [] || $db->value('SELECT 1 FROM {media_usage} WHERE media_id = ? LIMIT 1', [$id]) !== null) {
             throw new \DomainException('The file is still used on the site' . ($usedAt !== [] ? ': ' . implode(', ', array_slice($usedAt, 0, 5)) : ' (in a news item)') . ' – remove it from there first.');
         }
-        \Talea\Core\Images::delete($file['image_path'], $file['thumb_path']);
-        \Talea\Core\Files::delete($file['image_path']);
+        if (!\Talea\Core\Files::remove($file['image_path'], $file['thumb_path'])) {
+            throw new \DomainException('The file could not be removed from the server (check the write permissions of the media folder); its entry stays in Media.');
+        }
         $db->delete('media', ['media_id' => $id]);
 
         return ['deleted' => $id, 'path' => $file['image_path']];

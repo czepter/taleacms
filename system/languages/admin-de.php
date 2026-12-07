@@ -44,6 +44,7 @@ return [
     '%d failed sign-in(s), %d address(es) blocked for a while' => '%d fehlgeschlagene Anmeldung(en), %d Adresse(n) vorübergehend gesperrt',
     '%d fields' => '%d Felder',
     '%d files' => '%d Dateien',
+    '%d files could not be removed from the server and stay in Media. Check the write permissions of the media folder and try again.' => '%d Dateien konnten nicht vom Server entfernt werden und bleiben in den Medien. Prüfen Sie die Schreibrechte des Medienordners und versuchen Sie es erneut.',
     '%d files in Media. The site found what can be cleaned up – nothing changes until you decide.' => '%d Dateien in den Medien. Die Website hat gefunden, was aufgeräumt werden kann – nichts ändert sich, bis Sie entscheiden.',
     '%d files in use were not deleted – remove them from the site first (the list shows where they are used).' => '%d verwendete Dateien wurden nicht gelöscht – entfernen Sie sie zuerst von der Website (die Liste zeigt, wo sie verwendet werden).',
     '%d files moved to %s.' => '%d Dateien nach %s verschoben.',

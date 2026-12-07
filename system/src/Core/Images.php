@@ -193,9 +193,10 @@ final class Images
             'thumb_width' => imagesx($preview), 'thumb_height' => imagesy($preview)];
     }
 
-    /** Deletes the image's files; ignores paths outside media/. */
-    public static function delete(string ...$paths): void
+    /** Deletes the image's files; ignores paths outside media/. False when a file is still there because the server would not remove it. */
+    public static function delete(string ...$paths): bool
     {
+        $gone = true;
         foreach ($paths as $path) {
             if (!preg_match('#^(media/' . MediaFolder::OWNER . '\d{4}/\d{2}/[a-z0-9-]+)\.(jpg|png|webp|gif|svg)$#', $path, $m) || !MediaFolder::owns($path)) {
                 continue;
@@ -204,11 +205,13 @@ final class Images
             foreach ([$path, $path . '.webp', $path . '.avif', $m[1] . '-1200.' . $m[2], $m[1] . '-1200.' . $m[2] . '.webp', $m[1] . '-1200.' . $m[2] . '.avif'] as $file) {
                 foreach ([TALEA_ROOT, MediaStaging::root(true)] as $root) {
                     if (is_file($root . '/' . $file)) {
-                        unlink($root . '/' . $file);
+                        $gone = @unlink($root . '/' . $file) && $gone;
                     }
                 }
             }
         }
+
+        return $gone;
     }
 
     /**
