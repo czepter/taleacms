@@ -147,10 +147,14 @@ final class SiteSearchTest extends SiteTestCase
         $site = $this->site();
         $site->exec("UPDATE tl_pages SET search_text = NULL WHERE slug LIKE 'quokka-%'");
         $this->assertGreaterThan(100, (int) $site->value('SELECT COUNT(*) FROM tl_pages WHERE search_text IS NULL'));
+        $status = $site->admin()->get('/admin.php?module=status')->body;
+        $this->assertStringContainsString('Site search index', $status, 'System status shows what is not indexed yet');
+        $this->assertMatchesRegularExpression('/\d+ page\(s\), 0 collection item\(s\) and 0 news item\(s\) are not in the search yet/', $status);
         for ($i = 0; $i < 5; $i++) {
             $site->exec("UPDATE tl_jobs SET last_run = '2000-01-01 00:00:00' WHERE name = 'search_index'");
             $site->runTasks();
         }
         $this->assertSame('0', (string) $site->value('SELECT COUNT(*) FROM tl_pages WHERE search_text IS NULL'), 'a slice a run until nothing is left');
+        $this->assertStringContainsString('every page, collection item and news item is in the search', $site->admin()->get('/admin.php?module=status')->body);
     }
 }

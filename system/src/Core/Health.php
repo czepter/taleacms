@@ -178,6 +178,10 @@ final class Health
                 : t('being checked again with the sanitizers of 3.3.3 by the background tasks: %d records so far, %d changed', $recheck['checked'], $recheck['changed']))
                 . ($recheck['changed'] > 0 ? ' – ' . t('only risky markup was removed; the version before is in the history of each news item, page or collection item') : ''));
         }
+        // the site search: what is not in the stored search text yet is not found; the job "search_index" fills it in
+        $unindexed = Search::pending($db);
+        $add(t('Operation'), t('Site search index'), array_sum($unindexed) === 0 ? 'ok' : 'warning', array_sum($unindexed) === 0 ? t('every page, collection item and news item is in the search')
+            : t('%d page(s), %d collection item(s) and %d news item(s) are not in the search yet – the background tasks fill them in', $unindexed['pages'], $unindexed['items'], $unindexed['news']));
         $given = (int) $db->value('SELECT COUNT(*) FROM {webhook_deliveries} WHERE delivered IS NULL AND next_attempt IS NULL AND created > NOW() - INTERVAL 7 DAY');
         if ($given > 0 || $siteSettings->get('webhook_url') !== '' || $siteSettings->get('webhook_enquiries') !== '') {
             $add(t('Operation'), t('Webhooks'), $given === 0 ? 'ok' : 'warning', $given === 0 ? t('all calls of the last 7 days delivered') : t('%d call(s) of the last 7 days not delivered – see Settings → Webhooks', $given));
