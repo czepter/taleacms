@@ -156,4 +156,150 @@ final class NewsletterSendingTest extends SiteTestCase
         $this->assertSame(0, $this->suppressions('bounced'), 'a spam filter refusing the message (5.7.1) is not the address');
         $this->assertSame('sending|2|0|0|0', $this->counts($id));
     }
+    /** The administrator's button on the newsletter list/edit page: one POST. */
+    private function control(string $action, int $id): void
+    {
+        $this->adminPost('/admin.php?module=newsletters&action=' . $action, ['id' => $this->site()->publicId('newsletters', $id)], '/admin.php?module=newsletters');
+    }
+
+    private function stateOf(int $id): string
+    {
+        return (string) $this->site()->value("SELECT CONCAT(status, '/', notice) FROM tl_newsletters WHERE id = ?", [$id]);
+    }
+
+    #[Depends('testARefusedMessageIsNotABouncedAddress')]
+    public function testFiveFailuresAmongTheLastFiftyPauseTheSendAndTellTheAuthor(): void
+    {
+        $site = $this->site();
+        $site->exec('DELETE FROM tl_suppressions');
+        $this->subscribers(['anna@example.com', 'odmitnout-a@example.com', 'odmitnout-b@example.com', 'odmitnout-c@example.com', 'odmitnout-d@example.com', 'odmitnout-e@example.com', 'ben@example.com']);
+        $site->exec('DELETE FROM tl_mail');
+        array_map(unlink(...), glob($site->workDir('smtp') . '/*.eml') ?: []);
+        $id = $this->send('The brake');
+        $site->runTasks();
+
+        $this->assertSame('paused/brake', $this->stateOf($id), 'the fifth failure stops the send');
+        $this->assertSame(0, $this->mailsTo('ben@example.com'), 'and nobody after it is written to');
+        $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tl_mail WHERE recipient = 'admin@example.com' AND subject LIKE 'Newsletter paused:%'"), 'the author is told by e-mail');
+        $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tl_events WHERE type = 'mail.newsletter_paused'"), 'and the problem log has it');
+        $site->runTasks();
+        $this->assertSame('paused/brake', $this->stateOf($id), 'a paused newsletter stays paused when cron runs again');
+    }
+
+    #[Depends('testFiveFailuresAmongTheLastFiftyPauseTheSendAndTellTheAuthor')]
+    public function testAPausedNewsletterIsResumedByAPersonAndTheRestGoesOut(): void
+    {
+        $site = $this->site();
+        $id = (int) $site->value("SELECT id FROM tl_newsletters WHERE status = 'paused' ORDER BY id DESC LIMIT 1");
+        $this->control('resume', $id);
+        $this->assertSame('sending/', $this->stateOf($id));
+        $this->assertSame('', (string) $site->value('SELECT outcomes FROM tl_newsletters WHERE id = ?', [$id]), 'the brake counts afresh');
+        $site->runTasks();
+        $this->assertSame(1, $this->mailsTo('ben@example.com'), 'the rest goes out');
+        $this->assertSame('sent', explode('/', $this->stateOf($id))[0]);
+        $this->assertSame(5, $this->suppressions('bounced'), 'the refused mailboxes are remembered');
+    }
+
+    public function testASendingNewsletterIsPausedThenCancelledAndNothingMoreGoesOut(): void
+    {
+        $site = $this->site();
+        $site->exec('DELETE FROM tl_suppressions');
+        $this->subscribers(['anna@example.com', 'ben@example.com', 'cora@example.com']);
+        array_map(unlink(...), glob($site->workDir('smtp') . '/*.eml') ?: []);
+        $id = $this->send('Paused and cancelled');
+        $this->control('pause', $id);
+        $this->assertSame('paused/', $this->stateOf($id));
+        $site->runTasks();
+        $this->assertSame(0, $this->mailsTo('cora@example.com'), 'nothing goes out while it is paused');
+        $this->assertSame(3, (int) $site->value('SELECT COUNT(*) FROM tl_newsletter_queue WHERE newsletter_id = ?', [$id]), 'the queue keeps its place');
+        $this->control('cancel', $id);
+        $this->assertSame('cancelled/', $this->stateOf($id));
+        $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM tl_newsletter_queue WHERE newsletter_id = ?', [$id]), 'what was not sent is dropped');
+        $site->runTasks();
+        $this->assertSame(0, $this->mailsTo('cora@example.com'));
+        $this->control('resume', $id);
+        $this->assertSame('cancelled/', $this->stateOf($id), 'a cancelled newsletter does not come back');
+    }
+
+    public function testClaudeMayPauseButNeverResumeOrCancel(): void
+    {
+        $site = $this->site();
+        $this->subscribers(['anna@example.com', 'ben@example.com']);
+        $id = $this->send('Claude pauses');
+        $draft = $site->publicId('newsletters', $id);
+        $site->mcpResult('pause_newsletter', ['id' => $draft]);
+        $this->assertSame('paused/', $this->stateOf($id));
+        $tools = array_column($site->mcp('tools/list')['result']['tools'] ?? [], 'name');
+        $this->assertNotContains('resume_newsletter', $tools);
+        $this->assertNotContains('cancel_newsletter', $tools);
+        $this->control('cancel', $id);
+    }
+
+    public function testASendWhoseSubscriberCountChangedSendsNothingAndAsksAgain(): void
+    {
+        $site = $this->site();
+        $this->subscribers(['anna@example.com', 'ben@example.com']);
+        $draft = $site->mcpResult('draft_newsletter', ['subject' => 'Count changes', 'intro' => 'Hello', 'news_mode' => 'none']);
+        $id = $site->rowId($draft['id']);
+        $this->assertSame(2, (int) $draft['audiences']['all']);
+        $this->subscribers(['anna@example.com', 'ben@example.com', 'cora@example.com']); // somebody confirmed in between
+
+        $answer = $site->mcpConfirmed('send_newsletter', ['id' => $draft['id'], 'audience' => 'all', 'recipients' => 2]);
+        $this->assertStringContainsString('changed from 2 to 3', json_encode($answer, JSON_UNESCAPED_UNICODE));
+        $this->assertSame('draft/', $this->stateOf($id), 'nothing was sent');
+
+        $this->adminPost('/admin.php?module=newsletters&action=send', ['id' => $draft['id'], 'recipients' => '2'], '/admin.php?module=newsletters');
+        $this->assertSame('draft/', $this->stateOf($id), 'the administration refuses the stale number too');
+
+        $site->mcpConfirmedResult('send_newsletter', ['id' => $draft['id'], 'audience' => 'all', 'recipients' => 3]);
+        $this->assertSame('sending/', $this->stateOf($id), 'with the new number it goes');
+        $this->control('cancel', $id);
+    }
+
+    /** @param array<string, string> $byLanguage address => language ('' = the default language) */
+    private function languageSubscribers(array $byLanguage): void
+    {
+        $site = $this->site();
+        $site->exec('DELETE FROM tl_subscribers');
+        foreach ($byLanguage as $address => $language) {
+            $site->exec('INSERT INTO tl_subscribers (email, status, token, language, created_at, confirmed_at) VALUES (?, 1, ?, ?, NOW(), NOW())', [$address, bin2hex(random_bytes(16)), $language]);
+        }
+    }
+
+    public function testANewsletterForOneLanguageGoesOnlyToItsSubscribers(): void
+    {
+        $site = $this->site();
+        $site->exec('DELETE FROM tl_suppressions');
+        $site->setting('extensions', $site->settingValue('extensions') . ',languages');
+        $site->setting('additional_languages', 'de');
+        $this->languageSubscribers(['anna@example.com' => '', 'ben@example.com' => 'de', 'cora@example.com' => 'de']);
+
+        $draft = $site->mcpResult('draft_newsletter', ['subject' => 'Nur Deutsch', 'intro' => 'Hallo', 'news_mode' => 'none', 'audience' => 'de']);
+        $this->assertSame(['all' => 3, 'en' => 1, 'de' => 2], $draft['audiences'], 'every audience the site has, with the number it goes to now');
+        $this->assertSame('de', $draft['audience']);
+        array_map(unlink(...), glob($site->workDir('smtp') . '/*.eml') ?: []);
+        $site->mcpConfirmedResult('send_newsletter', ['id' => $draft['id'], 'audience' => 'de', 'recipients' => 2]);
+        $id = $site->rowId($draft['id']);
+        $this->assertSame('sending|2|0|0|0', $this->counts($id), 'the confirmed number is the number sent');
+        $site->runTasks();
+        $this->assertSame([0, 1, 1], array_map($this->mailsTo(...), ['anna@example.com', 'ben@example.com', 'cora@example.com']));
+    }
+
+    #[Depends('testANewsletterForOneLanguageGoesOnlyToItsSubscribers')]
+    public function testAScheduledNewsletterWhoseAudienceTheSiteNoLongerHasIsRefusedNotWidened(): void
+    {
+        $site = $this->site();
+        $this->languageSubscribers(['anna@example.com' => '', 'ben@example.com' => 'de']);
+        $draft = $site->mcpResult('draft_newsletter', ['subject' => 'Scheduled for German', 'intro' => 'Hallo', 'news_mode' => 'none', 'audience' => 'de']);
+        $id = $site->rowId($draft['id']);
+        $site->mcpConfirmedResult('send_newsletter', ['id' => $draft['id'], 'audience' => 'de', 'recipients' => 1, 'at' => date('Y-m-d H:i', time() + 3600)]);
+        $this->assertSame('scheduled/', $this->stateOf($id));
+
+        $site->setting('additional_languages', ''); // the site drops its German version
+        $site->exec('UPDATE tl_newsletters SET scheduled_at = NOW() - INTERVAL 1 MINUTE WHERE id = ?', [$id]);
+        array_map(unlink(...), glob($site->workDir('smtp') . '/*.eml') ?: []);
+        $site->runTasks();
+        $this->assertSame('draft/audience', $this->stateOf($id), 'it goes back to a draft with the reason');
+        $this->assertSame([0, 0], array_map($this->mailsTo(...), ['anna@example.com', 'ben@example.com']), 'and nobody is written to');
+    }
 }

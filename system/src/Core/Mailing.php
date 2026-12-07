@@ -242,7 +242,7 @@ final class Mailing
         // the audience of this moment: the addresses on the suppression list belong to it but are not written to (counted as skipped)
         $people = MailingAudience::count($db, $app->settings(), (string) $n['audience']);
         foreach (array_chunk($people['ids'], 500) as $ids) {
-            $db->insertIgnoreSelect('newsletter_queue', ['newsletter_id', 'subscriber_id', 'next_attempt'], 'SELECT ?, subscriber_id, NOW() FROM {subscribers} WHERE subscriber_id IN (' . implode(',', array_map('intval', $ids)) . ')', [$n['id']]);
+            $db->insertIgnoreSelect('newsletter_queue', ['newsletter_id', 'subscriber_id', 'next_attempt'], 'SELECT ?, subscriber_id, NOW() FROM {subscribers} WHERE subscriber_id IN (' . implode(',', array_map('intval', $ids)) . ') ORDER BY subscriber_id', [$n['id']]);
         }
         $db->update('newsletters', ['recipients' => $people['audience'], 'skipped_count' => $people['audience'] - $people['mailable']], ['id' => $n['id']]);
         \Talea\Admin\ChangeLog::write($app, 'newsletters', 'send', mb_substr((string) $n['subject'], 0, 200));
