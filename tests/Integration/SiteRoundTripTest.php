@@ -62,6 +62,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
     private const array NOT_EXPORTED_COLUMNS = [
         '*' => ['deleted_at' => 'the trash is not exported', 'seo_score' => 'derived', 'seo_checked_at' => 'derived', 'links_checked' => 'derived', 'links_checked_at' => 'derived'],
         'news' => ['search_text' => 'derived', 'announced_at' => 'operational', 'author_id' => 'accounts (the author travels as a name)'],
+        'pages' => ['search_text' => 'derived'], 'collection_items' => ['search_text' => 'derived'],
         'media' => ['owner_id' => 'accounts', 'staged_at' => 'a waiting file is not exported'],
         'redirects' => ['hits' => 'statistics', 'created_at' => 'operational', 'last_hit_at' => 'statistics'],
         'short_links' => ['hits' => 'statistics', 'last_hit_at' => 'statistics'],

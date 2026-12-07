@@ -278,6 +278,7 @@ final class SiteExport
     private static function mapped(Db $db, string $table, iterable $rows, array $refs, array $json): \Generator
     {
         foreach ($rows as $row) {
+            unset($row['search_text']); // derived: the new site fills its own search text from the content
             yield self::row($db, $table, $row, $refs, $json);
         }
     }
