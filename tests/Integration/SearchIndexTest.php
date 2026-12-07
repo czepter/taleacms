@@ -79,7 +79,15 @@ final class SearchIndexTest extends DatabaseTestCase
         $this->assertNull(SearchStats::term('me@example.com'));
         $this->assertNull(SearchStats::term('https://example.org'));
         $this->assertNull(SearchStats::term('0151 2345 6789'));
+        $this->assertNull(SearchStats::term('+49 151 2345 6789'));
+        $this->assertNull(SearchStats::term('1234567'));
+        $this->assertNull(SearchStats::term('tel 0151/2345678'));
+        $this->assertNull(SearchStats::term('(0151) 23 45 67 89'));
         $this->assertNull(SearchStats::term('   '));
         $this->assertSame(100, mb_strlen((string) SearchStats::term(str_repeat('abc ', 60))));
+        $this->assertSame('2024 2025', SearchStats::term('2024-2025'), 'a range of years is an ordinary search');
+        $this->assertSame('opening hours 9 00 18 00', SearchStats::term('opening hours 9.00-18.00'));
+        $this->assertSame('12 345 67', SearchStats::term('12.345.67'));
+        $this->assertSame('model 1234 5678', SearchStats::term('model 1234/5678'), 'two groups of four digits are not a phone number');
     }
 }

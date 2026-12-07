@@ -91,6 +91,14 @@ final class WebImportPagesTest extends DatabaseTestCase
         $this->assertSame([[], 0, 1], [$state['in_use'], $state['result']['in_use'], $state['result']['redirects']]);
     }
 
+    public function testAnAddressAnExistingRedirectAnswersAtIsListedAsInUseToo(): void
+    {
+        [$import, $state] = $this->importer();
+        $this->db()->insert('redirects', ['from_path' => 'bye', 'to_path' => 'elsewhere', 'match_type' => 'exact', 'type' => 301, 'active' => true, 'created_at' => date('Y-m-d H:i:s')]);
+        $import->importHtml('https://old.example/bye.html', self::PAGE, $state);
+        $this->assertSame([[['old' => '/bye.html', 'new' => '/bye']], 1, 0], [$state['in_use'], $state['result']['in_use'], $state['result']['redirects']], 'not only a page, news item or category: the list says what it holds');
+    }
+
     public function testTheHomePageIsNeverReplaced(): void
     {
         $ids = $this->starterPages();

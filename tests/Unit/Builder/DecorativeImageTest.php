@@ -124,6 +124,23 @@ final class DecorativeImageTest extends TestCase
         $this->assertTrue($run(['src' => 'media/b.jpg', 'alt' => 'A chair'])['images_alt']);
     }
 
+    public function testThePageCheckStillFlagsADecorativeImageThatIsALink(): void
+    {
+        $named = 'A decorative image cannot be a link: a link needs a name. Describe the image or take the link away.';
+        $build = ['v' => 1, 'children' => [
+            ['id' => 'a', 'type' => 'image', 'content' => ['src' => 'media/a.jpg', 'alt' => '', 'decorative' => true, 'link' => '/contact']],
+            ['id' => 'b', 'type' => 'image', 'content' => ['src' => 'media/b.jpg', 'alt' => '', 'decorative' => true]],
+        ]];
+        $this->assertSame(['a' => $named], ContentCheck::marks($build, []), 'the preview marks only the decorative image with a link');
+
+        $run = static fn (string $html): bool => array_column(ContentCheck::run(['title' => 'A title that is long enough for the check', 'description' => '', 'title_is_h1' => false, 'html' => $html]), 'ok', 'check')['images_alt'];
+        $this->assertTrue($run('<img src="/b.jpg" alt="" aria-hidden="true">'), 'a decorative image on its own passes');
+        $this->assertFalse($run('<a href="/contact"><img src="/b.jpg" alt="" aria-hidden="true"></a>'), 'a hidden image is the only content of the link: the link has no name');
+        $this->assertTrue($run('<a href="/contact"><img src="/b.jpg" alt="" aria-hidden="true"> Contact</a>'), 'the link has text of its own');
+        $this->assertFalse($run(Build::asText(['v' => 1, 'children' => [$build['children'][0]]])), 'the text of the build keeps the link');
+        $this->assertTrue($run(Build::asText(['v' => 1, 'children' => [$build['children'][1]]])));
+    }
+
     public function testImportsAndHtmlNeverMarkAnImageDecorative(): void
     {
         $converted = HtmlConverter::convert('<section><img src="/media/a.jpg" alt=""><figure><img src="/media/b.jpg" alt=""><figcaption>C</figcaption></figure></section>');

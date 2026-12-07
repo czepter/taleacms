@@ -173,10 +173,10 @@ final class NewsletterSendingTest extends SiteTestCase
     {
         $site = $this->site();
         $site->exec('DELETE FROM tl_suppressions');
-        $this->subscribers(['anna@example.com', 'odmitnout-a@example.com', 'odmitnout-b@example.com', 'odmitnout-c@example.com', 'odmitnout-d@example.com', 'odmitnout-e@example.com', 'ben@example.com']);
+        $this->subscribers(['a1@example.com', 'a2@example.com', 'a3@example.com', 'a4@example.com', 'a5@example.com', 'ben@example.com']);
         $site->exec('DELETE FROM tl_mail');
         array_map(unlink(...), glob($site->workDir('smtp') . '/*.eml') ?: []);
-        $id = $this->send('The brake');
+        $id = $this->send('The brake REFUSE-THIS-MESSAGE'); // the server refuses every message: that is a failing server, unlike a dead mailbox
         $site->runTasks();
 
         $this->assertSame('paused/brake', $this->stateOf($id), 'the fifth failure stops the send');
@@ -192,13 +192,27 @@ final class NewsletterSendingTest extends SiteTestCase
     {
         $site = $this->site();
         $id = (int) $site->value("SELECT id FROM tl_newsletters WHERE status = 'paused' ORDER BY id DESC LIMIT 1");
+        $site->exec("UPDATE tl_newsletters SET subject = REPLACE(subject, ' REFUSE-THIS-MESSAGE', ''), html = REPLACE(html, 'REFUSE-THIS-MESSAGE', 'ok'), text = REPLACE(text, 'REFUSE-THIS-MESSAGE', 'ok') WHERE id = ?", [$id]); // the server is fine again
         $this->control('resume', $id);
         $this->assertSame('sending/', $this->stateOf($id));
         $this->assertSame('', (string) $site->value('SELECT outcomes FROM tl_newsletters WHERE id = ?', [$id]), 'the brake counts afresh');
         $site->runTasks();
         $this->assertSame(1, $this->mailsTo('ben@example.com'), 'the rest goes out');
         $this->assertSame('sent', explode('/', $this->stateOf($id))[0]);
-        $this->assertSame(5, $this->suppressions('bounced'), 'the refused mailboxes are remembered');
+        $this->assertSame('sent|6|6|0|0', $this->counts($id), 'the addresses that were refused with the message are written to once the server accepts it');
+    }
+
+    public function testDeadMailboxesAmongManyDoNotPauseTheSendLikeAFailingServer(): void
+    {
+        $site = $this->site();
+        $site->exec('DELETE FROM tl_suppressions');
+        $this->subscribers(['anna@example.com', 'odmitnout-a@example.com', 'odmitnout-b@example.com', 'odmitnout-c@example.com', 'odmitnout-d@example.com', 'odmitnout-e@example.com', 'odmitnout-f@example.com', 'ben@example.com']);
+        array_map(unlink(...), glob($site->workDir('smtp') . '/*.eml') ?: []);
+        $id = $this->send('An old list');
+        $site->runTasks();
+        $this->assertSame('sent|8|2|6|0', $this->counts($id), 'six dead mailboxes among eight are the list\'s fault: the send is not paused');
+        $this->assertSame(6, $this->suppressions('bounced'), 'they are remembered as bounced');
+        $this->assertSame(1, $this->mailsTo('ben@example.com'), 'and the people after them are written to');
     }
 
     public function testASendingNewsletterIsPausedThenCancelledAndNothingMoreGoesOut(): void

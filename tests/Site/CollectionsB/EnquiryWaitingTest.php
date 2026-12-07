@@ -95,7 +95,43 @@ final class EnquiryWaitingTest extends SiteTestCase
         $this->assertSame('3|since', $this->stateOf($other), 'another address keeps waiting');
     }
 
+    /** A visitor's own submission to the contact form from $email; returns the redirect address. */
+    private function submitFrom(string $email, string $message): string
+    {
+        $site = $this->site();
+        $site->exec("DELETE FROM tl_ip_checks WHERE type = 'form'");
+        $site->clearPageCache();
+        $visitor = $site->client();
+        $page = $visitor->get('/contact');
+        $names = \Talea\Tests\Site\Support\FormNames::of($page->body);
+        sleep(1);
+
+        return $visitor->post('/form', ['source' => $page->field('source'), 'element' => $page->field('element'), 'back' => '/contact', 'as_time' => $page->field('as_time'), 'as_signature' => $page->field('as_signature')]
+            + \Talea\Tests\Site\Support\FormNames::map(['p0' => 'Someone', 'p1' => $email, 'p3' => $message, 'p4' => '1'], $names))->redirect;
+    }
+
     #[Depends('testSpamAnonymiseAndANewEnquiryFromTheSameAddressEndTheWait')]
+    public function testSpamInTheCustomersNameDoesNotEndTheWaitButARealAnswerInAnotherCaseDoes(): void
+    {
+        $site = $this->site();
+        foreach (['ai_key' => 'test-key-for-the-fake-provider', 'ai_provider' => 'anthropic', 'ai_model' => 'fake-model', 'spam_assistant' => '1'] as $key => $value) {
+            $site->setting($key, $value);
+        }
+        try {
+            $waiting = $this->insertEnquiry('victim@example.com', '[["Message","first"]]', 3);
+            $site->exec('UPDATE tl_enquiries SET waiting_since = NOW() WHERE enquiry_id = ?', [$waiting]);
+            $this->assertStringContainsString('result=ok', $this->submitFrom('victim@example.com', 'We can get you to the first page of Google.'));
+            $this->assertSame('3|since', $this->stateOf($waiting), 'spam that uses the customer\'s address is not their answer');
+
+            $this->assertStringContainsString('result=ok', $this->submitFrom('Victim@Example.com', 'Here is the answer you asked for.'));
+            $this->assertSame('1|-', $this->stateOf($waiting), 'a real enquiry from the address ends the wait, whatever the case of the letters');
+        } finally {
+            $site->setting('spam_assistant', '0');
+            $site->exec("DELETE FROM tl_settings WHERE name IN ('ai_key', 'ai_model', 'ai_provider')");
+        }
+    }
+
+    #[Depends('testSpamInTheCustomersNameDoesNotEndTheWaitButARealAnswerInAnotherCaseDoes')]
     public function testMcpFiltersAndSetsWaitingAndEveryCountKeepsItOpen(): void
     {
         $site = $this->site();

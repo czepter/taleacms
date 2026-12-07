@@ -88,8 +88,8 @@ final class MigratePrompt
                 office files of the old site) and its video and sound files (`<video>`, `<audio>`, links to them) come into
                 Media with the images, and an old page's title and share image become its SEO title and image.
 
-                Read the rest of the result too: `addresses_in_use` lists old addresses that a live page, news item or category
-                of this site already answers at – no redirect was written and no link changed, so decide with the user which
+                Read the rest of the result too: `addresses_in_use` lists old addresses that something on this site (a live page,
+                news item, category, collection item, redirect or system address) already answers at – no redirect was written and no link changed, so decide with the user which
                 one keeps the address (a redirect to the imported page is `save_redirect`, after you checked it is the right
                 page). `stalled` lists pages that kept stopping the import and were skipped; the rest of the site came in –
                 rebuild those by hand or import the site again later.
