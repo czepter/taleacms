@@ -119,7 +119,7 @@ final class Check
     /**
      * The keys an item's {{tags}} and "filled" conditions can name: its field keys and, for a collection, the built-in values.
      *
-     * @param list<array<string, mixed>> $fields the collection's fields or the component's properties
+     * @param list<mixed> $fields the collection's fields (arrays) or the component's properties
      * @return list<string>
      */
     public static function itemKeys(array $fields, bool $builtin): array

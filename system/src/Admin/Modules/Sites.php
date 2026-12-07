@@ -389,7 +389,7 @@ final class Sites extends Module
         }
         $path = Backup::pathForOwner($this->db, $this->request->post('file'));
         if (!is_string($path)) {
-            return $path ?? $this->error('Backup does not exist.', 404);
+            return $this->error('Backup does not exist.', 404);
         }
         $this->sendFile($path, basename($path));
     }

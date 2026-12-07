@@ -222,7 +222,7 @@ final class WebImportFiles
                     continue;
                 }
                 foreach (iterator_to_array($player->childNodes) as $child) {
-                    $child->remove();
+                    $player->removeChild($child);
                 }
                 foreach (iterator_to_array($player->attributes) as $attribute) {
                     if (!in_array($attribute->name, ['title'], true)) {

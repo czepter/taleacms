@@ -421,11 +421,11 @@ final class Build
                 ), 0, 30, true),
                 // a closure, not an arrow function: an arrow function copies $errors, so a rejected link or image inside an item would go unreported
                 // the item's number goes into the path, so the notes and errors of several items do not overwrite each other
-                'items' => array_slice(array_values(array_map(
+                'items' => array_slice(array_map(
                     function (mixed $item, int $n) use ($def, $path, $key, &$errors, &$notes): array { return self::sanitizeContent($def['fields'], is_array($item) ? $item : [], $path . '.' . $key . '[' . $n . ']', $errors, $notes); },
                     is_array($value) ? array_values($value) : [],
                     array_keys(is_array($value) ? array_values($value) : []),
-                )), 0, (int) ($def['max'] ?? 30)),
+                ), 0, (int) ($def['max'] ?? 30)),
                 default => '',
             };
             if ($def['type'] === 'image' && $value !== '' && $clean[$key] === '') {

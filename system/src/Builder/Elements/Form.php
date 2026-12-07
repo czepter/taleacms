@@ -301,7 +301,7 @@ final class Form extends Element
             $content['mapping'] = [];
         }
         $content['fields'] = FormNews::sanitize($content['fields'] ?? [], $place, $errors, ($content['destination'] ?? 'enquiry') === 'enquiry');
-        $content['logic'] = FormLogic::sanitize($content['logic'] ?? null, array_values($content['fields'] ?? []), $place . '.logic', $errors);
+        $content['logic'] = FormLogic::sanitize($content['logic'] ?? null, $content['fields'], $place . '.logic', $errors);
 
         return $content;
     }

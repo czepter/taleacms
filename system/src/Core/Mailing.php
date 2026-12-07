@@ -312,6 +312,7 @@ final class Mailing
         $kept = $rows === [] ? [] : MailingAudience::kept($db);
         $print = Suppression::fingerprinter($db);
         $sent = 0;
+        /** @var array<int, array<string, mixed>> $newsletters */
         $newsletters = [];
         $halted = []; // newsletters the brake stopped in this run
         $bounces = []; // refused for a missing mailbox: judged when the run is over
@@ -331,8 +332,10 @@ final class Mailing
                 $db->run('UPDATE {newsletters} SET skipped_count = skipped_count + 1 WHERE id = ?', [$id]);
                 continue;
             }
+            if (!isset($newsletters[$id])) {
+                $newsletters[$id] = (array) $db->one('SELECT subject, html, text, outcomes FROM {newsletters} WHERE id = ?', [$id]);
+            }
             $n = &$newsletters[$id];
-            $n ??= (array) $db->one('SELECT subject, html, text, outcomes FROM {newsletters} WHERE id = ?', [$id]);
             $unsubscribe = Subscription::unsubscribeLink($app, (string) $q['token']);
             $ok = Mail::deliverNow($s, (string) $q['email'], (string) $n['subject'],
                 str_replace(self::UNSUBSCRIBE, $unsubscribe, (string) $n['text']), str_replace(self::UNSUBSCRIBE, e($unsubscribe), (string) $n['html']),
