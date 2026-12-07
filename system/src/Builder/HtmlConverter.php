@@ -237,7 +237,7 @@ final class HtmlConverter
             $htmlTag === 'blockquote' => $this->quote($el),
             $htmlTag === 'hr' => Build::fresh('divider'),
             $htmlTag === 'form' => $this->form($el),
-            in_array($htmlTag, ['iframe', 'video'], true) && ($video = $this->video($el)) !== null => $video,
+            in_array($htmlTag, ['iframe', 'video', 'audio'], true) && ($video = $this->video($el)) !== null => $video,
             $htmlTag === 'iframe' && ($frame = $this->mapOrEmbed($el)) !== false => $frame, // null: a map that could not be read (noted)
             in_array($htmlTag, ['svg', 'iframe', 'video', 'picture', 'audio'], true) => $this->customHtml($el),
             default => Build::fresh('text', ['html' => '<p>' . trim($el->innerHTML) . '</p>']),
@@ -450,6 +450,10 @@ final class HtmlConverter
         }
         if (preg_match('#(?:player\.vimeo\.com/video/|//vimeo\.com/)(\d+)#', $src, $m)) {
             return Build::fresh('video', ['url' => 'https://vimeo.com/' . $m[1], 'title' => $title]);
+        }
+        if (in_array(strtolower($el->localName), ['video', 'audio'], true) && preg_match('#^/(?!/)[^?\#]*\.(?:mp4|webm|m4v|mp3|m4a|ogg|oga|wav|aac)$#i', $src)) {
+            // a file on this site (Media): the Video element plays video and sound
+            return Build::fresh('video', ['url' => $src, 'title' => $title]);
         }
 
         return null;

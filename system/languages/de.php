@@ -1216,6 +1216,7 @@ Der Link gilt %d Tage.
     '[Question 3]' => '[Frage 3]',
     '[Role, company]' => '[Funktion, Firma]',
     '[Role]' => '[Funktion]',
+    '[Sound from the old page: upload it to Media and add a Video element.]' => '[Ton der alten Seite: Laden Sie ihn in die Medien hoch und fügen Sie ein Video-Element hinzu.]',
     '[Street and number]' => '[Straße und Hausnummer]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[Hier kommt die Startseite der umgezogenen Website hin: Veröffentlichen Sie die importierte Startseite und legen Sie sie als Startseite fest.]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[Video der alten Seite: Laden Sie es in die Medien hoch und fügen Sie ein Video-Element hinzu.]',

@@ -2925,6 +2925,7 @@ Odkaz platí %d dní.
     '[Role, company]' => '[Funkce, firma]',
     '[Role]' => '[Funkce]',
     '[Short message, e.g. dates still free this year]' => '[Krátká zpráva, např. letos máme ještě volné termíny]',
+    '[Sound from the old page: upload it to Media and add a Video element.]' => '[Zvuk ze staré stránky: nahrajte ho do Médií a přidejte prvek Video.]',
     '[Street and number]' => '[Ulice a číslo]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[Zde bude úvodní stránka přeneseného webu: zveřejněte importovanou úvodní stránku a nastavte ji jako úvodní.]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[Video ze staré stránky: nahrajte ho do Médií a přidejte prvek Video.]',

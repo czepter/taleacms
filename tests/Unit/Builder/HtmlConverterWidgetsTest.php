@@ -90,4 +90,13 @@ final class HtmlConverterWidgetsTest extends TestCase
         $this->assertSame(['Name', 'E-mail', 'message'], array_column($forms[0]['content']['fields'], 'label'));
         $this->assertContains('Spam traps and captcha fields were left out – Talea protects its forms itself.', $notes);
     }
+
+    public function testAVideoOrSoundFileOfThisSiteBecomesAVideoElement(): void
+    {
+        [$videos] = $this->convert('<section><video controls src="/media/2026/12/film-abc123.mp4" title="Our film"></video><audio controls><source src="/media/2026/12/hello-abc123.mp3"></audio></section>', 'video');
+        $this->assertSame([['url' => '/media/2026/12/film-abc123.mp4', 'title' => 'Our film', 'poster' => ''], ['url' => '/media/2026/12/hello-abc123.mp3', 'title' => '', 'poster' => '']], array_column($videos, 'content'));
+        // a file on another host is no file of this site: it is not converted (Custom HTML is for administrators only)
+        [$remote, $notes] = $this->convert('<section><video src="https://cdn.example/film.mp4"></video></section>', 'video');
+        $this->assertSame([[], 1], [$remote, count($notes)]);
+    }
 }

@@ -1160,6 +1160,7 @@ Il link è valido %d giorni.
     '[Question 3]' => '[Domanda 3]',
     '[Role, company]' => '[Ruolo, azienda]',
     '[Role]' => '[Ruolo]',
+    '[Sound from the old page: upload it to Media and add a Video element.]' => '[Audio della vecchia pagina: caricatelo in Media e aggiungete un elemento Video.]',
     '[Street and number]' => '[Via e numero civico]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[Qui andrà la home page del sito trasferito: pubblicate la home page importata e impostatela come home page.]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[Video della vecchia pagina: caricatelo in Media e aggiungete un elemento Video.]',

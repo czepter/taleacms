@@ -1224,6 +1224,7 @@ The link works for %d days.
     '[Question 3]' => '[السؤال 3]',
     '[Role, company]' => '[المنصب، الشركة]',
     '[Role]' => '[المنصب]',
+    '[Sound from the old page: upload it to Media and add a Video element.]' => '[صوت من الصفحة القديمة: ارفعه إلى الوسائط وأضف عنصر فيديو.]',
     '[Street and number]' => '[الشارع والرقم]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[هنا ستوضع الصفحة الرئيسية للموقع المنقول: انشر الصفحة الرئيسية المستوردة واجعلها الصفحة الرئيسية.]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[فيديو من الصفحة القديمة: ارفعه إلى الوسائط وأضف عنصر فيديو.]',

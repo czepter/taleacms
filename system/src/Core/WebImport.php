@@ -330,11 +330,12 @@ final class WebImport
         $old = self::path($url);
         // widgets: placeholders for what cannot be brought over, images of the answers and panels in Media
         $attention = $state['attention'] ?? [];
-        $page['widgets'] = WebImportWidgets::prepare($page['widgets'], $page['content'], $language !== '' ? $language : Language::defaults($this->settings), Extensions::isEnabled($this->settings, 'enquiries'), '/' . $old, $state);
+        $tongue = $language !== '' ? $language : Language::defaults($this->settings);
+        $page['widgets'] = WebImportWidgets::prepare($page['widgets'], $page['content'], $tongue, Extensions::isEnabled($this->settings, 'enquiries'), '/' . $old, $state, (bool) $state['options']['images']);
         $seo = ['seo_title' => $page['seo_title'] !== $page['title'] ? $page['seo_title'] : '', 'image' => ''];
         if ($state['options']['images']) {
             // one budget of documents and images for the page: its content and all its widgets share it
-            $files = new WebImportFiles($this->db, WebImportFiles::downloader((string) $state['web']), $this->author, $this->base, $this->mayDownload(...), '/' . $old);
+            $files = new WebImportFiles($this->db, WebImportFiles::downloader((string) $state['web']), $this->author, $this->base, $this->mayDownload(...), '/' . $old, $tongue);
             $budget = ['left' => self::IMAGES_PER_PAGE, 'seen' => []];
             try {
                 $page['content'] = $files->bring($this->images($page['content'], $state, $budget), $state);
@@ -830,8 +831,12 @@ final class WebImport
             // links within the old site become paths; its pages are redirected to the new addresses after the import. A document keeps its whole
             // address (the encoded name, the query): the import fetches it by that address and points the link at Media – or leaves it as it was
             if ($absolute !== '' && ImageDownloader::domainFromUrl($absolute) === ImageDownloader::domainFromUrl($url)) {
-                $a->setAttribute('href', WebImportFiles::isDocument($absolute) ? $absolute : '/' . self::path($absolute));
+                $a->setAttribute('href', WebImportFiles::isDocument($absolute) || WebImportFiles::isMedia($absolute) ? $absolute : '/' . self::path($absolute));
             }
+        }
+        // players get the address of their file: the import brings it into Media (Core\WebImportFiles)
+        foreach (iterator_to_array($root->querySelectorAll('video[src], audio[src], video source[src], audio source[src]')) as $player) {
+            $player->setAttribute('src', self::absolute(trim((string) $player->getAttribute('src')), $url));
         }
         // an element inside one removed earlier is already gone with it
         foreach (iterator_to_array($root->querySelectorAll(self::NOISE)) as $node) {
