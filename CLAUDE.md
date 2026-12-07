@@ -168,16 +168,16 @@ builder, collections, forms, bookings and a connection to language models (MCP).
   translation. A changed address of a published item, page or category writes a redirect (`Redirects::add`).
 - **Site search** (`/search`, `Front\SiteSearch`, MCP `search_site` and `list_pages` with `search`): one ranked list of pages, collection items and news over
   the stored column `search_text` (`news`, `pages`, `collection_items`; written by `Core\Search::index/indexPage/indexItem`, text in components, the HTML
-  element, tabs and gallery captions included: `Builder\SearchText`). `Db::update` sets it to NULL when the text of a page or item changes, and the job
+  element, tabs and gallery captions included: `Builder\SearchText`). `Db::update` sets it to NULL when the text of a page or item changes (and `Core\SearchStale` when a component's build or a collection's fields change or a component is deleted: the pages that use it, the items of that collection), and the job
   `search_index` (a slice a minute, also on visits without cron, shown in System status) and `Search::complete` fill what is NULL, so a path that forgets
   to index is only late, never wrong. **One folding** for index and query: `Search::normalize` (`remove_diacritics`: Latin accents, ß, Polish ę ą ł, Turkish ğ ş ı …;
-  Cyrillic, Greek, CJK and Arabic stay; no stemming); a query needs 3 characters or one in a script without spaces. The query is `Search::condition()` (full text
+  Cyrillic, Greek, CJK and Arabic stay; no stemming); a query needs one word of 3 characters (after normalising) or one letter in a script without spaces; a search fills only 10 missing rows, under a lock (`SiteSearch::FILL`). The query is `Search::condition()` (full text
   for words of 3+ characters, a word prefix for shorter ones); a kind brings its best 100 rows, PHP ranks them (title weighs most), `SearchSnippet` marks the words
-  in an escaped snippet and the list says "Showing the best N of M" with the true M. Only what a visitor may find (visible, not noindex, no password, not trashed,
+  in an escaped snippet and the list says "Showing the best N of M" with the true M. Only what a visitor may find (visible, not noindex – news too, no password, not trashed,
   not gated, the language version); the per-IP limit of 30 a minute stays. Text a display condition hides (`signed_in = yes`, `url_parameter`, `from`, `to`) is left out of `Build::asText`
   (`Build::hidesText`), so of `pages.text`, the search, `.md`, llms.txt and the API. `Core\SearchStats` (table `stats_searches`, terms only: day, folded term, searches, searches
   without a result; no IP, no address, no e-mail or long number) counts a first page of a search like the other statistics (no cookies, not signed-in people, crawlers
-  or advance requests, only while the Statistics feature is on), is kept 400 days (`cleanup` job) and shows in Statistics and `get_stats` (`site_searches`, untrusted).
+  or prefetch/prerender requests – never by the fetch metadata of a navigation, which every browser sends for the search form –, at most `SearchStats::DAILY_CAP` searches a visitor a day through `Antispam::tally`, only while the Statistics feature is on), is kept 400 days (`cleanup` job) and shows in Statistics and `get_stats` (`site_searches`, untrusted).
 - Release announcements (webhook, IndexNow) only through `Core\Notifications::process()`. Webhooks (`Core\Webhook`) are queued in
   `webhook_deliveries` and sent after the response; signature `X-Talea-Signature: sha256=HMAC(timestamp.body, webhook_secret)`.
 - Mail always through `Core\Mail::send()` (queue). Newsletters (`Core\Mailing`): one template `views/email/newsletter.php`, SMTP and cron
