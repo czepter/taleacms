@@ -23,9 +23,10 @@ final class Privacy
      * The link to the privacy policy (setting cookies_policy_url) as it may be printed (3.3.2, N17): a path on the site or an
      * http(s) address; anything else (javascript:, data:, //host) gives '' and no link. Saving accepts only / and https://.
      */
-    public static function policyUrl(Settings $s): string
+    public static function policyUrl(Settings $s, string $language = ''): string
     {
-        $url = trim($s->get('cookies_policy_url'));
+        // a language version of the site has its own policy page; $language = '' is the language of the current page (Settings::get)
+        $url = trim($language !== '' && $s->raw('cookies_policy_url_' . $language) !== '' ? $s->get('cookies_policy_url_' . $language) : $s->get('cookies_policy_url'));
 
         return preg_match('#^(/(?![/\\\\])|https?://)[^\s"<>\\\\]*$#i', $url) === 1 ? $url : '';
     }
@@ -344,6 +345,7 @@ final class Privacy
         }
         $rows = $db->all('SELECT enquiry_id, data FROM {enquiries} WHERE anonymised_at IS NULL AND enquiry_id IN (' . implode(',', $ids) . ')');
         \Talea\Admin\Modules\Enquiries::deleteAttachments($rows);
+        EnquiryStatus::endWaiting($db, array_column($rows, 'enquiry_id'));
         foreach ($rows as $r) {
             $db->update('enquiries', ['data' => (string) json_encode(self::anonymiseData(json_decode((string) $r['data'], true) ?: []), JSON_UNESCAPED_UNICODE),
                 'email' => '', 'suggested_reply' => null, 'note' => null, 'landing_page' => '', 'referrer' => '', 'anonymised_at' => date('Y-m-d H:i:s')], ['enquiry_id' => $r['enquiry_id']]);
@@ -398,6 +400,7 @@ final class Privacy
             $sections[] = ['heading' => t('Newsletter'), 'lines' => [
                 t('Subscribers: %d confirmed, %d waiting for confirmation (double opt-in; unconfirmed sign-ups are deleted after 30 days).', (int) $db->value('SELECT COUNT(*) FROM {subscribers} WHERE status = 1'), (int) $db->value('SELECT COUNT(*) FROM {subscribers} WHERE status = 0')),
                 t('Data: e-mail address, date and language of the sign-up%s.', $s->bool('lead_attribution') ? ', ' . t('the first page of the visit and its campaign (with consent to marketing)') : ''),
+                t('Proof of the consent: for a sign-up through the news box of a form, the wording of the box, the page and the form.'),
                 t('Legal basis: consent (Art. 6(1)(a)); every e-mail carries an unsubscribe link.'),
                 $s->get('newsletter_service') !== '' ? t('Processor: the mailing service %s (confirmed subscribers are passed to it).', ucfirst($s->get('newsletter_service'))) : t('Processor: none – the newsletter is sent from this site.'),
             ]];

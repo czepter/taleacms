@@ -37,8 +37,10 @@ trait EnquiryAndPopupTools
         }
         $whereParts = ['deleted_at IS NULL']; // the trash is in list_trash
         $params = [];
-        $statuses = ['new' => 0, 'read' => 1, 'resolved' => 2];
-        if (isset($statuses[$a['status'] ?? ''])) {
+        $statuses = \Talea\Core\EnquiryStatus::NAMES;
+        if (($a['status'] ?? '') === 'open') {
+            $whereParts[] = 'status <> 2'; // new, read and waiting for the customer
+        } elseif (isset($statuses[$a['status'] ?? ''])) {
             $whereParts[] = 'status = ?';
             $params[] = $statuses[$a['status']];
         }
@@ -64,10 +66,11 @@ trait EnquiryAndPopupTools
         return array_map(fn (array $p): array => ['id' => (int) $p['enquiry_id'], 'date' => substr((string) $p['created_at'], 0, 16), 'form' => $p['form'], 'page' => $p['page'], 'about' => $p['topic'] !== '' ? $p['topic'] : null,
             'campaign' => \Talea\Front\Forms::campaignText((string) $p['campaign']), 'first_page' => $p['landing_page'] !== '' ? $p['landing_page'] : null, 'came_from' => $p['referrer'] !== '' ? $p['referrer'] : null, 'email' => $p['email'], 'status' => $statusNames[(int) $p['status']] ?? '',
             'fields' => array_map(fn (array $d): array => ['label' => $d[0], 'value' => $d[1], 'name' => (string) ($d['name'] ?? '')], json_decode((string) $p['data'], true) ?: [])]
+            + ((int) $p['status'] === \Talea\Core\EnquiryStatus::WAITING ? ['waiting_days' => \Talea\Core\EnquiryStatus::days($p['waiting_since'])] : [])
             + ($p['category'] !== '' ? ['category' => $p['category'], 'priority' => \Talea\Core\Triage::PRIORITIES[(int) $p['priority']] ?? null,
                 'draft_reply' => $p['suggested_reply'] ?: null, 'triaged_by' => in_array($p['triaged_by'], ['claude', 'assistant', 'rule'], true) ? $p['triaged_by'] : 'person'] : [])
             + \Talea\Mcp\Untrusted::mark([...['page', 'campaign', 'first_page', 'came_from', 'email', 'fields'], ...($p['category'] !== '' && $p['suggested_reply'] ? ['draft_reply'] : [])]), // a draft reply was written from the visitor's text
-            $db->all('SELECT enquiry_id, created_at, form, page, topic, landing_page, referrer, campaign, email, status, category, priority, suggested_reply, triaged_by, data FROM {enquiries} WHERE ' . implode(' AND ', $whereParts) . ' ORDER BY enquiry_id DESC LIMIT ' . $limit, $params));
+            $db->all('SELECT enquiry_id, created_at, form, page, topic, landing_page, referrer, campaign, email, status, waiting_since, category, priority, suggested_reply, triaged_by, data FROM {enquiries} WHERE ' . implode(' AND ', $whereParts) . ' ORDER BY enquiry_id DESC LIMIT ' . $limit, $params));
     }
 
     /** update_enquiry and delete_enquiry */
@@ -96,14 +99,13 @@ trait EnquiryAndPopupTools
         }
         $changes = [];
         if (isset($a['status'])) {
-            $status = ['new' => 0, 'read' => 1, 'resolved' => 2][(string) $a['status']] ?? throw new \InvalidArgumentException('status must be new, read or resolved.');
+            $status = \Talea\Core\EnquiryStatus::NAMES[(string) $a['status']] ?? throw new \InvalidArgumentException('status must be new, read, waiting or resolved.');
+            \Talea\Core\EnquiryStatus::set($db, [$id], $status); // waiting remembers the day; any other state ends it
             $changes['status'] = $status;
         }
         if (isset($a['note'])) {
-            $changes['note'] = mb_substr(trim((string) $a['note']), 0, 5000);
-        }
-        if ($changes !== []) {
-            $db->update('enquiries', $changes, ['enquiry_id' => $id]);
+            $db->update('enquiries', ['note' => mb_substr(trim((string) $a['note']), 0, 5000)], ['enquiry_id' => $id]);
+            $changes['note'] = true;
         }
         if (isset($a['category']) || isset($a['priority']) || isset($a['draft_reply'])) {
             $kinds = array_keys(\Talea\Core\Triage::kinds($this->app->settings()));
@@ -125,6 +127,30 @@ trait EnquiryAndPopupTools
         }
 
         return ['id' => $id, 'changed' => array_keys($changes)];
+    }
+
+    /** list_saved_replies (#364): read-only, Claude never writes them */
+    private function toolListSavedReplies(string $name, array $a): mixed
+    {
+        $s = $this->app->settings();
+        if (!\Talea\Core\Extensions::isEnabled($s, 'enquiries') || !$this->app->auth()->hasModule('enquiries')) {
+            throw new \DomainException('Saved replies can be read only by users with access to Enquiries (the Forms and enquiries extension must be on).');
+        }
+        $default = Language::defaults($s);
+        $wanted = (string) ($a['language'] ?? '');
+        $out = [];
+        foreach (\Talea\Core\SavedReplies::languages($s) as $column) {
+            $code = $column === '' ? $default : $column;
+            if ($wanted !== '' && $wanted !== $code) {
+                continue;
+            }
+            foreach (\Talea\Core\SavedReplies::all($this->app->db(), $column) as $reply) {
+                $out[] = ['id' => (string) $reply['public_id'], 'language' => $code, 'name' => (string) $reply['name'], 'text' => (string) $reply['body']];
+            }
+        }
+
+        return ['replies' => $out, 'placeholders' => array_map(static fn (string $key): string => '{' . $key . '}', array_keys(\Talea\Core\SavedReplies::PLACEHOLDERS)),
+            'note' => 'Read-only. Use a reply as the base of draft_reply in update_enquiry: replace {name} with the customer\'s name, {topic} with what the form was about and {company} with the company name. Only a person changes the saved replies (Enquiries → Saved replies).'];
     }
 
     /** create_form_link (2.12) */
@@ -277,7 +303,9 @@ trait EnquiryAndPopupTools
 
         $note = $result['kept_testimonials'] !== [] ? 'Published testimonials of the person stay (collection items ' . implode(', ', $result['kept_testimonials']) . ') – ask the user whether to remove them too. ' : '';
 
-        return $result + ['note' => $note . 'Backups made before may still hold the data for up to ' . $result['backups_kept_days'] . ' days; a restore of such a backup erases the person again.'];
+        $kept = $result['backups_kept_days'] === 0 ? 'indefinitely (the copies kept off site are never deleted: backups_kept_days is 0)' : 'for up to ' . $result['backups_kept_days'] . ' days';
+
+        return $result + ['note' => $note . 'Backups made before may still hold the data ' . $kept . '; a restore of such a backup erases the person again.'];
     }
 
     private function personalDataEmail(array $a): string

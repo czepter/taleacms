@@ -132,6 +132,15 @@ $table('Most read news', $report['news'], [
     'News item' => fn (array $r): string => '<a href="' . e($app->url('admin.php?module=news&action=edit&id=' . $r['id'])) . '">' . e($r['title']) . '</a>',
     'Views' => fn (array $r): string => format_count((int) $r['views']),
 ]);
+// what visitors search for on the site (Core\SearchStats): only the words, without cookies
+$table('Searched on the site', $report['site_searches']['terms'], [
+    'Search term' => fn (array $r): string => e($r['term']),
+    'Searches' => fn (array $r): string => format_count((int) $r['searches']),
+], 'Nobody has searched the site yet.');
+$table('Searched on the site without a result', $report['site_searches']['empty'], [
+    'Search term' => fn (array $r): string => e($r['term']),
+    'Searches' => fn (array $r): string => format_count((int) $r['searches']),
+], 'Every search found something.');
 // search engines (2.13, Core\SearchData): per connected engine the latest 28-day snapshot of the period – queries, pages, Google's sitemaps
 $searchTitles = ['google' => ['Top queries (Google)', 'Top pages (Google)'], 'bing' => ['Top queries (Bing)', 'Top pages (Bing)']];
 $searchColumns = fn (string $label, string $key): array => [
@@ -163,4 +172,5 @@ if ($searchDays === []) {
 ?>
 </div>
 <?php if ($searchDays !== []): ?><p class="small-text"><?= e(t('Search engines: the latest snapshot of the period (%s), each covering the 28 days before it; the position is the average place in the results, 1 = first.', implode(', ', $searchDays))) ?></p><?php endif ?>
+<p class="small-text"><?= e(t('Searches on the site are counted as the words only, without cookies and without anything about the visitor, and kept for 400 days; searches by signed-in people are not counted.')) ?></p>
 <p class="small-text"><?= e(t('Pop-up counters run since the pop-up was made or reset. Claude reads the same report with get_stats.')) ?> <?= e(t('Contact clicks: a click on a phone number, an e-mail address or a WhatsApp link counts as a lead once per visitor, page and day – without cookies.')) ?> <?= e(t('Speed: the 75th percentile of what real visitors experienced – loading of the main content (LCP, good up to 2.5 s), layout shifts (CLS, good up to 0.1) and the response to interaction (INP, good up to 200 ms); values are the upper edge of a histogram bucket, so they never flatter.')) ?></p>

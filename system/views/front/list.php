@@ -1,6 +1,6 @@
 <?php
 /**
- * News list: /news, category, tag, search results (and the site's front page when the site has no home page).
+ * News list: /news, category, tag (and the site's front page when the site has no home page).
  *
  * @var string $heading
  * @var string $description  HTML intro above the list (category description, topic page)
@@ -9,8 +9,6 @@
  * @var int $page
  * @var int $pagesCount
  * @var callable(int): string $pageUrl
- * @var string|null $searched  the searched text; null = not a search
- * @var list<array{title:string, slug:string, snippet?:string}> $foundPages  pages and collection items matching the search
  * @var callable(string): string $url
  */
 ?>
@@ -19,26 +17,9 @@
 <?php if ($description !== ''): ?>
 	<div class="lead"><?= $description ?></div>
 <?php endif ?>
-<?php if ($searched !== null): ?>
-	<form class="search" method="get" action="<?= e($url('search')) ?>" role="search">
-		<input type="search" name="q" value="<?= e($searched) ?>" minlength="3" maxlength="100" aria-label="<?= e(t('Search text')) ?>" required>
-		<button type="submit"><?= e(t('Search')) ?></button>
-	</form>
-<?php if ($searched !== ''): ?>
-	<p><?= mb_strlen($searched) < 3 ? e(t('Enter at least 3 characters.')) : e(t('Found: %s', $total + count($foundPages))) ?></p>
-<?php endif ?>
-<?php endif ?>
 </header>
 
-<?php if ($foundPages !== []): ?>
-<ul class="listing-pages">
-<?php foreach ($foundPages as $s): ?>
-	<li><a href="<?= e($url($s['slug'])) ?>"><?= e($s['title']) ?></a><?php if (($s['snippet'] ?? '') !== ''): ?><p><?= e($s['snippet']) ?></p><?php endif ?></li>
-<?php endforeach ?>
-</ul>
-<?php endif ?>
-
-<?php if ($news === [] && $searched === null): ?>
+<?php if ($news === []): ?>
 <p><?= e(t('There are no news yet.')) ?></p>
 <?php endif ?>
 <?php if ($news !== []): ?>

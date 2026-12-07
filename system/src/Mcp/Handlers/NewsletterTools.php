@@ -36,7 +36,7 @@ trait NewsletterTools
         $mailing = \Talea\Core\Mailing::class;
 
         return ['newsletters' => array_map(fn (array $n): array => $this->newsletter($n), $mailing::all($db)),
-            'confirmed_subscribers' => $mailing::confirmedCount($db), 'sending_problem' => $mailing::problem($this->app)];
+            'confirmed_subscribers' => $mailing::confirmedCount($db), 'audiences' => $this->newsletterAudiences(), 'sending_problem' => $mailing::problem($this->app)];
     }
 
     /** draft_newsletter */
@@ -51,11 +51,11 @@ trait NewsletterTools
         $byId = fn (): array => $mailing::byId($db, (int) ($a['id'] ?? 0)) ?? throw new \InvalidArgumentException('The newsletter does not exist. Use list_newsletters.');
 
         $current = isset($a['id']) && (int) $a['id'] > 0 ? $byId() : null;
-        $id = $mailing::save($this->app, array_intersect_key($a, array_flip(['subject', 'preheader', 'intro', 'news_mode', 'news_count', 'news_ids', 'button_label', 'button_url', 'language'])), (int) ($current['id'] ?? 0));
+        $id = $mailing::save($this->app, array_intersect_key($a, array_flip(['subject', 'preheader', 'intro', 'news_mode', 'news_count', 'news_ids', 'button_label', 'button_url', 'language', 'audience'])), (int) ($current['id'] ?? 0));
         $n = (array) $mailing::byId($db, $id);
 
         return $this->newsletter($n) + ['text' => str_replace($mailing::UNSUBSCRIBE, '(unsubscribe link)', $mailing::render($this->app, $n)[1]),
-            'sending_problem' => $mailing::problem($this->app)];
+            'audiences' => $this->newsletterAudiences(), 'sending_problem' => $mailing::problem($this->app)];
     }
 
     /** send_test_newsletter */
@@ -99,10 +99,50 @@ trait NewsletterTools
         if (!empty($a['unschedule'])) {
             $mailing::unschedule($this->app, (int) $n['id']);
         } else {
-            $mailing::send($this->app, (int) $n['id'], isset($a['at']) ? (string) $a['at'] : null);
+            // the confirmation binds who it goes to and how many: the user was told both (list_newsletters, draft_newsletter)
+            if ((string) ($a['audience'] ?? '') === '' || !is_int($a['recipients'] ?? null)) {
+                throw new \InvalidArgumentException('Say who it goes to: audience (the newsletter\'s audience: ' . $n['audience'] . ') and recipients (how many subscribers the user was told it goes to – see audiences in list_newsletters).');
+            }
+            if ((string) $a['audience'] !== (string) $n['audience']) {
+                throw new \InvalidArgumentException('The audience of this newsletter is "' . $n['audience'] . '", not "' . $a['audience'] . '" – change it with draft_newsletter first and tell the user.');
+            }
+            try {
+                $mailing::send($this->app, (int) $n['id'], isset($a['at']) ? (string) $a['at'] : null, (int) $a['recipients']);
+            } catch (\Talea\Core\AudienceChanged $e) {
+                throw new \DomainException($e->getMessage() . ' It goes to ' . $e->now . ' now: tell the user and call again with recipients ' . $e->now . '.');
+            }
         }
 
         return $this->newsletter((array) $mailing::byId($db, (int) $n['id']));
+    }
+
+    /** pause_newsletter */
+    private function toolPauseNewsletter(string $name, array $a): mixed
+    {
+        $auth = $this->app->auth();
+        $db = $this->app->db();
+        if (!\Talea\Core\Extensions::isEnabled($this->app->settings(), 'newsletter_signup') || !$auth->hasModule('newsletters')) {
+            throw new \DomainException('Newsletters need the Newsletter extension and a user with access to the Newsletters section.');
+        }
+        $mailing = \Talea\Core\Mailing::class;
+        $n = $mailing::byId($db, (int) ($a['id'] ?? 0)) ?? throw new \InvalidArgumentException('The newsletter does not exist. Use list_newsletters.');
+        if (!\Talea\Core\MailingControl::pause($this->app, (int) $n['id'])) {
+            throw new \DomainException('The newsletter is not being sent (it is ' . $n['status'] . '), so there is nothing to pause.');
+        }
+
+        return $this->newsletter((array) $mailing::byId($db, (int) $n['id'])) + ['next' => 'Paused. Tell the user what was wrong; only a person resumes or cancels it, in Newsletters in the administration.'];
+    }
+
+    /** @return array<string, int> who a newsletter can go to => how many subscribers that is now (the number to tell the user and to send with) */
+    private function newsletterAudiences(): array
+    {
+        $s = $this->app->settings();
+        $audiences = [];
+        foreach (\Talea\Core\MailingAudience::allowed($s) as $audience) {
+            $audiences[$audience] = \Talea\Core\MailingAudience::count($this->app->db(), $s, $audience)['mailable'];
+        }
+
+        return $audiences;
     }
 
     /** delete_newsletter */

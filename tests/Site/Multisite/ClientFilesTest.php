@@ -69,6 +69,24 @@ final class ClientFilesTest extends SiteTestCase
         return $client;
     }
 
+    /** A client administrator signed in from "stay signed in": signed in, with no proof of identity recorded in the session. */
+    private function staleClient(): Http
+    {
+        $browser = $this->site()->client('beta-stale-' . bin2hex(random_bytes(3)));
+        $csrf = $browser->get('/admin.php', $this->host())->csrf();
+        $browser->post('/admin.php', ['_csrf' => $csrf, 'username' => 'client', 'password' => $this->site()->password, 'remember' => '1'], $this->host());
+        $browser->dropCookie('talea');
+        $this->assertStringContainsString('"csrf"', $browser->get('/admin.php?action=token', $this->host())->body, 'the sign-in is restored');
+
+        return $browser;
+    }
+
+    /** A download is a button: a POST with the page token. */
+    private function download(Http $as, string $action, string $file): Response
+    {
+        return $this->post($as, '/admin.php?module=sites&action=' . $action, ['file' => $file], '/admin.php?module=sites&action=files');
+    }
+
     private function png(): string
     {
         $im = imagecreatetruecolor(8, 8);
@@ -169,13 +187,14 @@ final class ClientFilesTest extends SiteTestCase
         $r = $this->post($client, '/admin.php?module=sites&action=backup_create', [], '/admin.php?module=sites&action=files');
         $this->assertSame(302, $r->status);
         $files = $client->get('/admin.php?module=sites&action=files', $this->host());
-        $this->assertSame(1, preg_match('/backup_download\?file=(talea-[0-9a-z-]+\.sql(?:\.gz)?)/', $files->body, $m), 'the backup is listed');
+        $this->assertSame(1, preg_match('/formaction="[^"]*backup_download" name="file" value="(talea-[0-9a-z-]+\.sql(?:\.gz)?)"/', $files->body, $m), 'the backup is listed with a download button');
         $backup = $m[1];
         $folder = $site->path('storage/backups/owners/' . self::$betaOwner);
         $this->assertFileExists($folder . '/' . $backup, 'in the owner\'s own folder');
         $this->assertFileDoesNotExist($site->path('storage/backups/' . $backup), 'not in the install\'s folder');
 
-        $download = $client->get('/admin.php?module=sites&action=backup_download&file=' . $backup, $this->host());
+        $this->assertSame(302, $client->get('/admin.php?module=sites&action=backup_download&file=' . $backup, $this->host())->status, 'a link does not download a backup');
+        $download = $this->download($client, 'backup_download', $backup);
         $this->assertSame(200, $download->status);
         $this->assertGreaterThan(100, strlen($download->body));
         $this->assertSame(file_get_contents($folder . '/' . $backup), $download->body);
@@ -214,9 +233,10 @@ final class ClientFilesTest extends SiteTestCase
         $r = $this->post($client, '/admin.php?module=sites&action=export_create', [], '/admin.php?module=sites&action=files');
         $this->assertSame(302, $r->status);
         $files = $client->get('/admin.php?module=sites&action=files', $this->host());
-        $this->assertSame(1, preg_match('/export_download\?file=(export-[0-9a-z-]+\.zip)/', $files->body, $m), 'the export is listed');
+        $this->assertSame(1, preg_match('/formaction="[^"]*export_download" name="file" value="(export-[0-9a-z-]+\.zip)"/', $files->body, $m), 'the export is listed with a download button');
         $this->assertFileExists($site->path('storage/backups/owners/' . self::$betaOwner . '/' . $m[1]));
-        $zip = $client->get('/admin.php?module=sites&action=export_download&file=' . $m[1], $this->host());
+        $this->assertSame(302, $client->get('/admin.php?module=sites&action=export_download&file=' . $m[1], $this->host())->status, 'a link does not download an export');
+        $zip = $this->download($client, 'export_download', $m[1]);
         $this->assertSame(200, $zip->status);
         $this->assertSame('PK', substr($zip->body, 0, 2), 'a zip archive');
 
@@ -240,11 +260,11 @@ final class ClientFilesTest extends SiteTestCase
 
         $names = ['talea-alpha-secret.sql', 'talea-gamma-secret.sql', '../talea-alpha-secret.sql', '../../talea-alpha-secret.sql', '../owners/00000000-0000-4000-8000-000000000000/talea-gamma-secret.sql', '..%2Ftalea-alpha-secret.sql'];
         foreach ($names as $name) {
-            $get = $client->get('/admin.php?module=sites&action=backup_download&file=' . rawurlencode($name), $this->host());
+            $get = $this->download($client, 'backup_download', $name);
             $this->assertSame(404, $get->status, 'download ' . $name);
             $this->assertStringNotContainsString('CREATE TABLE', $get->body);
             $this->assertStringNotContainsString('another owner', $get->body);
-            $export = $client->get('/admin.php?module=sites&action=export_download&file=' . rawurlencode($name), $this->host());
+            $export = $this->download($client, 'export_download', $name);
             $this->assertSame(404, $export->status, 'export download ' . $name);
             $r = $this->post($client, '/admin.php?module=sites&action=backup_restore', ['file' => $name], '/admin.php?module=sites&action=files');
             $this->assertStringNotContainsString('have been restored', $r->body, 'restore ' . $name);
@@ -258,5 +278,44 @@ final class ClientFilesTest extends SiteTestCase
         // the operators' own administration has no backup list of the client either, and the first owner has no such screen
         $this->assertSame(404, $site->admin()->get('/admin.php?module=sites&action=files')->status);
         $this->assertSame(404, $site->admin()->get('/admin.php?module=sites&action=backup_download&file=talea-alpha-secret.sql')->status);
+        $this->assertSame(404, $site->admin()->post('/admin.php?module=sites&action=backup_download', ['_csrf' => $site->csrf($site->admin(), '/admin.php?module=sites'), 'file' => 'talea-alpha-secret.sql'])->status);
+    }
+
+    public function testRestoringExportingAndImportingAnArchiveNeedAProof(): void
+    {
+        $site = $this->site();
+        $client = $this->client();
+        $this->post($client, '/admin.php?module=sites&action=backup_create', [], '/admin.php?module=sites&action=files');
+        $this->assertSame(1, preg_match('/formaction="[^"]*backup_download" name="file" value="(talea-[0-9a-z-]+\.sql(?:\.gz)?)"/', $client->get('/admin.php?module=sites&action=files', $this->host())->body, $m));
+        $backup = $m[1];
+        $folder = $site->path('storage/backups/owners/' . self::$betaOwner);
+        $this->assertStringContainsString('name="current_password"', $client->get('/admin.php?module=sites&action=files', $this->host())->body, 'the page asks for the confirmation');
+
+        $stale = $this->staleClient();
+        $this->assertFalse($this->mcp('create_page', ['title' => 'After backup', 'slug' => 'after-backup', 'content' => '<p>AFTER</p>', 'visible' => true])['error']);
+        $before = count(glob($folder . '/talea-*.sql*') ?: []);
+        $this->post($stale, '/admin.php?module=sites&action=backup_restore', ['file' => $backup], '/admin.php?module=sites&action=files');
+        $this->assertSame($before, count(glob($folder . '/talea-*.sql*') ?: []), 'nothing was restored: no safety backup was made');
+        $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tlb_pages WHERE slug = 'after-backup'"), 'the content is as it was');
+        $this->assertStringContainsString('Nothing was restored', $stale->get('/admin.php?module=sites&action=files', $this->host())->body, 'and the page says so');
+
+        $exports = count(glob($folder . '/export-*') ?: []);
+        $this->post($stale, '/admin.php?module=sites&action=export_create', [], '/admin.php?module=sites&action=files');
+        $this->assertCount($exports, glob($folder . '/export-*') ?: [], 'no export without proof');
+        $this->post($stale, '/admin.php?module=sites&action=export_create', ['current_password' => $site->password], '/admin.php?module=sites&action=files');
+        $this->assertCount($exports + 1, glob($folder . '/export-*') ?: [], 'with the password the export is made');
+
+        // an operator whose session is stale cannot bring an archive in either
+        $stale = $site->client('op-stale');
+        $csrf = $stale->get('/admin.php')->csrf();
+        $stale->post('/admin.php', ['_csrf' => $csrf, 'username' => 'admin', 'password' => $site->password, 'remember' => '1']);
+        $stale->dropCookie('talea');
+        $form = $stale->get('/admin.php?module=owners&action=import');
+        $sites = (int) $site->value('SELECT COUNT(*) FROM tlb_sites');
+        $r = $stale->upload('/admin.php?module=owners&action=import', ['_csrf' => $form->csrf(), 'name' => 'Stale import', 'to' => self::$betaOwner], ['file' => self::$archive]);
+        $this->assertSame(200, $r->status, 'the form comes back');
+        $this->assertStringContainsString('Nothing was imported', $r->body);
+        $this->assertStringContainsString('value="Stale import"', $r->body, 'with what was typed');
+        $this->assertSame($sites, (int) $site->value('SELECT COUNT(*) FROM tlb_sites'), 'no site was made');
     }
 }

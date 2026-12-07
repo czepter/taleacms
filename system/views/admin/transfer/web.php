@@ -67,10 +67,21 @@ $urls = array_keys($state['urls']);
 <?php foreach ($state['attention'] as $a): ?><li><?= e($a['path'] . ' – ' . t(Talea\Core\WebImportWidgets::ATTENTION[$a['kind']] ?? $a['kind'], $a['host'])) ?></li><?php endforeach ?>
 </ul></div>
 <?php endif ?>
+<?php if (!empty($state['stalled'])): ?>
+<div class="notice notice-warning"><p><strong><?= e(t('%s pages kept stopping the import and were skipped. The rest of the site came in; add these pages by hand or import them again later.', (int) ($v['stalled'] ?? count($state['stalled'])))) ?></strong></p><ul>
+<?php foreach ($state['stalled'] as $row): ?><li><?= e($row['path']) ?></li><?php endforeach ?>
+</ul></div>
+<?php endif ?>
 <?= $app->view->render('admin/transfer/starters', ['choices' => null, 'result' => $state['starters'] ?? null]) ?>
 <?php if (!empty($state['moved'])): ?>
 <details class="advanced"><summary><?= e(t('Redirects written (%s)', (int) $v['redirects'])) ?></summary><ul>
 <?php foreach ($state['moved'] as $r): ?><li><?= e($r['from'] . ' → ' . $r['to']) ?></li><?php endforeach ?>
+</ul></details>
+<?php endif ?>
+<?php if (!empty($state['in_use'])): ?>
+<details class="advanced"><summary><?= e(t('Old addresses already in use on this site: no redirect was added (%s)', (int) ($v['in_use'] ?? count($state['in_use'])))) ?></summary>
+<p class="small-text"><?= e(t('Something on this site already answers at these addresses (a page, news item, category, tag, collection item, redirect or system address), so they stay as they are. The imported page is at the address after the arrow; decide whether one of them should take the old address.')) ?></p><ul>
+<?php foreach ($state['in_use'] as $r): ?><li><?= e($r['old'] . ' → ' . $r['new']) ?></li><?php endforeach ?>
 </ul></details>
 <?php endif ?>
 <?php if (!empty($state['parents'])): ?>

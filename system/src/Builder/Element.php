@@ -86,6 +86,15 @@ abstract class Element
     }
 
     /**
+     * The alt attribute of an image the element prints: the description, or - on a decorative image, which adds nothing to the content -
+     * an empty alt and aria-hidden, so a screen reader skips it.
+     */
+    public static function altAttributes(string $alt, bool $decorative): string
+    {
+        return $decorative ? ' alt="" aria-hidden="true"' : ' alt="' . e($alt) . '"';
+    }
+
+    /**
      * @param array<string, mixed> $p       sanitized element (type, tag, content, …)
      * @param string               $a       finished attributes (id, class, data-tl-id) starting with a space
      * @param string               $children    rendered nested elements

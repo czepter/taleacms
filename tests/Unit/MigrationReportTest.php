@@ -63,4 +63,31 @@ final class MigrationReportTest extends TestCase
         $summary = MigrationReport::summary([['status' => 'ok', 'problems' => ['starter', 'title_changed', 'no_description'], 'read' => true]], 1);
         $this->assertSame([1, 1], [$summary['failed'], $summary['warnings']], 'a starter page is an error, a changed title only a note');
     }
+
+    public function testAListWrapperFormIsNotAFormToRebuild(): void
+    {
+        $text = '<p>' . str_repeat('News of the workshop. ', 8) . '</p>';
+        $entry = fn (int $n): string => '<article><h2><a href="/blog/p' . $n . '">Post ' . $n . '</a></h2>' . $text . '</article>';
+        // the whole list sits in a form with a page size and a filter, as Joomla draws it
+        $wrapper = '<html><body><main><form id="adminForm" method="post"><select name="limit"><option>10</option></select><input type="hidden" name="task">' . $entry(1) . $entry(2) . '</form></main></body></html>';
+        $contact = '<html><body><main>' . $text . '<form action="/send"><input name="email"><textarea name="m"></textarea></form></main></body></html>';
+        $wrapsContact = '<html><body><main><form id="page" method="post">' . $entry(1) . $entry(2) . '<textarea name="message"></textarea></form></main></body></html>';
+        $filterOnly = '<html><body><main>' . $text . '<form method="get"><select name="year"><option>2025</option></select></form></main></body></html>';
+        $this->assertSame([false, true, true, true], [
+            MigrationReport::analyse($wrapper, 'https://old.example/blog/')['form'],
+            MigrationReport::analyse($contact, 'https://old.example/contact/')['form'],
+            MigrationReport::analyse($wrapsContact, 'https://old.example/blog/')['form'],
+            MigrationReport::analyse($filterOnly, 'https://old.example/archive/')['form'],
+        ], 'a list wrapper with list controls is no form; a field a person writes into makes it one; a lone filter on a page that is no list still counts');
+    }
+
+    public function testANewsListIsNotWarnedAboutFewerImagesOrAForm(): void
+    {
+        $old = ['title' => 'Blog | Acme', 'description' => '', 'form' => true, 'images' => 9];
+        $target = fn (string $type, int $images): array => ['type' => $type, 'title' => 'Blog', 'description' => '', 'form' => false, 'images' => $images];
+        $this->assertSame([], MigrationReport::compare($old, $target('news_list', 0)), 'the list is drawn from the news: no images or form of its own');
+        $this->assertSame(['form_missing', 'fewer_images'], MigrationReport::compare($old, $target('page', 1)));
+        $this->assertSame(['fewer_images'], MigrationReport::compare($old, $target('news', 1)), 'a news item has no form of its own either');
+        $this->assertSame([], MigrationReport::compare($old, $target('', 0)), 'nothing there: the address is reported as missing instead');
+    }
 }

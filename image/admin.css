@@ -1859,6 +1859,8 @@ body.login {
 .enquiry-facts .enquiry dt { font-weight: 400; }
 .enquiry-draft { display: grid; gap: 6px; }
 .enquiry-draft label { font-size: 13px; font-weight: 600; color: var(--text-weak); }
+.enquiry-after { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.enquiry-after label { font-size: 13px; font-weight: 600; color: var(--text-weak); }
 .enquiry-testimonials p { margin: 0 0 4px; }
 .enquiry-side { flex: 1 1 260px; max-width: 300px; min-width: 240px; display: grid; gap: 18px; }
 .enquiry-side-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

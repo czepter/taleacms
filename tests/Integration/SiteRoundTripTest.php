@@ -38,13 +38,15 @@ final class SiteRoundTripTest extends DatabaseTestCase
         'newsletter_queue' => 'mailings to subscribers', 'members' => 'personal data (accounts are invited again)', 'member_group_links' => 'personal data',
         'member_tokens' => 'secrets', 'member_sessions' => 'secrets', 'consents' => 'personal data', 'draft_comments' => 'comments of reviewers on drafts', 'mail' => 'the mail queue',
         'suppressions' => 'fingerprints of erased and unsubscribed people: never exported, never cloned',
+        'newsletter_starts' => 'which newsletters went out (by public id): never exported, never cloned, never in a backup',
+        'saved_replies' => 'the team\'s answers to enquiries: written by hand per site, not content of the public site',
         // accounts, secrets, connections
         'users' => 'accounts', 'user_passkeys' => 'secrets', 'user_permissions' => 'accounts', 'user_remember_tokens' => 'secrets', 'user_devices' => 'accounts', 'user_sites' => 'accounts',
         'role' => 'accounts', 'api_tokens' => 'secrets', 'oauth_clients' => 'secrets', 'oauth_codes' => 'secrets', 'handoff_tokens' => 'secrets', 'connectors' => 'secrets',
         'connector_log' => 'operational', 'connector_queue' => 'operational', 'fleet_pairing' => 'secrets', 'fleet_sites' => 'the console\'s own sites', 'fleet_kits' => 'the console\'s kits',
         // statistics, logs and history of this site
         'stats_days' => 'statistics', 'stats_pages' => 'statistics', 'stats_news' => 'statistics', 'stats_sources' => 'statistics', 'stats_devices' => 'statistics', 'stats_campaigns' => 'statistics',
-        'stats_conversions' => 'statistics', 'stats_experiments' => 'statistics', 'stats_visitors' => 'statistics', 'web_vitals' => 'statistics', 'search_stats' => 'statistics',
+        'stats_conversions' => 'statistics', 'stats_experiments' => 'statistics', 'stats_visitors' => 'statistics', 'web_vitals' => 'statistics', 'search_stats' => 'statistics', 'stats_searches' => 'statistics',
         'events' => 'statistics', 'not_found' => 'statistics', 'ip_checks' => 'operational', 'document_downloads' => 'statistics', 'monthly_reports' => 'reports of this site',
         'change_log' => 'history', 'page_revisions' => 'history', 'news_revisions' => 'history', 'build_revisions' => 'history', 'look_versions' => 'history', 'fact_history' => 'history',
         'agent_sessions' => 'history', 'agent_journal' => 'history', 'agent_runs' => 'history', 'agent_schedules' => 'set up per site in Claude', 'requests' => 'the team\'s work list',
@@ -61,6 +63,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
     private const array NOT_EXPORTED_COLUMNS = [
         '*' => ['deleted_at' => 'the trash is not exported', 'seo_score' => 'derived', 'seo_checked_at' => 'derived', 'links_checked' => 'derived', 'links_checked_at' => 'derived'],
         'news' => ['search_text' => 'derived', 'announced_at' => 'operational', 'author_id' => 'accounts (the author travels as a name)'],
+        'pages' => ['search_text' => 'derived'], 'collection_items' => ['search_text' => 'derived'],
         'media' => ['owner_id' => 'accounts', 'staged_at' => 'a waiting file is not exported'],
         'redirects' => ['hits' => 'statistics', 'created_at' => 'operational', 'last_hit_at' => 'statistics'],
         'short_links' => ['hits' => 'statistics', 'last_hit_at' => 'statistics'],
@@ -78,7 +81,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
 
     /** Settings that stay behind (an exported setting is in SiteExport::SETTINGS). */
     private const array SETTINGS_NOT_EXPORTED = [
-        'secrets' => ['secret_key', 'suppression_key', 'site_key_secret', 'webhook_secret', 'tasks_token', 'health_token', 'screen_secret', 'indexnow_key', 'captcha_secret', 'smtp_password', 'backup_password', 'ai_key', 'fleet_console_key'],
+        'secrets' => ['secret_key', 'install_id', 'suppression_key', 'site_key_secret', 'webhook_secret', 'tasks_token', 'health_token', 'screen_secret', 'indexnow_key', 'captcha_secret', 'smtp_password', 'backup_password', 'ai_key', 'fleet_console_key'],
         'code and trackers' => ['head_code', 'marketing_code', 'cookies_external_code', 'ga4_id', 'gtm_id', 'matomo_url', 'matomo_id', 'plausible_domain', 'plausible_url', 'umami_id', 'umami_url',
             'meta_pixel_id', 'google_ads_id', 'linkedin_partner_id', 'tiktok_pixel_id', 'microsoft_uet_id', 'pinterest_tag_id', 'cookies_mode', 'cookies_log', 'cookies_log_months', 'verification_google', 'verification_bing',
             'captcha_provider', 'captcha_site_key', 'captcha_fail_open'],
