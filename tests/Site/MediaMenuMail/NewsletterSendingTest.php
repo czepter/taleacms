@@ -302,4 +302,24 @@ final class NewsletterSendingTest extends SiteTestCase
         $this->assertSame('draft/audience', $this->stateOf($id), 'it goes back to a draft with the reason');
         $this->assertSame([0, 0], array_map($this->mailsTo(...), ['anna@example.com', 'ben@example.com']), 'and nobody is written to');
     }
+
+    public function testAnAdministratorLiftsABouncedAddressButNeverAnErasedOne(): void
+    {
+        $site = $this->site();
+        $site->exec('DELETE FROM tl_suppressions');
+        $this->subscribers(['bounced@example.com', 'erased@example.com']);
+        $this->keep('bounced@example.com', 'bounced');
+        $this->keep('erased@example.com', 'erased');
+        $list = $site->admin()->get('/admin.php?module=subscribers')->body;
+        $this->assertStringContainsString('no newsletters: address bounced', $list, 'the list says why a confirmed subscriber gets nothing');
+        $this->assertStringContainsString('no newsletters: data erased', $list);
+
+        $lift = fn (string $address, string $reason) => $this->adminPost('/admin.php?module=subscribers&action=lift',
+            ['subscriber_id' => $site->publicId('subscribers', (int) $site->value('SELECT subscriber_id FROM tl_subscribers WHERE email = ?', [$address])), 'reason' => $reason], '/admin.php?module=subscribers');
+        $lift('erased@example.com', 'erased');
+        $this->assertSame(1, $this->suppressions('erased'), 'erased is never lifted');
+        $lift('bounced@example.com', 'bounced');
+        $this->assertSame(0, $this->suppressions('bounced'));
+        $this->assertStringNotContainsString('no newsletters: address bounced', $site->admin()->get('/admin.php?module=subscribers')->body);
+    }
 }

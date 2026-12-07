@@ -72,7 +72,10 @@ echo $app->view->render('admin/list/head', ['count' => (string) $total,
 <?php foreach ($subscribers as $o): ?>
 <tr>
 	<td class="cell-main"><div class="cell-text"><span class="cell-title"><?= bdi($o['email']) ?></span><?= (string) $o['source'] !== '' ? '<span class="cell-sub">' . e($o['source']) . '</span>' : '' ?></div></td>
-	<td><?= $app->view->render('admin/list/status', (int) $o['status'] === 1 ? ['kind' => 'live', 'label' => t('confirmed')] : ['kind' => 'hidden', 'label' => t('awaiting confirmation')]) ?></td>
+	<td><?= $app->view->render('admin/list/status', (int) $o['status'] === 1 ? ['kind' => 'live', 'label' => t('confirmed')] : ['kind' => 'hidden', 'label' => t('awaiting confirmation')]) ?>
+<?php foreach ($o['kept'] as $reason => $date): ?>
+		<span class="tag" title="<?= e(format_date($date, true)) ?>"><?= e(t(match ($reason) { 'erased' => 'no newsletters: data erased', 'bounced' => 'no newsletters: address bounced', default => 'no newsletters: unsubscribed' })) ?></span>
+<?php endforeach ?></td>
 <?php if ($service !== ''): ?>
 	<td><?= match ((string) $o['sync']) {
         'ok' => $app->view->render('admin/list/status', ['kind' => 'live', 'label' => t('sent')]),
@@ -84,6 +87,9 @@ echo $app->view->render('admin/list/head', ['count' => (string) $total,
 	<td class="cell-weak"><?= e(format_ago($o['created_at'])) ?></td>
 	<td class="cell-actions"><?= $app->view->render('admin/list/actions', ['id' => $o['public_id'], 'name' => (string) $o['email'], 'edit' => null, 'csrf' => $csrf, 'menu' => [
         ['post' => $module->url('delete'), 'fields' => ['subscriber_id' => $o['public_id']], 'label' => t('Delete'), 'confirm' => t('Remove the address from the subscriber list?'), 'danger' => true],
+        ...array_values(array_filter(array_map(fn (string $reason): ?array => $admin && isset($o['kept'][$reason])
+        ? ['post' => $module->url('lift'), 'fields' => ['subscriber_id' => $o['public_id'], 'reason' => $reason], 'label' => t($reason === 'bounced' ? 'Send to this address again (it bounced)' : 'Send to this address again (it unsubscribed)'), 'confirm' => t('Send newsletters to this address again?')] : null,
+        ['bounced', 'unsubscribed']))),
     ]]) ?></td>
 </tr>
 <?php endforeach ?>
