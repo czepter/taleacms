@@ -26,7 +26,7 @@ final class SearchText
                 $o = is_array($p['content'] ?? null) ? $p['content'] : [];
                 switch ($p['type'] ?? '') {
                     case 'image':
-                        $parts[] = (string) ($o['alt'] ?? '');
+                        $parts[] = empty($o['decorative']) ? (string) ($o['alt'] ?? '') : '';
                         break;
                     case 'before_after':
                         $parts[] = ($o['before_alt'] ?? '') . ' ' . ($o['after_alt'] ?? '');

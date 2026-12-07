@@ -40,7 +40,12 @@ while ($client = @stream_socket_accept($server, -1)) {
             while (($row = fgets($client)) !== false && rtrim($row, "\r\n") !== '.') {
                 $data .= str_starts_with($row, '..') ? substr($row, 1) : $row;
             }
-            if (str_contains(base64_decode(preg_replace('/^.*?\r\n\r\n/s', '', $data) ?? '') . $data, 'REFUSE-THIS-MESSAGE')) {
+            // the text of the message: a single base64 body, or each base64 part of a multipart one (a newsletter has a text and an HTML part)
+            $readable = base64_decode(preg_replace('/^.*?\r\n\r\n/s', '', $data) ?? '') . $data;
+            if (preg_match_all('/base64\r\n\r\n([A-Za-z0-9+\/=\r\n]+)/', $data, $parts)) {
+                $readable .= implode("\n", array_map(fn (string $part): string => (string) base64_decode($part), $parts[1]));
+            }
+            if (str_contains($readable, 'REFUSE-THIS-MESSAGE')) {
                 $say('550 5.7.1 Refused by local policy');
             } else {
                 file_put_contents(sprintf('%s/%04d.eml', $dir, ++$count), 'X-Rcpt-To: ' . implode(', ', $to) . "\r\n" . $data);

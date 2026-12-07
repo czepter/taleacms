@@ -276,4 +276,49 @@ final class RestoreKeepsTodayTest extends SiteTestCase
         $result = $site->mcpConfirmedResult('erase_personal_data', ['email' => 'note2@example.com', 'confirm' => true]);
         $this->assertSame(30, $result['backups_kept_days'] ?? null, 'Claude is told as well: ' . json_encode($result));
     }
+
+    public function testTheErasureAnswerNamesTheLongestCopyThatMayHoldTheData(): void
+    {
+        $site = $this->site();
+        try {
+            $site->setting('remote_backup', 's3');
+            $site->setting('backup_host', 's3.example.com');
+            $site->setting('remote_backup_keep_days', '120');
+            $site->exec("INSERT INTO tl_enquiries (created_at, form, email, data) VALUES (NOW(), 'contact', 'long@example.com', '[]')");
+            $this->adminPost('/admin.php?module=enquiries&action=personal', ['email' => 'long@example.com', 'bulk' => 'erase', 'confirmed_at' => '1'], '/admin.php?module=enquiries&action=personal');
+            $this->assertStringContainsString('120 days', $site->admin()->get('/admin.php?module=enquiries&action=personal')->body, 'the off-site copies live longer than the backups on the server');
+
+            $site->setting('remote_backup_keep_days', '0');
+            $site->exec("INSERT INTO tl_enquiries (created_at, form, email, data) VALUES (NOW(), 'contact', 'forever@example.com', '[]')");
+            $this->adminPost('/admin.php?module=enquiries&action=personal', ['email' => 'forever@example.com', 'bulk' => 'erase', 'confirmed_at' => '1'], '/admin.php?module=enquiries&action=personal');
+            $this->assertStringContainsString('indefinitely', $site->admin()->get('/admin.php?module=enquiries&action=personal')->body, 'copies that are never deleted: the answer says so');
+
+            $site->exec("INSERT INTO tl_enquiries (created_at, form, email, data) VALUES (NOW(), 'contact', 'claude@example.com', '[]')");
+            $result = $site->mcpConfirmedResult('erase_personal_data', ['email' => 'claude@example.com', 'confirm' => true]);
+            $this->assertSame(0, $result['backups_kept_days'] ?? null, 'Claude gets 0 for "never deleted"');
+            $this->assertStringContainsString('indefinitely', (string) ($result['note'] ?? ''));
+        } finally {
+            $site->setting('remote_backup', '');
+            $site->setting('backup_host', '');
+            $site->setting('remote_backup_keep_days', '90');
+        }
+    }
+
+    public function testASubscriberRemovedInTheAdministrationStaysRemovedAfterARestore(): void
+    {
+        $site = $this->site();
+        $site->exec("DELETE FROM tl_suppressions WHERE reason = 'unsubscribed'");
+        $site->exec("DELETE FROM tl_subscribers WHERE email = 'removed@example.com'");
+        $site->exec("INSERT INTO tl_subscribers (email, status, token, created_at, confirmed_at) VALUES ('removed@example.com', 1, ?, NOW(), NOW())", [bin2hex(random_bytes(16))]);
+        $id = (int) $site->value("SELECT subscriber_id FROM tl_subscribers WHERE email = 'removed@example.com'");
+        $backup = $this->backup();
+
+        $response = $this->adminPost('/admin.php?module=subscribers&action=delete', ['subscriber_id' => $site->publicId('subscribers', $id)], '/admin.php?module=subscribers');
+        $this->assertSame(302, $response->status);
+        $this->assertSame(0, $this->num("SELECT COUNT(*) FROM tl_subscribers WHERE email = 'removed@example.com'"));
+        $this->assertSame(1, $this->num("SELECT COUNT(*) FROM tl_suppressions WHERE reason = 'unsubscribed'"), 'the removal is remembered as a fingerprint');
+
+        $this->restore($backup);
+        $this->assertSame(0, $this->num("SELECT COUNT(*) FROM tl_subscribers WHERE email = 'removed@example.com'"), 'the restore does not put them back on the list');
+    }
 }

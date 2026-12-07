@@ -181,17 +181,21 @@ final class Build
                     }
                 }
             }
-            // a focal point has a meaning only on an image, and a background point only where there is a background picture to move
-            $hasBackground = ($clean['content']['background_video'] ?? '') !== '';
+            // a focal point has a meaning only on an image, and a background point or size only where there is a background picture to move
+            $hasImage = false;
             foreach ($style as $properties) {
-                $hasBackground = $hasBackground || isset($properties['background_image']);
+                $hasImage = $hasImage || isset($properties['background_image']);
             }
+            $hasBackground = $hasImage || ($clean['content']['background_video'] ?? '') !== '';
             foreach ($style as $state => $properties) {
-                foreach (['focal_point' => $className::TYPE === 'image', 'background_focal' => $hasBackground] as $key => $allowed) {
+                foreach (['focal_point' => $className::TYPE === 'image', 'background_focal' => $hasBackground, 'background_size' => $hasImage, 'background_position' => $hasImage] as $key => $allowed) {
                     if (isset($properties[$key]) && (!$allowed || !in_array($state, Style::FOCAL_STATES, true))) {
                         unset($style[$state][$key]);
-                        $errors[$place . '.style.' . $state . '.' . $key] = $key === 'focal_point' ? 'A focal point belongs to an image, in the regular, tablet or phone state – left out.'
-                            : 'A background focal point needs a background image or video on the element, in the regular, tablet or phone state – left out.';
+                        $errors[$place . '.style.' . $state . '.' . $key] = match ($key) {
+                            'focal_point' => 'A focal point belongs to an image, in the regular, tablet or phone state – left out.',
+                            'background_focal' => 'A background focal point needs a background image or video on the element, in the regular, tablet or phone state – left out.',
+                            default => 'The size and position of a background image need a background image on the element, in the regular, tablet or phone state – left out.',
+                        };
                     }
                 }
                 if ($style[$state] === []) {
@@ -416,9 +420,11 @@ final class Build
                     ARRAY_FILTER_USE_BOTH,
                 ), 0, 30, true),
                 // a closure, not an arrow function: an arrow function copies $errors, so a rejected link or image inside an item would go unreported
+                // the item's number goes into the path, so the notes and errors of several items do not overwrite each other
                 'items' => array_slice(array_values(array_map(
-                    function (mixed $item) use ($def, $path, $key, &$errors, &$notes): array { return self::sanitizeContent($def['fields'], is_array($item) ? $item : [], $path . '.' . $key, $errors, $notes); },
-                    is_array($value) ? $value : [],
+                    function (mixed $item, int $n) use ($def, $path, $key, &$errors, &$notes): array { return self::sanitizeContent($def['fields'], is_array($item) ? $item : [], $path . '.' . $key . '[' . $n . ']', $errors, $notes); },
+                    is_array($value) ? array_values($value) : [],
+                    array_keys(is_array($value) ? array_values($value) : []),
                 )), 0, (int) ($def['max'] ?? 30)),
                 default => '',
             };
@@ -458,7 +464,9 @@ final class Build
                     return null;
                 }
                 $cut = mb_strlen((string) $given) > ($def['type'] === 'html' ? 200000 : $max * 2);
-                $lost = array_diff(self::tagNames((string) $given), self::tagNames((string) $clean));
+                // h1 → h2, h5 and h6 → h4 are renames, and a div is a paragraph or just gone with its content kept: nothing was lost
+                $renamed = array_map(static fn (string $t): string => WpContent::TAG_REPLACEMENTS[$t] ?? $t, array_diff(self::tagNames((string) $given), ['div']));
+                $lost = array_diff($renamed, self::tagNames((string) $clean));
 
                 $notes = array_filter([$cut ? 'The text was cut to its limit.' : null, $lost !== [] ? self::lostTags($lost) : null]);
 
@@ -567,7 +575,7 @@ final class Build
                 $html .= match ($p['type'] ?? '') {
                     'heading' => "<{$z}>" . ($o['text'] ?? '') . "</{$z}>\n",
                     'text' => ($o['html'] ?? '') . "\n",
-                    'image' => ($o['src'] ?? '') !== '' ? '<figure><img src="' . e($o['src']) . '" alt="' . e($o['alt'] ?? '') . '">' . (($o['caption'] ?? '') !== '' ? '<figcaption>' . e($o['caption']) . '</figcaption>' : '') . "</figure>\n" : '',
+                    'image' => ($o['src'] ?? '') !== '' ? '<figure>' . (($o['link'] ?? '') !== '' ? '<a href="' . e($o['link']) . '">' : '') . '<img src="' . e($o['src']) . '"' . Element::altAttributes((string) ($o['alt'] ?? ''), !empty($o['decorative'])) . '>' . (($o['link'] ?? '') !== '' ? '</a>' : '') . (($o['caption'] ?? '') !== '' ? '<figcaption>' . e($o['caption']) . '</figcaption>' : '') . "</figure>\n" : '',
                     'button' => ($o['text'] ?? '') !== '' ? '<p>' . (($o['link'] ?? '') !== '' ? '<a href="' . e($o['link']) . '">' . e($o['text']) . '</a>' : e($o['text'])) . "</p>\n" : '',
                     'list' => ($rows = array_filter(array_map('trim', explode("\n", (string) ($o['items'] ?? ''))))) !== []
                         ? "<{$p['tag']}>" . implode('', array_map(fn (string $r): string => '<li>' . e($r) . '</li>', $rows)) . "</{$p['tag']}>\n" : '',

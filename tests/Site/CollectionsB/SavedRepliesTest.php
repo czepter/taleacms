@@ -85,4 +85,19 @@ final class SavedRepliesTest extends SiteTestCase
         $this->assertSame(0, preg_match('/"(save|update|delete)_(saved_)?repl/', $catalog), 'no tool writes them');
         $this->assertStringContainsString('"list_saved_replies"', $catalog);
     }
+
+    #[Depends('testClaudeReadsThemAndHasNoWayToChangeThem')]
+    public function testDeletingAReplyThatIsNotThereSaysSoInsteadOfClaimingItWasDeleted(): void
+    {
+        $site = $this->site();
+        $this->adminPost('/admin.php?module=enquiries&action=reply_delete', ['reply' => '00000000-0000-4000-8000-000000000000'], '/admin.php?module=enquiries&action=replies');
+        $page = $site->admin()->get('/admin.php?module=enquiries&action=replies')->body;
+        $this->assertStringContainsString('The saved reply does not exist.', $page);
+        $this->assertStringNotContainsString('The saved reply was deleted.', $page);
+
+        $public = (string) $site->value("SELECT public_id FROM tl_saved_replies WHERE language = 'de' LIMIT 1");
+        $this->adminPost('/admin.php?module=enquiries&action=reply_delete', ['reply' => $public, 'language' => 'de'], '/admin.php?module=enquiries&action=replies');
+        $this->assertStringContainsString('The saved reply was deleted.', $site->admin()->get('/admin.php?module=enquiries&action=replies&language=de')->body);
+        $this->assertSame('0', (string) $site->value("SELECT COUNT(*) FROM tl_saved_replies WHERE language = 'de'"));
+    }
 }
