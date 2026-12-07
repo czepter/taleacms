@@ -78,6 +78,12 @@ $urls = array_keys($state['urls']);
 <?php foreach ($state['moved'] as $r): ?><li><?= e($r['from'] . ' → ' . $r['to']) ?></li><?php endforeach ?>
 </ul></details>
 <?php endif ?>
+<?php if (!empty($state['in_use'])): ?>
+<details class="advanced"><summary><?= e(t('Old addresses already in use on this site: no redirect was added (%s)', (int) ($v['in_use'] ?? count($state['in_use'])))) ?></summary>
+<p class="small-text"><?= e(t('A page, news item or category of this site already answers at these addresses, so they stay as they are. The imported page is at the address after the arrow; decide whether one of them should take the old address.')) ?></p><ul>
+<?php foreach ($state['in_use'] as $r): ?><li><?= e($r['old'] . ' → ' . $r['new']) ?></li><?php endforeach ?>
+</ul></details>
+<?php endif ?>
 <?php if (!empty($state['parents'])): ?>
 <details class="advanced"><summary><?= e(t('Empty parent pages created for nested addresses: %s', (int) $v['parents'])) ?></summary><ul>
 <?php foreach ($state['parents'] as $r): ?><li><?= e($r['old'] . ' → ' . $r['new']) ?></li><?php endforeach ?>

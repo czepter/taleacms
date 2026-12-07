@@ -80,6 +80,15 @@ final class WebImportPagesTest extends DatabaseTestCase
         $this->assertSame([['old' => '/contact', 'new' => '/contact-2']], $state['starters']['renamed']);
         $this->assertSame('kept', $state['starters']['kept'][0]['why']);
         $this->assertSame(0, $state['result']['redirects'], 'the starter page still answers at the old address: no redirect over a live page');
+        $this->assertSame([[['old' => '/contact', 'new' => '/contact-2']], 1], [$state['in_use'], $state['result']['in_use']], 'the result lists the address that stayed with the live page');
+    }
+
+    public function testAWrittenRedirectOrAnUnchangedAddressIsNotListedAsInUse(): void
+    {
+        [$import, $state] = $this->importer();
+        $import->importHtml('https://old.example/about-us/', self::PAGE, $state); // same address: nothing to redirect
+        $import->importHtml('https://old.example/team.html', self::PAGE, $state); // /team.html -> /team: a redirect is written
+        $this->assertSame([[], 0, 1], [$state['in_use'], $state['result']['in_use'], $state['result']['redirects']]);
     }
 
     public function testTheHomePageIsNeverReplaced(): void

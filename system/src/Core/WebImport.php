@@ -90,7 +90,8 @@ final class WebImport
                 'redirects' => (bool) ($options['redirects'] ?? true), 'news' => (bool) ($options['news'] ?? true),
                 'keep_starters' => null], // ids of the installer's starter pages that stay when an imported page wants their address; null = untouched ones are replaced (Core\StarterPages)
             'starters' => ['replaced' => [], 'kept' => [], 'renamed' => []],
-            'result' => ['pages' => 0, 'articles' => 0, 'images' => 0, 'redirects' => 0, 'skipped' => 0, 'failed' => 0, 'parents' => 0, 'files' => 0, 'stalled' => 0],
+            'result' => ['pages' => 0, 'articles' => 0, 'images' => 0, 'redirects' => 0, 'skipped' => 0, 'failed' => 0, 'parents' => 0, 'files' => 0, 'stalled' => 0, 'in_use' => 0],
+            'in_use' => [], // old addresses a live page, item, news item or category already uses: no redirect, links untouched (old => the imported page's address)
             'stalls' => [], 'working' => null, 'stalled' => [], // pages that stopped the host: stops counted per address, the page being worked on, the pages given up (Core\WebImportStalls)
             'kept' => [], 'attention' => [], // what arrived as elements, by type; what needs the owner: [kind, old path, host] (Core\WebImportWidgets)
             'paths' => [], // old path => id of the page this run made for it (the parent of a nested address)
@@ -382,6 +383,11 @@ final class WebImport
                 $state['result']['redirects']++;
                 if (count($state['moved'] ?? []) < WpImport::MAX_LISTED) {
                     $state['moved'][] = ['from' => '/' . $old, 'to' => '/' . $new];
+                }
+            } else {
+                $state['result']['in_use'] = (int) ($state['result']['in_use'] ?? 0) + 1;
+                if (count($state['in_use'] ?? []) < WpImport::MAX_LISTED) {
+                    $state['in_use'][] = ['old' => '/' . $old, 'new' => '/' . $new];
                 }
             }
         }
