@@ -55,7 +55,7 @@ final class EnquiryStatus
     public static function endWaitingOfAddress(Db $db, string $email, int $except): void
     {
         if ($email !== '') {
-            $db->run('UPDATE {enquiries} SET status = ' . self::READ . ', waiting_since = NULL WHERE status = ' . self::WAITING . ' AND email = ? AND enquiry_id <> ?', [$email, $except]);
+            $db->run('UPDATE {enquiries} SET status = ' . self::READ . ', waiting_since = NULL WHERE status = ' . self::WAITING . ' AND LOWER(email) = LOWER(?) AND enquiry_id <> ?', [$email, $except]);
         }
     }
 

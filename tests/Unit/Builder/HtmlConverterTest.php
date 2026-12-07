@@ -40,4 +40,16 @@ final class HtmlConverterTest extends TestCase
             $converted['class_styles']['hero'], 'HtmlConverter: background-size, -repeat and -position as style words per breakpoint');
         $this->assertCount(1, array_filter($converted['notes'], fn (string $h): bool => str_contains($h, 'background-size: 50% 20px')), 'HtmlConverter: a measured size is reported');
     }
+
+    /** #366: a size word and the pattern word are one style key; the size read in the same rule is kept and the repeat is reported. */
+    public function testBackgroundSizeAndRepeatInOneRuleKeepTheSize(): void
+    {
+        foreach (['background-size: contain; background-repeat: repeat', 'background-repeat: repeat; background-size: contain'] as $declarations) {
+            $converted = \Talea\Builder\HtmlConverter::convert('<style>@media (max-width: 767px) { .x { ' . $declarations . ' } }</style><section class="x"><h2>A</h2></section>');
+            $this->assertSame(['mobile' => ['background_size' => 'contain']], $converted['class_styles']['x'], $declarations);
+            $this->assertCount(1, array_filter($converted['notes'], fn (string $h): bool => str_contains($h, 'background-repeat: repeat') && str_contains($h, 'contain')), $declarations . ': the repeat is reported');
+        }
+        $converted = \Talea\Builder\HtmlConverter::convert('<style>@media (max-width: 767px) { .x { background-repeat: repeat } }</style><section class="x"><h2>A</h2></section>');
+        $this->assertSame(['mobile' => ['background_size' => 'repeat']], $converted['class_styles']['x'], 'a repeat on its own is still the pattern');
+    }
 }

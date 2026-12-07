@@ -143,6 +143,29 @@ final class SiteSearchTest extends SiteTestCase
     }
 
     #[Depends('testTheContentIsCreated')]
+    public function testNewsHiddenFromSearchEnginesIsNotInTheSearchEither(): void
+    {
+        $site = $this->site();
+        $this->assertContains('Zebra news', $this->titles('zebra'));
+        $site->exec("UPDATE tl_news SET noindex = 1 WHERE title = 'Zebra news'");
+        $this->assertNotContains('Zebra news', $this->titles('zebra'), 'news with noindex is hidden like a page with noindex');
+        $this->assertNotContains('Zebra news', array_column($site->mcpResult('search_site', ['query' => 'zebra'])['results'], 'title'), 'and from Claude\'s search_site');
+        $site->exec("UPDATE tl_news SET noindex = 0 WHERE title = 'Zebra news'");
+        $this->assertContains('Zebra news', $this->titles('zebra'));
+    }
+
+    #[Depends('testWhatAPageHidesIsNotSearchable')]
+    public function testADeletedComponentIsNotSearchableOnThePagesThatUsedIt(): void
+    {
+        $site = $this->site();
+        $this->assertSame(['Builder page'], $this->titles('parcels'));
+        $component = $site->publicId('components', (int) $site->value("SELECT component_id FROM tl_components WHERE name = 'Shipping note'"));
+        $site->mcpConfirmedResult('delete_component', ['id' => $component]);
+        $this->assertSame([], $this->titles('parcels'), 'the text of a deleted component is not found any more');
+        $this->assertSame(['Builder page'], $this->titles('mussels'), 'the rest of the page is');
+    }
+
+    #[Depends('testTheContentIsCreated')]
     public function testASavedPageIsIndexedAgain(): void
     {
         $site = $this->site();

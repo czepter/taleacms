@@ -21,6 +21,10 @@ final class SiteSearch
     /** The most rows of one kind that are ranked; the list never has more than three times this. */
     public const int CANDIDATES = 100;
 
+    /** Rows a search fills into the index before it looks (the background job fills the rest), and the lock that lets one search do it at a time. */
+    public const int FILL = 10;
+    public const string FILL_LOCK = 'search-fill-';
+
     /** Characters of an indexed text that the ranking reads. */
     private const int READ = 20000;
 
@@ -41,7 +45,14 @@ final class SiteSearch
         if (!Search::isQuery($q) || $tokens === []) {
             return ['results' => [], 'total' => 0, 'shown' => 0];
         }
-        Search::complete($this->db, 50); // what was saved a moment ago and by a path that does not index; the job does the rest
+        // what was saved a moment ago and by a path that does not index: a small slice, by one search at a time (parallel searches would index the same rows); the job does the rest
+        if ($this->db->lock($lock = self::FILL_LOCK . $this->db->prefix, 0)) {
+            try {
+                Search::complete($this->db, self::FILL);
+            } finally {
+                $this->db->unlock($lock);
+            }
+        }
         $dialect = $this->db->dialect();
         [$match, $matchParams] = Search::condition($dialect, $q);
         $first = '%' . addcslashes($tokens[0], '%_\\') . '%';
@@ -54,7 +65,7 @@ final class SiteSearch
                 [$language], 'p.item_id AS id, p.name AS title, ' . "CONCAT(k.slug, '/', p.slug)" . ' AS path, NULL AS published, SUBSTRING(p.search_text, 1, ' . self::READ . ') AS indexed', 'p.name', 'p.sort_order, p.item_id', $match, $matchParams],
         ];
         if ($this->news) {
-            $kinds[] = ['news', 'FROM {news} c WHERE ' . NewsRepository::publishedIn($language), [], 'c.news_id AS id, c.title, ' . "CONCAT('news/', c.slug)" . ' AS path, c.published_at AS published, SUBSTRING(c.search_text, 1, ' . self::READ . ') AS indexed',
+            $kinds[] = ['news', 'FROM {news} c WHERE c.noindex = FALSE AND ' . NewsRepository::publishedIn($language), [], 'c.news_id AS id, c.title, ' . "CONCAT('news/', c.slug)" . ' AS path, c.published_at AS published, SUBSTRING(c.search_text, 1, ' . self::READ . ') AS indexed',
                 'c.title', 'c.published_at DESC, c.news_id DESC', '(' . $match . ' OR ' . $dialect->likeInsensitive('c.title') . ')', [...$matchParams, '%' . addcslashes($q, '%_\\') . '%']];
         }
         foreach ($kinds as [$kind, $from, $fromParams, $select, $title, $order, $where, $whereParams]) {

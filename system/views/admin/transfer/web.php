@@ -80,7 +80,7 @@ $urls = array_keys($state['urls']);
 <?php endif ?>
 <?php if (!empty($state['in_use'])): ?>
 <details class="advanced"><summary><?= e(t('Old addresses already in use on this site: no redirect was added (%s)', (int) ($v['in_use'] ?? count($state['in_use'])))) ?></summary>
-<p class="small-text"><?= e(t('A page, news item or category of this site already answers at these addresses, so they stay as they are. The imported page is at the address after the arrow; decide whether one of them should take the old address.')) ?></p><ul>
+<p class="small-text"><?= e(t('Something on this site already answers at these addresses (a page, news item, category, tag, collection item, redirect or system address), so they stay as they are. The imported page is at the address after the arrow; decide whether one of them should take the old address.')) ?></p><ul>
 <?php foreach ($state['in_use'] as $r): ?><li><?= e($r['old'] . ' → ' . $r['new']) ?></li><?php endforeach ?>
 </ul></details>
 <?php endif ?>

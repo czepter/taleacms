@@ -174,8 +174,9 @@ class Settings extends Module
      *
      * @param list<string> $keys
      * @param array<string, string> $before
+     * @param array<string, string> $stored the sealed secrets as they were stored (SensitiveSettings::stored): one that cannot be opened reads as empty
      */
-    private function keepRefused(string $tab, array $keys, array $before): void
+    private function keepRefused(string $tab, array $keys, array $before, array $stored): void
     {
         $settings = $this->app->settings();
         $types = $this->fields($tab);
@@ -184,8 +185,8 @@ class Settings extends Module
             if (!str_starts_with($types[$key] ?? '', 'secret')) {
                 $typed[$key] = $settings->get($key);
             }
-            $settings->set($key, $before[$key]);
         }
+        SensitiveSettings::restore($settings, $keys, $before, $stored);
         $this->retain($tab, $keys, $typed);
     }
 
@@ -321,6 +322,7 @@ class Settings extends Module
         $urlBefore = $settings->get('site_url');
         $instructionsBefore = $settings->get('claude_instructions'); // a change goes to the change log with both texts (#149)
         $override = []; // values saved instead of what the form sent
+        $storedBefore = SensitiveSettings::stored($settings, array_keys($this->fields($tab)));
         $proofBefore = SensitiveSettings::snapshot($settings, array_keys($this->fields($tab))); // code, connections, webhooks and backups need a fresh proof (SensitiveSettings)
         if ($tab === 'analytics' && $this->request->postBool('disconnect')) {
             // "Disconnect" on a service's page empties its fields
@@ -398,7 +400,7 @@ class Settings extends Module
                 $refused[] = t('The other settings are saved, but sign-in was not weakened: %s', t($refusal));
             }
             if ($changed !== []) {
-                $this->keepRefused($tab, $changed, $proofBefore);
+                $this->keepRefused($tab, $changed, $proofBefore, $storedBefore);
                 $refused[] = t('The other settings are saved, but these were not changed (%s): %s', SensitiveSettings::describe($changed), t($refusal));
             }
         }

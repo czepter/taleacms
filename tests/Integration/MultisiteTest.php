@@ -215,6 +215,42 @@ final class MultisiteTest extends DatabaseTestCase
         }
     }
 
+    public function testASiteBroughtBackFromAFileHasNoQueueAndNoNewsletterThatCouldStart(): void
+    {
+        $this->db()->pdo()->rollBack();
+        $prefix = Sites::add($this->db(), 'Dropped with a queue', 'queued');
+        Migrator::migrate($this->dbConfig());
+        $site = $this->db()->forSite($prefix);
+        $now = date('Y-m-d H:i:s');
+        $site->insert('mail', ['recipient' => 'waiting@example.com', 'subject' => 'Hello', 'body' => '{}', 'created_at' => $now, 'next_attempt_at' => $now]);
+        $site->insert('webhook_deliveries', ['event' => 'enquiry', 'url' => 'https://hook.example/a', 'body' => '{}', 'created' => $now, 'next_attempt' => $now]);
+        $subscriber = $site->insert('subscribers', ['email' => 'reader@example.com', 'status' => 1, 'token' => bin2hex(random_bytes(16)), 'created_at' => $now, 'confirmed_at' => $now]);
+        foreach (['scheduled', 'sending', 'paused', 'sent'] as $status) {
+            $id = $site->insert('newsletters', ['subject' => $status, 'intro' => 'Hello', 'status' => $status, 'scheduled_at' => $status === 'scheduled' ? date('Y-m-d H:i:s', time() + 3600) : null, 'created' => $now]);
+            $site->insert('newsletter_queue', ['newsletter_id' => $id, 'subscriber_id' => $subscriber, 'attempts' => 0, 'next_attempt' => $now]);
+        }
+        $file = Backup::create($this->db(), 'multisitetest');
+        try {
+            Sites::dropTables($this->db(), $prefix);
+            $this->db()->delete('sites', ['prefix' => $prefix]);
+            Sites::forgetCurrent();
+
+            Backup::restore($this->db(), $file);
+
+            $this->assertContains($prefix, Sites::prefixes($this->db()), 'the site is back');
+            foreach (['mail', 'webhook_deliveries', 'newsletter_queue'] as $queue) {
+                $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM {' . $queue . '}'), 'nothing that waited to go out is in ' . $queue);
+            }
+            $this->assertSame(['draft', 'draft', 'draft', 'sent'], array_column($site->all('SELECT status FROM {newsletters} ORDER BY id'), 'status'), 'no newsletter is left that could start; a sent one stays sent');
+        } finally {
+            set_time_limit(0);
+            @unlink(Backup::FOLDER . '/' . $file);
+            Sites::dropTables($this->db(), $prefix);
+            $this->db()->delete('sites', ['prefix' => $prefix]);
+            Sites::forgetCurrent();
+        }
+    }
+
     public function testABackupMadeWithOtherPrefixesIsRefused(): void
     {
         $file = 'talea-20261029-000001-multisitetest-prefixes.sql';

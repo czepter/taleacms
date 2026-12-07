@@ -22,8 +22,12 @@ use Talea\Admin\SensitiveSettings;
  *  - the connections of services, the sign-ins and one-time links of members (SITE_ROWS).
  *  - the queues: mail, webhooks, deliveries to services and the sync to the mailing service are today's rows (SITE_ROWS), and a newsletter
  *    that went out (status sending or sent) keeps its status, counters and its list of recipients served.
- * A backup of ANOTHER installation (a fresh install that gets the old site back: not one account of today is in the file) brings its own
- * accounts and settings as it always did; the queues are kept in every case.
+ *  - news items keep the moment they were announced (a published item is not announced again), and the members of today are the members after
+ *    the restore (a member removed since does not come back to ask for a sign-in link).
+ * Which installation a file is of is told by Core\InstallIdentity, not by whose accounts are in it. A backup of ANOTHER installation (the old
+ * site's file on a fresh installation: disaster recovery) brings its own accounts and settings as it always did; the queues are kept in
+ * every case. A site that was dropped since the backup comes back with its file's rows, but without any queue and without a newsletter
+ * that could start (quiet()). A newsletter that went out (Core\NewsletterStarts) is a draft again when a file brings it back as scheduled.
  *
  * Erased again: Core\Suppression holds one-way fingerprints of addresses that were erased on request or unsubscribed. After a restore every
  * stored address is fingerprinted and matched; a person who was erased is erased again (what was stored before the erasure only), one who
@@ -47,6 +51,9 @@ final class RestoreGuard
     /** Rows of restored tables that name a kept row which may be gone: table => [column, parent table, parent column]. */
     private const array ORPHANS = ['mcp_uploads' => ['api_token_id', 'api_tokens', 'token_id']];
 
+    /** Rows that wait to go out: a site brought back from a file has none of these. */
+    private const array QUEUES = ['mail', 'webhook_deliveries', 'connector_queue', 'subscription_queue', 'newsletter_queue', 'member_sessions', 'member_tokens'];
+
     /**
      * The settings that stay as they are today: secrets and keys, where data and mail go, where backups go and the sign-in rules.
      * `tests/Unit/RestoreGuardTest.php` guards the list against the sealed and the watched settings.
@@ -54,7 +61,7 @@ final class RestoreGuard
     public const array SETTINGS = [
         ...SensitiveSettings::CONNECTIONS, ...SensitiveSettings::WEBHOOKS, ...SensitiveSettings::BACKUPS,
         'secret_key', 'suppression_key', 'site_key_secret', 'webhook_secret', 'tasks_token', 'health_token', 'screen_secret', 'indexnow_key', 'fleet_console_key',
-        'require_2fa', 'passkey_only', 'auto_suspend', 'remote_backup_status', 'remote_media_status', 'media_sync_check',
+        'install_id', 'require_2fa', 'passkey_only', 'auto_suspend', 'remote_backup_status', 'remote_media_status', 'media_sync_check',
     ];
 
     /**
@@ -62,11 +69,12 @@ final class RestoreGuard
      *
      * @param list<Db> $sites every site the restore touches, each on its own tables
      * @param bool $accounts the file holds the accounts too (an install's restore); a further owner's file does not
+     * @param bool $sameInstall the file is a backup of this installation (Core\InstallIdentity); false = the old site's file on a fresh installation
      * @return array<string, mixed>
      */
-    public static function capture(array $sites, bool $accounts): array
+    public static function capture(array $sites, bool $accounts, bool $sameInstall = true): array
     {
-        $snapshot = ['tables' => [], 'users' => [], 'settings' => [], 'newsletters' => [], 'accounts' => $accounts];
+        $snapshot = ['tables' => [], 'users' => [], 'settings' => [], 'newsletters' => [], 'news' => [], 'members' => [], 'accounts' => $accounts, 'same' => $sameInstall];
         $seen = [];
         $in = implode(', ', array_fill(0, count(self::SETTINGS), '?'));
         foreach ($sites as $site) {
@@ -85,10 +93,19 @@ final class RestoreGuard
                 $snapshot['settings'][] = [$site, $site->pairs('SELECT name, value FROM {settings} WHERE name IN (' . $in . ')', self::SETTINGS)];
             }
             if ($site->tableExists('newsletters') && $site->tableExists('newsletter_queue')) {
-                $done = $site->all("SELECT * FROM {newsletters} WHERE status IN ('sending', 'sent')");
+                $done = $site->all("SELECT * FROM {newsletters} WHERE status IN ('sending', 'paused', 'sent')");
+                foreach ($done as $newsletter) {
+                    NewsletterStarts::record($site, (string) $newsletter['public_id']); // also those that started before the record existed
+                }
                 $ids = array_map('intval', array_column($done, 'id'));
                 $queue = $ids === [] ? [] : $site->all('SELECT * FROM {newsletter_queue} WHERE newsletter_id IN (' . implode(',', $ids) . ')');
                 $snapshot['newsletters'][] = [$site, $done, $queue];
+            }
+            if ($site->tableExists('news')) {
+                $snapshot['news'][] = [$site, $site->pairs('SELECT public_id, announced_at FROM {news} WHERE announced_at IS NOT NULL')];
+            }
+            if ($site->tableExists('members')) {
+                $snapshot['members'][] = [$site, array_map('strval', array_column($site->all('SELECT public_id FROM {members}'), 'public_id'))];
             }
         }
 
@@ -99,7 +116,7 @@ final class RestoreGuard
      * Puts today's state back over the restored tables. Called after the file was played, before the transaction ends.
      *
      * @param array<string, mixed> $snapshot from capture()
-     * @return array{tables: array<string, array<string, true>>, kept: list<string>, blocked: int, accounts_kept: bool}
+     * @return array{tables: array<string, array<string, true>>, kept: list<string>, blocked: int, held: int, accounts_kept: bool}
      */
     public static function apply(array $snapshot, Dialect $dialect, PDO $pdo): array
     {
@@ -109,14 +126,17 @@ final class RestoreGuard
         $touched = [];
         $kept = [];
         $shutOut = 0;
-        $same = []; // owner prefix => the restored file is of this installation (an account of today is in it)
+        $same = []; // owner prefix => today's accounts are kept (the file is of this installation and the owner has accounts)
         foreach ($snapshot['users'] as $owner => [$site, $rows]) {
-            [$same[$owner], $n] = self::mergeUsers($site, $rows);
+            [$same[$owner], $n] = self::mergeUsers($site, $rows, (bool) ($snapshot['same'] ?? true));
             $shutOut += $n;
             if ($same[$owner]) {
                 $touched[$site->ownerPrefix]['users'] = true;
                 $kept[] = 'accounts';
             }
+        }
+        foreach ($snapshot['members'] as [$site, $ids]) {
+            self::keepMembers($site, $ids); // before the sign-ins are put back: they follow the members that are left
         }
         foreach ($snapshot['tables'] as [$site, $name, $rows]) {
             if (in_array($name, self::ACCOUNT_ROWS, true) && !($same[$site->ownerPrefix] ?? false)) {
@@ -144,8 +164,15 @@ final class RestoreGuard
             }
             $kept[] = 'settings';
         }
+        $held = 0;
         foreach ($snapshot['newsletters'] as [$site, $done, $queue]) {
             self::keepNewsletters($site, $done, $queue, $touched);
+            $held += self::draftStarted($site, array_map('strval', array_column($done, 'public_id')));
+        }
+        foreach ($snapshot['news'] as [$site, $announced]) {
+            foreach ($announced as $publicId => $at) {
+                $site->run('UPDATE {news} SET announced_at = ? WHERE public_id = ?', [$at, $publicId]); // announced once is announced
+            }
         }
         foreach ($snapshot['tables'] as [$site]) {
             foreach (self::ORPHANS as $child => [$column, $parent, $key]) {
@@ -155,27 +182,25 @@ final class RestoreGuard
             }
         }
 
-        return ['tables' => $touched, 'kept' => array_values(array_unique($kept)), 'blocked' => $shutOut, 'accounts_kept' => in_array(true, $same, true)];
+        return ['tables' => $touched, 'kept' => array_values(array_unique($kept)), 'blocked' => $shutOut, 'held' => $held, 'accounts_kept' => in_array(true, $same, true)];
     }
 
     /**
-     * Today's accounts over the restored users table. Returns [the file is of this installation, accounts blocked]. A user of today is
+     * Today's accounts over the restored users table. Returns [today's accounts are kept, accounts blocked]: they are when the file is of this
+     * installation ($sameInstall, Core\InstallIdentity) – whoever is in the file – and the owner has accounts. A user of today is
      * updated where the restored table has the same row, replaced where it has a clashing one and added where it has none; a restored
      * account that is not among today's is blocked. Only the columns the restored table has are written (an older file lacks newer ones).
      *
      * @param list<array<string, mixed>> $today
      * @return array{0: bool, 1: int}
      */
-    private static function mergeUsers(Db $site, array $today): array
+    private static function mergeUsers(Db $site, array $today, bool $sameInstall): array
     {
         $ids = array_values(array_filter(array_map('strval', array_column($today, 'public_id'))));
-        if ($ids === []) {
-            return [false, 0];
+        if ($ids === [] || !$sameInstall) {
+            return [false, 0]; // an installation without accounts, or the old site's file on a fresh one: the file's accounts are the way in
         }
         $in = implode(', ', array_fill(0, count($ids), '?'));
-        if ((int) $site->value('SELECT COUNT(*) FROM {users} WHERE public_id IN (' . $in . ')', $ids) === 0) {
-            return [false, 0]; // another installation's backup: its accounts are the ones to sign in with
-        }
         $columns = array_flip($site->columns('users'));
         $booleans = self::booleans($site, 'users');
         foreach ($today as $row) {
@@ -246,6 +271,115 @@ final class RestoreGuard
             }
             self::put($site, 'newsletter_queue', $rows);
             $touched[$site->tablePrefix('newsletters')]['newsletter_queue'] = true;
+        }
+    }
+
+    /**
+     * The members of today are the members after the restore: one that was removed since the backup does not come back (it could ask for a
+     * sign-in link and read the pages of its groups), with its sign-in links, sessions and group memberships.
+     *
+     * @param list<string> $today public ids of today's members
+     */
+    private static function keepMembers(Db $site, array $today): void
+    {
+        if (!$site->tableExists('members')) {
+            return;
+        }
+        $alive = array_fill_keys($today, true);
+        $gone = [];
+        foreach ($site->all('SELECT member_id, public_id FROM {members}') as $member) {
+            if (!isset($alive[(string) $member['public_id']])) {
+                $gone[] = (int) $member['member_id'];
+            }
+        }
+        foreach (array_chunk($gone, 500) as $ids) {
+            $in = implode(',', $ids);
+            foreach (['member_group_links', 'member_tokens', 'member_sessions'] as $child) {
+                if ($site->tableExists($child)) {
+                    $site->run('DELETE FROM {' . $child . '} WHERE member_id IN (' . $in . ')');
+                }
+            }
+            $site->run('DELETE FROM {members} WHERE member_id IN (' . $in . ')');
+        }
+    }
+
+    /**
+     * A newsletter that went out (Core\NewsletterStarts) and that the file brings back as scheduled, sending or paused is a draft again with
+     * nobody in its queue: the restore must not mail the list a second time, also when the newsletter was deleted after it went out.
+     *
+     * @param list<string> $keep public ids of the newsletters of today that keep their state (keepNewsletters)
+     * @return int newsletters put back to draft
+     */
+    private static function draftStarted(Db $site, array $keep): int
+    {
+        $started = NewsletterStarts::all($site);
+        if ($started === [] || !$site->tableExists('newsletters')) {
+            return 0;
+        }
+        $ids = [];
+        foreach ($site->all("SELECT id, public_id FROM {newsletters} WHERE status IN ('scheduled', 'sending', 'paused')") as $newsletter) {
+            if (isset($started[(string) $newsletter['public_id']]) && !in_array((string) $newsletter['public_id'], $keep, true)) {
+                $ids[] = (int) $newsletter['id'];
+            }
+        }
+
+        return self::draft($site, $ids);
+    }
+
+    /** @param list<int> $ids newsletters (row numbers) @return int how many */
+    private static function draft(Db $site, array $ids): int
+    {
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $in = implode(',', $chunk);
+            $site->run("UPDATE {newsletters} SET status = 'draft', scheduled_at = NULL WHERE id IN (" . $in . ')');
+            $site->run('DELETE FROM {newsletter_queue} WHERE newsletter_id IN (' . $in . ')');
+        }
+
+        return count($ids);
+    }
+
+    /**
+     * A site that was dropped since the backup comes back from the file: nothing of today is there to keep, so everything that waits to go
+     * out is emptied – mail, webhooks, deliveries to services, the sync to the mailing service, members' sign-in links and sessions – and no
+     * newsletter is left that could start (scheduled, sending and paused ones are drafts).
+     *
+     * @return int newsletters put back to draft
+     */
+    public static function quiet(Db $site): int
+    {
+        foreach (self::QUEUES as $table) {
+            if ($site->tableExists($table)) {
+                $site->run('DELETE FROM {' . $table . '}');
+            }
+        }
+        if (!$site->tableExists('newsletters')) {
+            return 0;
+        }
+
+        return self::draft($site, array_map('intval', array_column($site->all("SELECT id FROM {newsletters} WHERE status IN ('scheduled', 'sending', 'paused')"), 'id')));
+    }
+
+    /**
+     * After a restore failed half way on an engine that has no transaction to roll back (MySQL): the accounts of the file must not stay able
+     * to sign in with the old passwords, so everyone who is not among today's is blocked. Best effort, never throws; where the failure was
+     * rolled back this finds nothing to do.
+     *
+     * @param array<string, mixed> $snapshot from capture()
+     */
+    public static function lockDown(array $snapshot): void
+    {
+        if (!($snapshot['same'] ?? true)) {
+            return; // the old site's file on a fresh installation: its accounts are the ones meant to sign in
+        }
+        foreach ($snapshot['users'] as [$site, $rows]) {
+            try {
+                $ids = array_values(array_filter(array_map('strval', array_column($rows, 'public_id'))));
+                if ($ids !== []) {
+                    $site->run('UPDATE {users} SET blocked = TRUE WHERE public_id NOT IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')', $ids);
+                }
+            } catch (\Throwable) {
+                // the table may be gone or half written; the revert from the safety backup is the next step
+            }
         }
     }
 
@@ -408,7 +542,7 @@ final class RestoreGuard
     /**
      * The sentences that follow "restored": what was kept and what the guard did.
      *
-     * @param array{kept?: list<string>, blocked?: int, erased?: int, unsubscribed?: int} $report from Backup::restoreWithReport()
+     * @param array{kept?: list<string>, blocked?: int, held?: int, erased?: int, unsubscribed?: int} $report from Backup::restoreWithReport()
      */
     public static function summary(array $report): string
     {
@@ -418,6 +552,9 @@ final class RestoreGuard
         }
         if (($report['blocked'] ?? 0) > 0) {
             $parts[] = t('%d accounts that had been removed since the backup came back blocked.', (int) $report['blocked']);
+        }
+        if (($report['held'] ?? 0) > 0) {
+            $parts[] = t('%d newsletters that had already gone out were set back to drafts.', (int) $report['held']);
         }
         if (($report['erased'] ?? 0) + ($report['unsubscribed'] ?? 0) > 0) {
             $parts[] = t('%d people who were erased or had unsubscribed were removed again.', (int) $report['erased'] + (int) $report['unsubscribed']);

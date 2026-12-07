@@ -61,6 +61,18 @@ final class SearchStatsTest extends SiteTestCase
         $this->assertSame($expected, $after, 'crawlers, advance requests, addresses, numbers, too short queries and signed-in people are not counted; an ordinary browser is');
     }
 
+    public function testASearchFromTheSearchFormOfARealBrowserIsCounted(): void
+    {
+        $site = $this->site();
+        $site->client('browser')->get('/search?q=' . rawurlencode('browser form'), ['Sec-Fetch-Dest: document', 'Sec-Fetch-Mode: navigate', 'Sec-Fetch-Site: same-origin']);
+        $site->client('bookmark')->get('/search?q=' . rawurlencode('browser bookmark'), ['Sec-Fetch-Dest: document', 'Sec-Fetch-Site: none']);
+        $site->client('prefetching')->get('/search?q=' . rawurlencode('browser prefetch'), ['Sec-Fetch-Dest: document', 'Sec-Fetch-Site: same-origin', 'Sec-Purpose: prefetch']);
+        $counted = $this->counted();
+        $this->assertSame('1/1', $counted['browser form'] ?? null, 'what every browser sends when the search form is submitted');
+        $this->assertSame('1/1', $counted['browser bookmark'] ?? null);
+        $this->assertArrayNotHasKey('browser prefetch', $counted, 'a prefetch is not a person searching');
+    }
+
     public function testNoStatisticsNoCounting(): void
     {
         $site = $this->site();

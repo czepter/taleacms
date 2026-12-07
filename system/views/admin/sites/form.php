@@ -63,6 +63,7 @@
 <?php endforeach ?>
 </select></div>
 <?php endif ?>
+<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'import-proof', 'help' => t('Needed to import or export a site – unless you signed in less than 10 minutes ago.')]) ?>
 </section>
 <section class="panel-card">
 <h2><?= e(t('Details')) ?></h2>

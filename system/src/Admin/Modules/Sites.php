@@ -266,6 +266,9 @@ final class Sites extends Module
             return $this->form($name, $from, 'Fill in the site name.');
         }
         if ($from === 'file') {
+            if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+                return $this->form($name, $from, t('Nothing was imported: %s', t($refusal))); // an archive brings a whole site in
+            }
             try {
                 $prefix = self::importArchive($this->db, $this->request, $name, (int) $this->app->auth()->id(), OwnerRegistry::isFirst($this->db));
             } catch (\RuntimeException $e) {
@@ -378,9 +381,13 @@ final class Sites extends Module
         return $this->back(t('Backup %s is ready.', $file), 'files');
     }
 
+    /** A button, not a link: a backup holds the owner's sites, so it is downloaded only on purpose (as in Settings → Backups). */
     protected function actionBackupDownload(): Response
     {
-        $path = $this->ownFiles() ?? Backup::pathForOwner($this->db, $this->request->get('file'));
+        if (($refused = $this->ownFiles()) !== null || !$this->request->isPost()) {
+            return $refused ?? $this->back('', 'files');
+        }
+        $path = Backup::pathForOwner($this->db, $this->request->post('file'));
         if (!is_string($path)) {
             return $path ?? $this->error('Backup does not exist.', 404);
         }
@@ -406,6 +413,9 @@ final class Sites extends Module
     {
         if (($refused = $this->ownFiles()) !== null || !$this->request->isPost()) {
             return $refused ?? $this->back('', 'files');
+        }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was restored: %s', t($refusal)), 'files', [], 'error'); // every site of the owner is replaced
         }
         $file = $this->request->post('file');
         try {
@@ -438,6 +448,9 @@ final class Sites extends Module
         if (($refused = $this->ownFiles()) !== null || !$this->request->isPost()) {
             return $refused ?? $this->back();
         }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was exported: %s', t($refusal)), 'files', [], 'error'); // the archive carries the whole site out
+        }
         try {
             $result = SiteExport::create($this->db, $this->app->settings());
         } catch (\RuntimeException $e) {
@@ -451,11 +464,15 @@ final class Sites extends Module
         return $this->back('The export is ready – download it from the list below.', 'files');
     }
 
+    /** A button, not a link: the archive holds the whole site (as in Import and export). */
     protected function actionExportDownload(): Response
     {
-        $path = $this->ownFiles() ?? SiteExport::path($this->request->get('file'), $this->db);
+        if (($refused = $this->ownFiles()) !== null || !$this->request->isPost()) {
+            return $refused ?? $this->back('', 'files');
+        }
+        $path = SiteExport::path($this->request->post('file'), $this->db);
         if (!is_string($path)) {
-            return $path ?? $this->error('The export does not exist.', 404);
+            return $this->error('The export does not exist.', 404);
         }
         $this->sendFile($path, basename($path));
     }
