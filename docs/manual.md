@@ -51,8 +51,11 @@ longer signs you in, only a passkey, or the password with a passkey or a backup 
 changes. An older passkey that only works after the password offers **Register again**. Sensitive changes to other people –
 a password, e-mail address or two-factor reset, a new administrator, giving someone every section, weakening the two-factor
 or passkey-only setting – ask the administrator to confirm, and so do the changes that steer the whole site or its data: the head code of the site or of a
-page, script addresses and cookie code, the connections to the assistant, the mailing service, the mail server and the CAPTCHA, webhooks, backup
-settings, restoring a backup, connecting a connector and importing or exporting a site. A save that is refused keeps the other fields; what you typed
+page, script addresses and cookie code, the connections to the assistant, the mailing service, the mail server and the CAPTCHA (including what
+happens to forms while it is down), webhooks, backup settings, the site address (reset and invitation links are built from it), restoring a backup,
+connecting a connector and importing or exporting a site – also the backups, exports and archive imports of the Sites and Owners screens. An operator's
+row in a client's site has no password: it is asked to open the site again from the owner console. Claude cannot change the CAPTCHA settings, and the
+site address only over a full-access connection. A save that is refused keeps the other fields; what you typed
 stays in the form while you confirm: no confirmation is needed within 10 minutes of signing in, otherwise
 type your password or press **Confirm with your passkey**. An administrator's own row in Users has no password or e-mail field:
 those are changed in My account. If everyone with a passkey is locked out, see "Locked out by passkey-only sign-in" in
@@ -122,6 +125,8 @@ page**, on the left the **Add / Structure** panel, on the right the properties o
   A page with a date, sign-in or URL parameter condition is assembled for every visit instead of being served from the page cache.
   In a collection's detail template, inside a Collection list and in a component, **Only when one of these fields has a value**
   shows an element only when at least one of the ticked fields of the item is filled – "Phone:" does not stand over nothing.
+  Outside an item (an ordinary page, a header or footer) nothing is ever filled, so the element never appears: the check before publishing
+  says so, and names a field the item does not have (a typo).
   The item template Talea generates for a collection without its own template uses it for every field line.
 - **Saving and publishing:** changes save continuously as a **draft** – visitors see the published version until you
   press **Publish**. **Discard changes** restores the published version; **Versions** lists the last 20 publications.
@@ -815,7 +820,8 @@ site is set up and how much space it takes.
   (administrators with a full-access connection only; a connection limited to drafts or to reading cannot change sites).
 - **Backups:** a backup holds every site and a restore puts all of them back. A client (an owner other than the first) has backups
   of its own under **Sites → Backups and exports**: content only – accounts, host names and connections are not part of a backup or a
-  restore – and a restore works while the same sites exist. The same screen exports a site (with the uploaded files of the account).
+  restore – and a restore works while the same sites exist. The same screen exports a site (with the uploaded files of the account). As in Settings,
+restoring, exporting and importing an archive ask you to confirm with your password or passkey, and a download is a button, never a link.
 - **Moving a site to another owner (operators):** **Owners → Move a site** (Claude: `transfer_site`, on the first owner's connection only). Choose the
   site and the owner that gets it, and read the report first: what moves (pages, news, collection items, enquiries, members, bookings, subscribers,
   media files and their size, host names, the secrets such as the mail password and the AI key), which shared components and facts become the site's own
