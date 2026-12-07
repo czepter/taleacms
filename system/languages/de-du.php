@@ -116,6 +116,7 @@ Der Link gilt %d Tage.
     'Please check the highlighted field.' => 'Bitte prüfe das markierte Feld.',
     'Please check the required fields and the email address.' => 'Bitte prüfe die Pflichtfelder und die E-Mail-Adresse.',
     'Please choose a day and a time.' => 'Bitte wähle einen Tag und eine Uhrzeit.',
+    'Please choose a file.' => 'Bitte wähle eine Datei aus.',
     'Please choose a service.' => 'Bitte wähle eine Leistung.',
     'Please confirm that you are not a robot and send the form again.' => 'Bitte bestätige, dass du kein Roboter bist, und sende das Formular erneut.',
     'Please confirm that you want to receive news at %s.' => 'Bitte bestätige, dass du Neuigkeiten an %s erhalten möchtest.',
