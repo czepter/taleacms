@@ -142,6 +142,17 @@ final class SiteSearchTest extends SiteTestCase
         $this->assertStringContainsString('lobsters', (string) $site->value('SELECT text FROM tl_pages WHERE page_id = ?', [self::$builderPage]));
     }
 
+    #[Depends('testWhatAPageHidesIsNotSearchable')]
+    public function testADeletedComponentIsNotSearchableOnThePagesThatUsedIt(): void
+    {
+        $site = $this->site();
+        $this->assertSame(['Builder page'], $this->titles('parcels'));
+        $component = $site->publicId('components', (int) $site->value("SELECT component_id FROM tl_components WHERE name = 'Shipping note'"));
+        $site->mcpConfirmedResult('delete_component', ['id' => $component]);
+        $this->assertSame([], $this->titles('parcels'), 'the text of a deleted component is not found any more');
+        $this->assertSame(['Builder page'], $this->titles('mussels'), 'the rest of the page is');
+    }
+
     #[Depends('testTheContentIsCreated')]
     public function testASavedPageIsIndexedAgain(): void
     {
