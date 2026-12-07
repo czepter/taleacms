@@ -31,15 +31,15 @@ final class Tools
     /** The largest file uploaded via MCP (base64 in one tool call). */
     private const int MAX_UPLOAD = 12 * 1024 * 1024;
 
+    /** The most items one save_collection_items call takes. */
+    private const int COLLECTION_BATCH = 50;
+
     /**
      * Settings MCP can change (the others – e-mail, webhooks, 2FA, mail, backups – only in the administration). Code that runs on the site
      * (head_code, marketing_code, cookies_external_code) is not among them since 2.5.1: a prompt-injected Claude must not put script on every page.
      * Since 3.3.2 neither are gtm_id and matomo_url/matomo_id: a GTM container or a Matomo host loads whatever its owner chooses (ga4_id and
      * plausible_domain load from a fixed host and stay).
      */
-    /** The most items one save_collection_items call takes. */
-    private const int COLLECTION_BATCH = 50;
-
     private const string MCP_SETTINGS = '/^(site_name|site_description|footer_text|home_page|news_slug|social_(facebook|instagram|x|youtube|linkedin)|news_per_page|share_buttons|article_outline|related_news_auto|company_[a-z_]+|security_contact|claude_instructions|lead_attribution|agency_(name|url|email|phone|logo)|captcha_(provider|site_key|fail_open)|dark_mode|theme_switcher|german_register|site_(name|description)_[a-z]{2}(-[a-z]{2,4})?|indexing|schema_org|llms_txt|markdown_versions|indexnow|ai_crawlers|url_slash|robots_extra|seo_(separator|title_(home|page|news|item|category|tag)|description_(page|news|item)|capitalize|robots|hide_empty_terms|card)|verification_(google|bing)|cookies_(mode|text|policy_url|log|log_months)|stats|ga4_id|plausible_domain|screen_(mode|seconds|news|hours|clock)|redirect_auto(_threshold)?|redirect_to_site_url|booking_(lead_hours|horizon_days|cancel_hours|reminder_hours|hold_hours)|message_[a-z_]+(-[a-z]{2,4})?)$/';
 
     public function __construct(private readonly App $app)
