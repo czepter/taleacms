@@ -42,10 +42,15 @@ final class Check
                 }
                 if ($type === 'image' && ($o['src'] ?? '') === '') {
                     $findings[] = ['id' => $id, 'message' => t('No image selected – it will not appear on the site.')];
+                } elseif ($type === 'image' && !empty($o['decorative'])) {
+                    // a decorative image needs no description, but a link needs a name and the image is hidden from screen readers
+                    if (($o['link'] ?? '') !== '') {
+                        $findings[] = ['id' => $id, 'message' => t('A decorative image cannot be a link: a link needs a name. Describe the image or take the link away.')];
+                    }
                 } elseif ($type === 'image' && ($o['alt'] ?? '') === '' && !$tags($o['src'])) {
                     $findings[] = ['id' => $id, 'message' => t('The image has no description for blind visitors (alt).')];
                 }
-                if ($type === 'gallery') {
+                if ($type === 'gallery' && empty($o['decorative'])) {
                     $photos = array_filter(is_array($o['photos'] ?? null) ? $o['photos'] : [], static fn (mixed $f): bool => is_array($f) && ($f['src'] ?? '') !== '');
                     if (($o['label'] ?? '') === '' && ($photos !== [] || ($o['folder'] ?? '') !== '')) {
                         $findings[] = ['id' => $id, 'message' => t('The gallery has no name for screen readers.')];

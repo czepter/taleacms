@@ -230,7 +230,7 @@ function contentPanel(panel, p, s) {
 	const listCollection = p.type === 'collection_list' ? (D.collections || []).find((k) => k.slug === p.content.collection) || null : null;
 	// a property with the condition „when“ ({other property: value or list}) is offered only when it holds; its note says why in its place
 	const holds = (def) => !def.when || Object.entries(def.when).every(([k, v]) => (Array.isArray(v) ? v : [v]).includes(p.content[k] ?? (s.properties[k] || {}).default));
-	const steers = (key) => properties.some(([, d]) => d.when && key in d.when);
+	const steers = (key) => properties.some(([, d]) => (d.when && key in d.when) || (d.fields && Object.values(d.fields).some((f) => f.when && ('@' + key) in f.when)));
 	properties.forEach(([key, def]) => panel.append(!holds(def) ? (def.note ? el('p', { class: 'bd-field-note' }, T(def.note)) : '')
 		: p.type === 'form' && key === 'collection' ? formCollectionField(def, p)
 		: p.type === 'form' && key === 'mapping' ? formMappingField(def, p)
@@ -430,7 +430,11 @@ function itemField(def, previous, change, options) {
 	}).filter(Boolean).join(' · ');
 	items.forEach((item, i) => {
 		// a field with the condition „when“ ({siblings: hodnota}) shows only when another field of the item has the given value (options only for a select)
-		const visible = (d) => !d.when || Object.entries(d.when).every(([pk, pv]) => (Array.isArray(pv) ? pv.includes(item[pk]) : item[pk] === pv));
+		// a key starting with "@" reads the element's own content ("@decorative": the switch of the whole gallery), not a sibling
+		const visible = (d) => !d.when || Object.entries(d.when).every(([pk, pv]) => {
+			const v = pk[0] === '@' ? ((options && options.element && options.element.content[pk.slice(1)]) ?? false) : item[pk];
+			return Array.isArray(pv) ? pv.includes(v) : v === pv;
+		});
 		let label = null;
 		let media = null; // the picture or icon rows of the options follow the options as they are typed
 		const control = ([k, d]) => (k === 'option_media' ? (media = optionMediaField(d, item, (h) => { item[k] = h; save(); })) : field(d, item[k], (h) => {

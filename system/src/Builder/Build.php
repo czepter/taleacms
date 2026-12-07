@@ -571,7 +571,7 @@ final class Build
                 $html .= match ($p['type'] ?? '') {
                     'heading' => "<{$z}>" . ($o['text'] ?? '') . "</{$z}>\n",
                     'text' => ($o['html'] ?? '') . "\n",
-                    'image' => ($o['src'] ?? '') !== '' ? '<figure><img src="' . e($o['src']) . '" alt="' . e($o['alt'] ?? '') . '">' . (($o['caption'] ?? '') !== '' ? '<figcaption>' . e($o['caption']) . '</figcaption>' : '') . "</figure>\n" : '',
+                    'image' => ($o['src'] ?? '') !== '' ? '<figure><img src="' . e($o['src']) . '"' . Element::altAttributes((string) ($o['alt'] ?? ''), !empty($o['decorative'])) . '>' . (($o['caption'] ?? '') !== '' ? '<figcaption>' . e($o['caption']) . '</figcaption>' : '') . "</figure>\n" : '',
                     'button' => ($o['text'] ?? '') !== '' ? '<p>' . (($o['link'] ?? '') !== '' ? '<a href="' . e($o['link']) . '">' . e($o['text']) . '</a>' : e($o['text'])) . "</p>\n" : '',
                     'list' => ($rows = array_filter(array_map('trim', explode("\n", (string) ($o['items'] ?? ''))))) !== []
                         ? "<{$p['tag']}>" . implode('', array_map(fn (string $r): string => '<li>' . e($r) . '</li>', $rows)) . "</{$p['tag']}>\n" : '',

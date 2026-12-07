@@ -25,7 +25,8 @@ final class Hotspots extends Element
     {
         return [
             'src' => ['type' => 'image', 'label' => 'Image', 'default' => ''],
-            'alt' => ['type' => 'text', 'label' => 'Description for blind users (alt)', 'default' => '', 'max' => 300],
+            'decorative' => ['type' => 'boolean', 'label' => 'Decorative image (adds nothing to the content: no description, hidden from screen readers)', 'default' => false],
+            'alt' => ['type' => 'text', 'label' => 'Description for blind users (alt)', 'default' => '', 'max' => 300, 'when' => ['decorative' => false]],
             'points' => ['type' => 'items', 'label' => 'Points', 'max' => 20, 'fields' => [
                 'x' => ['type' => 'number', 'label' => 'From the left (%)', 'default' => 50, 'min' => 0, 'max' => 100],
                 'y' => ['type' => 'number', 'label' => 'From the top (%)', 'default' => 50, 'min' => 0, 'max' => 100],
@@ -86,7 +87,7 @@ final class Hotspots extends Element
             $list .= '<li><strong>' . e($point['name']) . '</strong>' . ($text !== '' ? ' – ' . $text : '') . '</li>';
         }
 
-        return '<div' . Text::withClass($a, 'tl-hotspots') . '><div class="tl-hotspots-image"><img src="' . e($k->image($o['src'])) . '" alt="' . e($o['alt']) . '" loading="lazy">' . $points . '</div>'
+        return '<div' . Text::withClass($a, 'tl-hotspots') . '><div class="tl-hotspots-image"><img src="' . e($k->image($o['src'])) . '"' . self::altAttributes($o['alt'], $o['decorative']) . ' loading="lazy">' . $points . '</div>'
             . ($list !== '' ? '<ol class="tl-hotspots-list">' . $list . '</ol>' : '') . '</div>';
     }
 }
