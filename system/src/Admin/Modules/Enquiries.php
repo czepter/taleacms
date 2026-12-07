@@ -176,13 +176,16 @@ final class Enquiries extends Module
     /** Form attachment for download (only for a signed-in user with access to enquiries). */
     protected function actionAttachment(): Response
     {
-        $p = $this->db->one('SELECT data FROM {enquiries} WHERE enquiry_id = ?', [$this->idParam()]);
+        $id = $this->idParam();
+        $p = $this->db->one('SELECT data FROM {enquiries} WHERE enquiry_id = ?', [$id]);
         $item = ($p !== null ? (json_decode((string) $p['data'], true) ?: []) : [])[$this->request->getInt('field')] ?? null;
         $path = is_array($item) && preg_match('#^\d{4}/\d{2}/[a-f0-9]{24}\.[a-z0-9]{2,5}$#', (string) ($item[2] ?? '')) ? TALEA_ROOT . '/storage/attachments/' . $item[2] : null;
         if ($path === null || !is_file($path)) {
             return $this->error('The attachment no longer exists.', 404);
         }
         $displayName = preg_replace('/ \([^)]*\)$/', '', (string) $item[1]) ?: basename($path);
+        // who downloaded which file from which record (the field's label and the enquiry, never the visitor's file name)
+        \Talea\Admin\ChangeLog::write($this->app, 'enquiries', 'downloaded form file', mb_substr((string) $item[0], 0, 120) . ' · ' . $this->publicId($id));
 
         return new Response((string) file_get_contents($path), 200, ['Content-Type' => 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff',
             'Content-Disposition' => "attachment; filename*=UTF-8''" . rawurlencode($displayName)]);

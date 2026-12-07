@@ -142,6 +142,19 @@ final class FormUploadLimitTest extends SiteTestCase
         $this->assertSame('1', $this->sql('SELECT COUNT(*) FROM tl_enquiries'));
     }
 
+    #[Depends('testASmallFileOfAnAcceptedTypeIsSent')]
+    public function testDownloadingAFormFileIsLoggedWithWhoAndWhich(): void
+    {
+        $site = $this->site();
+        $enquiry = (int) $site->value('SELECT enquiry_id FROM tl_enquiries');
+        $field = array_search('Document', array_column(json_decode((string) $site->value('SELECT data FROM tl_enquiries WHERE enquiry_id = ?', [$enquiry]), true), 0), true);
+        $response = $site->admin()->get('/admin.php?module=enquiries&action=attachment&id=' . $site->publicId('enquiries', $enquiry) . '&field=' . $field);
+        $this->assertSame(200, $response->status);
+        $this->assertSame(str_repeat('a', 100), $response->body);
+        $this->assertSame('Tester|enquiries|downloaded form file|Document · ' . $site->publicId('enquiries', $enquiry),
+            $this->sqlRow("SELECT CONCAT(user_name, '|', module, '|', action, '|', description) FROM tl_change_log WHERE action = 'downloaded form file'"), 'the change log says who downloaded which file from which record');
+    }
+
     #[Depends('testAFormWithAFileFieldIsPublished')]
     public function testTheFormHandsTheLimitsToTheBrowserAndTheAuditWarnsAboutThem(): void
     {
