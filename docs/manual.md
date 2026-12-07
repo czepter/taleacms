@@ -768,11 +768,18 @@ existed are not on Talea's list and stay until you remove them yourself.
 **What a restore does not take back.** A restore plays an older database back, but it keeps what protects the site and its people as they are today:
 user accounts with their role, sections, e-mail, password, two-factor codes and passkeys; Claude connections, tokens and OAuth clients; the signing key
 and the connections to outside services (assistant, mail server, mailing service, CAPTCHA, webhooks, backup targets); and the queues of mail, webhooks and
-newsletters, so nothing that was already sent goes out a second time. An account that was removed since the backup comes back **blocked**. A restore of a
-file from another installation (after losing the hosting) takes the accounts from the file instead. People whose data you erased, and people who
-unsubscribed, stay erased and unsubscribed: Talea keeps a one-way fingerprint of their address (never the address) in a small table that is
+newsletters, so nothing that was already sent goes out a second time. A newsletter that went out is remembered (outside every backup) and is a draft
+again if the file brings it back as scheduled or sending, also when you deleted it after it was sent. News items that were announced are not announced again,
+and a member you removed does not come back. An account that was removed since the backup comes back **blocked**. Which installation a file belongs to is
+told by an identity every backup carries in its header, not by whose accounts are in it, so a backup of this site keeps today's accounts even when every
+account of today is newer than the backup. A restore of a file from another installation (after losing the hosting) takes the accounts from the file instead
+and the site goes on as the installation it was; a backup made before this identity existed is taken for this installation's. A site that was dropped since the
+backup comes back without any queue and with no newsletter that could start. People whose data you erased, and people who
+unsubscribed or whom you removed from the subscribers, stay erased and unsubscribed: Talea keeps a one-way fingerprint of their address (never the address) in a small table that is
 not part of any backup, and removes them again from whatever a restore brought back. The **Restore** button says how many changes, enquiries and
-subscribers are lost since that backup and what is kept. Because backups can hold erased data for up to 30 days, the result of an erasure says so.
+subscribers are lost since that backup and what is kept. Because backups can hold erased data for up to 30 days – and the off-site copies for as long as
+*Keep off-site backups for* says, or indefinitely when it is 0 – the result of an erasure names the longer of the two. The age limit applies to the
+backups of every client (owner) as well.
 
 To **restore a site after losing the hosting**: install Talea on the new hosting with the same table prefix, upload the
 latest database backup over FTP into `storage/backups/`, copy the `media/` folder back from the FTPS or S3 copy, then click
