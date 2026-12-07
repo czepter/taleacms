@@ -18,10 +18,23 @@ use Talea\Front\Subscription;
  * and only while cron calls /tasks: batches go out there, within the hourly limit, so a low-traffic site does not stall
  * half-way. Every e-mail has its own unsubscribe link and one-click unsubscribe (List-Unsubscribe, RFC 8058); nothing
  * tracks opens. The queue keeps recipients only while sending; a day after the end only the counts and dates remain.
+ *
+ * Who it is NOT written to: an address on the suppression list (erased, unsubscribed, bounced – Core\Suppression) is skipped, at the start and again
+ * at its turn, and counted as skipped, so that recipients = sent + failed + skipped when a newsletter ends. A hard bounce (the mail server says the
+ * mailbox does not exist, Mail::$bounced) puts the address on the list, but only when the server accepted other mail in the same run – a server
+ * that refuses everyone says nothing about the addresses. A newsletter on its way can be paused, resumed and cancelled, and pauses itself when
+ * 5 of the last 50 e-mails fail (Core\MailingControl). Who it goes to: Core\MailingAudience.
  */
 final class Mailing
 {
-    public const array STATUSES = ['draft' => 'Draft', 'scheduled' => 'Scheduled', 'sending' => 'Sending', 'sent' => 'Sent'];
+    public const array STATUSES = ['draft' => 'Draft', 'scheduled' => 'Scheduled', 'sending' => 'Sending', 'paused' => 'Paused', 'sent' => 'Sent', 'cancelled' => 'Cancelled'];
+
+    /** Why a newsletter stopped on its own (newsletters.notice) => what the person is told (translated where shown). */
+    public const array NOTICES = [
+        'brake' => 'It paused itself: too many e-mails failed at the mail server. Check the mail settings, then resume it or cancel it.',
+        'audience' => 'It was not sent at its time: the audience it was written for does not exist on the site any more. Choose who it goes to and schedule it again.',
+        'company' => 'It was not sent at its time: the company name or the postal address in Business details is missing. Fill them in and schedule it again.',
+    ];
 
     public const array NEWS_MODES = ['latest' => 'The latest news', 'chosen' => 'Chosen news items', 'none' => 'No news'];
 
@@ -49,7 +62,7 @@ final class Mailing
     /** @return list<array<string, mixed>> newest first, without the rendered e-mail */
     public static function all(Db $db): array
     {
-        return $db->all('SELECT id, public_id, subject, news_mode, news_count, language, status, scheduled_at, recipients, sent_count, failed_count, created, changed, started_at, finished_at
+        return $db->all('SELECT id, public_id, subject, news_mode, news_count, language, audience, status, notice, scheduled_at, recipients, sent_count, failed_count, skipped_count, created, changed, started_at, finished_at
             FROM {newsletters} ORDER BY COALESCE(finished_at, started_at, scheduled_at, changed, created) DESC, id DESC');
     }
 
@@ -87,7 +100,16 @@ final class Mailing
             throw new \InvalidArgumentException('Unknown language – the site has: ' . implode(', ', $languages) . '.');
         }
 
+        $audience = $value('audience');
+        if ($audience === '') {
+            $audience = MailingAudience::fallback($app->settings(), $language);
+        }
+        if (!in_array($audience, MailingAudience::allowed($app->settings()), true)) {
+            throw new \InvalidArgumentException('Unknown audience – the site has: ' . implode(', ', MailingAudience::allowed($app->settings())) . '.');
+        }
+
         return [
+            'audience' => $audience,
             'subject' => $subject,
             'preheader' => mb_substr(preg_replace('/\s+/u', ' ', $value('preheader')) ?? '', 0, 200),
             'intro' => mb_substr(str_replace("\r\n", "\n", $value('intro')), 0, 5000),
@@ -131,8 +153,8 @@ final class Mailing
     public static function delete(App $app, int $id): void
     {
         $n = self::byId($app->db(), $id) ?? throw new \InvalidArgumentException('The newsletter does not exist.');
-        if ($n['status'] === 'sending') {
-            throw new \DomainException('The newsletter is being sent right now – it cannot be deleted until it finishes.');
+        if (in_array($n['status'], ['sending', 'paused'], true)) {
+            throw new \DomainException('The newsletter is being sent right now – it cannot be deleted until it finishes. Cancel it first to stop it.');
         }
         $app->db()->delete('newsletter_queue', ['newsletter_id' => $id]);
         $app->db()->delete('newsletters', ['id' => $id]);
@@ -161,9 +183,12 @@ final class Mailing
 
     /**
      * Sends the newsletter now (null) or at the given time (YYYY-MM-DD HH:MM). A scheduled one starts on the first cron
-     * call after that time; the latest news items are taken at that moment.
+     * call after that time; the latest news items and the audience are taken at that moment.
+     *
+     * @param int|null $expected the number of subscribers the person saw and confirmed: when it is not the number now, nothing is sent
+     * @throws AudienceChanged the number of subscribers changed since the person was asked
      */
-    public static function send(App $app, int $id, ?string $at = null): void
+    public static function send(App $app, int $id, ?string $at = null, ?int $expected = null): void
     {
         $db = $app->db();
         $n = self::byId($db, $id) ?? throw new \InvalidArgumentException('The newsletter does not exist.');
@@ -174,8 +199,15 @@ final class Mailing
         if ($problem !== null) {
             throw new \DomainException($problem);
         }
-        if (self::confirmedCount($db) === 0) {
-            throw new \DomainException('There are no confirmed subscribers yet.');
+        if (($refusal = MailingAudience::refusal($app->settings(), (string) $n['audience'])) !== null) {
+            throw new \DomainException($refusal);
+        }
+        $count = MailingAudience::count($db, $app->settings(), (string) $n['audience'])['mailable'];
+        if ($count === 0) {
+            throw new \DomainException($n['audience'] === MailingAudience::ALL ? 'There are no confirmed subscribers yet.' : 'There are no confirmed subscribers in this audience yet.');
+        }
+        if ($expected !== null && $expected !== $count) {
+            throw new AudienceChanged($expected, $count);
         }
         if (self::newsItems($app, $n) === [] && $n['news_mode'] !== 'none') {
             throw new \DomainException('The newsletter has no news items to send – publish a news item or choose No news.');
@@ -189,7 +221,7 @@ final class Mailing
         if ($time === false || $time->getTimestamp() <= time()) {
             throw new \InvalidArgumentException('The time must be in the future, as YYYY-MM-DD HH:MM.');
         }
-        $db->update('newsletters', ['status' => 'scheduled', 'scheduled_at' => $time->format('Y-m-d H:i:s'), 'changed' => date('Y-m-d H:i:s')], ['id' => $id]);
+        $db->update('newsletters', ['status' => 'scheduled', 'scheduled_at' => $time->format('Y-m-d H:i:s'), 'notice' => '', 'changed' => date('Y-m-d H:i:s')], ['id' => $id]);
     }
 
     /** A scheduled newsletter goes back to the drafts. */
@@ -198,18 +230,32 @@ final class Mailing
         $app->db()->run("UPDATE {newsletters} SET status = 'draft', scheduled_at = NULL WHERE id = ? AND status = 'scheduled'", [$id]);
     }
 
-    /** Freezes the content and puts every confirmed subscriber in the queue; the first batch goes out on the next cron call. */
+    /** Freezes the content and puts every subscriber of the audience who may be written to in the queue; the first batch goes out on the next cron call. */
     private static function start(App $app, array $n): void
     {
         $db = $app->db();
         [$html, $text] = self::render($app, $n);
         // only one caller starts it (cron and an admin click may meet)
-        if ($db->run("UPDATE {newsletters} SET status = 'sending', started_at = NOW(), html = ?, text = ? WHERE id = ? AND status IN ('draft', 'scheduled')", [$html, $text, $n['id']])->rowCount() === 0) {
+        if ($db->run("UPDATE {newsletters} SET status = 'sending', started_at = NOW(), notice = '', outcomes = '', html = ?, text = ? WHERE id = ? AND status IN ('draft', 'scheduled')", [$html, $text, $n['id']])->rowCount() === 0) {
             return;
         }
-        $count = $db->insertIgnoreSelect('newsletter_queue', ['newsletter_id', 'subscriber_id', 'next_attempt'], 'SELECT ?, subscriber_id, NOW() FROM {subscribers} WHERE status = 1', [$n['id']]);
-        $db->update('newsletters', ['recipients' => $count], ['id' => $n['id']]);
+        // the audience of this moment: the addresses on the suppression list belong to it but are not written to (counted as skipped)
+        $people = MailingAudience::count($db, $app->settings(), (string) $n['audience']);
+        foreach (array_chunk($people['ids'], 500) as $ids) {
+            $db->insertIgnoreSelect('newsletter_queue', ['newsletter_id', 'subscriber_id', 'next_attempt'], 'SELECT ?, subscriber_id, NOW() FROM {subscribers} WHERE subscriber_id IN (' . implode(',', array_map('intval', $ids)) . ')', [$n['id']]);
+        }
+        $db->update('newsletters', ['recipients' => $people['audience'], 'skipped_count' => $people['audience'] - $people['mailable']], ['id' => $n['id']]);
         \Talea\Admin\ChangeLog::write($app, 'newsletters', 'send', mb_substr((string) $n['subject'], 0, 200));
+    }
+
+    /** What stops a scheduled newsletter from starting at its time: a notice code of NOTICES, or null. */
+    private static function startRefusal(App $app, array $n): ?string
+    {
+        if (MailingAudience::refusal($app->settings(), (string) $n['audience']) !== null) {
+            return 'audience';
+        }
+
+        return null;
     }
 
     /**
@@ -224,49 +270,95 @@ final class Mailing
             return 0; // waits until SMTP is set up again
         }
         foreach ($db->all("SELECT * FROM {newsletters} WHERE status = 'scheduled' AND scheduled_at <= NOW() ORDER BY scheduled_at") as $n) {
+            if (($notice = self::startRefusal($app, $n)) !== null) {
+                // never widened, never sent half-way: back to a draft with the reason
+                $db->update('newsletters', ['status' => 'draft', 'scheduled_at' => null, 'notice' => $notice, 'changed' => date('Y-m-d H:i:s')], ['id' => $n['id']]);
+                Events::record($db, 'mail.newsletter_refused', 'warning', mb_substr(t('The scheduled newsletter “%s” was not sent: %s', (string) $n['subject'], t(self::NOTICES[$notice])), 0, 255), ['newsletter' => (int) $n['id']]);
+                continue;
+            }
             self::start($app, $n);
         }
         $allowed = min(self::BATCH, max(10, $s->int('newsletter_hourly_limit')) - (int) $db->value('SELECT COUNT(*) FROM {newsletter_queue} WHERE sent_at >= NOW() - INTERVAL 1 HOUR'));
-        $sent = 0;
-        $newsletters = [];
         $rows = $allowed <= 0 ? [] : $db->all("SELECT q.id, q.newsletter_id, q.attempts, o.email, o.token, o.status FROM {newsletter_queue} q
             JOIN {newsletters} n ON n.id = q.newsletter_id AND n.status = 'sending' LEFT JOIN {subscribers} o ON o.subscriber_id = q.subscriber_id
             WHERE q.next_attempt <= NOW() ORDER BY q.id LIMIT " . (int) $allowed);
+        $kept = $rows === [] ? [] : MailingAudience::kept($db);
+        $print = Suppression::fingerprinter($db);
+        $sent = 0;
+        $newsletters = [];
+        $halted = []; // newsletters the brake stopped in this run
+        $bounces = []; // refused for a missing mailbox: judged when the run is over
         foreach ($rows as $q) {
+            $id = (int) $q['newsletter_id'];
+            if (isset($halted[$id])) {
+                continue;
+            }
             // claim the row first: a concurrent call does not send the same e-mail twice
             if ($db->run('UPDATE {newsletter_queue} SET next_attempt = NOW() + INTERVAL 10 MINUTE, attempts = attempts + 1 WHERE id = ? AND next_attempt <= NOW()', [$q['id']])->rowCount() === 0) {
                 continue;
             }
-            if ($q['email'] === null || (int) $q['status'] !== 1) {
-                $db->update('newsletter_queue', ['next_attempt' => null, 'error' => 'unsubscribed'], ['id' => $q['id']]); // unsubscribed in the meantime
-                // no longer a recipient: otherwise recipients never equals sent + failed and the progress stops short of the end
-                $db->run('UPDATE {newsletters} SET recipients = recipients - 1 WHERE id = ? AND recipients > 0', [$q['newsletter_id']]);
+            // not written to: unsubscribed in the meantime, or on the suppression list (erased, unsubscribed, bounced). Counted as skipped, so recipients = sent + failed + skipped
+            $reason = $q['email'] === null || (int) $q['status'] !== 1 ? 'unsubscribed' : (isset($kept[(string) $print((string) $q['email'])]) ? 'suppressed' : '');
+            if ($reason !== '') {
+                $db->update('newsletter_queue', ['next_attempt' => null, 'error' => $reason], ['id' => $q['id']]);
+                $db->run('UPDATE {newsletters} SET skipped_count = skipped_count + 1 WHERE id = ?', [$id]);
                 continue;
             }
-            $n = $newsletters[$q['newsletter_id']] ??= (array) $db->one('SELECT subject, html, text FROM {newsletters} WHERE id = ?', [$q['newsletter_id']]);
+            $n = &$newsletters[$id];
+            $n ??= (array) $db->one('SELECT subject, html, text, outcomes FROM {newsletters} WHERE id = ?', [$id]);
             $unsubscribe = Subscription::unsubscribeLink($app, (string) $q['token']);
             $ok = Mail::deliverNow($s, (string) $q['email'], (string) $n['subject'],
                 str_replace(self::UNSUBSCRIBE, $unsubscribe, (string) $n['text']), str_replace(self::UNSUBSCRIBE, e($unsubscribe), (string) $n['html']),
                 ['List-Unsubscribe' => '<' . $unsubscribe . '>', 'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click']);
-            $attempt = (int) $q['attempts'] + 1;
+            $n['outcomes'] = MailingControl::push((string) $n['outcomes'], $ok);
             if ($ok) {
                 $db->update('newsletter_queue', ['sent_at' => date('Y-m-d H:i:s'), 'next_attempt' => null, 'error' => ''], ['id' => $q['id']]);
-                $db->run('UPDATE {newsletters} SET sent_count = sent_count + 1 WHERE id = ?', [$q['newsletter_id']]);
+                $db->run('UPDATE {newsletters} SET sent_count = sent_count + 1 WHERE id = ?', [$id]);
                 $sent++;
-            } elseif (isset(self::RETRY_MINUTES[$attempt - 1])) {
-                $db->update('newsletter_queue', ['next_attempt' => date('Y-m-d H:i:s', time() + self::RETRY_MINUTES[$attempt - 1] * 60), 'error' => mb_substr(Mail::$error, 0, 255)], ['id' => $q['id']]);
+            } elseif (Mail::$bounced) {
+                $bounces[] = [$q, mb_substr(Mail::$error, 0, 255)];
             } else {
-                $db->update('newsletter_queue', ['next_attempt' => null, 'error' => mb_substr(Mail::$error, 0, 255)], ['id' => $q['id']]);
-                $db->run('UPDATE {newsletters} SET failed_count = failed_count + 1 WHERE id = ?', [$q['newsletter_id']]);
+                self::fail($db, $q, mb_substr(Mail::$error, 0, 255));
+            }
+            unset($n);
+            if (MailingControl::tripped((string) $newsletters[$id]['outcomes'])) {
+                MailingControl::brake($app, $id);
+                $halted[$id] = true;
             }
         }
-        // finished: nothing left to try
-        $db->run("UPDATE {newsletters} AS n SET status = 'sent', finished_at = NOW() WHERE n.status = 'sending'
+        // a refused mailbox is written to the list only when the server accepted other mail in this run: a server that refuses everyone
+        // (a closed relay, a wrong sender) says nothing about the addresses and must never fill the list
+        foreach ($bounces as [$q, $error]) {
+            if ($sent > 0 && Suppression::add($db, (string) $q['email'], Suppression::BOUNCED)) {
+                $db->update('newsletter_queue', ['next_attempt' => null, 'error' => $error], ['id' => $q['id']]);
+                $db->run('UPDATE {newsletters} SET failed_count = failed_count + 1 WHERE id = ?', [$q['newsletter_id']]);
+            } else {
+                self::fail($db, $q, $error);
+            }
+        }
+        foreach ($newsletters as $id => $n) {
+            $db->update('newsletters', ['outcomes' => $n['outcomes']], ['id' => $id]);
+        }
+        // finished: nothing left to try (a newsletter that has just started and has no recipients yet is not finished)
+        $db->run("UPDATE {newsletters} AS n SET status = 'sent', finished_at = NOW() WHERE n.status = 'sending' AND (n.recipients > 0 OR n.started_at < NOW() - INTERVAL 5 MINUTE)
             AND NOT EXISTS (SELECT 1 FROM {newsletter_queue} q WHERE q.newsletter_id = n.id AND q.next_attempt IS NOT NULL)");
         // recipients are kept only while sending (and a day for the hourly limit)
-        $db->run("DELETE FROM {newsletter_queue} WHERE newsletter_id IN (SELECT id FROM {newsletters} WHERE status = 'sent' AND finished_at < NOW() - INTERVAL 1 DAY)");
+        $db->run("DELETE FROM {newsletter_queue} WHERE newsletter_id IN (SELECT id FROM {newsletters} WHERE status IN ('sent', 'cancelled') AND finished_at < NOW() - INTERVAL 1 DAY)");
 
         return $sent;
+    }
+
+    /** A failed attempt: another one later, or – after the last – given up and counted as failed. @param array<string, mixed> $q */
+    private static function fail(Db $db, array $q, string $error): void
+    {
+        $attempt = (int) $q['attempts'] + 1;
+        if (isset(self::RETRY_MINUTES[$attempt - 1])) {
+            $db->update('newsletter_queue', ['next_attempt' => date('Y-m-d H:i:s', time() + self::RETRY_MINUTES[$attempt - 1] * 60), 'error' => $error], ['id' => $q['id']]);
+
+            return;
+        }
+        $db->update('newsletter_queue', ['next_attempt' => null, 'error' => $error], ['id' => $q['id']]);
+        $db->run('UPDATE {newsletters} SET failed_count = failed_count + 1 WHERE id = ?', [$q['newsletter_id']]);
     }
 
     /** A test e-mail to one address, now; the unsubscribe link in it leads nowhere. */

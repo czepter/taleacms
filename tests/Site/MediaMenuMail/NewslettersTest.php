@@ -176,7 +176,7 @@ final class NewslettersTest extends SiteTestCase
         $this->assertSame('sending|3|1', $site->value("SELECT CONCAT(status, '|', recipients, '|', html LIKE '%{{unsubscribe}}%') FROM tl_newsletters WHERE id = ?", [$nl]), 'sending started for confirmed subscribers only');
 
         $site->runTasks();
-        $this->assertSame('sending|2|0|1', $site->value("SELECT CONCAT(status, '|', sent_count, '|', failed_count, '|', (SELECT COUNT(*) FROM tl_newsletter_queue WHERE newsletter_id = ? AND next_attempt > NOW())) FROM tl_newsletters WHERE id = ?", [$nl, $nl]), 'cron sends a batch: 2 delivered, the refused one waits for a retry');
+        $this->assertSame('sent|2|1|0', $site->value("SELECT CONCAT(status, '|', sent_count, '|', failed_count, '|', (SELECT COUNT(*) FROM tl_newsletter_queue WHERE newsletter_id = ? AND next_attempt > NOW())) FROM tl_newsletters WHERE id = ?", [$nl, $nl]), 'cron sends a batch: 2 delivered, the address the server refused as non-existent is given up at once');
 
         $anna = $this->waitForMail('anna@example.cz');
         $own = self::$s['anna'];
@@ -193,21 +193,18 @@ final class NewslettersTest extends SiteTestCase
     }
 
     #[Depends('testTestMailAndSendingByCron')]
-    public function testRefusedAddressIsGivenUpAndTheSentNewsletterIsReadOnly(): void
+    public function testRefusedAddressIsKeptOffTheListAndTheSentNewsletterIsReadOnly(): void
     {
         $site = $this->site();
         $nl = $this->nl();
-        for ($i = 0; $i < 2; $i++) {
-            $site->exec('UPDATE tl_newsletter_queue SET next_attempt = NOW() WHERE next_attempt IS NOT NULL');
-            $site->runTasks();
-        }
-        $this->assertSame('sent|2|1|1', $site->value("SELECT CONCAT(status, '|', sent_count, '|', failed_count, '|', finished_at IS NOT NULL) FROM tl_newsletters WHERE id = ?", [$nl]), 'a refused address is given up after three attempts, the newsletter is sent');
+        $this->assertSame('sent|2|1|1', $site->value("SELECT CONCAT(status, '|', sent_count, '|', failed_count, '|', finished_at IS NOT NULL) FROM tl_newsletters WHERE id = ?", [$nl]), 'a refused address is given up, the newsletter is sent');
+        $this->assertSame('1', (string) $site->value("SELECT COUNT(*) FROM tl_suppressions WHERE reason = 'bounced'"), 'the address the server said does not exist is remembered as bounced (a fingerprint only)');
         $this->assertPage('/admin.php?module=newsletters', 200, 'Sent', message: 'newsletters: list with counts');
         $sent = $this->assertPage("/admin.php?module=newsletters&action=edit&id=" . $this->site()->publicId('newsletters', $nl), 200, 'Recipients', message: 'a sent newsletter is read-only');
         $this->assertStringNotContainsString('name="subject"', $sent->body, 'a sent newsletter has no form');
     }
 
-    #[Depends('testRefusedAddressIsGivenUpAndTheSentNewsletterIsReadOnly')]
+    #[Depends('testRefusedAddressIsKeptOffTheListAndTheSentNewsletterIsReadOnly')]
     public function testOneClickUnsubscribeAndMcpTools(): void
     {
         $site = $this->site();

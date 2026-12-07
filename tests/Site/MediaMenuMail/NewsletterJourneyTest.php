@@ -71,7 +71,7 @@ final class NewsletterJourneyTest extends SiteTestCase
         $site->runTasks(); // cron runs: the site may send newsletters
         $id = $this->sendNewsletter('First letter');
         $site->runTasks();
-        $this->assertSame('sent|2|2|0', $this->counts($id), 'cron sent the newsletter to both confirmed subscribers');
+        $this->assertSame('sent|2|2|0|0', $this->counts($id), 'cron sent the newsletter to both confirmed subscribers');
 
         foreach (['anna@example.com', 'ben@example.com'] as $email) {
             self::$mail[$email] = $this->waitForMail($email, 'First letter');
@@ -91,12 +91,12 @@ final class NewsletterJourneyTest extends SiteTestCase
         $site->setting('maintenance', '1');
         $second = $this->sendNewsletter('Second letter');
         $this->cron();
-        $this->assertSame('sent|2|2|0', $this->counts($second), 'the Docker cron sends a newsletter in maintenance mode too');
+        $this->assertSame('sent|2|2|0|0', $this->counts($second), 'the Docker cron sends a newsletter in maintenance mode too');
         foreach (['anna@example.com', 'ben@example.com'] as $email) {
             self::$mail[$email] = $this->waitForMail($email, 'Second letter');
         }
         $third = $this->sendNewsletter('Third letter');
-        $this->assertSame('sending|2|0|0', $this->counts($third), 'the third newsletter is frozen with both subscribers');
+        $this->assertSame('sending|2|0|0|0', $this->counts($third), 'the third newsletter is frozen with both subscribers');
 
         // Anna: the mail client's one-click unsubscribe (List-Unsubscribe-Post), no cookies, no page visit before
         $this->assertSame(1, preg_match('/^List-Unsubscribe: <([^>]+)>/m', self::$mail['anna@example.com'], $header), 'the header carries the address');
@@ -114,7 +114,7 @@ final class NewsletterJourneyTest extends SiteTestCase
         $this->assertSame(503, $site->client('maintenance-visitor')->get('/subscribe?confirm=' . str_repeat('a', 32))->status, 'so is confirming a sign-up');
 
         $this->cron();
-        $this->assertSame('sent|0|0|0', $this->counts($third), 'the frozen newsletter goes to nobody who left, and its counts add up');
+        $this->assertSame('sent|2|0|0|2', $this->counts($third), 'the frozen newsletter goes to nobody who left: both are skipped, and recipients = sent + failed + skipped');
         $this->assertSame([0, 0], [$this->mailCount('anna@example.com', 'Third letter'), $this->mailCount('ben@example.com', 'Third letter')], 'neither got the third letter');
         $site->setting('maintenance', '0');
     }
@@ -168,7 +168,7 @@ final class NewsletterJourneyTest extends SiteTestCase
 
     private function counts(int $id): string
     {
-        return (string) $this->site()->value("SELECT CONCAT(status, '|', recipients, '|', sent_count, '|', failed_count) FROM tl_newsletters WHERE id = ?", [$id]);
+        return (string) $this->site()->value("SELECT CONCAT(status, '|', recipients, '|', sent_count, '|', failed_count, '|', skipped_count) FROM tl_newsletters WHERE id = ?", [$id]);
     }
 
     /** Captured messages to the address whose decoded text contains the needle. */
