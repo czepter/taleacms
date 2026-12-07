@@ -154,7 +154,7 @@ final class NewslettersTest extends SiteTestCase
         $this->newsletterAction('send', ['id' => $nl, 'when' => 'now']);
         $this->assertSame('draft', $this->statusOf($nl), 'no sending without an SMTP server');
 
-        foreach (['mail_mode' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => (string) self::$smtpPort, 'smtp_encryption' => 'none', 'smtp_user' => '', 'mail_from' => 'web@example.cz'] as $k => $v) {
+        foreach (['mail_mode' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => (string) self::$smtpPort, 'smtp_encryption' => 'none', 'smtp_user' => '', 'mail_from' => 'web@example.cz', 'company_name' => 'Example s.r.o.', 'company_street' => 'Main street 1', 'company_city' => 'Brno', 'company_postcode' => '60200', 'company_id' => '12345678', 'company_register' => 'Regional court Brno, C 1234', 'cookies_policy_url' => '/privacy-policy'] as $k => $v) {
             $site->setting($k, $v);
         }
         $this->newsletterAction('send', ['id' => $nl, 'when' => 'now']);
@@ -189,6 +189,9 @@ final class NewslettersTest extends SiteTestCase
         $this->assertSame([1, 1, 1], [
             preg_match_all('/^Subject-Decoded: Spring news$/m', $anna), $this->lines($anna, 'All news: http', true), $this->lines($anna, '<h1 '),
         ], 'subscriber e-mail: subject, text part and HTML part');
+        foreach (['Example s.r.o.', 'Main street 1, 60200 Brno', 'Company ID: 12345678', 'Commercial register: Regional court Brno, C 1234', 'You receive this e-mail because you subscribed to our newsletter.', 'Privacy policy: ' . $site->base . '/privacy-policy'] as $part) {
+            $this->assertGreaterThan(0, $this->lines($anna, $part), "the footer says: $part");
+        }
         $this->assertSame('0', (string) $site->value("SELECT COUNT(*) FROM tl_mail WHERE recipient IN ('anna@example.cz', 'petr@example.cz')"), 'newsletter recipients are not in the mail log');
     }
 

@@ -40,7 +40,7 @@ final class NewsletterJourneyTest extends SiteTestCase
         for ($i = 0; $i < 100 && @fsockopen('127.0.0.1', $port, $e, $m, 0.2) === false; $i++) {
             usleep(50_000);
         }
-        foreach (['mail_mode' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => (string) $port, 'smtp_encryption' => 'none', 'smtp_user' => '', 'mail_from' => 'web@example.com', 'page_cache' => '1'] as $k => $v) {
+        foreach (['mail_mode' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => (string) $port, 'smtp_encryption' => 'none', 'smtp_user' => '', 'mail_from' => 'web@example.com', 'page_cache' => '1', 'company_name' => 'Example s.r.o.', 'company_street' => 'Main street 1', 'company_city' => 'Brno'] as $k => $v) {
             $site->setting($k, $v);
         }
         $site->exec('DELETE FROM tl_subscribers');

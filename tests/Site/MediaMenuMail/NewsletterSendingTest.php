@@ -322,4 +322,53 @@ final class NewsletterSendingTest extends SiteTestCase
         $this->assertSame(0, $this->suppressions('bounced'));
         $this->assertStringNotContainsString('no newsletters: address bounced', $site->admin()->get('/admin.php?module=subscribers')->body);
     }
+
+    public function testNothingIsSentWithoutTheNameAndThePostalAddressOfTheSender(): void
+    {
+        $site = $this->site();
+        $this->subscribers(['anna@example.com']);
+        $draft = $site->mcpResult('draft_newsletter', ['subject' => 'No sender', 'intro' => 'Hello', 'news_mode' => 'none']);
+        $id = $site->rowId($draft['id']);
+        foreach (['company_name' => 'Example s.r.o.', 'company_street' => 'Main street 1'] as $key => $value) {
+            $site->setting($key, '');
+            $answer = $site->mcp('send_newsletter', ['id' => $draft['id'], 'audience' => 'all', 'recipients' => 1]);
+            $answer = $site->mcpConfirmed('send_newsletter', ['id' => $draft['id'], 'audience' => 'all', 'recipients' => 1]);
+            $this->assertStringContainsString('company name and the postal address', json_encode($answer, JSON_UNESCAPED_UNICODE), "without $key");
+            $this->assertSame('draft/', $this->stateOf($id));
+            $this->adminPost('/admin.php?module=newsletters&action=send', ['id' => $draft['id'], 'recipients' => '1'], '/admin.php?module=newsletters');
+            $this->assertSame('draft/', $this->stateOf($id), 'the administration refuses it as well');
+            $site->setting($key, $value);
+        }
+        $site->mcpConfirmedResult('send_newsletter', ['id' => $draft['id'], 'audience' => 'all', 'recipients' => 1]);
+        $this->assertSame('sending/', $this->stateOf($id), 'with both it goes');
+        $this->control('cancel', $id);
+    }
+
+    public function testTheFooterNamesTheSenderTheReasonAndThePrivacyPolicyOfTheLanguageVersion(): void
+    {
+        $site = $this->site();
+        $site->setting('extensions', $site->settingValue('extensions') . (str_contains($site->settingValue('extensions'), 'languages') ? '' : ',languages'));
+        $site->setting('additional_languages', 'de');
+        foreach (['company_id' => '12345678', 'company_register' => 'Regional court Brno, C 1234', 'cookies_policy_url' => '/privacy-policy', 'cookies_policy_url_de' => '/de/datenschutz', 'newsletter_footer_de' => 'Sie erhalten diese E-Mail, weil Sie sich angemeldet haben.'] as $key => $value) {
+            $site->setting($key, $value);
+        }
+        $this->languageSubscribers(['ben@example.com' => 'de']);
+        array_map(unlink(...), glob($site->workDir('smtp') . '/*.eml') ?: []);
+        $draft = $site->mcpResult('draft_newsletter', ['subject' => 'Footer', 'intro' => 'Hallo', 'news_mode' => 'none', 'language' => 'de', 'audience' => 'de']);
+        $site->mcpConfirmedResult('send_newsletter', ['id' => $draft['id'], 'audience' => 'de', 'recipients' => 1]);
+        $site->runTasks();
+        $mail = '';
+        foreach (glob($site->workDir('smtp') . '/*.eml') ?: [] as $file) {
+            $raw = (string) file_get_contents($file);
+            $mail .= $raw;
+            if (preg_match_all('~\r?\n\r?\n((?:[A-Za-z0-9+/=]{20,}\r?\n)+)~', $raw, $parts) > 0) { // the text and HTML parts are base64
+                $mail .= implode("\n", array_map(fn (string $part): string => (string) base64_decode($part), $parts[1]));
+            }
+        }
+        foreach (['Example s.r.o.', 'Main street 1, 60200 Brno', '12345678', 'Regional court Brno, C 1234', 'Sie erhalten diese E-Mail, weil Sie sich angemeldet haben.', $site->base . '/de/datenschutz'] as $part) {
+            $this->assertStringContainsString($part, $mail, "the footer of the German newsletter has: $part");
+        }
+        $this->assertStringNotContainsString($site->base . '/privacy-policy', $mail, 'and not the policy of the default language');
+        $this->assertStringNotContainsString('You receive this e-mail because', $mail);
+    }
 }

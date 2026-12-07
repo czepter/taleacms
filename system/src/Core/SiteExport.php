@@ -31,7 +31,7 @@ final class SiteExport
     public const array SETTINGS = ['site_name', 'site_description', 'keywords', 'site_url', 'logo', 'favicon', 'design_system', 'company_name', 'company_type', 'company_id', 'company_vat_id', 'company_register', 'company_representative', 'company_street', 'company_city', 'company_postcode', 'company_country', 'company_phone', 'company_hours', 'company_map', 'company_gps', 'dark_mode',
         'footer_text', 'social_facebook', 'social_instagram', 'social_x', 'social_youtube', 'social_linkedin',
         'time_zone', 'site_language', 'additional_languages', 'home_page', 'news_slug', 'company_email', 'theme_switcher', 'news_per_page', 'extensions', 'share_image', 'share_image_auto',
-        'cookies_policy_url', 'cookies_text', 'schema_org', 'robots_extra', 'llms_txt', 'maintenance_text', 'share_buttons', 'article_outline', 'related_news_auto',
+        'cookies_policy_url', 'cookies_text', 'newsletter_footer', 'schema_org', 'robots_extra', 'llms_txt', 'maintenance_text', 'share_buttons', 'article_outline', 'related_news_auto',
         'screen_mode', 'screen_seconds', 'screen_collections', 'screen_news', 'screen_hours', 'screen_clock',
         'seo_separator', 'seo_title_home', 'seo_title_page', 'seo_title_news', 'seo_title_item', 'seo_title_category', 'seo_title_tag', 'seo_description_page', 'seo_description_news', 'seo_description_item',
         'seo_capitalize', 'seo_robots', 'seo_hide_empty_terms', 'seo_card', // the screen mode without its secret (2.11)

@@ -218,6 +218,7 @@ final class Settings
         'notification_check' => '0',   // when the check for newly published news items last ran
         'tasks_last_run' => '0',       // when cron last called /tasks (newsletters are sent only while cron runs)
         'newsletter_hourly_limit' => '300', // newsletters: at most this many e-mails per hour (the SMTP relay's limit)
+        'newsletter_footer' => 'You receive this e-mail because you subscribed to our newsletter.', // newsletters: why the e-mail arrived, in the footer next to the sender (a language version has its own: newsletter_footer_de…)
         'data_cleanup' => '0',         // when the daily cleanup of personal data last ran (Core\Notifications)
         'ai_provider' => 'anthropic', // anthropic | openai | google | mistral (Core\Assistant::PROVIDERS)
         'ai_key' => '',              // API key of the AI assistant (never written back into the form)
@@ -237,7 +238,7 @@ final class Settings
      * visitor's version reads its own value, an empty one falls back to the default language's. The cookie bar text and
      * the privacy policy link too.
      */
-    public const array PER_LANGUAGE = ['site_name', 'site_description', 'cookies_text', 'cookies_policy_url'];
+    public const array PER_LANGUAGE = ['site_name', 'site_description', 'cookies_text', 'cookies_policy_url', 'newsletter_footer'];
 
     /** @var array<string, string>|null */
     private ?array $values = null;
@@ -253,7 +254,7 @@ final class Settings
     }
 
     /** Default values that are text for visitors – they are translated into the site language until the administrator changes them. */
-    private const array TRANSLATED_DEFAULTS = ['maintenance_text', 'cookies_text'];
+    private const array TRANSLATED_DEFAULTS = ['maintenance_text', 'cookies_text', 'newsletter_footer'];
 
     public function get(string $key): string
     {

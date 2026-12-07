@@ -484,7 +484,6 @@ O link é válido por %d dias.
     'You have the right to access, rectify and erase your data, to restrict processing and to object. You can lodge a complaint with the data protection authority.' => 'Você tem o direito de acessar, corrigir e excluir seus dados, de limitar o tratamento e de se opor a ele. Você pode apresentar uma reclamação à autoridade de proteção de dados.',
     'You know the price upfront' => 'Você sabe o preço de antemão',
     'You know the price upfront and pay only for work that is actually done.' => 'Você sabe o preço de antemão e só paga pelo trabalho efetivamente realizado.',
-    'You receive this e-mail because you subscribed to news from %s.' => 'Você está recebendo este e-mail porque se inscreveu para receber novidades de %s.',
     'You tell us what you need.' => 'Você nos diz do que precisa.',
     'Your access to %s' => 'Seu acesso a %s',
     'Your account' => 'Sua conta',

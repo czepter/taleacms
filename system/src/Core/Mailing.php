@@ -172,8 +172,31 @@ final class Mailing
         if (time() - $s->int('tasks_last_run') > self::CRON_MINUTES * 60) {
             return 'Cron has not called the tasks address in the last 30 minutes – newsletters go out in batches only while it runs. Set it up with the address in System status.';
         }
+        if (self::sender($s) === []) {
+            return 'A newsletter must say who sends it: enter the company name and the postal address in Business details first.';
+        }
 
         return null;
+    }
+
+    /**
+     * Who sends the newsletter, as the footer prints it: the company name, the postal address, the company ID and the register entry
+     * (Business details). Empty when the name or the address is missing – then the newsletter is not sent.
+     *
+     * @return list<string>
+     */
+    public static function sender(Settings $s): array
+    {
+        $address = implode(', ', Company::address($s));
+        if (trim($s->get('company_name')) === '' || trim($s->get('company_street')) === '' || trim($s->get('company_city')) === '') {
+            return [];
+        }
+
+        return array_values(array_filter([
+            trim($s->get('company_name')), $address,
+            $s->get('company_id') !== '' ? t('Company ID') . ': ' . $s->get('company_id') : '',
+            $s->get('company_register') !== '' ? t('Commercial register') . ': ' . $s->get('company_register') : '',
+        ]));
     }
 
     public static function confirmedCount(Db $db): int
@@ -422,12 +445,17 @@ final class Mailing
             $siteName = $s->get('site_name_' . $language) !== '' ? $s->get('site_name_' . $language) : $s->get('site_name');
             $button = $n['button_url'] !== '' && $n['button_label'] !== ''
                 ? [(string) $n['button_label'], self::campaign($app, str_starts_with((string) $n['button_url'], '/') ? self::origin($app) . $app->request->basePath() . $n['button_url'] : (string) $n['button_url'], $n)] : null;
-            $company = array_values(array_filter([$s->get('company_name') !== '' ? $s->get('company_name') : $siteName, implode(', ', Company::address($s))]));
+            $company = self::sender($s) ?: array_values(array_filter([$siteName, implode(', ', Company::address($s))])); // a test e-mail of a site without the details
+            // why the e-mail arrived: the owner's wording for this language version, empty = as in the default language, then the built-in text
+            $reason = (string) $n['language'] !== '' && $s->raw('newsletter_footer_' . $n['language']) !== '' ? $s->raw('newsletter_footer_' . $n['language']) : $s->get('newsletter_footer');
+            $reason = trim($reason) !== '' ? trim($reason) : t(Settings::DEFAULTS['newsletter_footer']);
+            $policy = Privacy::policyUrl($s, (string) $n['language']);
+            $policy = $policy !== '' && str_starts_with($policy, '/') ? self::origin($app) . $app->request->basePath() . $policy : $policy;
             $logo = preg_match('/\.(png|jpe?g|gif|webp)$/i', $s->get('logo')) ? self::image($app, $s->get('logo'), false) : '';
             $paragraphs = array_values(array_filter(array_map('trim', preg_split('/\n\s*\n/', (string) $n['intro']) ?: []), fn (string $p): bool => $p !== ''));
             $data = [
                 'language' => $language, 'subject' => (string) $n['subject'], 'preheader' => (string) $n['preheader'], 'paragraphs' => $paragraphs,
-                'items' => $items, 'button' => $button, 'siteName' => $siteName, 'siteUrl' => self::absolute($app, ''), 'logo' => $logo, 'company' => $company,
+                'items' => $items, 'button' => $button, 'siteName' => $siteName, 'siteUrl' => self::absolute($app, ''), 'logo' => $logo, 'company' => $company, 'reason' => $reason, 'policy' => $policy,
                 'colors' => $ds['colors'] + ['muted' => '#5b6170', 'on-primary' => DesignSystem::contrastColor($ds['colors']['primary'])],
                 'headingFont' => DesignSystem::fontFamily($ds, (string) $ds['font_heading'], true) ?: 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif',
                 'textFont' => DesignSystem::fontFamily($ds, (string) $ds['font_body'], false) ?: 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif',
@@ -443,8 +471,8 @@ final class Mailing
             if ($button !== null) {
                 $text .= $button[0] . ': ' . $button[1] . "\n\n";
             }
-            $text .= "--\n" . implode("\n", $company) . "\n" . t('You receive this e-mail because you subscribed to news from %s.', $siteName) . "\n"
-                . t('Unsubscribe') . ': ' . self::UNSUBSCRIBE . "\n";
+            $text .= "--\n" . implode("\n", $company) . "\n" . $reason . "\n" . t('Unsubscribe') . ': ' . self::UNSUBSCRIBE . "\n"
+                . ($policy !== '' ? t('Privacy policy') . ': ' . $policy . "\n" : '');
 
             return [$html, $text];
         });

@@ -70,7 +70,17 @@ $field('smtp_user', 'User name', 'text', 'Usually the full e-mail address of the
 </div>
 <?php
 $field('newsletter_hourly_limit', 'Newsletters: e-mails per hour', 'number', 'Newsletters go out in batches while cron runs. Keep to the sending limit of your SMTP service – free plans often allow only a few hundred e-mails a day.', 'min="10" max="100000"');
+$field('newsletter_footer', 'Newsletters: why the reader gets the e-mail', 'lines', 'Printed in the footer of every newsletter, under the sender (company name, address, company ID and register entry from Business details) and above the unsubscribe and privacy policy links.');
 ?>
+<?php if (($additionalLanguages = Talea\Core\Language::additional($app->settings())) !== []): ?>
+<details class="advanced"<?= array_filter($additionalLanguages, fn (string $l): bool => ($values['newsletter_footer_' . $l] ?? '') !== '') !== [] ? ' open' : '' ?>>
+<summary><?= e(t('The same text in other language versions')) ?></summary>
+<p class="help"><?= e(t('A newsletter in a language version uses its own wording. An empty field means the same as in the default language.')) ?></p>
+<?php foreach ($additionalLanguages as $l): ?>
+<div class="row"><label for="newsletter_footer_<?= e($l) ?>"><?= e(t('Newsletters: why the reader gets the e-mail')) ?> (<?= e(strtoupper($l)) ?>)</label><div><textarea class="textbox" id="newsletter_footer_<?= e($l) ?>" name="newsletter_footer_<?= e($l) ?>" rows="3" lang="<?= e($l) ?>"><?= e($values['newsletter_footer_' . $l] ?? '') ?></textarea></div></div>
+<?php endforeach ?>
+</details>
+<?php endif ?>
 </fieldset>
 <details class="advanced"<?= $values['mail_from'] !== '' || $values['mail_from_name'] !== '' || $values['mail_reply_to'] !== '' || $values['mail_reply_to_name'] !== '' ? ' open' : '' ?>>
 <summary><?= e(t('Sender and replies')) ?></summary>

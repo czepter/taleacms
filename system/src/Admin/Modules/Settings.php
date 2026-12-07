@@ -98,7 +98,7 @@ class Settings extends Module
         // how long enquiries and job applications are kept and whether the assistant sorts new ones (moved here from the Enquiries screen)
         'enquiries' => ['enquiries_months' => 'number:0:120', 'enquiries_expiry' => 'choice:delete|anonymise', 'job_applications_months' => 'number:0:120', 'triage_assistant' => 'flag', 'spam_assistant' => 'flag'],
         'mail' => ['mail_mode' => 'choice:mail|smtp', 'mail_from' => 'email', 'mail_from_name' => 'text', 'mail_reply_to' => 'email', 'mail_reply_to_name' => 'text', 'smtp_host' => 'pattern:/^[A-Za-z0-9.-]{0,120}$/', 'smtp_port' => 'number:1:65535',
-            'smtp_encryption' => 'choice:tls|ssl|none', 'smtp_provider' => 'choice:' . \Talea\Core\MailServices::CHOICES, 'smtp_user' => 'text', 'smtp_password' => 'secret', 'newsletter_hourly_limit' => 'number:10:100000'],
+            'smtp_encryption' => 'choice:tls|ssl|none', 'smtp_provider' => 'choice:' . \Talea\Core\MailServices::CHOICES, 'smtp_user' => 'text', 'smtp_password' => 'secret', 'newsletter_hourly_limit' => 'number:10:100000', 'newsletter_footer' => 'lines'],
         // the monthly report (2.9) and its archive (#161, Core\ReportArchive): the e-mail switch and the recipients moved here from Mail
         'reports' => ['report_monthly' => 'flag', 'report_recipients' => 'emails'],
         // AI (administrators): the writing assistant's provider, key and model, the instructions it and every Claude connection follow,
@@ -133,6 +133,11 @@ class Settings extends Module
                 $field += ['site_name_' . $language => 'text', 'site_description_' . $language => 'lines'];
             }
             $field['screen_collections'] = 'list:' . implode('|', array_keys($this->screenCollections())); // the screen shows only collections that exist
+        }
+        if ($tab === 'mail') {
+            foreach (\Talea\Core\Language::additional($this->app->settings()) as $language) {
+                $field += ['newsletter_footer_' . $language => $field['newsletter_footer']];
+            }
         }
         if ($tab === 'cookies') {
             // the cookie bar text and the policy link for each further language version; empty = as in the default language

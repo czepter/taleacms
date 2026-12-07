@@ -252,7 +252,7 @@ Der Link gilt %d Tage.
     'You have the right to access, rectify and erase your data, to restrict processing and to object. You can lodge a complaint with the data protection authority.' => 'Du hast das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung und Widerspruch. Beschwerden kannst du bei der Datenschutzaufsichtsbehörde einreichen.',
     'You know the price upfront' => 'Du kennst den Preis im Voraus',
     'You know the price upfront and pay only for work that is actually done.' => 'Du kennst den Preis im Voraus und zahlst nur für wirklich erledigte Arbeit.',
-    'You receive this e-mail because you subscribed to news from %s.' => 'Du erhältst diese E-Mail, weil du die Neuigkeiten von %s abonniert hast.',
+    'You receive this e-mail because you subscribed to our newsletter.' => 'Du erhältst diese E-Mail, weil du unseren Newsletter abonniert hast.',
     'You tell us what you need.' => 'Du schreibst uns, was du brauchst.',
     'You will see your estimate after sending.' => 'Deine Schätzung siehst du nach dem Absenden.',
     'Your access to %s' => 'Dein Zugang zu %s',
