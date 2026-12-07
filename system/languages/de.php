@@ -791,6 +791,7 @@ Der Link gilt %d Tage.
     'Show to' => 'Anzeigen für',
     'Show until (inclusive)' => 'Anzeigen bis (einschließlich)',
     'Show: %s' => 'Anzeigen: %s',
+    'Showing the best %s of %s' => 'Die besten %s von %s',
     'Sign in' => 'Anmelden',
     'Sign in at this address (valid for %d days, works once; later you ask for a new link on the same page):' => 'Melden Sie sich unter dieser Adresse an (gültig %d Tage, funktioniert einmal; später fordern Sie auf derselben Seite einen neuen Link an):',
     'Sign out' => 'Abmelden',

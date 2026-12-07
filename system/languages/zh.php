@@ -795,6 +795,7 @@ The link works for %d days.
     'Show to' => '显示对象',
     'Show until (inclusive)' => '显示截止日期（含当天）',
     'Show: %s' => '显示：%s',
+    'Showing the best %s of %s' => '显示最佳的 %s 条，共 %s 条',
     'Sign in' => '登录',
     'Sign in at this address (valid for %d days, works once; later you ask for a new link on the same page):' => '请通过以下地址登录（%d 天内有效，仅可使用一次；之后可在同一页面申请新链接）：',
     'Sign out' => '退出登录',

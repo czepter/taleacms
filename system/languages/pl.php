@@ -759,6 +759,7 @@ Link jest ważny %d dni.
     'Show to' => 'Komu pokazać',
     'Show until (inclusive)' => 'Pokazuj do (włącznie)',
     'Show: %s' => 'Pokaż: %s',
+    'Showing the best %s of %s' => 'Najlepsze %s z %s',
     'Sign in' => 'Zaloguj się',
     'Sign out' => 'Wyloguj się',
     'Sign-in to the administration – only after signing in, never for visitors' => 'Logowanie do administracji – tylko po zalogowaniu, nigdy dla odwiedzających',

@@ -1954,6 +1954,7 @@ Odkaz platí %d dní.
     'Show to' => 'Komu',
     'Show until (inclusive)' => 'Zobrazit do (včetně)',
     'Show: %s' => 'Zobrazit: %s',
+    'Showing the best %s of %s' => 'Zobrazuje se nejlepších %s z %s',
     'Shown above the category\'s news list and used as the description for search engines.' => 'Zobrazí se nad výpisem novinek kategorie a použije se jako popis pro vyhledávače.',
     'Shown as a short profile under your news items. What you do in the company and your background.' => 'Zobrazí se jako medailonek pod vašimi novinkami. Čím se ve firmě zabýváte a co máte za sebou.',
     'Shown in lists and at the start of the news item – do not repeat it in the text.' => 'Zobrazuje se ve výpisech i na začátku novinky – v textu ho neopakujte.',

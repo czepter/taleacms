@@ -795,6 +795,7 @@ The link works for %d days.
     'Show to' => '顯示對象',
     'Show until (inclusive)' => '顯示至（含當日）',
     'Show: %s' => '顯示：%s',
+    'Showing the best %s of %s' => '顯示最佳的 %s 筆，共 %s 筆',
     'Sign in' => '登入',
     'Sign in at this address (valid for %d days, works once; later you ask for a new link on the same page):' => '請透過此網址登入（%d 天內有效，僅能使用一次；之後可在同一頁面索取新連結）：',
     'Sign out' => '登出',

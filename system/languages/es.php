@@ -760,6 +760,7 @@ El enlace es válido %d días.
     'Show to' => 'Mostrar a',
     'Show until (inclusive)' => 'Mostrar hasta (inclusive)',
     'Show: %s' => 'Mostrar: %s',
+    'Showing the best %s of %s' => 'Mostrando los mejores %s de %s',
     'Sign in' => 'Iniciar sesión',
     'Sign out' => 'Cerrar sesión',
     'Sign-in to the administration – only after signing in, never for visitors' => 'Inicio de sesión en la administración – solo tras iniciar sesión, nunca para visitantes',

@@ -795,6 +795,7 @@ O link é válido durante %d dias.
     'Show to' => 'Mostrar a',
     'Show until (inclusive)' => 'Mostrar até (inclusive)',
     'Show: %s' => 'Mostrar: %s',
+    'Showing the best %s of %s' => 'A mostrar os melhores %s de %s',
     'Sign in' => 'Iniciar sessão',
     'Sign in at this address (valid for %d days, works once; later you ask for a new link on the same page):' => 'Inicie sessão neste endereço (válido durante %d dias, funciona uma vez; depois pode pedir um novo link na mesma página):',
     'Sign out' => 'Terminar sessão',

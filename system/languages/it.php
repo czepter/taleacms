@@ -759,6 +759,7 @@ Il link è valido %d giorni.
     'Show to' => 'Mostra a',
     'Show until (inclusive)' => 'Mostra fino al (incluso)',
     'Show: %s' => 'Mostra: %s',
+    'Showing the best %s of %s' => 'I migliori %s su %s',
     'Sign in' => 'Accedi',
     'Sign out' => 'Esci',
     'Sign-in to the administration – only after signing in, never for visitors' => 'Accesso all’amministrazione – solo dopo l’accesso, mai per i visitatori',

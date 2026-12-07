@@ -743,6 +743,7 @@ Odkaz platí %d dní.
     'Show to' => 'Komu',
     'Show until (inclusive)' => 'Zobraziť do (vrátane)',
     'Show: %s' => 'Zobraziť: %s',
+    'Showing the best %s of %s' => 'Zobrazuje sa najlepších %s z %s',
     'Sign in' => 'Prihlásiť sa',
     'Sign out' => 'Odhlásiť sa',
     'Sign-in to the administration – only after signing in, never for visitors' => 'Prihlásenie do administrácie – len po prihlásení, nikdy pre návštevníkov',

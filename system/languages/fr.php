@@ -757,6 +757,7 @@ Le lien est valable %d jours.
     'Show to' => 'Afficher pour',
     'Show until (inclusive)' => 'Afficher jusqu’au (inclus)',
     'Show: %s' => 'Afficher : %s',
+    'Showing the best %s of %s' => 'Affichage des %s meilleurs sur %s',
     'Sign in' => 'Se connecter',
     'Sign out' => 'Se déconnecter',
     'Sign-in to the administration – only after signing in, never for visitors' => 'Connexion à l’administration – seulement après connexion, jamais pour les visiteurs',

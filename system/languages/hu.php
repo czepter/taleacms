@@ -795,6 +795,7 @@ A link %d napig érvényes.
     'Show to' => 'Megjelenítés eddig',
     'Show until (inclusive)' => 'Megjelenítés eddig (bezárólag)',
     'Show: %s' => 'Megjelenítés: %s',
+    'Showing the best %s of %s' => 'A legjobb %s találat a(z) %s közül',
     'Sign in' => 'Bejelentkezés',
     'Sign in at this address (valid for %d days, works once; later you ask for a new link on the same page):' => 'Ezen a címen jelentkezhet be (%d napig érvényes, egyszer használható; később ugyanazon az oldalon kérhet új linket):',
     'Sign out' => 'Kijelentkezés',

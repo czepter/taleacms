@@ -795,6 +795,7 @@ The link works for %d days.
     'Show to' => 'عرض لـ',
     'Show until (inclusive)' => 'عرض حتى (شاملًا)',
     'Show: %s' => 'عرض: %s',
+    'Showing the best %s of %s' => 'عرض أفضل %s من %s',
     'Sign in' => 'تسجيل الدخول',
     'Sign in at this address (valid for %d days, works once; later you ask for a new link on the same page):' => 'سجّل الدخول عبر هذا العنوان (صالح لمدة %d يومًا، ويعمل مرة واحدة؛ ولاحقًا يمكنك طلب رابط جديد من الصفحة نفسها):',
     'Sign out' => 'تسجيل الخروج',
