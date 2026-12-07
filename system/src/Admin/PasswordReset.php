@@ -18,6 +18,8 @@ use Talea\Core\Response;
  * - The database holds only a hash of the token; the link is valid for an hour and can be used once.
  * - Requests are limited per visitor address and per account (ACCOUNT_REQUESTS): many addresses cannot flood one inbox, and
  *   past the account's limit the last link sent stays valid. The answer is the same either way.
+ * - A request from the sign-in page never replaces an invitation or a link an administrator sent (valid for 3 days): the answer is the
+ *   same, nothing is sent. A link ends with a completed sign-in and with a change of the account's e-mail address (clearLink).
  * - The reset does NOT DISABLE two-factor sign-in: whoever gains access to the e-mail still cannot sign in without the code from the app.
  * - A password change ends all other sign-ins of the account (the password hash in the session stops matching).
  */
@@ -56,7 +58,7 @@ final class PasswordReset
                 $who = trim($app->request->post('user_id'));
                 $user = $who === '' ? null : $app->db()->one("SELECT * FROM {users} WHERE (username = ? OR email = ?) AND blocked = FALSE AND email <> '' AND operator_user_id IS NULL LIMIT 1", [$who, $who]);
                 // counted by the account, not by the typed name: a user name and an e-mail address share one allowance
-                if ($user !== null && Antispam::tally(Antispam::scopedKey($app->db(), 'user:' . $user['user_id']), 'reset-account', self::LINK_LIFETIME) <= self::ACCOUNT_REQUESTS) {
+                if ($user !== null && !self::longLinkPending($user) && Antispam::tally(Antispam::scopedKey($app->db(), 'user:' . $user['user_id']), 'reset-account', self::LINK_LIFETIME) <= self::ACCOUNT_REQUESTS) {
                     $this->sendLink($user);
                 }
                 $sent = true;
@@ -64,6 +66,18 @@ final class PasswordReset
         }
 
         return $this->page(['step' => 'request', 'sent' => $sent, 'error' => $error], $error === null ? 200 : 429);
+    }
+
+    /** An invitation or a link an administrator sent is waiting: its time lies in the future (sendLink), a request's never does. @param array<string, mixed> $user */
+    public static function longLinkPending(array $user): bool
+    {
+        return (string) ($user['reset_token_hash'] ?? '') !== '' && $user['reset_sent_at'] !== null && strtotime((string) $user['reset_sent_at']) > time();
+    }
+
+    /** Ends the link of the account that waits to set a password (the address it went to changed). */
+    public static function clearLink(\Talea\Core\Db $db, int $userId): void
+    {
+        $db->update('users', ['reset_token_hash' => '', 'reset_sent_at' => null], ['user_id' => $userId]);
     }
 
     /**

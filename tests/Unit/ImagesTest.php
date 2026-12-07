@@ -46,6 +46,36 @@ final class ImagesTest extends TestCase
         }
     }
 
+    /** a variant the server will not remove keeps the main file too: the Media entry stays and its image still shows (no broken entry) */
+    public function testTheMainImageStaysWhileAVariantCannotBeRemoved(): void
+    {
+        $folder = date('Y/m');
+        $stem = 'media/' . $folder . '/delete-order-ab12cd';
+        $staging = TALEA_ROOT . '/' . \Talea\Core\MediaStaging::FOLDER . '/media/' . $folder;
+        @mkdir(TALEA_ROOT . '/media/' . $folder, 0775, true);
+        @mkdir($staging, 0775, true);
+        file_put_contents(TALEA_ROOT . '/' . $stem . '.jpg', 'main');
+        file_put_contents(TALEA_ROOT . '/' . $stem . '.jpg.webp', 'variant');
+        file_put_contents($staging . '/delete-order-ab12cd.jpg.avif', 'a copy the server will not let go');
+        chmod($staging, 0555); // nothing in this folder can be unlinked
+        try {
+            if (is_writable($staging)) {
+                $this->markTestSkipped('The folder stays writable (running as root): a variant cannot be made undeletable.');
+            }
+            $this->assertFalse(\Talea\Core\Images::delete($stem . '.jpg'), 'the variant is still there: false');
+            $this->assertFileExists(TALEA_ROOT . '/' . $stem . '.jpg', 'the main image stays while a variant is left');
+            $this->assertFileDoesNotExist(TALEA_ROOT . '/' . $stem . '.jpg.webp', 'what could be removed was removed');
+            chmod($staging, 0775);
+            $this->assertTrue(\Talea\Core\Images::delete($stem . '.jpg'), 'the next try finishes the job');
+            $this->assertFileDoesNotExist(TALEA_ROOT . '/' . $stem . '.jpg');
+        } finally {
+            @chmod($staging, 0775);
+            @unlink($staging . '/delete-order-ab12cd.jpg.avif');
+            @unlink(TALEA_ROOT . '/' . $stem . '.jpg');
+            @unlink(TALEA_ROOT . '/' . $stem . '.jpg.webp');
+        }
+    }
+
     /** a WebP original gets only photo.webp.avif from Images (no WebP sibling): every server config must serve it, or the AVIF file is dead weight */
     public function testEveryServerServesTheAvifOfAWebpOriginal(): void
     {

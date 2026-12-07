@@ -15,6 +15,16 @@ final class StyleTest extends TestCase
         $this->assertNull(\Talea\Builder\Style::fromCss('background', 'url(a.png) no-repeat'), 'Style::fromCss: a background with an image stays out');
     }
 
+    public function testPositionStaticIsAKnownPlacement(): void
+    {
+        $errors = [];
+        $this->assertSame(['base' => ['position' => 'static']], \Talea\Builder\Style::sanitize(['base' => ['position' => 'static']], 's', $errors));
+        $this->assertSame([], $errors);
+        $this->assertSame(['position' => 'static'], \Talea\Builder\Style::fromCss('position', 'static'), 'a <style> rule or a class in build_from_html');
+        $this->assertStringContainsString('position: static', \Talea\Builder\Style::css('#a', ['base' => ['position' => 'static']]));
+        $this->assertNull(\Talea\Builder\Style::fromCss('position', 'inherit'), 'the other words stay out');
+    }
+
     public function testScrollMotionAndHoverEffect(): void
     {
         // 2.7: a reveal and a motion while scrolling run together; a hover effect gets its own rule, its motion only without reduced motion

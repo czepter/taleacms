@@ -35,7 +35,7 @@ final class Build
      * data-leaflet, data-attribution or data-basket makes a script load a file or build a link from the value (3.3.2, N25). The list is
      * checked by tests/Unit/SecurityReleaseTest.php against every data-* attribute those scripts mention; the renderer checks a stored build again.
      */
-    public const string ATTRIBUTE_PATTERN = '/^(data-(?!tl-|(?:accessibility|accessibility-option|address|admin-url|advance|again|amount|attribution|autoplay|base|basket|basket-field|basket-list|basket-sent|before-after|book|booking|calendar|campaign|carousel|category|close|collection|compare|compare-url|confirmation|consent|conversion|cookies|copy|countdown|counter|currency|day|days|days-url|device|distance|done|draft|draft-url|editor|empty|enabled|end|estimate|experiment|field|fields|file|form|frequency|fullscreen|gallery|gtm|image|insert|lat|leaflet|lng|locator|logic|loop|map|message|nearest|no-script|open|option|part|popup|price|price-per|product|recaptcha|referrer|request|restore|search|selected|self|sent|services|share|slideshow|slots|step|steps|tabs|text|text-declined|text-error|text-sorted|texts|theme|theme-default|theme-option|times|title|trigger|upload|utm|value|variant|variants|view|view-news|view-path|view-sig|vitals|wait|when|when-value)$)[a-z0-9-]{1,30}|aria-[a-z]{2,20}|title|lang|role|rel)$/i';
+    public const string ATTRIBUTE_PATTERN = '/^(data-(?!tl-|(?:accessibility|accessibility-option|address|admin-url|advance|again|amount|attribution|autoplay|base|basket|basket-field|basket-list|basket-sent|before-after|book|booking|calendar|campaign|carousel|category|close|collection|compare|compare-url|confirmation|consent|conversion|cookies|copy|countdown|counter|currency|day|days|days-url|device|distance|done|draft|draft-url|editor|empty|enabled|end|estimate|experiment|field|fields|file|form|frequency|fullscreen|gallery|gtm|image|insert|lat|leaflet|lng|locator|logic|loop|map|max|max-total|message|nearest|no-script|open|option|part|popup|price|price-per|product|recaptcha|referrer|request|restore|search|selected|self|sent|services|share|slideshow|slots|step|steps|tabs|text|text-declined|text-error|text-sorted|texts|theme|theme-default|theme-option|times|title|too-large|too-large-total|trigger|upload|utm|value|variant|variants|view|view-news|view-path|view-sig|vitals|wait|when|when-value)$)[a-z0-9-]{1,30}|aria-[a-z]{2,20}|title|lang|role|rel)$/i';
 
     /** Registry of element types (order = the order in the Add panel). @var list<class-string<Element>> */
     public const array ELEMENTS = [
@@ -98,11 +98,15 @@ final class Build
      *
      * @param bool $admin can change ADMIN_ONLY elements (custom HTML); for others their content is taken over from $previous
      * @param array<string, mixed>|null $previous the existing build (because of ADMIN_ONLY elements)
-     * @return array{0: array<string, mixed>, 1: array<string, string>} [build, errors path => text]
+     * @return array{0: array<string, mixed>, 1: array<string, string>, 2: list<array{element: ?string, path: string, message: string}>}
+     *         [build, errors path => text, everything that was dropped or changed: the errors plus what is otherwise silent (a content
+     *         key the element does not have, a cut text, a replaced choice, tags an HTML field lost), each with the element's id and path]
      */
     public static function sanitize(mixed $input, bool $admin = true, ?array $previous = null): array
     {
         $errors = [];
+        $notes = [];
+        $ids = [];
         $used = [];
         $count = 0;
         $protected = $admin || $previous === null ? [] : self::elementsOfType($previous, fn (string $className): bool => $className::ADMIN_ONLY);
@@ -110,13 +114,34 @@ final class Build
         if (!is_array($input)) {
             $errors['build'] = 'The build must be an object {"v": 1, "children": [...]}.';
         }
-        $build = ['v' => self::VERSION, 'children' => self::sanitizeChildren($children, 'children', 1, $errors, $used, $count, $admin, $protected)];
+        $build = ['v' => self::VERSION, 'children' => self::sanitizeChildren($children, 'children', 1, $errors, $used, $count, $admin, $protected, $notes, $ids)];
 
-        return [$build, $errors];
+        return [$build, $errors, self::dropped($errors, $notes, $ids)];
+    }
+
+    /**
+     * The errors and the silent notes as a list with the id of the element each belongs to (the nearest element on the path).
+     *
+     * @param array<string, string> $errors path => text
+     * @param array<string, string> $notes path => text
+     * @param array<string, string> $ids element path => element id
+     * @return list<array{element: ?string, path: string, message: string}>
+     */
+    private static function dropped(array $errors, array $notes, array $ids): array
+    {
+        $list = [];
+        foreach ([$errors, $notes] as $source) {
+            foreach ($source as $path => $message) {
+                $element = preg_match('/^children\[\d+\](?:\.children\[\d+\])*/', (string) $path, $m) === 1 ? ($ids[$m[0]] ?? null) : null;
+                $list[] = ['element' => $element, 'path' => (string) $path, 'message' => $message];
+            }
+        }
+
+        return $list;
     }
 
     /** @param array<string, array<string, mixed>> $protected */
-    private static function sanitizeChildren(array $children, string $path, int $depth, array &$errors, array &$used, int &$count, bool $admin, array $protected, bool $compose = false): array
+    private static function sanitizeChildren(array $children, string $path, int $depth, array &$errors, array &$used, int &$count, bool $admin, array $protected, array &$notes, array &$ids, bool $compose = false): array
     {
         $output = [];
         foreach (array_values($children) as $i => $p) {
@@ -131,6 +156,7 @@ final class Build
             }
             $id = is_string($p['id'] ?? null) && preg_match('/^[a-z0-9]{3,16}$/', $p['id']) && !isset($used[$p['id']]) ? $p['id'] : self::newId();
             $used[$id] = true;
+            $ids[$place] = $id;
             if ($className::ADMIN_ONLY && !$admin) {
                 if (!isset($protected[$id])) {
                     $errors[$place] = 'The element “' . $className::NAME . '” can only be inserted by the site administrator – left out.';
@@ -140,7 +166,7 @@ final class Build
                 continue;
             }
             $htmlTag = in_array($p['tag'] ?? null, $className::HTML_TAGS, true) ? $p['tag'] : $className::HTML_TAGS[0];
-            $clean = ['id' => $id, 'type' => $className::TYPE, 'tag' => $htmlTag, 'content' => self::sanitizeContent($className::properties(), is_array($p['content'] ?? null) ? $p['content'] : [], $place . '.content', $errors)];
+            $clean = ['id' => $id, 'type' => $className::TYPE, 'tag' => $htmlTag, 'content' => self::sanitizeContent($className::properties(), is_array($p['content'] ?? null) ? $p['content'] : [], $place . '.content', $errors, $notes)];
             $clean['content'] = $className::sanitizeElement($clean['content'], $place . '.content', $errors);
             $style = Style::sanitize($p['style'] ?? [], $place . '.style', $errors);
             if (!$compose) {
@@ -155,17 +181,21 @@ final class Build
                     }
                 }
             }
-            // a focal point has a meaning only on an image, and a background point only where there is a background picture to move
-            $hasBackground = ($clean['content']['background_video'] ?? '') !== '';
+            // a focal point has a meaning only on an image, and a background point or size only where there is a background picture to move
+            $hasImage = false;
             foreach ($style as $properties) {
-                $hasBackground = $hasBackground || isset($properties['background_image']);
+                $hasImage = $hasImage || isset($properties['background_image']);
             }
+            $hasBackground = $hasImage || ($clean['content']['background_video'] ?? '') !== '';
             foreach ($style as $state => $properties) {
-                foreach (['focal_point' => $className::TYPE === 'image', 'background_focal' => $hasBackground] as $key => $allowed) {
+                foreach (['focal_point' => $className::TYPE === 'image', 'background_focal' => $hasBackground, 'background_size' => $hasImage, 'background_position' => $hasImage] as $key => $allowed) {
                     if (isset($properties[$key]) && (!$allowed || !in_array($state, Style::FOCAL_STATES, true))) {
                         unset($style[$state][$key]);
-                        $errors[$place . '.style.' . $state . '.' . $key] = $key === 'focal_point' ? 'A focal point belongs to an image, in the regular, tablet or phone state – left out.'
-                            : 'A background focal point needs a background image or video on the element, in the regular, tablet or phone state – left out.';
+                        $errors[$place . '.style.' . $state . '.' . $key] = match ($key) {
+                            'focal_point' => 'A focal point belongs to an image, in the regular, tablet or phone state – left out.',
+                            'background_focal' => 'A background focal point needs a background image or video on the element, in the regular, tablet or phone state – left out.',
+                            default => 'The size and position of a background image need a background image on the element, in the regular, tablet or phone state – left out.',
+                        };
                     }
                 }
                 if ($style[$state] === []) {
@@ -234,7 +264,7 @@ final class Build
                     $errors[$place . '.children'] = 'Nesting is too deep – the nested elements are left out.';
                     $clean['children'] = [];
                 } else {
-                    $clean['children'] = self::sanitizeChildren(is_array($p['children'] ?? null) ? $p['children'] : [], $place . '.children', $depth + 1, $errors, $used, $count, $admin, $protected, $className === Elements\Section::class && ($clean['content']['layout'] ?? '') === 'compose');
+                    $clean['children'] = self::sanitizeChildren(is_array($p['children'] ?? null) ? $p['children'] : [], $place . '.children', $depth + 1, $errors, $used, $count, $admin, $protected, $notes, $ids, $className === Elements\Section::class && ($clean['content']['layout'] ?? '') === 'compose');
                 }
             } elseif (!empty($p['children'])) {
                 $errors[$place . '.children'] = 'The element “' . $className::NAME . '” cannot contain other elements – left out.';
@@ -338,13 +368,31 @@ final class Build
         return array_diff(array_keys($conditions), ['languages', 'filled']) !== [];
     }
 
+    /**
+     * Whether the conditions keep the element's text out of what is stored as the page text (search, the .md version, llms.txt, the
+     * API): a section shown only to signed-in people, with a URL parameter or between dates is not what a visitor reads. Elements for
+     * visitors who are not signed in, a language version and "filled" stay (they are the page's text for most visits).
+     *
+     * @param array<string, mixed> $conditions
+     */
+    public static function hidesText(array $conditions): bool
+    {
+        return isset($conditions['from']) || isset($conditions['to']) || isset($conditions['url_parameter']) || ($conditions['signed_in'] ?? '') === 'yes';
+    }
+
     /** An image property: an https:// address, a file from Media or a collection field. */
     public const string IMAGE_PATTERN = '#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300}|\{\{[a-z][a-z0-9_]{0,30}\}\})$#';
 
-    /** @param array<string, array<string, mixed>> $field */
-    private static function sanitizeContent(array $field, array $content, string $path, array &$errors): array
+    /**
+     * @param array<string, array<string, mixed>> $field
+     * @param array<string, string> $notes what is changed without an error: path => text (see dropped())
+     */
+    private static function sanitizeContent(array $field, array $content, string $path, array &$errors, array &$notes): array
     {
         $clean = [];
+        foreach (array_diff_key($content, $field) as $key => $unused) {
+            $notes[$path . '.' . $key] = 'The element has no content field “' . mb_substr((string) $key, 0, 40) . '” – left out. Fields: ' . implode(', ', array_keys($field)) . '.';
+        }
         foreach ($field as $key => $def) {
             $value = $content[$key] ?? $def['default'] ?? '';
             $max = (int) ($def['max'] ?? 5000);
@@ -372,18 +420,74 @@ final class Build
                     ARRAY_FILTER_USE_BOTH,
                 ), 0, 30, true),
                 // a closure, not an arrow function: an arrow function copies $errors, so a rejected link or image inside an item would go unreported
+                // the item's number goes into the path, so the notes and errors of several items do not overwrite each other
                 'items' => array_slice(array_values(array_map(
-                    function (mixed $item) use ($def, $path, $key, &$errors): array { return self::sanitizeContent($def['fields'], is_array($item) ? $item : [], $path . '.' . $key, $errors); },
-                    is_array($value) ? $value : [],
+                    function (mixed $item, int $n) use ($def, $path, $key, &$errors, &$notes): array { return self::sanitizeContent($def['fields'], is_array($item) ? $item : [], $path . '.' . $key . '[' . $n . ']', $errors, $notes); },
+                    is_array($value) ? array_values($value) : [],
+                    array_keys(is_array($value) ? array_values($value) : []),
                 )), 0, (int) ($def['max'] ?? 30)),
                 default => '',
             };
             if ($def['type'] === 'image' && $value !== '' && $clean[$key] === '') {
                 $errors[$path . '.' . $key] = 'The image must come from Media (media/…) or be at an https:// address.';
             }
+            if (array_key_exists($key, $content) && ($note = self::contentNote($def, $content[$key], $clean[$key])) !== null) {
+                $notes[$path . '.' . $key] = $note;
+            }
         }
 
         return $clean;
+    }
+
+    /** What a content field lost or changed that is not an error: a cut text, a replaced choice, tags of an HTML field, items beyond the limit. */
+    private static function contentNote(array $def, mixed $given, mixed $clean): ?string
+    {
+        $max = (int) ($def['max'] ?? 5000);
+        switch ($def['type']) {
+            case 'text':
+            case 'lines':
+                if (is_scalar($given) && mb_strlen($def['type'] === 'text' ? trim(strip_tags((string) $given)) : strip_tags((string) $given)) > $max) {
+                    return 'The text was cut to ' . $max . ' characters.';
+                }
+
+                return null;
+            case 'code':
+                return is_scalar($given) && mb_strlen((string) $given) > $max ? 'The code was cut to ' . $max . ' characters.' : null;
+            case 'choice':
+                return is_scalar($given) && isset($def['options'][(string) $given]) ? null
+                    : 'The value “' . mb_substr(is_scalar($given) ? (string) $given : gettype($given), 0, 40) . '” is not allowed here – replaced by “' . $clean . '”. Allowed: ' . implode(', ', array_map('strval', array_keys($def['options']))) . '.';
+            case 'items':
+                return is_array($given) && count($given) > (int) ($def['max'] ?? 30) ? 'Only the first ' . (int) ($def['max'] ?? 30) . ' items are kept.' : null;
+            case 'inline_text':
+            case 'html':
+                if (!is_scalar($given)) {
+                    return null;
+                }
+                $cut = mb_strlen((string) $given) > ($def['type'] === 'html' ? 200000 : $max * 2);
+                // h1 → h2, h5 and h6 → h4 are renames, and a div is a paragraph or just gone with its content kept: nothing was lost
+                $renamed = array_map(static fn (string $t): string => WpContent::TAG_REPLACEMENTS[$t] ?? $t, array_diff(self::tagNames((string) $given), ['div']));
+                $lost = array_diff($renamed, self::tagNames((string) $clean));
+
+                $notes = array_filter([$cut ? 'The text was cut to its limit.' : null, $lost !== [] ? self::lostTags($lost) : null]);
+
+                return $notes === [] ? null : implode(' ', $notes);
+        }
+
+        return null;
+    }
+
+    /** @return list<string> the lower-case names of the tags in a piece of HTML */
+    private static function tagNames(string $html): array
+    {
+        preg_match_all('/<([a-z][a-z0-9-]*)/i', $html, $m);
+
+        return array_values(array_unique(array_map('strtolower', $m[1])));
+    }
+
+    /** @param list<string> $names */
+    private static function lostTags(array $names): string
+    {
+        return 'Tags this field does not allow were removed: ' . implode(', ', $names) . '.';
     }
 
     /** Short text with bold, italic, highlight (mark = the accent color, e.g. a dot after a title), line break and link – nothing else. */
@@ -463,12 +567,15 @@ final class Build
         $html = '';
         $walk = function (array $children) use (&$walk, &$html): void {
             foreach ($children as $p) {
+                if (is_array($p['conditions'] ?? null) && self::hidesText($p['conditions'])) {
+                    continue; // what a condition hides is not text of the page (the children are hidden with it)
+                }
                 $o = $p['content'] ?? [];
                 $z = preg_match('/^h[1-6]$/', $p['tag'] ?? '') ? $p['tag'] : 'p';
                 $html .= match ($p['type'] ?? '') {
                     'heading' => "<{$z}>" . ($o['text'] ?? '') . "</{$z}>\n",
                     'text' => ($o['html'] ?? '') . "\n",
-                    'image' => ($o['src'] ?? '') !== '' ? '<figure><img src="' . e($o['src']) . '" alt="' . e($o['alt'] ?? '') . '">' . (($o['caption'] ?? '') !== '' ? '<figcaption>' . e($o['caption']) . '</figcaption>' : '') . "</figure>\n" : '',
+                    'image' => ($o['src'] ?? '') !== '' ? '<figure>' . (($o['link'] ?? '') !== '' ? '<a href="' . e($o['link']) . '">' : '') . '<img src="' . e($o['src']) . '"' . Element::altAttributes((string) ($o['alt'] ?? ''), !empty($o['decorative'])) . '>' . (($o['link'] ?? '') !== '' ? '</a>' : '') . (($o['caption'] ?? '') !== '' ? '<figcaption>' . e($o['caption']) . '</figcaption>' : '') . "</figure>\n" : '',
                     'button' => ($o['text'] ?? '') !== '' ? '<p>' . (($o['link'] ?? '') !== '' ? '<a href="' . e($o['link']) . '">' . e($o['text']) . '</a>' : e($o['text'])) . "</p>\n" : '',
                     'list' => ($rows = array_filter(array_map('trim', explode("\n", (string) ($o['items'] ?? ''))))) !== []
                         ? "<{$p['tag']}>" . implode('', array_map(fn (string $r): string => '<li>' . e($r) . '</li>', $rows)) . "</{$p['tag']}>\n" : '',
@@ -476,6 +583,9 @@ final class Build
                     'faq' => implode('', array_map(fn (array $f): string => '<h3>' . e($f['question'] ?? '') . '</h3>' . ($f['answer'] ?? '') . "\n", $o['items'] ?? [])),
                     'video' => ($o['url'] ?? '') !== '' ? '<p><a href="' . e($o['url']) . '">' . e(($o['title'] ?? '') !== '' ? $o['title'] : $o['url']) . "</a></p>\n" : '',
                     'divider' => "<hr>\n",
+                    // tabs and a gallery's captions are content: every tab panel is on the page, a photo's description is what it shows
+                    'tabs' => implode('', array_map(fn (array $t): string => ($t['name'] ?? '') === '' ? '' : '<h3>' . e($t['name']) . '</h3>' . ($t['content'] ?? '') . "\n", $o['tabs'] ?? [])),
+                    'gallery' => implode('', array_map(fn (string $c): string => '<figure><figcaption>' . e($c) . "</figcaption></figure>\n", array_filter(array_merge([(string) ($o['caption'] ?? '')], array_map(fn (array $f): string => (string) ($f['alt'] ?? ''), $o['photos'] ?? [])), fn (string $c): bool => $c !== ''))),
                     // the counter states a number (or a fact token, 2.10) with its label – content, so facts see it too
                     'counter' => (string) ($o['number'] ?? '') !== '' ? '<p>' . e((string) ($o['prefix'] ?? '') . (string) $o['number'] . (string) ($o['suffix'] ?? '')) . ((string) ($o['caption'] ?? '') !== '' ? ' ' . e((string) $o['caption']) : '') . "</p>\n" : '',
                     // 2.12: plans, points and milestones are content too – search and the .md version see the prices and features

@@ -25,7 +25,35 @@ final class Files
      */
     public static function forbiddenContent(string $path): bool
     {
-        return preg_match(self::FORBIDDEN_TYPES, (string) (new \finfo(FILEINFO_MIME_TYPE))->file($path)) === 1;
+        // without the fileinfo extension only a file whose first bytes are a known harmless format passes
+        return self::mime($path) === '' ? !self::finfoAvailable() : preg_match(self::FORBIDDEN_TYPES, self::mime($path)) === 1;
+    }
+
+    /** The first bytes of the formats a visitor may send, for a server without the fileinfo extension: signature => content type. */
+    private const array SIGNATURES = [
+        "%PDF-" => 'application/pdf', "\x89PNG" => 'image/png', "\xFF\xD8\xFF" => 'image/jpeg', "GIF8" => 'image/gif',
+        "PK\x03\x04" => 'application/zip', "\xD0\xCF\x11\xE0" => 'application/x-ole-storage',
+    ];
+
+    public static function finfoAvailable(): bool
+    {
+        return class_exists(\finfo::class);
+    }
+
+    /** The content type of a file by what is in it ('' when the server cannot tell: no fileinfo extension and no known signature). */
+    public static function mime(string $path): string
+    {
+        if (self::finfoAvailable()) {
+            return (string) (new \finfo(FILEINFO_MIME_TYPE))->file($path);
+        }
+        $head = (string) @file_get_contents($path, false, null, 0, 12);
+        foreach (self::SIGNATURES as $signature => $type) {
+            if (str_starts_with($head, $signature)) {
+                return $type;
+            }
+        }
+
+        return str_starts_with($head, 'RIFF') && substr($head, 8, 4) === 'WEBP' ? 'image/webp' : '';
     }
 
     /**
@@ -142,14 +170,32 @@ final class Files
             'thumb_path' => '', 'thumb_width' => 0, 'thumb_height' => 0, 'name' => mb_substr($name, 0, 150)];
     }
 
-    /** Deletes an attachment, also a copy waiting for approval (Core\MediaStaging). */
-    public static function delete(string $path): void
+    /**
+     * Deletes an attachment, also a copy waiting for approval (Core\MediaStaging).
+     *
+     * @return bool false when a file is still there because the server would not remove it (the permissions of the media folder)
+     */
+    public static function delete(string $path): bool
     {
+        $gone = true;
         foreach ([TALEA_ROOT, MediaStaging::root(true)] as $root) {
             if (preg_match('#^media/' . MediaFolder::OWNER . '\d{4}/\d{2}/[a-z0-9-]+\.(' . implode('|', self::FILE_EXTENSIONS) . ')$#', $path) && is_file($root . '/' . $path)) {
-                unlink($root . '/' . $path);
+                $gone = @unlink($root . '/' . $path) && $gone;
             }
         }
+
+        return $gone;
+    }
+
+    /**
+     * Removes what a Media entry holds on disk – the image with its variants or the attachment. False when something is still there:
+     * the entry then stays in Media (with a message) instead of vanishing while its file lives on.
+     */
+    public static function remove(string $imagePath, string $thumbPath = ''): bool
+    {
+        $images = Images::delete($imagePath, $thumbPath);
+
+        return self::delete($imagePath) && $images;
     }
 
     public static function size(int $byteCount): string

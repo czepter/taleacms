@@ -114,6 +114,26 @@ final class MigrationSupport
         }
     }
 
+    /**
+     * A full-text index on a table that exists: the counterpart of create() for a column added later (a FULLTEXT index on MySQL, a GIN
+     * index on PostgreSQL, nothing on SQLite).
+     *
+     * @param list<string> $columns
+     */
+    public static function addFulltext(AbstractMigration $migration, string $table, string $index, array $columns): void
+    {
+        $adapter = $migration->getAdapter();
+        if (self::isSqlite($adapter)) {
+            return;
+        }
+        if (!self::isPostgres($adapter)) {
+            $migration->table($table)->addIndex($columns, ['name' => $index, 'type' => 'fulltext'])->update();
+
+            return;
+        }
+        $migration->execute((new Postgres())->fulltextIndex((string) $adapter->getOption('table_prefix') . $table, self::indexName($adapter, $index), $columns));
+    }
+
     /** PostgreSQL only: the ICU collation that ignores case and accents (see docs/specs/postgres.md). Nothing on MySQL, whose default collation does it. */
     public static function createInsensitiveCollation(AbstractMigration $migration): void
     {

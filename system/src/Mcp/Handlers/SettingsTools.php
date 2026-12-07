@@ -127,7 +127,12 @@ trait SettingsTools
             }
             if ($key === 'stats' && is_scalar($value)) {
                 // 3.2: the Statistics feature is the only switch – the old setting keeps working and switches the feature
-                $on = is_bool($value) ? $value : in_array(strtolower(trim((string) $value)), ['1', 'true', 'yes'], true);
+                $word = \Talea\Admin\SettingValues::flag(is_bool($value) ? ($value ? '1' : '0') : (string) $value);
+                if ($word === null) {
+                    $errors[$key] = 'Invalid value. Allowed: ' . \Talea\Admin\SettingValues::FLAG_WORDS . '.';
+                    continue;
+                }
+                $on = $word === '1';
                 $list = array_values(array_diff(\Talea\Core\Extensions::enabled($siteSettings), ['stats']));
                 \Talea\Core\Extensions::save($siteSettings, $on ? [...$list, 'stats'] : $list);
                 $stored[$key] = $on ? '1' : '0';
@@ -172,7 +177,8 @@ trait SettingsTools
                 $type = (string) \Talea\Admin\Modules\Settings::fieldType($key);
                 $errors[$key] = !preg_match(self::MCP_SETTINGS, $key) ? 'This setting cannot be changed through MCP (only in the administration).'
                     : (str_starts_with($type, 'message:') ? (\Talea\Core\Messages::check(substr($type, 8), is_scalar($value) ? (string) $value : '') ?? 'Too long: at most ' . \Talea\Core\Messages::MAX . ' characters.')
-                    : (str_starts_with($type, 'choice:') ? 'Invalid value. Allowed: ' . implode(', ', array_map(fn (string $v): string => $v === '' ? '"" (empty)' : $v, explode('|', substr($type, 7)))) : 'Invalid value.'));
+                    : ($type === 'flag' ? 'Invalid value. Allowed: ' . \Talea\Admin\SettingValues::FLAG_WORDS . '.'
+                    : (str_starts_with($type, 'choice:') ? 'Invalid value. Allowed: ' . implode(', ', array_map(fn (string $v): string => $v === '' ? '"" (empty)' : $v, explode('|', substr($type, 7)))) : 'Invalid value.')));
                 continue;
             }
             $siteSettings->set($key, $clean);
@@ -329,7 +335,7 @@ trait SettingsTools
 
         // counting.since: the day visits began to be counted by the browser's beacon (null when no older figures exist); the figures
         // of earlier days counted every request and are not comparable
-        return $report + \Talea\Mcp\Untrusted::mark(['landing_pages', 'campaigns', 'referrers', 'referrers_of_enquiries', 'search']) + ['statistics_on' => \Talea\Front\Stats::enabled($this->app->settings()), 'counting' => ['method' => \Talea\Front\Stats::method(), 'changed_on' => $report['counting_since']]];
+        return $report + \Talea\Mcp\Untrusted::mark(['landing_pages', 'campaigns', 'referrers', 'referrers_of_enquiries', 'search', 'site_searches']) + ['statistics_on' => \Talea\Front\Stats::enabled($this->app->settings()), 'counting' => ['method' => \Talea\Front\Stats::method(), 'changed_on' => $report['counting_since']]];
     }
 
     /** get_search_performance: what Search engines → Performance shows, for whoever may open it (the Statistics right) */
@@ -378,7 +384,7 @@ trait SettingsTools
             $out['page'] = $page === null ? null : SearchInsights::forPath($db, SearchInsights::pageKeys($this->app, [$page], $root)[(int) $page['page_id']], $root);
         }
 
-        return $out;
+        return $out + \Talea\Mcp\Untrusted::mark(['queries', 'opportunities', 'page']); // what people typed into a search engine
     }
 
     /** list_changes (2.2): the change log, people and Claude told apart */
@@ -410,7 +416,7 @@ trait SettingsTools
             throw new \DomainException('Claude sessions are for administrators.');
         }
 
-        return ['sessions' => array_map(fn (array $r): array => ['id' => (int) $r['id'], 'connection' => $r['connection'], 'started' => substr((string) $r['started_at'], 0, 16),
+        return ['sessions' => array_map(fn (array $r): array => ['id' => (int) $r['id'], 'connection' => $r['connection'], 'person' => $r['person'] !== null ? (string) $r['person'] : null, 'started' => substr((string) $r['started_at'], 0, 16),
             'last' => substr((string) $r['last_at'], 0, 16), 'rows_changed' => (int) $r['rows_changed'], 'untracked_writes' => (int) $r['rows_untracked'], 'tools' => (string) ($r['tools'] ?? ''),
             'undone' => $r['undone_at'] !== null ? substr((string) $r['undone_at'], 0, 16) : null], \Talea\Core\AgentJournal::sessions($this->app->db(), max(1, min(100, (int) ($a['limit'] ?? 20)))))];
     }

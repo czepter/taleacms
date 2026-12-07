@@ -87,7 +87,7 @@ final class SecurityHygiene
                 if ($c['kind'] === 'token') {
                     $db->delete('api_tokens', ['token_id' => (int) $c['id']]);
                 } else {
-                    $db->delete('api_tokens', ['user_id' => (int) $c['user_id'], 'client_id' => (string) $c['id']]);
+                    \Talea\Front\OAuth::revokeClient($db, (int) $c['user_id'], (string) $c['id']);
                 }
                 ChangeLog::write($app, 'claude', 'auto_revoke', sprintf('%s (%s) – not used for %d days (last activity %s)', (string) $c['name'], (string) $c['username'], self::CONNECTION_DAYS, (string) $c['last']));
                 Events::record($db, 'security.connection_revoked', 'warning', t('A Claude connection not used for %d days was revoked (%s).', self::CONNECTION_DAYS, (string) $c['username']), ['username' => (string) $c['username'], 'kind' => (string) $c['kind']]);

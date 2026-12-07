@@ -172,6 +172,9 @@ final class Triage
             return false;
         }
         $db->update('enquiries', $changes + ['triaged_by' => mb_substr($by, 0, 40), 'triaged_at' => date('Y-m-d H:i:s')], ['enquiry_id' => $idp]);
+        if (($changes['category'] ?? '') === 'spam') {
+            EnquiryStatus::endWaiting($db, [$idp]); // spam waits for nobody
+        }
 
         return true;
     }

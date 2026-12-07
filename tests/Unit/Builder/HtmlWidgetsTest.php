@@ -117,4 +117,13 @@ final class HtmlWidgetsTest extends TestCase
         $this->assertSame([], $widgets);
         $this->assertStringContainsString('Our story', $html);
     }
+
+    public function testVideoAndSoundFilesAreWidgetsWithTheirSources(): void
+    {
+        $doc = HTMLDocument::createFromString('<main><video title="Film" src="https://a.example/a.mp4"><source src="https://a.example/a.webm"></video><audio controls><source src="https://a.example/s.mp3"></audio><video></video></main>', LIBXML_NOERROR);
+        $widgets = HtmlWidgets::extract($doc->querySelector('main'));
+        $this->assertSame(['video_file', 'audio_file'], array_column($widgets, 'kind'), 'a player without a source is no widget');
+        $this->assertSame('<video title="Film"><source src="https://a.example/a.mp4"><source src="https://a.example/a.webm"></video>', $widgets[0]['html']);
+        $this->assertSame('<audio title=""><source src="https://a.example/s.mp3"></audio>', $widgets[1]['html']);
+    }
 }

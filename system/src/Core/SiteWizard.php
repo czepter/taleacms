@@ -123,7 +123,7 @@ final class SiteWizard
         $manifest = Blueprint::available()[$plan['blueprint']] ?? null;
         $look = Looks::get($plan['look']);
         $user = $app->auth()->user();
-        $db->journal = AgentJournal::start($db, mb_substr('Assistant: ' . ((string) ($user['name'] ?? '') ?: (string) ($user['username'] ?? '')) . ' – setup wizard', 0, 100), 'wizard', true);
+        $db->journal = AgentJournal::start($db, mb_substr('Assistant: ' . ((string) ($user['name'] ?? '') ?: (string) ($user['username'] ?? '')) . ' – setup wizard', 0, 100), 'wizard', true, (int) $app->auth()->id());
         $result = ['session' => (int) ($db->journal?->session ?? 0), 'blueprint' => '', 'look' => '', 'pages' => [], 'text' => $text, 'saved' => []];
         try {
             // what the owner typed is theirs: it fills the company details (and so the facts), empty answers change nothing

@@ -338,6 +338,7 @@ trait CollectionTools
             \Talea\Core\Slug::fromId($db, 'collection_items', $itemId); // a name with nothing to transliterate: item-<id>
         }
         \Talea\Core\SeoScore::refresh($this->app, 'item', $itemId);
+        \Talea\Core\Search::indexItem($db, $itemId);
         Notices::recordSave($this->app, $collection, $previous, $row, $itemId); // the audit trail of a notice board (2.11)
         if (!$hiddenOnly && \Talea\Core\Calendar::fields($collection) !== null) {
             // a raised capacity frees seats for the waiting list (mails people); a drafts-only connection leaves that to the person who saves or publishes
@@ -353,6 +354,35 @@ trait CollectionTools
             'url' => $collection['detail'] ? $this->app->request->origin() . $this->app->url(($itemLanguage !== '' ? $itemLanguage . '/' : '') . $collection['slug'] . '/' . $seo) : null]
             // a document (2.11): the stable address of its current file, for links and buttons
             + ($collection['detail'] && \Talea\Core\Documents::fileField($collection) !== null ? ['latest_url' => $this->app->request->origin() . $this->app->url(($itemLanguage !== '' ? $itemLanguage . '/' : '') . $collection['slug'] . '/' . $seo . '/latest')] : []);
+    }
+
+    /**
+     * save_collection_items: several items of one collection, each saved by save_collection_item (the same checks, versions, cache and
+     * permissions); an item that is refused does not stop the others.
+     */
+    private function toolSaveCollectionItems(string $name, array $a): mixed
+    {
+        $items = is_array($a['items'] ?? null) && array_is_list($a['items']) ? $a['items'] : throw new \InvalidArgumentException('items must be a list of items, each as save_collection_item takes it.');
+        if ($items === [] || count($items) > self::COLLECTION_BATCH) {
+            throw new \InvalidArgumentException('Send 1 to ' . self::COLLECTION_BATCH . ' items per call.');
+        }
+        $results = [];
+        $saved = 0;
+        foreach ($items as $n => $item) {
+            if (!is_array($item)) {
+                $results[] = ['index' => $n, 'error' => 'An item must be an object.'];
+                continue;
+            }
+            try {
+                $one = $this->toolSaveCollectionItem('save_collection_item', ['collection' => $a['collection'] ?? ''] + $item);
+                $results[] = ['index' => $n] + (array) $one;
+                $saved++;
+            } catch (\InvalidArgumentException|\DomainException $e) {
+                $results[] = ['index' => $n, 'error' => $e->getMessage()];
+            }
+        }
+
+        return ['collection' => (string) ($a['collection'] ?? ''), 'saved' => $saved, 'failed' => count($results) - $saved, 'results' => $results];
     }
 
     /** delete_collection_item */

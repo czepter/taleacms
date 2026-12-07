@@ -73,6 +73,7 @@ final class Account
                         // form of address in the German administration: '' = informal (du), only an explicit choice is formal
                         'register' => $r->post('register') === 'formal' ? 'formal' : ''], ['user_id' => $user['user_id']]);
                     if ($emailChanged) {
+                        PasswordReset::clearLink($db, (int) $user['user_id']); // a link sent to the old address (an invitation to a wrong one) must not outlive it
                         ChangeLog::write($app, 'account', 'email_change');
                         $this->noticeOfNewEmail($user, $email);
                     }
@@ -149,7 +150,7 @@ final class Account
                     }];
                     break;
                 case 'app_disconnect':
-                    $db->delete('api_tokens', ['client_id' => $r->post('disconnect_client'), 'user_id' => $user['user_id']]);
+                    \Talea\Front\OAuth::revokeClient($db, (int) $user['user_id'], $r->post('disconnect_client'));
                     ChangeLog::write($app, 'account', 'disconnect_app');
                     $message = ['ok', 'The application is disconnected – it will not get into the website until you allow it again.'];
                     break;

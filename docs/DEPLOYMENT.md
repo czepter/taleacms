@@ -86,6 +86,12 @@ administration, so a host that has neither keeps making backups only when someon
 leaves a hidden `.talea-*.part` file in `storage/backups/`: the next backup removes those older than an hour and System status shows
 the interrupted run as a failed backup.
 
+Backups in `storage/backups/` are rotated by count and by age: at most 10 files and none older than 30 days, except that the newest file is never
+removed for its age. Personal data that was erased can therefore stay in a backup for up to 30 days; the erasure result says so. With an off-site target,
+Talea deletes the copies it uploaded after the setting *Keep off-site backups for* days (default 90, 0 = keep them all) – only names it recorded in
+`storage/backups/offsite-copies.json`, only after the storage confirmed the delete, never the newest copy. Copies uploaded by an earlier version, and any
+other file at the target, stay. Set a lifecycle rule at the storage as well if you want a hard limit there.
+
 Pin a version with a tag (`...:1.4.2`), follow a minor line (`...:1.4`) or a major (`...:1`). `latest` is the newest stable release;
 a staging site follows a pre-release tag (`X.Y.Z-rc.N`). All tags: docs/RELEASING.md, "Image tags".
 
@@ -117,6 +123,17 @@ address and add the passkey again in My account.
 `GET /health` answers `200 ok` when the database answers and no migration is pending, and `503` with one word (`migrations pending`,
 `database`) otherwise. No session, no cache. Use it as the orchestrator's readiness probe; the image's own `HEALTHCHECK` only checks
 that the port answers, so a half-migrated container is not restarted in a loop.
+
+## Private files
+
+`storage/` (backups, exports, uploads waiting for approval, the SQLite file) and `config.php` must never be served. The image's web
+server refuses them; a hand-made setup (nginx, Apache, a static host in front) must do the same: deny `/storage/` and `/config.php`
+and every other file under the site that is not meant for visitors. Once a day the `exposure` job (cron) writes a probe file into
+`storage/` and `storage/backups/`, fetches it over the site address (`site_url`) and fetches `config.php`; System status → Security →
+"Private files" turns to an error and the alert `security.exposed` is recorded when any of them is handed out. Behind a proxy that
+the server itself cannot reach (for example a closed port or a split-horizon address), the row is a warning "not checked": fix the
+site address or the route, then the next daily run clears it. To check once now, delete the `exposure` row from the jobs table or run
+the cron address; a one-off `curl -I https://<site>/storage/` and `/config.php` must answer 403 or 404.
 
 ## Error tracking
 
@@ -213,7 +230,7 @@ release). To go back:
 
 1. stop the containers,
 2. restore the dump from `storage/backups/` taken before the update (Settings → Backups → restore, or the SQL file with
-   your MySQL client),
+   your MySQL client; a restore keeps today's accounts, tokens, keys and mail queues, see the manual, section 13),
 3. start the previous image tag with the same `TALEA_SECRET_KEY` (see The site's secret).
 
 ## Testing an update end to end

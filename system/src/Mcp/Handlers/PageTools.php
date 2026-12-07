@@ -67,6 +67,17 @@ trait PageTools
         $siteSettings = $this->app->settings();
 
         $home = $siteSettings->int('home_page');
+        $search = '';
+        $searchParams = [];
+        if (trim((string) ($a['search'] ?? '')) !== '') {
+            $q = mb_substr(trim((string) $a['search']), 0, 100);
+            if (!\Talea\Core\Search::isQuery($q)) {
+                throw new \InvalidArgumentException('"search" needs at least 3 characters (one is enough in Chinese, Japanese and Korean).');
+            }
+            \Talea\Core\Search::complete($db, 50);
+            [$match, $searchParams] = \Talea\Core\Search::condition($db->dialect(), $q);
+            $search = ' AND ' . $match;
+        }
 
         // the URL of a language version has a prefix (/de/…); the translation of the home page is the root of its version (/de/)
         return array_map(fn (array $r): array => ['id' => (int) $r['page_id'], 'title' => $r['title'], 'url' => $this->app->request->origin()
@@ -75,7 +86,7 @@ trait PageTools
             // the search score (null without a focus keyword) and the keyword it was checked against
             'seo_score' => $r['seo_score'] === null ? null : (int) $r['seo_score'], 'focus_keyword' => \Talea\Core\SeoFields::keywords((string) $r['focus_keywords'])[0] ?? ''],
             // without the Pages section (news author) only published pages – it can link to those, it does not see drafts
-            $db->all('SELECT page_id, title, slug, visible, in_menu, language, translation_of, seo_score, focus_keywords, layout_pending FROM {pages} WHERE deleted_at IS NULL' . $auth->pageListScope() . ' ORDER BY language, sort_order, title'));
+            $db->all('SELECT page_id, title, slug, visible, in_menu, language, translation_of, seo_score, focus_keywords, layout_pending FROM {pages} WHERE deleted_at IS NULL' . $auth->pageListScope() . $search . ' ORDER BY language, sort_order, title', $searchParams));
     }
 
     /** get_page */
@@ -177,7 +188,7 @@ trait PageTools
         if ((int) $page['page_id'] === $siteSettings->int('home_page')) {
             throw new \DomainException('The home page cannot be deleted – set another one first (update_settings → home_page).');
         }
-        $db->run('UPDATE {pages} SET deleted_at = NOW(), visible = FALSE WHERE page_id = ? AND deleted_at IS NULL', [(int) $page['page_id']]);
+        \Talea\Core\PageTrash::move($db, (int) $page['page_id']);
         \Talea\Front\Cache::clear();
 
         return ['id' => (int) $page['page_id'], 'status' => 'in the trash – it can be restored for 30 days in the admin (Pages → Trash)'];
@@ -232,8 +243,9 @@ trait PageTools
                 $db->all('SELECT news_id, title, deleted_at FROM {news} WHERE deleted_at IS NOT NULL' . ($auth->canPublish() ? '' : ' AND author_id = ' . (int) $auth->id()) . ' ORDER BY deleted_at DESC LIMIT 100'));
         }
         if ($auth->hasModule('collections')) {
-            $out['collection_items'] = array_map(fn (array $r): array => ['id' => (int) $r['item_id'], 'collection' => $r['collection'], 'name' => $r['name'], 'deleted_at' => substr((string) $r['deleted_at'], 0, 16)],
-                $db->all('SELECT p.item_id, p.name, p.deleted_at, k.slug AS collection FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC LIMIT 100'));
+            $out['collection_items'] = array_map(fn (array $r): array => ['id' => (int) $r['item_id'], 'collection' => $r['collection'], 'name' => $r['name'], 'deleted_at' => substr((string) $r['deleted_at'], 0, 16)]
+                + ($r['submitted_via'] !== null ? \Talea\Mcp\Untrusted::mark(['name']) : []), // an item a visitor sent in carries the name they typed
+                $db->all('SELECT p.item_id, p.name, p.submitted_via, p.deleted_at, k.slug AS collection FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC LIMIT 100'));
         }
         if ($auth->hasModule('enquiries') && \Talea\Core\Extensions::isEnabled($this->app->settings(), 'enquiries')) {
             // no person in this list: reading enquiries is list_enquiries, which the change log records

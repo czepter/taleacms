@@ -137,4 +137,22 @@ final class AuthenticationTest extends TestCase
         $old = (string) json_encode([hash('sha256', 'abcde-12345')]);
         $this->assertSame('[]', \Talea\Core\Totp::useBackupCode($old, 'ABCDE-12345 '), 'a code of the old length still works once');
     }
+
+    /** #358: a backup code typed without its dashes, with spaces or in capitals still opens, once */
+    public function testBackupCodesAreReadWhateverWayTheyAreTyped(): void
+    {
+        [$codes, $json] = \Talea\Core\Totp::backupCodes();
+        $plain = str_replace('-', '', $codes[0]);
+        foreach ([$plain, strtoupper($plain), implode(' ', str_split($plain, 4)), ' ' . strtoupper($codes[0]) . "\n", str_replace('-', '–', $codes[0]), implode('.', str_split($plain, 4))] as $typed) {
+            $left = \Talea\Core\Totp::useBackupCode($json, $typed);
+            $this->assertNotNull($left, 'accepted: ' . $typed);
+            $this->assertCount(7, (array) json_decode((string) $left, true), 'and spent');
+            $this->assertNull(\Talea\Core\Totp::useBackupCode($left, $typed), 'once only: ' . $typed);
+        }
+        $this->assertNull(\Talea\Core\Totp::useBackupCode($json, substr($plain, 0, 15)), 'a code that is too short does not open');
+        $this->assertNull(\Talea\Core\Totp::useBackupCode($json, $plain . '0'), 'nor one that is too long');
+        $this->assertNull(\Talea\Core\Totp::useBackupCode($json, ''), 'nor nothing');
+        $old = (string) json_encode([hash('sha256', 'abcde-12345')]);
+        $this->assertSame('[]', \Talea\Core\Totp::useBackupCode($old, 'abcde12345'), 'the shorter codes of before work without the dash too');
+    }
 }

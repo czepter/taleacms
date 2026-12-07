@@ -23,4 +23,20 @@ final class PersonalDataTest extends TestCase
         $this->assertFalse(PersonalData::belongsTo($enquiry('joe@example.com', [['Name', 'Joe']]), $email));
         $this->assertFalse(PersonalData::belongsTo(['email' => null, 'data' => [['Number', 42]]], $email), 'values that are not text');
     }
+
+    public function testBackupsMayHoldTheDataAsLongAsTheLongestCopyLives(): void
+    {
+        $this->assertSame(30, PersonalData::keptDays(false, 90), 'no off-site copy: the age limit of the backups on the server');
+        $this->assertSame(30, PersonalData::keptDays(false, 0), 'off-site retention does not matter while off-site copies are off');
+        $this->assertSame(90, PersonalData::keptDays(true, 90), 'the default retention of the off-site copies');
+        $this->assertSame(30, PersonalData::keptDays(true, 7), 'a short retention off site: the local limit is the longer one');
+        $this->assertSame(0, PersonalData::keptDays(true, 0), '0 = the off-site copies are never deleted');
+    }
+
+    public function testTheResultSaysIndefinitelyForCopiesThatAreNeverDeleted(): void
+    {
+        $this->assertStringContainsString('up to 90 days', PersonalData::keptText(90));
+        $this->assertStringContainsString('indefinitely', PersonalData::keptText(0));
+        $this->assertStringNotContainsString('0 days', PersonalData::keptText(0));
+    }
 }

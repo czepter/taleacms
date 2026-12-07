@@ -16,6 +16,15 @@ final class Backup
     public const string FOLDER = TALEA_ROOT . '/storage/backups';
     private const int KEEP = 10;
 
+    /** A backup older than this many days is deleted by the next rotation (the newest one is always kept): what an erasure promises about backups. */
+    public const int MAX_AGE_DAYS = 30;
+
+    /**
+     * Tables a backup never holds and a restore never touches: the fingerprints of erased, unsubscribed and bounced addresses (Core\Suppression)
+     * and the record of the newsletters that went out (Core\NewsletterStarts). A file that names one is refused.
+     */
+    public const array NEVER_RESTORED = ['suppressions', 'newsletter_starts'];
+
     /**
      * Owner tables a further owner's backup does not contain and its restore never touches: host names, the site registry, sign-in and
      * security state (accounts, passkeys, permissions, remembered sign-ins, devices, per-site limits, roles, tokens and connections). A restore
@@ -112,7 +121,7 @@ final class Backup
         foreach ($connections as $site) {
             $prefixes[] = $site->prefix;
             foreach ($dialect->dumpTables($pdo, $site->prefix) as $table) {
-                if (!in_array(substr($table, strlen($site->prefix)), $skip, true)) {
+                if (!in_array(substr($table, strlen($site->prefix)), [...$skip, ...self::NEVER_RESTORED], true)) {
                     $sites[$table] = $site;
                 }
             }
@@ -124,7 +133,7 @@ final class Backup
             throw new \RuntimeException('The backup would be empty – no tables of this site were found in the database.');
         }
         try {
-            $write('-- Talea ' . TALEA_VERSION . ' - database backup ' . date('c') . "\n-- engine: " . $dialect->name() . "\n-- prefixes: " . implode(',', $prefixes) . "\n" . $dialect->dumpPrologue(array_keys($sites)));
+            $write('-- Talea ' . TALEA_VERSION . ' - database backup ' . date('c') . "\n-- engine: " . $dialect->name() . "\n-- prefixes: " . implode(',', $prefixes) . "\n-- install: " . InstallIdentity::id($db) . "\n" . $dialect->dumpPrologue(array_keys($sites)));
             foreach ($sites as $table => $site) {
                 $name = substr($table, strlen($site->prefix));
                 // temporary data is not backed up
@@ -195,25 +204,60 @@ final class Backup
     }
 
     /**
-     * Keeps the KEEP newest backups of a folder; $keep (a file name) is never deleted and does not count – the file a restore is about to read.
+     * Rotation of a folder: the KEEP newest backups stay, and so does nothing older than MAX_AGE_DAYS – except the newest backup, which is
+     * never deleted for its age (a site that no longer makes backups keeps its last one). $keep (a file name) is never deleted and does not
+     * count – the file a restore is about to read.
      */
     public static function prune(string $folder, ?string $keep = null): void
     {
         $others = array_values(array_filter(self::listIn($folder), fn (array $b): bool => $b['file'] !== $keep));
-        foreach (array_slice($others, self::KEEP) as $old) {
-            @unlink($folder . '/' . $old['file']);
+        $oldest = time() - self::MAX_AGE_DAYS * 86400;
+        foreach ($others as $i => $old) {
+            if ($i >= self::KEEP || ($i > 0 && $old['time'] < $oldest)) {
+                @unlink($folder . '/' . $old['file']);
+            }
+        }
+    }
+
+    /**
+     * The age limit for the folders of the further owners (OwnerFiles::folder): the install's own folder is pruned by its backups and by
+     * createAutomatic(), a client's folder only when that client makes another backup – so the daily job walks them all, and what an
+     * erasure promises about backups holds for every owner.
+     */
+    public static function pruneOwners(Db $db): void
+    {
+        foreach (Owners::prefixes($db) as $prefix) {
+            if ($prefix === $db->installPrefix) {
+                continue;
+            }
+            try {
+                self::prune(OwnerFiles::folder($db->forOwner($prefix)));
+            } catch (\LogicException) {
+                // an owner that has no folder yet
+            }
         }
     }
 
     /**
      * Restores the database from a backup created by this class. A statement in the backup always ends with a semicolon at
      * the end of a line (values are written by Dialect::dumpLiteral, line breaks in texts are encoded in them), so it can be read line
-     * by line without loading the whole file into memory.
+     * by line without loading the whole file into memory. What protects the site today is kept (Core\RestoreGuard).
      *
+     * @param bool $keepToday false = play the file back as it is (the demo's reset)
      * @return int number of executed statements
      * @throws \RuntimeException
      */
-    public static function restore(Db $db, string $file): int
+    public static function restore(Db $db, string $file, bool $keepToday = true): int
+    {
+        return self::restoreWithReport($db, $file, $keepToday)['statements'];
+    }
+
+    /**
+     * restore(), and what the guard did.
+     *
+     * @return array{statements: int, kept: list<string>, blocked: int, held: int, erased: int, unsubscribed: int}
+     */
+    public static function restoreWithReport(Db $db, string $file, bool $keepToday = true): array
     {
         if (self::refusedInDemo()) {
             throw new \RuntimeException(Demo::refusal());
@@ -226,7 +270,7 @@ final class Backup
             throw new \RuntimeException('Backup does not exist.');
         }
 
-        return self::apply($db, $path, Owners::allPrefixes($db), null);
+        return self::apply($db, $path, Owners::allPrefixes($db), null, $keepToday);
     }
 
     /**
@@ -236,21 +280,29 @@ final class Backup
      * @return int number of executed statements
      * @throws \RuntimeException
      */
-    public static function restoreForOwner(Db $db, string $file): int
+    public static function restoreForOwner(Db $db, string $file, bool $keepToday = true): int
+    {
+        return self::restoreForOwnerWithReport($db, $file, $keepToday)['statements'];
+    }
+
+    /** @return array{statements: int, kept: list<string>, blocked: int, held: int, erased: int, unsubscribed: int} */
+    public static function restoreForOwnerWithReport(Db $db, string $file, bool $keepToday = true): array
     {
         if (self::refusedInDemo()) {
             throw new \RuntimeException(Demo::refusal());
         }
         $path = self::pathForOwner($db, $file) ?? throw new \RuntimeException('Backup does not exist.');
 
-        return self::apply($db, $path, Sites::prefixes($db->forOwner($db->ownerPrefix)), $db->ownerPrefix);
+        return self::apply($db, $path, Sites::prefixes($db->forOwner($db->ownerPrefix)), $db->ownerPrefix, $keepToday);
     }
 
     /**
      * @param list<string> $registered the sites there are now (those of the install, or of the one owner)
      * @param string|null $owner the owner prefix a restore is limited to; null = the whole install
+     * @param bool $keepToday keep what protects the site today (Core\RestoreGuard); false only for the demo's reset
+     * @return array{statements: int, kept: list<string>, blocked: int, held: int, erased: int, unsubscribed: int}
      */
-    private static function apply(Db $db, string $path, array $registered, ?string $owner): int
+    private static function apply(Db $db, string $path, array $registered, ?string $owner, bool $keepToday): array
     {
         $gz = str_ends_with($path, '.gz');
         if ($gz && !function_exists('gzopen')) {
@@ -270,6 +322,11 @@ final class Backup
             }
             $refuse = array_map(fn (string $t): string => $owner . $t, self::OWNER_KEPT);
         }
+        foreach ($prefixes as $prefix) {
+            foreach (self::NEVER_RESTORED as $table) {
+                $refuse[] = $prefix . $table; // the fingerprints of erased people are not in any backup: a file that names them is not one of ours
+            }
+        }
         $count = self::walk($path, $gz, $prefixes, $dialect->name(), null, $refuse);
         @set_time_limit(300);
         $pdo = $db->pdo();
@@ -279,6 +336,12 @@ final class Backup
             }
         }
         $tables = [];
+        $siteOf = fn (string $p): Db => $db->forOwner($owner ?? Owners::ownerOf($db->installPrefix, $p) ?? $db->installPrefix)->forSite($p);
+        // the file is of this installation unless it names another one (a file from before the identity existed is taken for ours)
+        $incoming = self::headerInstall($path, $gz);
+        $sameInstall = $incoming === null || hash_equals(InstallIdentity::id($db), $incoming);
+        $snapshot = $keepToday ? RestoreGuard::capture(array_map($siteOf, $registered), $owner === null, $sameInstall) : null;
+        $report = ['statements' => $count, 'kept' => [], 'blocked' => 0, 'held' => 0, 'erased' => 0, 'unsubscribed' => 0];
         $dialect->restoreBegin($pdo);
         try {
             // sites made after the backup are not in the restored registry: their tables go, or they would be orphans (and on PostgreSQL
@@ -294,8 +357,23 @@ final class Backup
 
                 return $pdo->exec($statement);
             });
+            if ($snapshot !== null) {
+                $kept = RestoreGuard::apply($snapshot, $dialect, $pdo); // today's accounts, keys, connections and queues over the file's
+                foreach ($kept['tables'] as $prefix => $names) {
+                    $tables[$prefix] = ($tables[$prefix] ?? []) + $names;
+                }
+                $report['kept'] = $kept['kept'];
+                $report['blocked'] = $kept['blocked'];
+                $report['held'] = $kept['held'];
+                foreach (array_diff($prefixes, $registered, [$db->installPrefix]) as $returned) { // a site dropped since the backup: nothing of today to keep, so nothing may go out from its file
+                    $report['held'] += RestoreGuard::quiet($siteOf($returned));
+                }
+            }
         } catch (\Throwable $e) {
             $dialect->restoreEnd($pdo, true);
+            if ($snapshot !== null) {
+                RestoreGuard::lockDown($snapshot); // MySQL has no transaction to roll back: the accounts of the file must not be left able to sign in
+            }
             throw $e;
         }
         $dialect->restoreEnd($pdo, false);
@@ -307,8 +385,13 @@ final class Backup
         foreach ($tables as $prefix => $names) {
             ($connections[$prefix] ?? $db->forSite($prefix))->syncSequences(...array_keys($names)); // rows came back with their own numbers
         }
+        if ($keepToday) {
+            // after the transaction: people who were erased or unsubscribed since the backup are gone again (removing their files cannot be undone)
+            $people = RestoreGuard::forgetPeople(array_values(array_intersect_key($connections, array_flip($prefixes))));
+            [$report['erased'], $report['unsubscribed']] = [$people['erased'], $people['unsubscribed']];
+        }
 
-        return $count;
+        return $report;
     }
 
     /**
@@ -339,6 +422,22 @@ final class Backup
         if (!in_array($owner ?? $install, $found, true)) {
             throw new \RuntimeException('The backup was made with other table prefixes (' . implode(', ', $found) . ') – the restore was stopped.');
         }
+
+        return $found;
+    }
+
+    /** The installation a backup was made on (its "-- install:" line); null for a file made before the identity existed. */
+    private static function headerInstall(string $path, bool $gz): ?string
+    {
+        $f = $gz ? gzopen($path, 'rb') : fopen($path, 'rb');
+        $found = null;
+        for ($i = 0; $i < 6 && ($row = $gz ? gzgets($f) : fgets($f)) !== false; $i++) {
+            if (preg_match('/^-- install: (\S+)/', $row, $m) === 1) {
+                $found = $m[1];
+                break;
+            }
+        }
+        $gz ? gzclose($f) : fclose($f);
 
         return $found;
     }
@@ -463,7 +562,12 @@ final class Backup
      */
     public static function createAutomatic(Db $db, Settings $settings): void
     {
-        if (!$settings->bool('auto_backups') || self::refusedInDemo() || Owners::sharedFilesRefusal($db) !== null) {
+        if (self::refusedInDemo() || Owners::sharedFilesRefusal($db) !== null) {
+            return;
+        }
+        self::prune(self::FOLDER); // the age limit holds even when no backup is made any more
+        self::pruneOwners($db);
+        if (!$settings->bool('auto_backups')) {
             return;
         }
         $last = self::listAll()[0]['time'] ?? 0;

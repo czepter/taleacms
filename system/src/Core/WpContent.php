@@ -22,7 +22,7 @@ final class WpContent
     ];
 
     /** Tags the editor does not know but that have a close replacement. */
-    private const array TAG_REPLACEMENTS = ['h1' => 'h2', 'h5' => 'h4', 'h6' => 'h4'];
+    public const array TAG_REPLACEMENTS = ['h1' => 'h2', 'h5' => 'h4', 'h6' => 'h4'];
 
     /** These tags disappear together with their content (for other disallowed ones at least their text stays). */
     private const array DISCARD = ['script', 'style', 'iframe', 'object', 'embed', 'applet', 'form', 'noscript', 'svg', 'math', 'template', 'head', 'title', 'meta', 'link', 'base',

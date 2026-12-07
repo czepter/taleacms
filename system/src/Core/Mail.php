@@ -23,8 +23,18 @@ final class Mail
      */
     public static bool $refused = false;
 
+    /**
+     * The SMTP server refused one recipient because the mailbox does not exist (a 5.1.x reply or a 550-style "no such user" to RCPT TO): a hard
+     * bounce. Only this says anything about the address – a refused message, a closed relay or a server that answers 5xx to everyone does not
+     * (Core\Mailing writes the address to the suppression list only when the server accepted other mail meanwhile).
+     */
+    public static bool $bounced = false;
+
     /** The code of the last SMTP reply (0 = none yet). */
     private static int $code = 0;
+
+    /** The text of the last SMTP reply. */
+    private static string $reply = '';
 
     /** @var resource|null open SMTP connection */
     private static $connection = null;
@@ -176,6 +186,7 @@ final class Mail
     {
         self::$error = '';
         self::$refused = false;
+        self::$bounced = false;
         if (Demo::active()) {
             self::$error = 'Sending e-mail is switched off in the public demo.';
 
@@ -282,7 +293,7 @@ final class Mail
         }
         self::statement('MAIL FROM:<' . $from . '>', [250]);
         foreach ($recipients as $recipient) {
-            self::refusable('RCPT TO:<' . $recipient . '>', [250, 251]);
+            self::refusable('RCPT TO:<' . $recipient . '>', [250, 251], null, true);
         }
         self::statement('DATA', [354]);
         // a line starting with a dot gets the dot doubled, a lone dot ends the message
@@ -296,15 +307,35 @@ final class Mail
      *
      * @param list<int> $expected
      */
-    private static function refusable(string $statement, array $expected, ?string $name = null): void
+    private static function refusable(string $statement, array $expected, ?string $name = null, bool $recipient = false): void
     {
         try {
             self::statement($statement, $expected, false, $name);
         } catch (\RuntimeException $e) {
             self::$refused = self::$code >= 500 && self::$code < 600;
+            self::$bounced = $recipient && self::mailboxMissing(self::$code, self::$reply); // a refused recipient, not a refused message
 
             throw $e;
         }
+    }
+
+    /**
+     * Does a reply to RCPT TO say that the mailbox does not exist, for good? A permanent (5xx) refusal with an enhanced status of 5.1.1–5.1.3, 5.1.6 or
+     * 5.1.10 (bad destination mailbox or system address, the mailbox moved or gone), or, without an enhanced status, 550, 551 or 553 that names an unknown
+     * user or mailbox. Everything else – a temporary 4xx, a policy refusal (5.7.x), a full mailbox (5.2.x), a bad sender (5.1.7, 5.1.8), a relay that
+     * refuses (554, 5.7.1) – says something about the message or the server, not about the address.
+     */
+    public static function mailboxMissing(int $code, string $reply): bool
+    {
+        if ($code < 500 || $code > 599) {
+            return false;
+        }
+        if (preg_match('/\b5\.(\d{1,3})\.(\d{1,3})\b/', $reply, $m) === 1) {
+            return (int) $m[1] === 1 && in_array((int) $m[2], [1, 2, 3, 6, 10], true);
+        }
+
+        return in_array($code, [550, 551, 553], true)
+            && preg_match('/user unknown|unknown user|no such (user|mailbox|recipient|address)|does not exist|doesn\'t exist|invalid (recipient|mailbox|address)|mailbox (unavailable|not found|does not exist)|recipient (rejected|unknown|not found)|undeliverable/i', $reply) === 1;
     }
 
     private static function connect(Settings $siteSettings): void
@@ -370,6 +401,7 @@ final class Mail
             $response .= $row;
         } while (isset($row[3]) && $row[3] === '-');
         self::$code = (int) substr($response, 0, 3);
+        self::$reply = $response;
         if (!in_array(self::$code, $expected, true)) {
             throw new \RuntimeException(t('SMTP server reply to %s: %s', $commandName, mb_substr(trim($response), 0, 200)));
         }

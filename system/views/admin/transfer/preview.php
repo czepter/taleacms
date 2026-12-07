@@ -114,5 +114,6 @@ $converts = fn (array $counts): int => array_sum(array_intersect_key($counts, ['
 </fieldset>
 <?= $app->view->render('admin/transfer/starters', ['choices' => $starters, 'result' => null, 'hidden' => false]) ?>
 <p class="help"><?= e(t('Imported news is not announced: no webhook or IndexNow. Before a larger import, create a database backup in Settings → Backups.')) ?></p>
+<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'import-proof', 'help' => t('Needed to import or export a site – unless you signed in less than 10 minutes ago.')]) ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Start import')) ?>"> <a class="navigation" href="<?= e($module->url()) ?>"><?= e(t('Back')) ?></a></p>
 </form>

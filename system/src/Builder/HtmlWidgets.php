@@ -20,7 +20,7 @@ use Talea\Core\Html;
 final class HtmlWidgets
 {
     /** What a widget can be; the first five come back as their element, the last four are left to the converter or to a placeholder. */
-    public const array KINDS = ['form', 'unreadable_form', 'accordion', 'tabs', 'video', 'video_file', 'map', 'embed', 'frame', 'counter'];
+    public const array KINDS = ['form', 'unreadable_form', 'accordion', 'tabs', 'video', 'video_file', 'audio_file', 'map', 'embed', 'frame', 'counter'];
 
     public const int MAX = 60;
 
@@ -111,8 +111,8 @@ final class HtmlWidgets
                 default => 'frame',
             };
         }
-        if ($tag === 'video') {
-            return ($el->getAttribute('src') ?: $el->querySelector('source[src]')?->getAttribute('src')) ? 'video_file' : null;
+        if ($tag === 'video' || $tag === 'audio') {
+            return ($el->getAttribute('src') ?: $el->querySelector('source[src]')?->getAttribute('src')) ? $tag . '_file' : null;
         }
         if (self::coordinates($el) !== null) {
             return 'map';
@@ -239,12 +239,28 @@ final class HtmlWidgets
                 return ['<iframe src="' . e(self::source($el)) . '" title="' . e(mb_substr($el->getAttribute('title') ?? '', 0, 120)) . '"></iframe>', '', $el];
             case 'counter':
                 return self::counterHtml($el);
+            case 'video_file':
+            case 'audio_file':
+                return [self::mediaFile($el), '', $el]; // the import brings the file into Media (Core\WebImportFiles); a reader of the old page gets a placeholder
             case 'frame':
             case 'unreadable_form':
                 return ['', $host(self::source($el)), $el];
             default:
                 return ['', '', $el];
         }
+    }
+
+    /** A video or sound file as plain HTML: the element with its sources (at most four) and its title. */
+    private static function mediaFile(Element $el): string
+    {
+        $tag = strtolower($el->localName);
+        $sources = [trim((string) $el->getAttribute('src')), ...array_map(fn (Element $source): string => trim((string) $source->getAttribute('src')), iterator_to_array($el->querySelectorAll('source[src]')))];
+        $html = '<' . $tag . ' title="' . e(mb_substr($el->getAttribute('title') ?? '', 0, 120)) . '">';
+        foreach (array_slice(array_values(array_unique(array_filter($sources))), 0, 4) as $source) {
+            $html .= '<source src="' . e($source) . '">';
+        }
+
+        return $html . '</' . $tag . '>';
     }
 
     /** The form as the converter needs it: fields, labels and the button – without honeypots, captchas, scripts, classes and styles. */
