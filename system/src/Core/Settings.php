@@ -85,6 +85,7 @@ final class Settings
         'tasks_token' => '',          // secret part of the /tasks URL for cron
         'stats' => '1',          // no longer read since 3.2: the Statistics feature (Core\Extensions 'stats') is the only switch; kept for MCP update_settings
         'suppression_key' => '',       // key of the fingerprints of erased, unsubscribed and bounced addresses (Core\Suppression): created by itself, sealed with TALEA_SECRET_KEY, kept over a restore
+        'install_id' => '',            // which installation this database is (Core\InstallIdentity): made by itself, named in every backup's header, kept over a restore
         'secret_key' => '',           // created by itself; signs links, salts the statistics hashes and keys the connector credentials – cleared once TALEA_SECRET_KEY replaces it (Antispam::environmentSecret)
         // SEO and GEO
         'indexing' => '1',          // 0 = the whole site noindex + Disallow in robots.txt

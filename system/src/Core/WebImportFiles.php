@@ -78,6 +78,14 @@ final class WebImportFiles
         return in_array(self::extension($absolute), [...Files::VIDEO_EXTENSIONS, ...Files::AUDIO_EXTENSIONS], true);
     }
 
+    /** Is what was downloaded video or sound by its content (the blocklist of Files::saveFile says only what it is not)? Without fileinfo it cannot tell and lets it pass. */
+    private static function isPlayable(string $path): bool
+    {
+        $mime = Files::mime($path);
+
+        return $mime === '' ? !Files::finfoAvailable() : preg_match('#^(video|audio)/|^application/ogg$#', $mime) === 1;
+    }
+
     private static function extension(string $absolute): string
     {
         return strtolower(pathinfo((string) parse_url($absolute, PHP_URL_PATH), PATHINFO_EXTENSION));
@@ -157,6 +165,30 @@ final class WebImportFiles
             }
         }
 
+        return $this->rewrite($html, $state);
+    }
+
+    /**
+     * Without the import of files (the "images" option off) nothing is downloaded, but a video or sound of the old site is still never left
+     * pointing at the old host: its link loses the address and keeps its words, its player becomes a placeholder, each with a line under
+     * "attention". A document keeps its old address, as when it cannot be brought over.
+     *
+     * @param array<string, mixed> $state
+     */
+    public function leaveOut(string $html, array &$state): string
+    {
+        return preg_match('/<(a|video|audio)\b/i', $html) ? $this->rewrite($html, $state) : $html;
+    }
+
+    /**
+     * Points the links and players of a piece of HTML at the files brought over (and only at those): the rest of the old site's video and
+     * sound is left out.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function rewrite(string $html, array &$state): string
+    {
+        $origin = (string) $state['web'];
         $changed = false;
         $output = Html::transform($html, function (\Dom\HTMLElement $body, \Dom\HTMLDocument $doc) use ($origin, &$state, &$changed): void {
             $inMedia = fn (string $raw): string => $this->moved[WebImport::absolute(trim($raw), $origin . '/')] ?? '';
@@ -239,6 +271,9 @@ final class WebImportFiles
         $temporary = WpFile::folder() . '/web-file-' . bin2hex(random_bytes(6)) . '.tmp';
         try {
             file_put_contents($temporary, $this->downloader->download($address, false));
+            if (self::isMedia($address) && !self::isPlayable($temporary)) {
+                throw new \RuntimeException('The file is no video or sound.'); // a ZIP or a text file named .mp4 gets no player
+            }
             $saved = Files::saveFile($temporary, rawurldecode(basename((string) parse_url($address, PHP_URL_PATH))));
             $id = $this->db->insert('media', $saved + ['owner_id' => $this->author, 'created_at' => date('Y-m-d H:i:s')]);
             $this->map($source, $key, $id);

@@ -7,7 +7,9 @@ namespace Talea\Tests\Unit;
 use PHPUnit\Framework\TestCase;
 use Talea\Admin\Modules\Settings as SettingsModule;
 use Talea\Admin\SensitiveSettings;
+use Talea\Core\Backup;
 use Talea\Core\RestoreGuard;
+use Talea\Core\Sites;
 use Talea\Core\Vault;
 
 /** What a restore keeps as it is today (#360): the list of settings must follow every secret and every setting that steers where data goes. */
@@ -40,5 +42,19 @@ final class RestoreGuardTest extends TestCase
     {
         $this->assertContains('secret_key', RestoreGuard::SETTINGS);
         $this->assertContains('suppression_key', RestoreGuard::SETTINGS, 'without today\'s key the fingerprints of erased people would no longer match');
+    }
+
+    public function testTheIdentityOfTheInstallationSurvivesARestoreOfAFileThatLacksIt(): void
+    {
+        $this->assertContains('install_id', RestoreGuard::SETTINGS);
+    }
+
+    public function testWhatNeverTravelsIsNamedInEveryPlace(): void
+    {
+        foreach (['suppressions', 'newsletter_starts'] as $table) {
+            $this->assertContains($table, Backup::NEVER_RESTORED, $table . ' is no part of a backup and a file that names it is refused');
+            $this->assertContains($table, Sites::TRANSFER_SKIP, $table . ' does not move with a transfer between owners');
+            $this->assertStringContainsString("'" . $table . "'", (string) file_get_contents(TALEA_ROOT . '/system/src/Core/Sites.php'), $table . ' is not cloned');
+        }
     }
 }

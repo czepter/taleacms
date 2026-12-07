@@ -92,6 +92,18 @@ final class WebImportMediaTest extends DatabaseTestCase
         $this->assertStringNotContainsString('127.0.0.1', $build);
     }
 
+    public function testAFileThatClaimsToBeVideoOrSoundButIsSomethingElseIsRefused(): void
+    {
+        $this->old->put('movies/archive.mp4', "PK\x03\x04" . str_repeat("\x00", 40)); // a ZIP
+        $this->old->put('audio/notes.mp3', "Just some notes, not a sound.\n");        // a text file
+        [$state, $build, $text] = $this->importPage('<video src="/movies/archive.mp4"></video><p><a href="/audio/notes.mp3">Listen</a></p>');
+        $this->assertSame(0, (int) $this->db()->value('SELECT COUNT(*) FROM {media}'), 'neither is stored in Media');
+        $this->assertSame(['audio_file', 'video_file'], array_column($state['attention'], 'kind'));
+        $this->assertStringNotContainsString('"type":"video"', $build, 'no player');
+        $this->assertStringNotContainsString('127.0.0.1', $build . $text);
+        $this->assertStringContainsString('Listen', $text, 'the words of the link stay');
+    }
+
     public function testAVideoFromAnotherHostIsLeftOutToo(): void
     {
         [$state, $build] = $this->importPage('<video src="https://cdn.other.example/film.mp4"></video><audio src="https://cdn.other.example/a.mp3"></audio>');
@@ -115,6 +127,17 @@ final class WebImportMediaTest extends DatabaseTestCase
         [$state, $build] = $this->importPage('<video src="/movies/film.mp4"></video>', false);
         $this->assertSame([0, ['video_file']], [(int) $this->db()->value('SELECT COUNT(*) FROM {media}'), array_column($state['attention'], 'kind')]);
         $this->assertStringContainsString('[Video from the old page', $build);
+    }
+
+    public function testWithoutImagesALinkToAVideoLosesTheOldAddress(): void
+    {
+        $this->old->put('movies/intro.mp4', self::MP4);
+        [$state, $build, $text] = $this->importPage('<p><a href="/movies/intro.mp4">Watch the intro</a> <a href="/audio/hello.mp3">Listen</a> <a href="/files/list.pdf">Prices</a></p>', false);
+        $this->assertStringContainsString('Watch the intro', $text, 'the words stay');
+        $this->assertStringNotContainsString('intro.mp4', $build . $text, 'the old address does not');
+        $this->assertStringNotContainsString('hello.mp3', $build . $text);
+        $this->assertStringContainsString('list.pdf', $text, 'a document keeps its address as before');
+        $this->assertSame([0, ['video_file', 'audio_file']], [(int) $this->db()->value('SELECT COUNT(*) FROM {media}'), array_column($state['attention'], 'kind')]);
     }
 
     public function testMediaAddressesAreTheOldSitesOwn(): void

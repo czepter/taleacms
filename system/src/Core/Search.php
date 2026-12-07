@@ -76,10 +76,19 @@ final class Search
         return array_values(array_filter(self::tokens($q), self::isIndexed(...)));
     }
 
-    /** Whether a query can be searched: three characters, or one letter of a script written without spaces (a single Chinese character is a word). */
+    /**
+     * Whether a query can be searched: at least one word of three characters, or one letter of a script written without spaces (a single Chinese
+     * character is a word). The words are counted after the query is normalised: "a!!" and "a b" would match almost every text.
+     */
     public static function isQuery(string $q): bool
     {
-        return mb_strlen($q) >= 3 || self::isSpaceless($q);
+        foreach (self::tokens($q) as $token) {
+            if (mb_strlen($token) >= 3 || self::isSpaceless($token)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

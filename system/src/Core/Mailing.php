@@ -262,6 +262,7 @@ final class Mailing
         if ($db->run("UPDATE {newsletters} SET status = 'sending', started_at = NOW(), notice = '', outcomes = '', html = ?, text = ? WHERE id = ? AND status IN ('draft', 'scheduled')", [$html, $text, $n['id']])->rowCount() === 0) {
             return;
         }
+        NewsletterStarts::record($db, (string) ($n['public_id'] ?? '')); // a restore of an older backup must not send it again
         // the audience of this moment: the addresses on the suppression list belong to it but are not written to (counted as skipped)
         $people = MailingAudience::count($db, $app->settings(), (string) $n['audience']);
         foreach (array_chunk($people['ids'], 500) as $ids) {
@@ -276,6 +277,9 @@ final class Mailing
     {
         if (MailingAudience::refusal($app->settings(), (string) $n['audience']) !== null) {
             return 'audience';
+        }
+        if (self::sender($app->settings()) === []) {
+            return 'company'; // the footer must say who sends it: checked at the start as well as at the click (the details may have been cleared since)
         }
 
         return null;
@@ -317,7 +321,7 @@ final class Mailing
                 continue;
             }
             // claim the row first: a concurrent call does not send the same e-mail twice
-            if ($db->run('UPDATE {newsletter_queue} SET next_attempt = NOW() + INTERVAL 10 MINUTE, attempts = attempts + 1 WHERE id = ? AND next_attempt <= NOW()', [$q['id']])->rowCount() === 0) {
+            if (!self::claim($db, (int) $q['id'])) {
                 continue;
             }
             // not written to: unsubscribed in the meantime, or on the suppression list (erased, unsubscribed, bounced). Counted as skipped, so recipients = sent + failed + skipped
@@ -333,7 +337,9 @@ final class Mailing
             $ok = Mail::deliverNow($s, (string) $q['email'], (string) $n['subject'],
                 str_replace(self::UNSUBSCRIBE, $unsubscribe, (string) $n['text']), str_replace(self::UNSUBSCRIBE, e($unsubscribe), (string) $n['html']),
                 ['List-Unsubscribe' => '<' . $unsubscribe . '>', 'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click']);
-            $n['outcomes'] = MailingControl::push((string) $n['outcomes'], $ok);
+            if ($ok || !Mail::$bounced) {
+                $n['outcomes'] = MailingControl::push((string) $n['outcomes'], $ok); // a dead mailbox is the list's fault, not the server's: it does not count for the brake
+            }
             if ($ok) {
                 $db->update('newsletter_queue', ['sent_at' => date('Y-m-d H:i:s'), 'next_attempt' => null, 'error' => ''], ['id' => $q['id']]);
                 $db->run('UPDATE {newsletters} SET sent_count = sent_count + 1 WHERE id = ?', [$id]);
@@ -369,6 +375,16 @@ final class Mailing
         $db->run("DELETE FROM {newsletter_queue} WHERE newsletter_id IN (SELECT id FROM {newsletters} WHERE status IN ('sent', 'cancelled') AND finished_at < NOW() - INTERVAL 1 DAY)");
 
         return $sent;
+    }
+
+    /**
+     * Claims one queue row for this run: only while its newsletter is still being sent (a pause or a cancel during the run stops the rest of the
+     * batch) and only once (a concurrent call does not send the same e-mail twice).
+     */
+    public static function claim(Db $db, int $queueId): bool
+    {
+        return $db->run("UPDATE {newsletter_queue} SET next_attempt = NOW() + INTERVAL 10 MINUTE, attempts = attempts + 1
+            WHERE id = ? AND next_attempt <= NOW() AND newsletter_id IN (SELECT id FROM {newsletters} WHERE status = 'sending')", [$queueId])->rowCount() > 0;
     }
 
     /** A failed attempt: another one later, or – after the last – given up and counted as failed. @param array<string, mixed> $q */
