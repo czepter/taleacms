@@ -310,12 +310,18 @@ final class Settings
         if (in_array($key, Vault::SETTINGS, true)) {
             $value = Vault::sealValue($this, $value);
         }
-        $this->db->upsert('settings', ['name' => $key, 'value' => $value], ['name']);
-        if ($this->values !== null) {
-            $this->values[$key] = $value;
-        }
+        $this->setStored($key, $value);
         if ($key === 'news_slug') {
             Routes::setNewsSlug($value);
+        }
+    }
+
+    /** Writes a value exactly as it is to be stored (already sealed where it must be): putting back what raw() read. */
+    public function setStored(string $key, string $stored): void
+    {
+        $this->db->upsert('settings', ['name' => $key, 'value' => $stored], ['name']);
+        if ($this->values !== null) {
+            $this->values[$key] = $stored;
         }
     }
 }

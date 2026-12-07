@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Admin;
 
 use Talea\Core\Settings;
+use Talea\Core\Vault;
 
 /**
  * The settings a stolen session must not be able to change without proving who is at the keyboard (Auth::requireFresh): what runs
@@ -77,6 +78,43 @@ final class SensitiveSettings
         }
 
         return $values;
+    }
+
+    /**
+     * The sealed secrets among $keys exactly as they are stored (the "before" of a save, next to snapshot()). A sealed value that cannot be
+     * opened reads as empty, so putting back what snapshot() read would erase it for good: restore() puts the stored value back instead.
+     *
+     * @param list<string> $keys
+     * @return array<string, string>
+     */
+    public static function stored(Settings $settings, array $keys): array
+    {
+        $stored = [];
+        foreach (self::among($keys) as $key) {
+            if (in_array($key, Vault::SETTINGS, true) && Vault::isSealed($settings->raw($key))) {
+                $stored[$key] = $settings->raw($key);
+            }
+        }
+
+        return $stored;
+    }
+
+    /**
+     * Puts the "before" of a refused save back: a sealed secret as it was stored, any other value as snapshot() read it.
+     *
+     * @param list<string> $keys
+     * @param array<string, string> $before from snapshot()
+     * @param array<string, string> $stored from stored()
+     */
+    public static function restore(Settings $settings, array $keys, array $before, array $stored): void
+    {
+        foreach ($keys as $key) {
+            if (isset($stored[$key])) {
+                $settings->setStored($key, $stored[$key]);
+            } else {
+                $settings->set($key, $before[$key]);
+            }
+        }
     }
 
     /**
