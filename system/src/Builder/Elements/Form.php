@@ -8,6 +8,7 @@ use Talea\Core\Antispam;
 use Talea\Builder\Build;
 use Talea\Builder\Context;
 use Talea\Builder\Element;
+use Talea\Builder\FormAttributes;
 use Talea\Builder\FormLogic;
 
 /**
@@ -765,8 +766,8 @@ final class Form extends Element
                 }
                 $checked = in_array((string) $m, $given, true) ? ' checked' : '';
                 $input = $multiple
-                    ? '<input type="checkbox" name="' . $displayName . '[]" value="' . e((string) $m) . '"' . ($amounts ? self::priceAttribute($price) : '') . $checked . $marking . '>'
-                    : '<input type="radio" name="' . $displayName . '" value="' . e((string) $m) . '"' . ($amounts ? self::priceAttribute($price) : '') . $checked . ($j === 0 ? $required . $marking : '') . '>';
+                    ? '<input type="checkbox" name="' . $displayName . '[]" value="' . e((string) $m) . '"' . ($amounts ? FormAttributes::priceData($price) : '') . $checked . $marking . '>'
+                    : '<input type="radio" name="' . $displayName . '" value="' . e((string) $m) . '"' . ($amounts ? FormAttributes::priceData($price) : '') . $checked . ($j === 0 ? $required . $marking : '') . '>';
                 $options .= '<label>' . $input . $picture . ($tiles ? '<span>' . e((string) $m) . '</span>' : ' ' . e((string) $m)) . '</label>';
                 $j++;
             }
@@ -784,16 +785,16 @@ final class Form extends Element
             $step = self::price($field['step'] ?? '');
             $step = $step > 0 ? $step : 1.0;
 
-            return '<p class="tl-field tl-range"><label for="' . $id . '">' . $labelText . $star . '</label><span class="tl-range-row"><input id="' . $id . '" name="' . $displayName . '" type="range" min="' . self::plain($min) . '" max="' . self::plain($max)
-                . '" step="' . self::plain($step) . '" value="' . self::plain($min) . '"'
+            return '<p class="tl-field tl-range"><label for="' . $id . '">' . $labelText . $star . '</label><span class="tl-range-row"><input id="' . $id . '" name="' . $displayName . '" type="range" min="' . FormAttributes::number($min) . '" max="' . FormAttributes::number($max)
+                . '" step="' . FormAttributes::number($step) . '" value="' . FormAttributes::number($min) . '"'
                 . ($amounts && self::price($field['unit_price'] ?? '') != 0.0 ? ' data-price-per="' . self::price($field['unit_price']) . '"' : '') . $required . $marking
-                . '><output for="' . $id . '">' . self::plain($min) . '</output></span>' . $message . '</p>';
+                . '><output for="' . $id . '">' . FormAttributes::number($min) . '</output></span>' . $message . '</p>';
         }
         $label = '<label for="' . $id . '">' . $labelText . $star . '</label>';
         $input = match ($field['type']) {
             'textarea' => '<textarea id="' . $id . '" name="' . $displayName . '" maxlength="5000"' . $required . $marking . '>' . e((string) ($given[0] ?? '')) . '</textarea>',
             'select' => '<select id="' . $id . '" name="' . $displayName . '"' . $required . $marking . '><option value="">' . e(t('— choose —')) . '</option>'
-                . implode('', array_map(fn (string|int $m, float $price): string => '<option' . ($amounts ? self::priceAttribute($price) : '') . (in_array((string) $m, $given, true) ? ' selected' : '') . '>' . e((string) $m) . '</option>', array_keys($prices = self::optionPrices($field)), $prices)) . '</select>',
+                . implode('', array_map(fn (string|int $m, float $price): string => '<option' . ($amounts ? FormAttributes::priceData($price) : '') . (in_array((string) $m, $given, true) ? ' selected' : '') . '>' . e((string) $m) . '</option>', array_keys($prices = self::optionPrices($field)), $prices)) . '</select>',
             'date' => '<input id="' . $id . '" name="' . $displayName . '" type="date"' . $valueAttribute . $required . $marking . '>',
             'number' => '<input id="' . $id . '" name="' . $displayName . '" type="number" step="any" inputmode="decimal"' . $valueAttribute
                 . ($amounts && self::price($field['unit_price'] ?? '') != 0.0 ? ' data-price-per="' . self::price($field['unit_price']) . '"' : '') . $required . $marking . '>',
@@ -804,23 +805,10 @@ final class Form extends Element
                     : t('Up to %d MB: PDF, image, document or ZIP.', (int) (self::MAX_ATTACHMENT / 1048576))) . '</small>',
             // phone: the same rule as on the server (Front\Forms), the browser checks it right away; the pattern is valid with the v flag too
             'tel' => '<input id="' . $id . '" name="' . $displayName . '" type="tel" autocomplete="tel" maxlength="30" pattern="' . self::PHONE_PATTERN . '" title="' . e(t('Phone number, for example +44 20 7946 0958.')) . '"' . $valueAttribute . $required . $marking . '>',
-            default => '<input id="' . $id . '" name="' . $displayName . '" type="' . ($field['type'] === 'email' ? 'email" autocomplete="email' : 'text' . self::autocomplete($field['label'])) . '" maxlength="300"' . $valueAttribute . $required . $marking . '>',
+            default => '<input id="' . $id . '" name="' . $displayName . '" type="' . ($field['type'] === 'email' ? 'email" autocomplete="email' : 'text' . FormAttributes::autocomplete($field['label'])) . '" maxlength="300"' . $valueAttribute . $required . $marking . '>',
         };
 
         return '<p class="tl-field">' . $label . $input . $message . '</p>';
-    }
-
-    /**
-     * Autocomplete of a text field by its label (WCAG 1.3.5): name and company. The field type stays "text",
-     * so that forms built earlier keep working.
-     */
-    private static function autocomplete(string $labelText): string
-    {
-        return match (true) {
-            (bool) preg_match('/^(vaše |celé |your |full )?(jméno|name)\b/iu', trim($labelText)) => '" autocomplete="name', // check-english: allow
-            (bool) preg_match('/^(firma|společnost|název firmy|company|organi[sz]ation)\b/iu', trim($labelText)) => '" autocomplete="organization', // check-english: allow
-            default => '',
-        };
     }
 
     /** @return list<string> options of a select or radio buttons */
@@ -872,18 +860,6 @@ final class Form extends Element
 
         return '<p class="tl-field tl-estimate" data-estimate data-base="' . $base . '" data-currency="' . e($currency) . '"><span>' . e((string) $field['label']) . '</span> <output aria-live="polite">'
             . e(self::money($base, $currency, $prefix)) . '</output><small class="tl-field-help">' . e(t('An estimate from your answers – the final price follows in our reply.')) . '</small></p>';
-    }
-
-    /** A number for an attribute: 10 not 10.0. */
-    private static function plain(float $n): string
-    {
-        return $n == floor($n) && abs($n) < 1e12 ? (string) (int) $n : (string) $n;
-    }
-
-    /** The price of an option for the estimate script; nothing without one. */
-    private static function priceAttribute(float $price): string
-    {
-        return $price != 0.0 ? ' data-price="' . $price . '"' : '';
     }
 
     /** A price written by the administrator ("1 200", "12,50") as a number; 0 when empty or not a number. */
