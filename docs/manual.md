@@ -108,7 +108,8 @@ page**, on the left the **Add / Structure** panel, on the right the properties o
 - **Decorative images:** switch **Decorative image** on an Image, Gallery or Hotspots image that adds nothing to the content (a
   pattern, a flourish). It prints an empty description and is hidden from screen readers, so the description field and the
   pre-publish check for it go away. An image that is a link still needs a description: a link has to have a name, so it is
-  flagged. Imports and *build from HTML* never mark an image decorative; that is your decision.
+  flagged, in the pre-publish check as well as in the page check and the SEO marks of the preview. Imports and *build from HTML*
+  never mark an image decorative; that is your decision.
 - **Classes:** in the **Advanced** tab, give an element a class (e.g. `karta`). A class style applies to every element with
   that class across the site – ideal for a repeated look.
 - **Shortcuts:** Ctrl+Z undo, Ctrl+Shift+Z redo, Ctrl+D duplicate, Ctrl+C / Ctrl+V copy and paste (even between pages),
