@@ -14,7 +14,18 @@
 $user = $app->auth()->user();
 $keys = $user !== null && $app->auth()->workingKeys((int) $user['user_id']) !== [];
 $only = $user !== null && $app->auth()->passkeyOnly($user);
+// the row that stands for an operator of the installation in a client's site (Core\Owners::operatorRow) has a password nobody knows and no passkey:
+// only the handoff from the owner console proves it, and that proof counts for ten minutes
+$operator = $user !== null && ($user['operator_user_id'] ?? null) !== null;
 ?>
+<?php if ($operator): ?>
+<div class="row"><span class="caption"><?= e(t('Confirmation')) ?></span><div>
+	<span class="help"><?= e(t('This account is an operator’s way into the site and has no password. To confirm this step, open the site again from the owner console (Owners → Open this site).')) ?></span>
+<?php if (!empty($error)): ?>
+	<span class="error-field" role="alert"><?= e($error) ?></span>
+<?php endif ?>
+</div></div>
+<?php return; endif ?>
 <?php if ($only): ?>
 <div class="row"><label for="<?= e($id) ?>-backup"><?= e(t('Backup code')) ?></label><div>
 	<input class="textfield" type="text" id="<?= e($id) ?>-backup" name="backup_code" size="30" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" data-reauth-input<?= !empty($passkeyAdd) ? ' data-passkey-backup' : '' ?>>
