@@ -69,6 +69,19 @@ final class SearchTest extends TestCase
         $this->assertSame(['好'], Search::tokens('好'));
     }
 
+    public function testTheLengthRuleCountsTheWordsNotTheCharactersTyped(): void
+    {
+        $this->assertFalse(Search::isQuery('a!!'), 'one letter and punctuation is no query');
+        $this->assertFalse(Search::isQuery('a b'), 'two one-letter words would match almost every text');
+        $this->assertFalse(Search::isQuery('  a  '));
+        $this->assertFalse(Search::isQuery('!?'));
+        $this->assertTrue(Search::isQuery('a bcd'), 'one word of three letters is enough');
+        $this->assertTrue(Search::isQuery('abc'));
+        $this->assertTrue(Search::isQuery('c++ code'));
+        $this->assertTrue(Search::isQuery('好!'), 'a single Chinese character is still a word');
+        $this->assertTrue(Search::isQuery('a 好'));
+    }
+
     public function testTheConditionPerEngine(): void
     {
         [$sql, $params] = Search::condition(new MySql(), 'Nábřeží se', 'search_text'); // check-english: allow
