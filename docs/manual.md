@@ -647,11 +647,28 @@ changed titles and says plainly when the old site could not be reached.
 
 **What comes over from an old page.** Besides text and images, forms, questions and answers, tabs, videos, maps, embedded
 booking pages, forms and players and counters become their builder elements; a form the old page draws with a script, a
-video file or a frame of an unknown service leaves a bracketed placeholder where it was, and **Needs your attention** lists
-them. PDF and office documents the page links to on the old site go into Media together with the images (at most 10 a
-page, 200 an import), the old page's `<title>` becomes its SEO title when it differs from the heading, and its share image
-the page's image. Claude reads an old page section by section with `read_old_page` (colours, fonts, HTML) to rebuild its
+video or sound file that could not be brought over or a frame of an unknown service leaves a bracketed placeholder where it
+was, and **Needs your attention** lists them. PDF and office documents the page links to on the old site go into Media
+together with the images, and so do its video and sound files (`<video>`, `<audio>` and links to mp4, webm, mp3, m4a, ogg
+and wav files): they play in the Video element and never point at the old host again (at most 10 files a page, 200 an
+import, 15 MB each, only from the old site's own domain; a larger file or one on another host is left out with a note). The
+old page's `<title>` becomes its SEO title when it differs from the heading, and its share image the page's image. Claude reads an old page section by section with `read_old_page` (colours, fonts, HTML) to rebuild its
 layout.
+
+**A page that stalls the import.** When the server stops the import twice on the same page without that page getting any
+further, the page is skipped, named in the result (in the admin and as `stalled` in `import_website`) and the rest of the
+site comes in; a heavy page that keeps downloading files is finished, not skipped. **Old addresses already in use** are
+listed too (`addresses_in_use` over MCP): when a live page, news item or category of this site already answers at an old
+address, no redirect is written and no link is changed, so you decide which one keeps the address.
+
+**Deleting files from Media.** A file with an imported name (spaces, accents, brackets) can be deleted like any other. When
+the server does not let the file go, its row stays in Media with a message instead of disappearing from the list while the
+file lingers on the disk.
+
+**The migration report** (**Check the move**, `migration_report`) recognises an old blog address as the news list, a
+category or a tag page, counts a news item's lead image among its images and no longer takes a list wrapped in a form for a
+contact form. The `migrate_site` prompt ends with one block of known limits (file sizes, own-domain files only, forms drawn
+by scripts, accounts and shops) to hand over to the owner.
 
 **Administration → Import and export → WordPress:** upload a WordPress export (Tools → Export, an XML file). The import
 turns posts into news, pages optionally **straight into the builder**, downloads images into Media and creates redirects
