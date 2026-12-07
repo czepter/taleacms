@@ -350,6 +350,13 @@ final class WebImport
             // the picture the old page showed in a share (og:image) is the page's own share image
             $shared = $page['share_image'] !== '' ? $this->image($page['share_image'], $page['title'], $state) : null;
             $seo['image'] = $shared === null ? '' : (string) $shared['image_path'];
+        } else {
+            // nothing is downloaded, and yet a video or sound of the old site is not left pointing at its host
+            $files = new WebImportFiles($this->db, WebImportFiles::downloader((string) $state['web']), $this->author, $this->base, null, '/' . $old, $tongue);
+            $page['content'] = $files->leaveOut($page['content'], $state);
+            foreach ($page['widgets'] as $i => $widget) {
+                $page['widgets'][$i]['html'] = $widget['html'] === '' ? '' : $files->leaveOut($widget['html'], $state);
+            }
         }
         $page['seo'] = $seo;
         if ($seo['seo_title'] !== '' || $seo['image'] !== '') {

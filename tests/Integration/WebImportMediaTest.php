@@ -117,6 +117,17 @@ final class WebImportMediaTest extends DatabaseTestCase
         $this->assertStringContainsString('[Video from the old page', $build);
     }
 
+    public function testWithoutImagesALinkToAVideoLosesTheOldAddress(): void
+    {
+        $this->old->put('movies/intro.mp4', self::MP4);
+        [$state, $build, $text] = $this->importPage('<p><a href="/movies/intro.mp4">Watch the intro</a> <a href="/audio/hello.mp3">Listen</a> <a href="/files/list.pdf">Prices</a></p>', false);
+        $this->assertStringContainsString('Watch the intro', $text, 'the words stay');
+        $this->assertStringNotContainsString('intro.mp4', $build . $text, 'the old address does not');
+        $this->assertStringNotContainsString('hello.mp3', $build . $text);
+        $this->assertStringContainsString('list.pdf', $text, 'a document keeps its address as before');
+        $this->assertSame([0, ['video_file', 'audio_file']], [(int) $this->db()->value('SELECT COUNT(*) FROM {media}'), array_column($state['attention'], 'kind')]);
+    }
+
     public function testMediaAddressesAreTheOldSitesOwn(): void
     {
         $html = '<video src="/a.mp4"><source src="https://old.example/b.webm"></video><audio><source src="//cdn.example/c.mp3"></audio><a href="/d.mp3">d</a><a href="/e.pdf">e</a>';
