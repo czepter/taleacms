@@ -27,6 +27,7 @@ final class Health
         foreach (['pdo_' . $db->dialect()->name() => t('database'), 'mbstring' => t('text with diacritics'), 'gd' => t('image processing')] as $ext => $purpose) {
             $add(t('Server'), t('Extension %s', $ext), extension_loaded($ext), extension_loaded($ext) ? $purpose : t('%s - missing', $purpose));
         }
+        $add(t('Server'), t('Extension %s', 'fileinfo'), Files::finfoAvailable() ? 'ok' : 'warning', Files::finfoAvailable() ? t('checking that an uploaded file is what it claims to be') : t('checking that an uploaded file is what it claims to be - missing: forms then accept only PDF, images, ZIP and Office files by their first bytes'));
         foreach (['exif' => t('correct rotation of photos from phones'), 'intl' => t('language-aware sorting'), 'curl' => t('notifying search engines about new content')] as $ext => $purpose) {
             $add(t('Server'), t('Extension %s', $ext), extension_loaded($ext) ? 'ok' : 'warning', extension_loaded($ext) ? $purpose : t('%s - installing it is recommended', $purpose));
         }
