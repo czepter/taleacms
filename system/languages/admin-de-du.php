@@ -32,6 +32,7 @@ return [
     '%s is published: after the import its address shows nothing until you publish the imported page.' => '%s ist veröffentlicht: Nach dem Import zeigt die Adresse nichts, bis du die importierte Seite veröffentlichst.',
     '%s now loads on every page right away: the site has no cookie bar. Visitors in the EU must agree first – switch the bar on under Settings → Privacy and cookies.' => '%s lädt jetzt sofort auf jeder Seite: Die Website hat keinen Cookie-Banner. Besucher in der EU müssen zuerst zustimmen – schalte den Banner unter Einstellungen → Datenschutz und Cookies ein.',
     '%s pages found. They will be imported as hidden pages; nothing changes for visitors until you publish them.' => '%s Seiten gefunden. Sie werden als verborgene Seiten importiert; für Besucher ändert sich nichts, bis du sie veröffentlichst.',
+    '%s pages kept stopping the import and were skipped. The rest of the site came in; add these pages by hand or import them again later.' => '%s Seiten haben den Import immer wieder angehalten und wurden übersprungen. Der Rest der Website ist drin; lege diese Seiten von Hand an oder importiere sie später noch einmal.',
     '%s – password: %s' => '%s – Passwort: %s',
     '%s – the registry does not publish the expiry date; check it with your registrar' => '%s – die Registry veröffentlicht das Ablaufdatum nicht; prüfe es bei deinem Registrar',
     '%s: SMTP guide' => '%s: SMTP-Anleitung',

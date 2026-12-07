@@ -188,6 +188,8 @@ trait MediaTools
             'kept' => $state['kept'] ?? new \stdClass(),
             'attention' => array_map(fn (array $a): string => $a['path'] . ' – ' . sprintf(\Talea\Core\WebImportWidgets::ATTENTION[$a['kind']] ?? $a['kind'], $a['host']), $state['attention'] ?? []),
             'failures' => $state['errors'],
+            // pages that stopped the import twice without getting anywhere were skipped (Core\WebImportStalls): tell the user, the rest of the site is in
+            'stalled' => array_column($state['stalled'] ?? [], 'path'),
             'addresses' => $state['phase'] === 'preview' ? array_map(fn (string $u): string => '/' . \Talea\Core\WebImport::path($u), array_slice($urls, 0, 50)) : [],
             // the installer's starter pages an imported page would take the address of (the preview), and what the import did with them
             'starter_pages' => $state['phase'] === 'preview' ? array_map(fn (array $c): array => ['old_address' => $c['old'], 'page' => ['id' => $c['public_id'], 'title' => $c['title'], 'address' => $c['address']],
@@ -196,8 +198,8 @@ trait MediaTools
             'next' => match ($state['phase']) {
                 'finding', 'import' => 'Call again with the same import id.',
                 'preview' => 'Show the user what was found – and the starter_pages: an untouched starter page at an old address goes to the trash (30 days) and the imported page takes its address, the home page never; to keep one pass keep_starter_pages (old addresses) or replace_starter_pages false. On their instruction call again with confirm: true.',
-                default => 'Done: the pages are hidden – check them with list_pages, go through attention with the user (a placeholder in brackets marks each place), put the ones to keep in the menu and publish them on the user\'s instruction. starter_pages_result says which starter pages were replaced or kept.',
-            }] + \Talea\Mcp\Untrusted::mark(['addresses', 'failures', 'starter_pages', 'starter_pages_result', 'redirects_written', 'parents', 'attention']);
+                default => 'Done: the pages are hidden – check them with list_pages, go through attention with the user (a placeholder in brackets marks each place), put the ones to keep in the menu and publish them on the user\'s instruction. starter_pages_result says which starter pages were replaced or kept. stalled lists pages that kept stopping the import and were skipped: the rest of the site is in; add those pages by hand or import them again later.',
+            }] + \Talea\Mcp\Untrusted::mark(['addresses', 'failures', 'stalled', 'starter_pages', 'starter_pages_result', 'redirects_written', 'parents', 'attention']);
     }
 
     /** upload_file */

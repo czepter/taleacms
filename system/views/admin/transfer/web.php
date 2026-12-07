@@ -67,6 +67,11 @@ $urls = array_keys($state['urls']);
 <?php foreach ($state['attention'] as $a): ?><li><?= e($a['path'] . ' – ' . t(Talea\Core\WebImportWidgets::ATTENTION[$a['kind']] ?? $a['kind'], $a['host'])) ?></li><?php endforeach ?>
 </ul></div>
 <?php endif ?>
+<?php if (!empty($state['stalled'])): ?>
+<div class="notice notice-warning"><p><strong><?= e(t('%s pages kept stopping the import and were skipped. The rest of the site came in; add these pages by hand or import them again later.', (int) ($v['stalled'] ?? count($state['stalled'])))) ?></strong></p><ul>
+<?php foreach ($state['stalled'] as $row): ?><li><?= e($row['path']) ?></li><?php endforeach ?>
+</ul></div>
+<?php endif ?>
 <?= $app->view->render('admin/transfer/starters', ['choices' => null, 'result' => $state['starters'] ?? null]) ?>
 <?php if (!empty($state['moved'])): ?>
 <details class="advanced"><summary><?= e(t('Redirects written (%s)', (int) $v['redirects'])) ?></summary><ul>

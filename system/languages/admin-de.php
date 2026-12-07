@@ -164,6 +164,7 @@ return [
     '%s page views' => '%s Seitenaufrufe',
     '%s pages could not be imported' => '%s Seiten konnten nicht importiert werden',
     '%s pages found. They will be imported as hidden pages; nothing changes for visitors until you publish them.' => '%s Seiten gefunden. Sie werden als verborgene Seiten importiert; für Besucher ändert sich nichts, bis Sie sie veröffentlichen.',
+    '%s pages kept stopping the import and were skipped. The rest of the site came in; add these pages by hand or import them again later.' => '%s Seiten haben den Import immer wieder angehalten und wurden übersprungen. Der Rest der Website ist drin; legen Sie diese Seiten von Hand an oder importieren Sie sie später noch einmal.',
     '%s posts or pages share an address with another one – the second gets a number (slug-2).' => '%s Beiträge oder Seiten teilen sich eine Adresse mit einem anderen – der zweite bekommt eine Nummer (adresse-2).',
     '%s published pages have not appeared in search yet.' => '%s veröffentlichte Seiten sind in der Suche noch nicht aufgetaucht.',
     '%s runs version %s.' => '%s läuft mit Version %s.',

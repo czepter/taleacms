@@ -56,9 +56,20 @@ final class WebImport
     private const string NOISE_NAMES = '/cookie|consent|gdpr|popup|modal|newsletter|share|sharing|social|breadcrumb|comment|related|sidebar|(?<![\w-])widget|skip-link|screen-reader/i';
 
     private float $end = 0.0;
+    private float $seconds = self::SECONDS;
+    private float $grace = self::DOWNLOAD_GRACE;
 
     public function __construct(private readonly Db $db, private readonly Settings $settings, private readonly int $author, private readonly ImageDownloader $downloader, private readonly string $base = '')
     {
+    }
+
+    /** A time budget of its own for every step: a host with a short time limit, or a test. Returns the importer. */
+    public function withTime(float $seconds, float $grace): self
+    {
+        $this->seconds = $seconds;
+        $this->grace = $grace;
+
+        return $this;
     }
 
     /* ---------- state ---------- */
@@ -79,7 +90,8 @@ final class WebImport
                 'redirects' => (bool) ($options['redirects'] ?? true), 'news' => (bool) ($options['news'] ?? true),
                 'keep_starters' => null], // ids of the installer's starter pages that stay when an imported page wants their address; null = untouched ones are replaced (Core\StarterPages)
             'starters' => ['replaced' => [], 'kept' => [], 'renamed' => []],
-            'result' => ['pages' => 0, 'articles' => 0, 'images' => 0, 'redirects' => 0, 'skipped' => 0, 'failed' => 0, 'parents' => 0, 'files' => 0],
+            'result' => ['pages' => 0, 'articles' => 0, 'images' => 0, 'redirects' => 0, 'skipped' => 0, 'failed' => 0, 'parents' => 0, 'files' => 0, 'stalled' => 0],
+            'stalls' => [], 'working' => null, 'stalled' => [], // pages that stopped the host: stops counted per address, the page being worked on, the pages given up (Core\WebImportStalls)
             'kept' => [], 'attention' => [], // what arrived as elements, by type; what needs the owner: [kind, old path, host] (Core\WebImportWidgets)
             'paths' => [], // old path => id of the page this run made for it (the parent of a nested address)
             'moved' => [], 'parents' => [], // the redirects written, and the empty parent pages made for nested addresses (listed in the result, at most MAX_LISTED each)
@@ -184,7 +196,7 @@ final class WebImport
     /** @param array<string, mixed> $state */
     public function step(array &$state): void
     {
-        $this->end = microtime(true) + self::SECONDS;
+        $this->end = microtime(true) + $this->seconds;
         match ($state['phase']) {
             'finding' => $this->discover($state),
             'import' => $this->import($state),
@@ -261,16 +273,22 @@ final class WebImport
     private function import(array &$state): void
     {
         $urls = array_keys($state['urls']);
+        WebImportStalls::settle($this->db, $state, $urls); // the last step was stopped on a page? counted, a second stop gives the page up
         while ($state['position'] < count($urls) && microtime(true) < $this->end) {
             $url = $urls[$state['position']];
+            $before = WebImportStalls::begin($this->db, $state, $url);
             try {
                 $this->importPage($url, $state);
             } catch (WebImportPaused) {
-                return; // the page continues in the next step (what it downloaded is remembered); the position stays
+                $state['working'] = null;
+                if (!WebImportStalls::stopped($this->db, $state, $url, $before)) {
+                    return; // the page continues in the next step (what it downloaded is remembered); the position stays
+                }
             } catch (\RuntimeException $e) {
                 $state['result']['failed']++;
                 $state['errors'] = array_slice([...$state['errors'], mb_substr(self::path($url) ?: '/', 0, 120) . ' – ' . t($e->getMessage())], -15);
             }
+            $state['working'] = null;
             $state['position']++;
         }
         if ($state['position'] >= count($urls)) {
@@ -584,7 +602,7 @@ final class WebImport
     /** May this page still start a download in this step? (Without a step – a page imported on its own – always.) */
     private function mayDownload(): bool
     {
-        return $this->end === 0.0 || microtime(true) < $this->end + self::DOWNLOAD_GRACE;
+        return $this->end === 0.0 || microtime(true) < $this->end + $this->grace;
     }
 
     /**
