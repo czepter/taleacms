@@ -74,9 +74,17 @@ function check() {
 	const findings = [];
 	const headings = [];
 	const tags = (x) => typeof x === 'string' && x.includes('{{');
-	(function walk(children, item) {
+	// the keys the item of this template has: its fields and, for a collection, the built-in values – Builder\Check::itemKeys
+	const itemKeys = D.detail_collection ? [...(D.detail_collection.builtin === false ? [] : ['name', 'url', 'date', 'seo']), ...(D.detail_collection.fields || []).map((f) => f.key)] : null;
+	const knownKey = (k) => { const m = /^(.+)_(?:url|seo|iso|name|raw|line|count)$/.exec(k); return itemKeys.includes(k) || (!!m && itemKeys.includes(m[1])); };
+	(function walk(children, item, keys) {
 		children.forEach((p) => {
 			const o = p.content || {};
+			// "filled" reads the item around the element: without one nothing is filled and the element never shows – Builder\Check::builds
+			const filled = p.conditions && Array.isArray(p.conditions.filled) ? p.conditions.filled : [];
+			if (filled.length && !item) { findings.push([p.id, T('The display condition “filled” needs an item (a collection item template, a Collection list or a component) – there is none here, so this element never appears.')]); }
+			const unknown = filled.length && item && keys ? filled.filter((f) => !knownKey(f)) : [];
+			if (unknown.length) { findings.push([p.id, T('The display condition “filled” names %s, which this item does not have – check the spelling.').replace('%s', () => unknown.map((f) => '“' + f + '”').join(', '))]); }
 			// a {{field}} as the filter value reads the item the page shows (related content) – Builder\Check::builds
 			if (p.type === 'collection_list' && o.filter_field && tags(o.filter_value) && !item) { findings.push([p.id, T('The list is filtered by a value from an item, but there is no item here (only an item page, another list or a component has one) – nothing fills the filter and every item shows.')]); }
 			if (p.type === 'button' && (!o.link || o.link === '#')) { findings.push([p.id, T('The button “%s” leads nowhere – add a link.').replace('%s', o.text || '')]); }
@@ -93,9 +101,9 @@ function check() {
 			// a component use brings the headings of its component (a hero component usually carries the page's h1) – Builder\Check::outline
 			const component = p.type === 'component' && (D.components || []).find((k) => String(k.id) === String(o.component));
 			if (component) { (component.outline || []).forEach(([n, t]) => headings.push([p.id, n, t])); }
-			if (p.children) { walk(p.children, item || p.type === 'collection_list'); }
+			if (p.children) { walk(p.children, item || p.type === 'collection_list', p.type === 'collection_list' ? null : keys); }
 		});
-	})(state.build.children, !!D.detail_collection);
+	})(state.build.children, !!D.detail_collection, itemKeys);
 	findings.push(...contrastCheck());
 	if (D.page.headings) {
 		const h1 = headings.filter((n) => n[1] === 1);

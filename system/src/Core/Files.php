@@ -170,14 +170,32 @@ final class Files
             'thumb_path' => '', 'thumb_width' => 0, 'thumb_height' => 0, 'name' => mb_substr($name, 0, 150)];
     }
 
-    /** Deletes an attachment, also a copy waiting for approval (Core\MediaStaging). */
-    public static function delete(string $path): void
+    /**
+     * Deletes an attachment, also a copy waiting for approval (Core\MediaStaging).
+     *
+     * @return bool false when a file is still there because the server would not remove it (the permissions of the media folder)
+     */
+    public static function delete(string $path): bool
     {
+        $gone = true;
         foreach ([TALEA_ROOT, MediaStaging::root(true)] as $root) {
             if (preg_match('#^media/' . MediaFolder::OWNER . '\d{4}/\d{2}/[a-z0-9-]+\.(' . implode('|', self::FILE_EXTENSIONS) . ')$#', $path) && is_file($root . '/' . $path)) {
-                unlink($root . '/' . $path);
+                $gone = @unlink($root . '/' . $path) && $gone;
             }
         }
+
+        return $gone;
+    }
+
+    /**
+     * Removes what a Media entry holds on disk – the image with its variants or the attachment. False when something is still there:
+     * the entry then stays in Media (with a message) instead of vanishing while its file lives on.
+     */
+    public static function remove(string $imagePath, string $thumbPath = ''): bool
+    {
+        $images = Images::delete($imagePath, $thumbPath);
+
+        return self::delete($imagePath) && $images;
     }
 
     public static function size(int $byteCount): string

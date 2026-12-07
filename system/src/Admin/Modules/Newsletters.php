@@ -5,14 +5,18 @@ declare(strict_types=1);
 namespace Talea\Admin\Modules;
 
 use Talea\Admin\Module;
+use Talea\Core\AudienceChanged;
 use Talea\Core\Language;
 use Talea\Core\Mailing;
+use Talea\Core\MailingAudience;
+use Talea\Core\MailingControl;
 use Talea\Core\Response;
 
 /**
  * Newsletters (Newsletter extension): the latest news to confirmed subscribers, in one template styled by the design
  * system (Core\Mailing). Anyone with the module writes drafts and sends tests; sending to subscribers needs the
- * publishing permission, like publishing a page.
+ * publishing permission, like publishing a page. A newsletter on its way can be paused by anyone with the module; resuming and
+ * cancelling it are for people who may send (not for Claude: Mcp has pause_newsletter only).
  */
 final class Newsletters extends Module
 {
@@ -39,7 +43,7 @@ final class Newsletters extends Module
         $last = $this->db->one('SELECT subject, preheader, intro, news_mode, news_count, button_label, button_url, language FROM {newsletters} ORDER BY id DESC LIMIT 1');
 
         // a new one starts from the previous one's settings (the intro and button often repeat), with an empty subject
-        $n = ['id' => 0, 'public_id' => '', 'subject' => '', 'preheader' => '', 'status' => 'draft', 'news_ids' => '', 'scheduled_at' => null]
+        $n = ['id' => 0, 'public_id' => '', 'subject' => '', 'preheader' => '', 'status' => 'draft', 'news_ids' => '', 'scheduled_at' => null, 'notice' => '', 'skipped_count' => 0]
             + ($last ?? ['intro' => '', 'news_mode' => 'latest', 'news_count' => 3, 'button_label' => '', 'button_url' => '', 'language' => '']);
         // a kind chosen on the overview (latest news, hand-picked news, message only) presets which news go in
         if (in_array($this->request->get('mode'), ['latest', 'chosen', 'none'], true)) {
@@ -67,7 +71,7 @@ final class Newsletters extends Module
             'subject' => $r->post('subject'), 'preheader' => $r->post('preheader'), 'intro' => $r->post('intro'), 'news_mode' => $r->post('news_mode'),
             'news_count' => $r->postInt('news_count', 3), 'news_ids' => array_values(array_filter(array_map(fn (string $uuid): int => $this->db->internalId('news', $uuid), $r->postList('news_ids')))),
             'button_label' => $r->post('button_label'), 'button_url' => $r->post('button_url'), 'language' => $r->post('language'),
-        ];
+        ] + ($r->post('audience') !== '' ? ['audience' => $r->post('audience')] : []);
         if (($refusal = $this->refuseUnknownId('id', 'The newsletter does not exist.')) !== null) {
             return $refusal;
         }
@@ -114,7 +118,10 @@ final class Newsletters extends Module
             return $this->back('Sending to subscribers needs the publishing permission.', 'edit', ['id' => $this->publicId($id)], 'error');
         }
         try {
-            Mailing::send($this->app, $id, $r->post('when') === 'later' ? $r->post('at') : null);
+            // the number the person saw on the button is the number it goes to: when it changed, nothing is sent and the person confirms again
+            Mailing::send($this->app, $id, $r->post('when') === 'later' ? $r->post('at') : null, $r->post('recipients') !== '' ? $r->postInt('recipients') : null);
+        } catch (AudienceChanged $e) {
+            return $this->back(t('The number of subscribers changed from %d to %d – nothing was sent. Check the new number and confirm again.', $e->confirmed, $e->now), 'edit', ['id' => $this->publicId($id)], 'error');
         } catch (\InvalidArgumentException | \DomainException $e) {
             return $this->back(t($e->getMessage()), 'edit', ['id' => $this->publicId($id)], 'error');
         }
@@ -132,6 +139,48 @@ final class Newsletters extends Module
         }
 
         return $this->back('Scheduling was cancelled – the newsletter is a draft again.', 'edit', ['id' => $this->request->post('id')]);
+    }
+
+    /** Stops a newsletter on its way until a person resumes it. */
+    protected function actionPause(): Response
+    {
+        $id = $this->idParam();
+        if ($this->request->isPost()) {
+            $this->flashChange(MailingControl::pause($this->app, $id), 'The newsletter is paused – nothing goes out until you resume it.');
+        }
+
+        return $this->back('', 'edit', ['id' => $this->publicId($id)]);
+    }
+
+    /** A paused newsletter goes on – with the permission to send. */
+    protected function actionResume(): Response
+    {
+        $id = $this->idParam();
+        if ($this->request->isPost() && $this->app->auth()->canPublish()) {
+            try {
+                $this->flashChange(MailingControl::resume($this->app, $id), 'The newsletter goes on: the e-mails go out in batches each time cron runs.');
+            } catch (\DomainException $e) {
+                $this->app->session->flash('error', t($e->getMessage()));
+            }
+        }
+
+        return $this->back('', 'edit', ['id' => $this->publicId($id)]);
+    }
+
+    /** What was not sent is dropped for good – with the permission to send. */
+    protected function actionCancel(): Response
+    {
+        $id = $this->idParam();
+        if ($this->request->isPost() && $this->app->auth()->canPublish()) {
+            $this->flashChange(MailingControl::cancel($this->app, $id), 'The newsletter was cancelled – what was not sent yet will not be.');
+        }
+
+        return $this->back('', 'edit', ['id' => $this->publicId($id)]);
+    }
+
+    private function flashChange(bool $changed, string $message): void
+    {
+        $this->app->session->flash($changed ? 'ok' : 'error', t($changed ? $message : 'The newsletter is not in a state where this can be done.'));
     }
 
     protected function actionDelete(): Response
@@ -171,9 +220,16 @@ final class Newsletters extends Module
         $news = \Talea\Core\Extensions::isEnabled($s, 'news')
             ? $this->db->all('SELECT news_id, public_id, title, published_at, language FROM {news} WHERE visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL ORDER BY published_at DESC, news_id DESC LIMIT 40') : [];
 
+        // who it can go to and how many each audience is now (the person confirms the number of the saved audience)
+        $audiences = [];
+        foreach (MailingAudience::allowed($s) as $audience) {
+            $audiences[$audience] = MailingAudience::count($this->db, $s, $audience)['mailable'];
+        }
+        $audience = (string) ($n['audience'] ?? MailingAudience::fallback($s, (string) ($n['language'] ?? '')));
+
         return $this->view('form', (int) $n['id'] > 0 ? (string) $n['subject'] : 'New newsletter', [
-            'n' => $n, 'news' => $news, 'languages' => $languages, 'newsEnabled' => \Talea\Core\Extensions::isEnabled($s, 'news'),
-            'confirmed' => Mailing::confirmedCount($this->db), 'problem' => Mailing::problem($this->app), 'canPublish' => $this->app->auth()->canPublish(),
+            'n' => $n + ['audience' => $audience], 'news' => $news, 'languages' => $languages, 'newsEnabled' => \Talea\Core\Extensions::isEnabled($s, 'news'),
+            'audiences' => $audiences, 'confirmed' => $audiences[$audience] ?? 0, 'problem' => Mailing::problem($this->app), 'canPublish' => $this->app->auth()->canPublish(),
             'email' => (string) ($this->app->auth()->user()['email'] ?? ''),
         ]);
     }

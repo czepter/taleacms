@@ -173,6 +173,43 @@ final class OwnerBackupsTest extends DatabaseTestCase
         $this->assertCount(11, Backup::listForOwner($beta), 'the folder holds one over the limit until the next backup prunes it');
     }
 
+    public function testTheDailyJobAppliesTheAgeLimitToEveryOwnersFolder(): void
+    {
+        $db = $this->db();
+        $beta = $db->forOwner('tlb_');
+        $gamma = $db->forOwner('tlc_');
+        $db->pdo()->rollBack(); // backups are files; the settings below are written outside the test's transaction
+        foreach ([$beta, $gamma] as $owner) {
+            foreach (Backup::listForOwner($owner) as $old) {
+                @unlink(OwnerFiles::folder($owner) . '/' . $old['file']); // what other tests made is newer than these
+            }
+        }
+        $made = [];
+        foreach ([[$beta, 60], [$beta, 40], [$beta, 35], [$gamma, 50], [$gamma, 45]] as [$owner, $days]) {
+            $folder = OwnerFiles::folder($owner);
+            $file = Backup::createForOwner($owner);
+            self::$files[] = $folder . '/' . $file;
+            $made[$owner->ownerPrefix][$days] = $folder . '/' . $file;
+        }
+        foreach ($made as $files) { // aged after all were made: making a backup prunes its own folder
+            foreach ($files as $days => $path) {
+                touch($path, time() - $days * 86400);
+            }
+        }
+        $db->upsert('settings', ['name' => 'auto_backups', 'value' => '0'], ['name']);
+        try {
+            Backup::createAutomatic($db, new \Talea\Core\Settings($db)); // nothing is made (switched off): only the age limit runs
+        } finally {
+            $db->run("DELETE FROM {settings} WHERE name = 'auto_backups'");
+        }
+
+        $this->assertFileDoesNotExist($made['tlb_'][60]);
+        $this->assertFileDoesNotExist($made['tlb_'][40]);
+        $this->assertFileExists($made['tlb_'][35], 'the newest backup of an owner is never deleted for its age');
+        $this->assertFileDoesNotExist($made['tlc_'][50], 'another owner\'s folder as well');
+        $this->assertFileExists($made['tlc_'][45]);
+    }
+
     public function testAFileNamingAnotherOwnersPrefixesIsRefused(): void
     {
         $db = $this->db();

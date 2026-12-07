@@ -66,15 +66,30 @@ final class Stats
      */
     public static function isAdvance(array $server): bool
     {
-        foreach (['HTTP_SEC_PURPOSE', 'HTTP_PURPOSE', 'HTTP_X_PURPOSE', 'HTTP_X_MOZ'] as $header) {
-            if (preg_match('/prefetch|prerender|preview/i', (string) ($server[$header] ?? '')) === 1) {
-                return true;
-            }
+        if (self::isPrefetch($server)) {
+            return true;
         }
         $site = (string) ($server['HTTP_SEC_FETCH_SITE'] ?? '');
         $destination = (string) ($server['HTTP_SEC_FETCH_DEST'] ?? '');
 
         return ($site !== '' && !in_array($site, ['same-origin', 'same-site'], true)) || ($destination !== '' && $destination !== 'empty');
+    }
+
+    /**
+     * A request the browser makes in advance (prefetch, prerender) or for a preview: not a person looking at the page. Without the fetch metadata
+     * rule of isAdvance(), so a page a person navigated to (typed address, a link, a form) is not mistaken for one.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function isPrefetch(array $server): bool
+    {
+        foreach (['HTTP_SEC_PURPOSE', 'HTTP_PURPOSE', 'HTTP_X_PURPOSE', 'HTTP_X_MOZ'] as $header) {
+            if (preg_match('/prefetch|prerender|preview/i', (string) ($server[$header] ?? '')) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** What the browser has to send back with the beacon so a made-up address is not counted: the page path and the news item, signed. */

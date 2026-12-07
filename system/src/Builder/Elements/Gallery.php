@@ -32,8 +32,9 @@ final class Gallery extends Element
         return [
             'photos' => ['type' => 'items', 'label' => 'Photos', 'max' => 60, 'default' => [], 'fields' => [
                 'src' => ['type' => 'image', 'label' => 'Photo', 'default' => ''],
-                'alt' => ['type' => 'text', 'label' => 'Description (for blind visitors and under the photo in the viewer)', 'default' => '', 'max' => 300],
+                'alt' => ['type' => 'text', 'label' => 'Description (for blind visitors and under the photo in the viewer)', 'default' => '', 'max' => 300, 'when' => ['@decorative' => false]],
             ]],
+            'decorative' => ['type' => 'boolean', 'label' => 'Decorative photos (add nothing to the content: no descriptions, hidden from screen readers)', 'default' => false],
             'folder' => ['type' => 'text', 'label' => 'Media folder (its photos are added after the list)', 'default' => '', 'max' => 36],
             'layout' => ['type' => 'choice', 'label' => 'Layout', 'default' => 'grid', 'options' => self::LAYOUTS],
             'ratio' => ['type' => 'choice', 'label' => 'Thumbnail shape', 'default' => '4 / 3', 'options' => ['4 / 3' => 'landscape 4 : 3', '1 / 1' => 'square', '3 / 4' => 'portrait 3 : 4', '16 / 9' => 'wide 16 : 9']],
@@ -97,7 +98,7 @@ final class Gallery extends Element
             $shape = in_array($layout, ['masonry', 'justified'], true) ? '' : ' style="aspect-ratio:' . e($o['ratio']) . '"';
             $sizes = $layout === 'slideshow' ? '(max-width: 1200px) 100vw, 1200px' : 'auto, (max-width: 700px) 50vw, 400px';
             $html .= '<img src="' . e($src) . '"' . ($srcset !== '' ? ' srcset="' . e($srcset) . '" sizes="' . ($layout === 'slideshow' ? '(max-width: 1200px) 100vw, 1200px' : $sizes) . '"' : '')
-                . ' alt="' . e($f['alt']) . '" loading="lazy"' . $shape . '>';
+                . self::altAttributes($f['alt'], !empty($o['decorative'])) . ' loading="lazy"' . $shape . '>';
         }
         if ($html === '') {
             $hint = $fromItem ? t('The photos of each item’s gallery appear here.') : t('Add photos in the Content panel.');

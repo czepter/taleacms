@@ -338,6 +338,7 @@ trait CollectionTools
             \Talea\Core\Slug::fromId($db, 'collection_items', $itemId); // a name with nothing to transliterate: item-<id>
         }
         \Talea\Core\SeoScore::refresh($this->app, 'item', $itemId);
+        \Talea\Core\Search::indexItem($db, $itemId);
         Notices::recordSave($this->app, $collection, $previous, $row, $itemId); // the audit trail of a notice board (2.11)
         if (!$hiddenOnly && \Talea\Core\Calendar::fields($collection) !== null) {
             // a raised capacity frees seats for the waiting list (mails people); a drafts-only connection leaves that to the person who saves or publishes

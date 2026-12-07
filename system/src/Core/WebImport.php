@@ -56,9 +56,20 @@ final class WebImport
     private const string NOISE_NAMES = '/cookie|consent|gdpr|popup|modal|newsletter|share|sharing|social|breadcrumb|comment|related|sidebar|(?<![\w-])widget|skip-link|screen-reader/i';
 
     private float $end = 0.0;
+    private float $seconds = self::SECONDS;
+    private float $grace = self::DOWNLOAD_GRACE;
 
     public function __construct(private readonly Db $db, private readonly Settings $settings, private readonly int $author, private readonly ImageDownloader $downloader, private readonly string $base = '')
     {
+    }
+
+    /** A time budget of its own for every step: a host with a short time limit, or a test. Returns the importer. */
+    public function withTime(float $seconds, float $grace): self
+    {
+        $this->seconds = $seconds;
+        $this->grace = $grace;
+
+        return $this;
     }
 
     /* ---------- state ---------- */
@@ -79,7 +90,9 @@ final class WebImport
                 'redirects' => (bool) ($options['redirects'] ?? true), 'news' => (bool) ($options['news'] ?? true),
                 'keep_starters' => null], // ids of the installer's starter pages that stay when an imported page wants their address; null = untouched ones are replaced (Core\StarterPages)
             'starters' => ['replaced' => [], 'kept' => [], 'renamed' => []],
-            'result' => ['pages' => 0, 'articles' => 0, 'images' => 0, 'redirects' => 0, 'skipped' => 0, 'failed' => 0, 'parents' => 0, 'files' => 0],
+            'result' => ['pages' => 0, 'articles' => 0, 'images' => 0, 'redirects' => 0, 'skipped' => 0, 'failed' => 0, 'parents' => 0, 'files' => 0, 'stalled' => 0, 'in_use' => 0],
+            'in_use' => [], // old addresses something on this site (a live page, item, news item, category, tag, redirect or system address) already uses: no redirect, links untouched (old => the imported page's address)
+            'stalls' => [], 'working' => null, 'stalled' => [], // pages that stopped the host: stops counted per address, the page being worked on, the pages given up (Core\WebImportStalls)
             'kept' => [], 'attention' => [], // what arrived as elements, by type; what needs the owner: [kind, old path, host] (Core\WebImportWidgets)
             'paths' => [], // old path => id of the page this run made for it (the parent of a nested address)
             'moved' => [], 'parents' => [], // the redirects written, and the empty parent pages made for nested addresses (listed in the result, at most MAX_LISTED each)
@@ -184,7 +197,7 @@ final class WebImport
     /** @param array<string, mixed> $state */
     public function step(array &$state): void
     {
-        $this->end = microtime(true) + self::SECONDS;
+        $this->end = microtime(true) + $this->seconds;
         match ($state['phase']) {
             'finding' => $this->discover($state),
             'import' => $this->import($state),
@@ -261,16 +274,22 @@ final class WebImport
     private function import(array &$state): void
     {
         $urls = array_keys($state['urls']);
+        WebImportStalls::settle($this->db, $state, $urls); // the last step was stopped on a page? counted, a second stop gives the page up
         while ($state['position'] < count($urls) && microtime(true) < $this->end) {
             $url = $urls[$state['position']];
+            $before = WebImportStalls::begin($this->db, $state, $url);
             try {
                 $this->importPage($url, $state);
             } catch (WebImportPaused) {
-                return; // the page continues in the next step (what it downloaded is remembered); the position stays
+                $state['working'] = null;
+                if (!WebImportStalls::stopped($this->db, $state, $url, $before)) {
+                    return; // the page continues in the next step (what it downloaded is remembered); the position stays
+                }
             } catch (\RuntimeException $e) {
                 $state['result']['failed']++;
                 $state['errors'] = array_slice([...$state['errors'], mb_substr(self::path($url) ?: '/', 0, 120) . ' – ' . t($e->getMessage())], -15);
             }
+            $state['working'] = null;
             $state['position']++;
         }
         if ($state['position'] >= count($urls)) {
@@ -312,11 +331,12 @@ final class WebImport
         $old = self::path($url);
         // widgets: placeholders for what cannot be brought over, images of the answers and panels in Media
         $attention = $state['attention'] ?? [];
-        $page['widgets'] = WebImportWidgets::prepare($page['widgets'], $page['content'], $language !== '' ? $language : Language::defaults($this->settings), Extensions::isEnabled($this->settings, 'enquiries'), '/' . $old, $state);
+        $tongue = $language !== '' ? $language : Language::defaults($this->settings);
+        $page['widgets'] = WebImportWidgets::prepare($page['widgets'], $page['content'], $tongue, Extensions::isEnabled($this->settings, 'enquiries'), '/' . $old, $state, (bool) $state['options']['images']);
         $seo = ['seo_title' => $page['seo_title'] !== $page['title'] ? $page['seo_title'] : '', 'image' => ''];
         if ($state['options']['images']) {
             // one budget of documents and images for the page: its content and all its widgets share it
-            $files = new WebImportFiles($this->db, WebImportFiles::downloader((string) $state['web']), $this->author, $this->base, $this->mayDownload(...), '/' . $old);
+            $files = new WebImportFiles($this->db, WebImportFiles::downloader((string) $state['web']), $this->author, $this->base, $this->mayDownload(...), '/' . $old, $tongue);
             $budget = ['left' => self::IMAGES_PER_PAGE, 'seen' => []];
             try {
                 $page['content'] = $files->bring($this->images($page['content'], $state, $budget), $state);
@@ -330,6 +350,13 @@ final class WebImport
             // the picture the old page showed in a share (og:image) is the page's own share image
             $shared = $page['share_image'] !== '' ? $this->image($page['share_image'], $page['title'], $state) : null;
             $seo['image'] = $shared === null ? '' : (string) $shared['image_path'];
+        } else {
+            // nothing is downloaded, and yet a video or sound of the old site is not left pointing at its host
+            $files = new WebImportFiles($this->db, WebImportFiles::downloader((string) $state['web']), $this->author, $this->base, null, '/' . $old, $tongue);
+            $page['content'] = $files->leaveOut($page['content'], $state);
+            foreach ($page['widgets'] as $i => $widget) {
+                $page['widgets'][$i]['html'] = $widget['html'] === '' ? '' : $files->leaveOut($widget['html'], $state);
+            }
         }
         $page['seo'] = $seo;
         if ($seo['seo_title'] !== '' || $seo['image'] !== '') {
@@ -363,6 +390,11 @@ final class WebImport
                 $state['result']['redirects']++;
                 if (count($state['moved'] ?? []) < WpImport::MAX_LISTED) {
                     $state['moved'][] = ['from' => '/' . $old, 'to' => '/' . $new];
+                }
+            } else {
+                $state['result']['in_use'] = (int) ($state['result']['in_use'] ?? 0) + 1;
+                if (count($state['in_use'] ?? []) < WpImport::MAX_LISTED) {
+                    $state['in_use'][] = ['old' => '/' . $old, 'new' => '/' . $new];
                 }
             }
         }
@@ -584,7 +616,7 @@ final class WebImport
     /** May this page still start a download in this step? (Without a step – a page imported on its own – always.) */
     private function mayDownload(): bool
     {
-        return $this->end === 0.0 || microtime(true) < $this->end + self::DOWNLOAD_GRACE;
+        return $this->end === 0.0 || microtime(true) < $this->end + $this->grace;
     }
 
     /**
@@ -812,8 +844,12 @@ final class WebImport
             // links within the old site become paths; its pages are redirected to the new addresses after the import. A document keeps its whole
             // address (the encoded name, the query): the import fetches it by that address and points the link at Media – or leaves it as it was
             if ($absolute !== '' && ImageDownloader::domainFromUrl($absolute) === ImageDownloader::domainFromUrl($url)) {
-                $a->setAttribute('href', WebImportFiles::isDocument($absolute) ? $absolute : '/' . self::path($absolute));
+                $a->setAttribute('href', WebImportFiles::isDocument($absolute) || WebImportFiles::isMedia($absolute) ? $absolute : '/' . self::path($absolute));
             }
+        }
+        // players get the address of their file: the import brings it into Media (Core\WebImportFiles)
+        foreach (iterator_to_array($root->querySelectorAll('video[src], audio[src], video source[src], audio source[src]')) as $player) {
+            $player->setAttribute('src', self::absolute(trim((string) $player->getAttribute('src')), $url));
         }
         // an element inside one removed earlier is already gone with it
         foreach (iterator_to_array($root->querySelectorAll(self::NOISE)) as $node) {

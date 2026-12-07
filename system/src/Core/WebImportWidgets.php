@@ -16,7 +16,7 @@ use Talea\Builder\HtmlWidgets;
 final class WebImportWidgets
 {
     /** Widget kinds that become a placeholder and need the owner. */
-    private const array PLACEHOLDER = ['unreadable_form' => 'unreadable_form', 'video_file' => 'video_file', 'frame' => 'frame'];
+    private const array PLACEHOLDER = ['unreadable_form' => 'unreadable_form', 'video_file' => 'video_file', 'audio_file' => 'audio_file', 'frame' => 'frame'];
 
     /** The lines under "attention", by kind (English; the admin shows them through t(), MCP as they are). */
     public const array ATTENTION = [
@@ -24,6 +24,7 @@ final class WebImportWidgets
         'map' => 'A map could not be read: add a Map element with the address.',
         'frame' => 'An embedded page from %s was left out: a placeholder marks its place.',
         'video_file' => 'A video file was not brought over: upload it to Media and add a Video element.',
+        'audio_file' => 'A sound file was not brought over: upload it to Media and add a Video element.',
         'document' => 'The document %s could not be brought over: its link keeps the old address.',
         'form_off' => 'A form was found, but Enquiries are switched off: a placeholder marks its place.',
     ];
@@ -37,9 +38,10 @@ final class WebImportWidgets
      * @param list<array{kind: string, html: string, host: string}> $widgets
      * @param string $content the page's HTML with the markers – only widgets whose marker is still there count
      * @param array<string, mixed> $state the import state (attention)
+     * @param bool $media video and sound files are brought into Media (Core\WebImportFiles), so they stay widgets; otherwise they get a placeholder
      * @return list<array{kind: string, html: string, host: string}>
      */
-    public static function prepare(array $widgets, string $content, string $language, bool $enquiries, string $oldPath, array &$state): array
+    public static function prepare(array $widgets, string $content, string $language, bool $enquiries, string $oldPath, array &$state, bool $media = false): array
     {
         foreach ($widgets as $i => $w) {
             if (!str_contains($content, '<talea-widget title="' . $i . '"></talea-widget>')) {
@@ -56,7 +58,7 @@ final class WebImportWidgets
                 continue;
             }
             $reason = $w['kind'] === 'form' && !$enquiries ? 'form_off' : (self::PLACEHOLDER[$w['kind']] ?? null);
-            if ($reason === null) {
+            if ($reason === null || ($media && in_array($w['kind'], ['video_file', 'audio_file'], true))) {
                 continue;
             }
             $widgets[$i]['html'] = '<p>' . e(self::placeholder($reason, $w['host'], $language)) . '</p>';
@@ -108,12 +110,13 @@ final class WebImportWidgets
     }
 
     /** The bracketed text that marks the place of a widget that could not be brought over, in the language of the site. */
-    private static function placeholder(string $reason, string $host, string $language): string
+    public static function placeholder(string $reason, string $host, string $language): string
     {
         return Language::runWith($language, fn (): string => match ($reason) {
             'unreadable_form' => t('[Form from the old page: its fields could not be read. Add a form with the same fields.]'),
             'frame' => t('[Embedded content from %s: add it again with an Embed element.]', $host),
             'video_file' => t('[Video from the old page: upload it to Media and add a Video element.]'),
+            'audio_file' => t('[Sound from the old page: upload it to Media and add a Video element.]'),
             default => t('[A form was here: switch on Enquiries and add a form.]'),
         });
     }

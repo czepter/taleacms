@@ -60,8 +60,8 @@ final class NoBreakSpaceTest extends TestCase
     public function testSearchFindsTheWordsEitherWay(): void
     {
         $this->assertSame('v praze 10 kg', Search::normalize('<p>v&nbsp;Praze</p><p>10' . self::NBSP . 'kg</p>'), 'a no-break space separates words like a space');
-        $found = Search::find('v praze', [['title' => 'Office', 'url' => '/office', 'text' => '<p>We are in v&nbsp;Praze now</p>']]);
-        $this->assertSame('/office', $found[0]['url'] ?? null, 'a page with a no-break space is found by the words');
+        $snippet = \Talea\Core\SearchSnippet::html(\Talea\Core\SearchSnippet::plain('<p>We are in v&nbsp;Praze now</p>'), Search::tokens('v praze'));
+        $this->assertSame('We are in <mark>v</mark> <mark>Praze</mark> now', $snippet, 'a no-break space is a space in the snippet and between the words');
         $this->assertSame('We are in v Praze now', Html::plain('<p>We are in v&nbsp;Praze now</p>'), 'the plain text of a description has a plain space');
     }
 }
