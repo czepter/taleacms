@@ -99,7 +99,7 @@ const setImage = (id, url, bp = state.bp) => {
 function removeImage(id) {
 	const n = find(id);
 	if (!n) { return; }
-	const props = { background_image: '', background_focal: '', overlay: '' };
+	const props = { background_image: '', background_focal: '', background_size: '', background_position: '', overlay: '' }; // size and position mean nothing without the photo (Build::sanitize would drop them with a report)
 	if (ownValue(n.p, state.bp, 'gradient') === DARKEN_BOTTOM) { props.gradient = ''; } // the darkening lay over this photo; any other gradient is the person's own
 	writeStyle([[id, props]]);
 	setState(T('Background image removed.'));
@@ -118,6 +118,9 @@ function setOverlay(id, kind) {
 		if (photo && !ownValue(n.p, state.bp, 'background_image')) {
 			props.background_image = photo;
 			props.background_focal = effectiveValue(n.p, 'background_focal'); // its own point, or the one the wider size passes on
+			// the size and position of the photo go with it: Style::css writes cover and the centre (or the point) for a state with a photo of its own
+			props.background_size = effectiveValue(n.p, 'background_size');
+			props.background_position = effectiveValue(n.p, 'background_position');
 		}
 	} else if (ownValue(n.p, state.bp, 'gradient') === DARKEN_BOTTOM) { props.gradient = ''; }
 	writeStyle([[id, props]]);

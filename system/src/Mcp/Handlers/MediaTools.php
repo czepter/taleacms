@@ -184,7 +184,7 @@ trait MediaTools
             'result' => ['new_pages' => $r['pages'], 'new_news' => $r['articles'], 'images' => $r['images'], 'documents' => (int) ($r['files'] ?? 0), 'redirects' => $r['redirects'], 'skipped' => $r['skipped'], 'failed' => $r['failed'], 'parents' => (int) ($r['parents'] ?? 0)],
             // the redirects written (old address → new) and the empty hidden parent pages made for nested addresses
             'redirects_written' => $state['moved'] ?? [], 'parents' => $state['parents'] ?? [],
-            // old addresses a live page, news item, item or category already uses: no redirect was written and no link changed (old address → the imported page's address)
+            // old addresses something on this site (a live page, news item, item, category, tag, redirect or system address) already uses: no redirect was written and no link changed (old address → the imported page's address)
             'addresses_in_use' => $state['in_use'] ?? [],
             // what arrived as elements (forms, faq, tabs, video, map, embed, counter) and what needs the user: a placeholder marks its place on the page
             'kept' => $state['kept'] ?? new \stdClass(),
@@ -200,7 +200,7 @@ trait MediaTools
             'next' => match ($state['phase']) {
                 'finding', 'import' => 'Call again with the same import id.',
                 'preview' => 'Show the user what was found – and the starter_pages: an untouched starter page at an old address goes to the trash (30 days) and the imported page takes its address, the home page never; to keep one pass keep_starter_pages (old addresses) or replace_starter_pages false. On their instruction call again with confirm: true.',
-                default => 'Done: the pages are hidden – check them with list_pages, go through attention with the user (a placeholder in brackets marks each place), put the ones to keep in the menu and publish them on the user\'s instruction. starter_pages_result says which starter pages were replaced or kept. addresses_in_use lists old addresses your live pages already use (no redirect was added: decide with the user). stalled lists pages that kept stopping the import and were skipped: the rest of the site is in; add those pages by hand or import them again later.',
+                default => 'Done: the pages are hidden – check them with list_pages, go through attention with the user (a placeholder in brackets marks each place), put the ones to keep in the menu and publish them on the user\'s instruction. starter_pages_result says which starter pages were replaced or kept. addresses_in_use lists old addresses something on the site (a live page, news item, category, collection item, redirect or system address) already answers at (no redirect was added: decide with the user). stalled lists pages that kept stopping the import and were skipped: the rest of the site is in; add those pages by hand or import them again later.',
             }] + \Talea\Mcp\Untrusted::mark(['addresses', 'failures', 'stalled', 'starter_pages', 'starter_pages_result', 'redirects_written', 'addresses_in_use', 'parents', 'attention']);
     }
 
