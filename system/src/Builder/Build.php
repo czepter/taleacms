@@ -364,6 +364,18 @@ final class Build
         return array_diff(array_keys($conditions), ['languages', 'filled']) !== [];
     }
 
+    /**
+     * Whether the conditions keep the element's text out of what is stored as the page text (search, the .md version, llms.txt, the
+     * API): a section shown only to signed-in people, with a URL parameter or between dates is not what a visitor reads. Elements for
+     * visitors who are not signed in, a language version and "filled" stay (they are the page's text for most visits).
+     *
+     * @param array<string, mixed> $conditions
+     */
+    public static function hidesText(array $conditions): bool
+    {
+        return isset($conditions['from']) || isset($conditions['to']) || isset($conditions['url_parameter']) || ($conditions['signed_in'] ?? '') === 'yes';
+    }
+
     /** An image property: an https:// address, a file from Media or a collection field. */
     public const string IMAGE_PATTERN = '#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300}|\{\{[a-z][a-z0-9_]{0,30}\}\})$#';
 
@@ -547,6 +559,9 @@ final class Build
         $html = '';
         $walk = function (array $children) use (&$walk, &$html): void {
             foreach ($children as $p) {
+                if (is_array($p['conditions'] ?? null) && self::hidesText($p['conditions'])) {
+                    continue; // what a condition hides is not text of the page (the children are hidden with it)
+                }
                 $o = $p['content'] ?? [];
                 $z = preg_match('/^h[1-6]$/', $p['tag'] ?? '') ? $p['tag'] : 'p';
                 $html .= match ($p['type'] ?? '') {
