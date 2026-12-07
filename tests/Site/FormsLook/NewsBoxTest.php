@@ -87,7 +87,7 @@ final class NewsBoxTest extends SiteTestCase
         $this->assertStringContainsString('result=ok', $sent, 'the enquiry is accepted as always');
         $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tl_enquiries WHERE email = 'Ben@Example.org'"));
         $this->assertSame('0|' . self::WORDING . '|/contact-us|Contact', $this->subscriber('ben@example.org'), 'an unconfirmed subscriber, with the wording, the page and the form as the proof');
-        $mail = (string) $site->value("SELECT body FROM tl_mail WHERE recipient = 'Ben@Example.org' AND subject LIKE 'Confirm your subscription%'");
+        $mail = (string) $site->value("SELECT body FROM tl_mail WHERE recipient = 'ben@example.org' AND subject LIKE 'Confirm your subscription%'");
         $this->assertStringContainsString('subscribe?confirm=', $mail, 'the confirmation link is sent');
     }
 
