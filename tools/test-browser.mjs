@@ -813,18 +813,23 @@ await step('background (mouse): colour, uploaded and picked image, "darken at th
   await page.keyboard.press('Control+Shift+z');
   await page.waitForTimeout(300);
   expect((await bgStyle(page, 'cs1', 'mobile')).background === 'secondary', 'redo did not bring the phone colour back');
+  // the photo's size and position come from desktop (set over MCP: the popover has no field for them)
+  await page.evaluate(() => window.taleaBuilder.applyChange(() => { Object.assign(window.taleaBuilder.find('cs1').p.style.base, { background_size: 'contain', background_position: 'top left' }); }));
+  await popoverAfterSave(page);
   // "darken at the bottom" on a size that only inherits the photo keeps the photo there (a gradient is layered over an image of the same state only)
   await handle(page, 'bg-tab-image').click();
   await handle(page, 'bg-ov-bottom').click();
   await popoverAfterSave(page);
   const darkened = await bgStyle(page, 'cs1', 'mobile');
   expect(/gt-b/.test(darkened.background_image) && darkened.gradient && darkened.background_focal === (await bgStyle(page, 'cs1')).background_focal, `darken on the phone: ${JSON.stringify(darkened)}`);
+  expect(darkened.background_size === 'contain' && darkened.background_position === 'top left', `darken on the phone lost the size or position of the photo: ${JSON.stringify(darkened)}`);
   expect(/gt-b/.test(await node(page, 'cs1').evaluate((n) => getComputedStyle(n).backgroundImage)), 'the photo disappeared on the phone');
   // removing the image there takes the darkening with it, desktop keeps its own
   await handle(page, 'bg-remove').click();
   await popoverAfterSave(page);
   const removed = await bgStyle(page, 'cs1', 'mobile');
   expect(!removed.background_image && !removed.gradient && removed.background === 'secondary' && (await bgStyle(page, 'cs1')).gradient, `remove on the phone: ${JSON.stringify(removed)}`);
+  expect(!removed.background_size && !removed.background_position && (await bgStyle(page, 'cs1')).background_size === 'contain', `remove on the phone left a size or position behind, or touched desktop: ${JSON.stringify(removed)}`);
   await device(page, 'Desktop', 'base');
   const saved = find((await savedBuild(page, 'mouse')).children, 'cs1');
   expect(saved.style.base.background === 'primary' && /gt-b/.test(saved.style.base.background_image) && saved.style.base.gradient && saved.style.base.background_focal && saved.style.mobile.background === 'secondary', `the saved background is ${JSON.stringify(saved.style)}`);
