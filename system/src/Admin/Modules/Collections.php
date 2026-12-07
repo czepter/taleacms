@@ -592,6 +592,7 @@ final class Collections extends Module
         \Talea\Core\Members::saveFromForm($this->app, 'item', $idp);
         Notices::recordSave($this->app, $k, $previous, $row, $idp);
         \Talea\Core\SeoScore::refresh($this->app, 'item', $idp);
+        \Talea\Core\Search::indexItem($this->db, $idp);
         if (Calendar::fields($k) !== null) {
             Registrations::refill($this->app, [$idp]); // a raised capacity frees seats for the waiting list
         }

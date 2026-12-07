@@ -240,7 +240,7 @@
 		try { var stored = JSON.parse(sessionStorage.getItem(key) || 'null'); if (stored) { restore(form, stored); } } catch (error) { /* nothing */ }
 
 		/* drop-off counters (Front\FormSteps): a beacon per step reached, once per page view, without a cookie or any storage */
-		var reached = {}, action = form.getAttribute('action') || '';
+		var reached = {}, action = (form.getAttribute('action') || '').replace(/\?.*$/, '');
 		function reach(step) {
 			var source = form.querySelector('input[name=source]'), element = form.querySelector('input[name=element]');
 			if (reached[step] || !navigator.sendBeacon || !source || !element || !/form$/.test(action)) { return; }
@@ -336,7 +336,33 @@
 		form.addEventListener('change', function () { update(); remember(); });
 		update();
 
+		/* files: a file over the limit of the server is caught here, so the visitor does not lose the form to a refused request (Core\FormUploads);
+		   the texts come from the server */
+		var inputs = Array.prototype.slice.call(form.querySelectorAll('input[type=file][data-max]'));
+		function fits(input) {
+			var file = input.files && input.files[0];
+			input.setCustomValidity(file && file.size > Number(input.getAttribute('data-max')) ? input.getAttribute('data-too-large') : '');
+			return input.validity.customError === false;
+		}
+		function fitsTogether() {
+			var total = 0, max = Number(form.getAttribute('data-max-total') || 0);
+			inputs.forEach(function (input) { total += input.files && input.files[0] ? input.files[0].size : 0; });
+			if (max > 0 && total > max && inputs.length) {
+				inputs[0].setCustomValidity(form.getAttribute('data-too-large-total'));
+				return false;
+			}
+			return true;
+		}
+		inputs.forEach(function (input) {
+			input.addEventListener('change', function () { if (!fits(input)) { input.reportValidity(); } else { fitsTogether() ? 0 : inputs[0].reportValidity(); } });
+		});
+
 		form.addEventListener('submit', function (e) {
+			if (inputs.length && !(inputs.every(fits) && fitsTogether())) {
+				e.preventDefault();
+				(inputs.filter(function (input) { return input.validity.customError; })[0] || inputs[0]).reportValidity();
+				return;
+			}
 			remember();
 			// "Save draft" (a personal link) is not a send: the server keeps it without the bot protection (Front\Forms), so it goes at once
 			var submitter = e.submitter || null;

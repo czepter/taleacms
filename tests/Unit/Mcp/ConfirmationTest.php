@@ -16,8 +16,11 @@ final class ConfirmationTest extends TestCase
         $this->assertFalse(Confirmation::needed('cancel_booking', ['confirm' => 'yes']), 'only a real true counts, as in the tool');
         $this->assertTrue(Confirmation::needed('update_registration', ['action' => 'confirm']));
         $this->assertFalse(Confirmation::needed('update_registration', ['action' => 'dance']));
-        $this->assertTrue(Confirmation::needed('send_newsletter', []));
-        $this->assertFalse(Confirmation::needed('send_newsletter', ['unschedule' => true]));
+        $this->assertTrue(Confirmation::needed('send_newsletter', ['audience' => 'all', 'recipients' => 12]), 'a newsletter that goes out names who gets it and how many');
+        $this->assertTrue(Confirmation::needed('send_newsletter', ['audience' => 'de', 'recipients' => 0, 'at' => '2099-01-01 08:00']));
+        $this->assertFalse(Confirmation::needed('send_newsletter', ['id' => 3]), 'without the audience and the number the tool refuses it and needs no code');
+        $this->assertFalse(Confirmation::needed('send_newsletter', ['audience' => 'all', 'recipients' => '12']), 'the number must be a number');
+        $this->assertFalse(Confirmation::needed('send_newsletter', ['audience' => 'all', 'recipients' => 12, 'unschedule' => true]));
         $this->assertTrue(Confirmation::needed('create_form_link', ['send' => true]));
         $this->assertFalse(Confirmation::needed('create_form_link', []));
         $this->assertTrue(Confirmation::needed('delete_media', []));

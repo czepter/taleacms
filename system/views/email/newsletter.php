@@ -12,7 +12,9 @@
  * @var string $siteName
  * @var string $siteUrl
  * @var string $logo absolute URL of a raster logo, or empty
- * @var list<string> $company footer lines
+ * @var list<string> $company footer lines: who sends it (company name, address, company ID, register entry)
+ * @var string $reason why the e-mail arrived (the owner's wording)
+ * @var string $policy absolute address of the privacy policy of the newsletter's language version, or empty
  * @var array<string, string> $colors design system colours (primarni, sekundarni, text, pozadi, plocha, tlumeny, na-primarni)
  * @var string $headingFont
  * @var string $textFont
@@ -86,8 +88,11 @@ $link = static fn (string $text): string => preg_replace_callback('~https?://[^\
 <?php foreach ($company as $line): ?>
 	<?= e($line) ?><br>
 <?php endforeach ?>
-	<?= e(t('You receive this e-mail because you subscribed to news from %s.', $siteName)) ?><br>
+	<?= nl2br(e($reason), false) ?><br>
 	<a href="<?= $unsubscribe ?>" style="color:<?= $c['muted'] ?>;"><?= e(t('Unsubscribe')) ?></a>
+<?php if ($policy !== ''): ?>
+	· <a href="<?= e($policy) ?>" style="color:<?= $c['muted'] ?>;"><?= e(t('Privacy policy')) ?></a>
+<?php endif ?>
 </td></tr>
 </table>
 </td></tr>

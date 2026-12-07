@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Admin\Modules;
 
 use Talea\Admin\MessageSettings;
+use Talea\Admin\SensitiveSettings;
 use Talea\Admin\SettingValues;
 use Talea\Admin\Module;
 use Talea\Core\Response;
@@ -97,7 +98,7 @@ class Settings extends Module
         // how long enquiries and job applications are kept and whether the assistant sorts new ones (moved here from the Enquiries screen)
         'enquiries' => ['enquiries_months' => 'number:0:120', 'enquiries_expiry' => 'choice:delete|anonymise', 'job_applications_months' => 'number:0:120', 'triage_assistant' => 'flag', 'spam_assistant' => 'flag'],
         'mail' => ['mail_mode' => 'choice:mail|smtp', 'mail_from' => 'email', 'mail_from_name' => 'text', 'mail_reply_to' => 'email', 'mail_reply_to_name' => 'text', 'smtp_host' => 'pattern:/^[A-Za-z0-9.-]{0,120}$/', 'smtp_port' => 'number:1:65535',
-            'smtp_encryption' => 'choice:tls|ssl|none', 'smtp_provider' => 'choice:' . \Talea\Core\MailServices::CHOICES, 'smtp_user' => 'text', 'smtp_password' => 'secret', 'newsletter_hourly_limit' => 'number:10:100000'],
+            'smtp_encryption' => 'choice:tls|ssl|none', 'smtp_provider' => 'choice:' . \Talea\Core\MailServices::CHOICES, 'smtp_user' => 'text', 'smtp_password' => 'secret', 'newsletter_hourly_limit' => 'number:10:100000', 'newsletter_footer' => 'lines'],
         // the monthly report (2.9) and its archive (#161, Core\ReportArchive): the e-mail switch and the recipients moved here from Mail
         'reports' => ['report_monthly' => 'flag', 'report_recipients' => 'emails'],
         // AI (administrators): the writing assistant's provider, key and model, the instructions it and every Claude connection follow,
@@ -110,7 +111,7 @@ class Settings extends Module
             'newsletter_list' => 'pattern:#^[A-Za-z0-9_-]{0,64}$#', 'newsletter_webhook' => 'url'],
         'webhooks' => ['webhook_enquiries' => 'url', 'webhook_url' => 'url'],
         'backups' => ['remote_backup' => 'choice:off|ftp|s3', 'backup_host' => 'pattern:#^[A-Za-z0-9.:/-]{0,150}$#', 'backup_user' => 'text', 'backup_password' => 'secret',
-            'backup_folder' => 'pattern:#^[A-Za-z0-9._/-]{0,150}$#', 'backup_region' => 'pattern:/^[a-z0-9-]{0,40}$/', 'auto_backups' => 'flag', 'backup_media' => 'flag'],
+            'backup_folder' => 'pattern:#^[A-Za-z0-9._/-]{0,150}$#', 'backup_region' => 'pattern:/^[a-z0-9-]{0,40}$/', 'auto_backups' => 'flag', 'backup_media' => 'flag', 'remote_backup_keep_days' => 'number:0:3650'],
         'console' => [], // paired and changed by its own buttons (Fleet\Link), nothing to save
         'health' => ['health_token' => 'pattern:/^[A-Za-z0-9]{0,64}$/', 'alerts_enabled' => 'flag', 'alerts_email' => 'email', 'alerts_kinds' => 'list:backups|mail|deliveries|jobs|content|notfound|security|fleet|other', 'alerts_interval' => 'choice:0|60|360|1440'], // Alerts::KINDS, INTERVALS
     ];
@@ -133,6 +134,11 @@ class Settings extends Module
             }
             $field['screen_collections'] = 'list:' . implode('|', array_keys($this->screenCollections())); // the screen shows only collections that exist
         }
+        if ($tab === 'mail') {
+            foreach (\Talea\Core\Language::additional($this->app->settings()) as $language) {
+                $field += ['newsletter_footer_' . $language => $field['newsletter_footer']];
+            }
+        }
         if ($tab === 'cookies') {
             // the cookie bar text and the policy link for each further language version; empty = as in the default language
             foreach (\Talea\Core\Language::additional($this->app->settings()) as $language) {
@@ -147,6 +153,41 @@ class Settings extends Module
     private function screenCollections(): array
     {
         return array_map('strval', $this->db->pairs('SELECT slug, name FROM {collections} ORDER BY name'));
+    }
+
+    /**
+     * Fields a save did not apply: they are highlighted and show the given values (what the person typed) when the tab opens again.
+     *
+     * @param list<string> $fields
+     * @param array<string, string> $values
+     */
+    private function retain(string $tab, array $fields, array $values): void
+    {
+        $kept = $this->app->session->get('settings_invalid');
+        $kept = is_array($kept) && ($kept['tab'] ?? '') === $tab ? $kept : ['tab' => $tab, 'fields' => [], 'values' => []];
+        $this->app->session->set('settings_invalid', ['tab' => $tab, 'fields' => [...$kept['fields'], ...$fields], 'values' => $values + $kept['values']]);
+    }
+
+    /**
+     * Sensitive settings that came without a proof (SensitiveSettings): the old values stay, and what the person typed goes back into
+     * the form – except a secret, which is never printed back.
+     *
+     * @param list<string> $keys
+     * @param array<string, string> $before
+     * @param array<string, string> $stored the sealed secrets as they were stored (SensitiveSettings::stored): one that cannot be opened reads as empty
+     */
+    private function keepRefused(string $tab, array $keys, array $before, array $stored): void
+    {
+        $settings = $this->app->settings();
+        $types = $this->fields($tab);
+        $typed = [];
+        foreach ($keys as $key) {
+            if (!str_starts_with($types[$key] ?? '', 'secret')) {
+                $typed[$key] = $settings->get($key);
+            }
+        }
+        SensitiveSettings::restore($settings, $keys, $before, $stored);
+        $this->retain($tab, $keys, $typed);
     }
 
     /** Invalid values: a message with the field names as the user sees them, and the entered values back into the highlighted fields. */
@@ -281,6 +322,8 @@ class Settings extends Module
         $urlBefore = $settings->get('site_url');
         $instructionsBefore = $settings->get('claude_instructions'); // a change goes to the change log with both texts (#149)
         $override = []; // values saved instead of what the form sent
+        $storedBefore = SensitiveSettings::stored($settings, array_keys($this->fields($tab)));
+        $proofBefore = SensitiveSettings::snapshot($settings, array_keys($this->fields($tab))); // code, connections, webhooks and backups need a fresh proof (SensitiveSettings)
         if ($tab === 'analytics' && $this->request->postBool('disconnect')) {
             // "Disconnect" on a service's page empties its fields
             foreach (\Talea\Admin\AnalyticsServices::services(\Talea\Admin\AnalyticsServices::resolve($this->request->post('service'))) as $service) {
@@ -345,18 +388,25 @@ class Settings extends Module
             }
             $settings->set($key, $clean);
         }
-        // two refusals on the General tab are checked together: one must not let the other's change through unconfirmed
+        // the refusals of this save are decided by one proof: a wrong password counts once, and one refusal must not let the other's change through
         $refused = [];
-        if ($tab === 'general' && (self::weakensTwoFactor($twoFactorBefore, $settings->get('require_2fa')) || ($passkeyOnlyBefore && !$settings->bool('passkey_only')))
-            && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
-            // making two-factor sign-in optional for more people, or turning passkey-only off for the site, needs a fresh proof (#332, #333)
-            $settings->set('require_2fa', $twoFactorBefore);
-            $settings->set('passkey_only', $passkeyOnlyBefore ? '1' : '0');
-            $refused[] = t('The other settings are saved, but sign-in was not weakened: %s', t($refusal));
+        $weakens = $tab === 'general' && (self::weakensTwoFactor($twoFactorBefore, $settings->get('require_2fa')) || ($passkeyOnlyBefore && !$settings->bool('passkey_only')));
+        $changed = SensitiveSettings::changed($settings, $proofBefore);
+        if (($weakens || $changed !== []) && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            if ($weakens) {
+                // making two-factor sign-in optional for more people, or turning passkey-only off for the site, needs a fresh proof (#332, #333)
+                $settings->set('require_2fa', $twoFactorBefore);
+                $settings->set('passkey_only', $passkeyOnlyBefore ? '1' : '0');
+                $refused[] = t('The other settings are saved, but sign-in was not weakened: %s', t($refusal));
+            }
+            if ($changed !== []) {
+                $this->keepRefused($tab, $changed, $proofBefore, $storedBefore);
+                $refused[] = t('The other settings are saved, but these were not changed (%s): %s', SensitiveSettings::describe($changed), t($refusal));
+            }
         }
         if (($fallbacks = \Talea\Core\SiteUrl::passkeyFallbacks($this->db, $urlBefore, $settings->get('site_url'))) > 0 && !$this->request->postBool('site_url_confirm')) {
             $settings->set('site_url', $urlBefore); // passkeys work only on the host they were registered for: confirm first
-            $this->app->session->set('settings_invalid', ['tab' => $tab, 'fields' => ['site_url'], 'values' => ['site_url' => $this->request->post('site_url')]]);
+            $this->retain($tab, ['site_url'], ['site_url' => $this->request->post('site_url')]);
             $refused[] = t('The new address has another host name. Passkeys work only on the host they were registered for: %d account(s) would sign in with the password and the second step until they add a passkey again. Tick “Change the host name anyway” and save again.', $fallbacks);
         }
         if ($refused !== []) {
@@ -463,12 +513,16 @@ class Settings extends Module
         return $this->back(t('Backup %s is ready.', $file), '', ['tab' => 'backups']);
     }
 
+    /** A button, not a link: a backup holds the whole site, so it is downloaded only on purpose (POST). */
     protected function actionDownloadBackup(): Response
     {
+        if (!$this->request->isPost()) {
+            return $this->back('', '', ['tab' => 'backups']);
+        }
         if (Backup::refusedInDemo()) {
             return $this->error(\Talea\Core\Demo::refusal(), 403);
         }
-        $path = Backup::path($this->request->get('file'), $this->db); // also refused here for a further owner
+        $path = Backup::path($this->request->post('file'), $this->db); // also refused here for a further owner
         if ($path === null) {
             return $this->error('Backup does not exist.', 404);
         }
@@ -492,17 +546,20 @@ class Settings extends Module
         if (!$this->request->isPost()) {
             return $this->back('', '', ['tab' => 'backups']);
         }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was restored: %s', t($refusal)), '', ['tab' => 'backups'], 'error'); // the whole database is replaced
+        }
         $file = $this->request->post('file');
         try {
             // the safety backup must not rotate away the file it is about to restore
             $safetyBackup = Backup::create($this->db, 'before_restore', $file);
-            $statementCount = Backup::restore($this->db, $file);
+            $report = Backup::restoreWithReport($this->db, $file);
         } catch (\Throwable $e) {
             $reverted = false;
             if (isset($safetyBackup)) {
                 // failure in the middle of the restore: the database returns by itself to the state before the restore
                 try {
-                    Backup::restore($this->db, $safetyBackup);
+                    Backup::restore($this->db, $safetyBackup, false); // exactly the state before: nothing of today to keep
                     $reverted = true;
                 } catch (\Throwable) {
                     // the revert failed – the administrator runs it manually from the backup $safetyBackup
@@ -515,7 +572,7 @@ class Settings extends Module
         \Talea\Front\Cache::clear();
         ChangeLog::backup($this->app, 'settings', 'backup_restore', $file);
 
-        return $this->back(t('The database has been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $statementCount, $safetyBackup), '', ['tab' => 'backups']);
+        return $this->back(t('The database has been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $report['statements'], $safetyBackup) . \Talea\Core\RestoreGuard::summary($report), '', ['tab' => 'backups']);
     }
 
     /**
@@ -687,6 +744,9 @@ class Settings extends Module
     /** A new signing secret – the receivers must get it too, calls signed with the old one stop being accepted. */
     protected function actionNewWebhookSecret(): Response
     {
+        if ($this->request->isPost() && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('The secret was not changed: %s', t($refusal)), '', ['tab' => 'webhooks'], 'error');
+        }
         if ($this->request->isPost()) {
             $this->app->settings()->set('webhook_secret', '');
             \Talea\Core\Webhook::secret($this->app->settings());

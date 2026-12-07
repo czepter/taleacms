@@ -7,7 +7,7 @@ namespace Talea\Tests\Site\McpBuilder;
 use PHPUnit\Framework\Attributes\Group;
 use Talea\Tests\Site\Support\SiteTestCase;
 
-/** MCP: a switch given as a word, the page trash date, and what a save reports as dropped. */
+/** MCP: a switch given as a word and what a save reports as dropped (the page trash date: tests/Integration/PageTrashTest.php). */
 #[Group('site')]
 final class McpWordsAndDropsTest extends SiteTestCase
 {
@@ -36,19 +36,23 @@ final class McpWordsAndDropsTest extends SiteTestCase
         $this->assertArrayNotHasKey('stats', (array) $result['saved']);
     }
 
-    public function testTrashingAgainKeepsTheDateOfTheFirstTime(): void
+    public function testTheCheckSaysWhenAFilledConditionHasNoItemOrNamesAnUnknownField(): void
     {
         $site = $this->site();
-        $site->mcpText('create_page', ['title' => 'Old news', 'slug' => 'old-news', 'visible' => true]);
-        $id = $site->publicId('pages', (int) $site->value("SELECT page_id FROM tl_pages WHERE slug = 'old-news'"));
-        $site->mcpText('trash_page', ['id' => $id]);
-        $site->exec("UPDATE tl_pages SET deleted_at = '2020-01-02 03:04:05' WHERE slug = 'old-news'");
+        $site->mcpText('create_page', ['title' => 'Check filled', 'slug' => 'check-filled', 'visible' => true]);
+        $id = $site->publicId('pages', (int) $site->value("SELECT page_id FROM tl_pages WHERE slug = 'check-filled'"));
+        $element = static fn (string $id, array $filled): array => ['id' => $id, 'type' => 'text', 'conditions' => ['filled' => $filled], 'content' => ['html' => '<p>Call us</p>']];
 
-        $site->mcpText('trash_page', ['id' => $id]);
-        $this->assertSame('2020-01-02 03:04:05', substr((string) $site->value("SELECT deleted_at FROM tl_pages WHERE slug = 'old-news'"), 0, 19), 'MCP');
+        $page = $site->mcpResult('save_build', ['id' => $id, 'build' => ['v' => 1, 'children' => [['id' => 'sec1', 'type' => 'section', 'children' => [$element('tx1', ['phone'])]]]]]);
+        $this->assertContains('tx1', array_column($page['check'] ?? [], 'id'), 'on a page there is no item: the element never appears');
 
-        $this->adminPost('/admin.php?module=pages&action=bulk', ['bulk' => 'trash', 'selected' => [$id]], '/admin.php?module=pages');
-        $this->assertSame('2020-01-02 03:04:05', substr((string) $site->value("SELECT deleted_at FROM tl_pages WHERE slug = 'old-news'"), 0, 19), 'the bulk action');
+        $site->mcpText('create_collection', ['name' => 'Team', 'preset' => 'faq']);
+        $template = $site->mcpResult('save_build', ['collection' => 'team', 'build' => ['v' => 1, 'children' => [['id' => 'sec1', 'type' => 'section', 'children' => [
+            $element('tx1', ['name']), $element('tx2', ['nmae']),
+        ]]]]]);
+        $flagged = array_column($template['check'] ?? [], 'message', 'id');
+        $this->assertArrayNotHasKey('tx1', $flagged, 'a built-in value of the item is fine');
+        $this->assertStringContainsString('“nmae”', $flagged['tx2'] ?? '', 'a field the item does not have is named');
     }
 
     public function testASaveReportsWhatTheSanitizerDropped(): void

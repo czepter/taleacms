@@ -674,6 +674,7 @@
     },
     "draft_newsletter": {
         "parameters": {
+            "audience": "string",
             "button_label": "string",
             "button_url": "string",
             "id": "string",
@@ -1468,7 +1469,9 @@
         }
     },
     "list_pages": {
-        "parameters": [],
+        "parameters": {
+            "search": "string"
+        },
         "required": [],
         "annotations": {
             "readOnlyHint": true,
@@ -1521,6 +1524,17 @@
             "id": "string",
             "limit": "integer",
             "status": "string"
+        },
+        "required": [],
+        "annotations": {
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
+    "list_saved_replies": {
+        "parameters": {
+            "language": "string"
         },
         "required": [],
         "annotations": {
@@ -1617,6 +1631,19 @@
         "parameters": {
             "id": "string",
             "parent": "string"
+        },
+        "required": [
+            "id"
+        ],
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
+    "pause_newsletter": {
+        "parameters": {
+            "id": "string"
         },
         "required": [
             "id"
@@ -2306,11 +2333,28 @@
             "openWorldHint": false
         }
     },
+    "search_site": {
+        "parameters": {
+            "language": "string",
+            "limit": "integer",
+            "query": "string"
+        },
+        "required": [
+            "query"
+        ],
+        "annotations": {
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
     "send_newsletter": {
         "parameters": {
             "at": "string",
+            "audience": "string",
             "confirmation": "string",
             "id": "string",
+            "recipients": "integer",
             "unschedule": "boolean"
         },
         "required": [

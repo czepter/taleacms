@@ -85,6 +85,19 @@ final class Http
         return $this->request('POST', $path, $data, $headers, $userAgent);
     }
 
+    /**
+     * A POST from a signed-in admin screen with a fresh anti-forgery token (the token comes from `admin.php?action=token`). Downloads of
+     * backups and exports are buttons, so a test fetches them with this and `['file' => $name]`.
+     *
+     * @param array<string, mixed> $data @param list<string> $headers
+     */
+    public function postAdmin(string $path, array $data = [], array $headers = []): Response
+    {
+        $csrf = (string) ($this->get('/admin.php?action=token', $headers)->json()['csrf'] ?? '');
+
+        return $this->post($path, $data + ['_csrf' => $csrf], $headers);
+    }
+
     /** @param list<string> $headers */
     public function put(string $path, string $body, array $headers = []): Response
     {

@@ -83,7 +83,7 @@ final class MoveSiteTest extends SiteTestCase
         $export = $m[0] ?? '';
         $this->assertNotSame('', $export, 'the export is listed');
         $zipFile = $site->workDir('move') . '/presun.zip';
-        file_put_contents($zipFile, $site->admin()->get('/admin.php?module=transfer&action=download&file=' . $export)->body);
+        file_put_contents($zipFile, $site->admin()->postAdmin('/admin.php?module=transfer&action=download', ['file' => $export])->body);
         $site->exec("DELETE FROM tl_booking_services WHERE name = 'Move test'");
 
         $zip = new \ZipArchive();

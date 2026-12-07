@@ -54,11 +54,33 @@ final class Forms
     {
     }
 
+    /**
+     * A request over post_max_size: PHP dropped the whole body, so there is no form, no source and no `back` to read. The form named itself
+     * in its address (Core\FormUploads); the visitor goes back to the page they came from (the Referer, only from this site) with the result
+     * code and nothing is stored or sent. A request that names no form goes to the page without a code.
+     */
+    private function bodyTooLarge(): Response
+    {
+        $r = $this->app->request;
+        $referer = $r->referer();
+        $path = str_starts_with($referer, $r->origin() . '/') ? (string) parse_url($referer, PHP_URL_PATH) : '';
+        $back = preg_match('#^/[^\s\\\\]*$#', $path) && !str_starts_with($path, '//') ? $path : $this->app->url('');
+        $id = $r->get('form');
+        if (preg_match('/^[a-z0-9]{3,16}$/', $id) !== 1) {
+            return Response::redirect($back, 303);
+        }
+
+        return Response::redirect($back . '?form=' . $id . '&result=too_large#form-' . $id, 303);
+    }
+
     public function process(): Response
     {
         $r = $this->app->request;
         if (!$r->isPost()) {
             return new Response('', 405, ['Allow' => 'POST']);
+        }
+        if (\Talea\Core\Files::bodyTooLarge($r)) {
+            return $this->bodyTooLarge();
         }
         $posted = $r->post('source'); // as the page printed it (public ids): the antispam signature covers this form
         $source = self::internalSource($this->app->db(), $posted);
@@ -145,6 +167,7 @@ final class Forms
         $types = []; // the type of every $data entry, for the mapping to a CRM or a sheet (2.13, Core\EnquiryDelivery)
         // the first estimate field is the form's result (FormLogic::evaluate, Front\FormResult); another one would store it twice
         $firstEstimate = array_search('estimate', array_column($fields, 'type'), true);
+        $newsWording = ''; // the news box, when it was ticked
         foreach ($element['content']['fields'] as $i => $field) {
             // the estimate is stored even when a rule hides it: the result link needs it (Front\FormResult)
             if ($field['type'] === 'step' || ($field['type'] === 'estimate' && $i !== $firstEstimate) || (!($visible[$i] ?? true) && !($field['type'] === 'estimate' && $calculation['after_contact']))) {
@@ -171,15 +194,22 @@ final class Forms
             }
             if ($field['type'] === 'file') {
                 $file = $_FILES[$name] ?? null;
-                $uploaded = is_array($file) && ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK && is_uploaded_file((string) $file['tmp_name']);
+                $error = is_array($file) ? (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
+                if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
+                    return $redirectUri('file_large', $i); // over upload_max_filesize: PHP kept the rest of the form, the visitor only has to choose a smaller file
+                }
+                $uploaded = is_array($file) && $error === UPLOAD_ERR_OK && is_uploaded_file((string) $file['tmp_name']);
                 $extension = $uploaded ? strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION)) : '';
                 // the content counts, not the name: a CV must be what its extension says, and no attachment may be HTML, a script or a program
-                $mime = $uploaded ? (string) (new \finfo(FILEINFO_MIME_TYPE))->file((string) $file['tmp_name']) : '';
-                if ($uploaded && (!Form::attachmentAllowed($field, $extension, $mime) || (int) $file['size'] > Form::MAX_ATTACHMENT || \Talea\Core\Files::forbiddenContent((string) $file['tmp_name']))) {
-                    return $redirectUri('field', $i);
+                $mime = $uploaded ? \Talea\Core\Files::mime((string) $file['tmp_name']) : '';
+                if ($uploaded && (int) $file['size'] > \Talea\Core\FormUploads::limits()[0]) {
+                    return $redirectUri('file_large', $i);
+                }
+                if ($uploaded && (!Form::attachmentAllowed($field, $extension, $mime) || \Talea\Core\Files::forbiddenContent((string) $file['tmp_name']))) {
+                    return $redirectUri('file_type', $i);
                 }
                 if (!$uploaded && $field['required']) {
-                    return $redirectUri('field', $i);
+                    return $redirectUri('file_required', $i);
                 }
                 $data[] = [$field['label'], $uploaded ? mb_substr(basename((string) $file['name']), 0, 120) . ' (' . \Talea\Core\Files::size((int) $file['size']) . ')' : '', 'name' => $name];
                 if ($uploaded) {
@@ -222,14 +252,17 @@ final class Forms
                 'select', 'radio' => $value === '' || in_array($value, Form::options($field), true) ? $value : null,
                 'date' => $value === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) && checkdate((int) substr($value, 5, 2), (int) substr($value, 8, 2), (int) substr($value, 0, 4))) ? $value : null,
                 'number' => $value === '' || preg_match('/^-?\d{1,12}([.,]\d{1,6})?$/', $value) ? $value : null,
-                'checkbox' => $value === '1' ? t('yes') : '',
+                'checkbox', 'news' => $value === '1' ? t('yes') : '',
                 default => mb_substr(str_replace("\n", ' ', $value), 0, 300),
             };
-            if ($value === null || ($field['required'] && $value === '')) {
+            if ($value === null || ($field['required'] && $value === '' && $field['type'] !== 'news')) {
                 return $redirectUri('field', $i);
             }
             if ($field['type'] === 'email' && $email === '') {
                 $email = $value;
+            }
+            if ($field['type'] === 'news' && $value !== '' && $newsWording === '') {
+                $newsWording = (string) $field['label']; // the box was ticked: the wording the person saw is the proof
             }
             $data[] = [$field['label'], $value, 'name' => $name];
         }
@@ -323,8 +356,16 @@ final class Forms
         \Talea\Core\Events::record($db, 'enquiry.received', 'info', t('Form “%s” sent from %s', mb_substr((string) $element['content']['name'], 0, 80), mb_substr($back, 0, 120)),
             ['enquiry' => $idp, 'form' => (string) $element['id'], 'source' => $source]); // the form and the page, never the sender
         \Talea\Core\Triage::afterSubmit($this->app, $idp); // what is certain is sorted at once (a job application, 2.12)
+        $spam = \Talea\Core\Triage::spam($this->app, $idp);
+        if (!$spam) {
+            \Talea\Core\EnquiryStatus::endWaitingOfAddress($db, $email, $idp); // a new enquiry from the address is the customer's answer – spam in their name is not
+        }
+        if ($newsWording !== '' && $email !== '' && !$spam) {
+            // a tick on the news box only sends the confirmation e-mail (double opt-in); the wording, the page and the form are the proof
+            (new Subscription($this->app))->fromForm($email, $newsWording, $back, (string) $element['content']['name'], $source);
+        }
         // spam the assistant recognised is kept under the Spam filter and sends nothing; the sender sees the usual thank-you
-        if (!\Talea\Core\Triage::spam($this->app, $idp)) {
+        if (!$spam) {
             $this->notify($idp, $element, $data, $email, $campaign, $about, $types, $seatState === 'waiting' ? t('Request:') . ' ' : '');
             \Talea\Core\Webhook::enquiryReceived($this->app, $idp, (string) $element['content']['name'], $data, $email, $back, $campaign, $landing, $referrer, (string) $element['id'], $about);
             // a sheet and the CRM (2.13): through the connector queue, never while the visitor waits

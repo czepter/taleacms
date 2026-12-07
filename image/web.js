@@ -104,7 +104,7 @@
 
 	/* a gallery photo is a button for the keyboard too: Tab reaches it, Enter or Space opens the viewer */
 	document.querySelectorAll('.tl-gallery img').forEach(function (img) {
-		if (img.closest('a')) { return; }
+		if (img.closest('a') || img.getAttribute('aria-hidden') === 'true') { return; } // a decorative photo is hidden from assistive technology, so it must not be a stop for the keyboard
 		img.tabIndex = 0;
 		img.setAttribute('role', 'button');
 	});

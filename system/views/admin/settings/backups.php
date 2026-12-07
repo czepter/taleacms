@@ -25,6 +25,11 @@ $field('backup_folder', 'Folder / bucket', 'text', 'FTP: folder for backups (cre
 $field('backup_region', 'Region (S3 only)', 'text', 'For example eu-central-1. For Cloudflare R2 enter auto.', 'maxlength="40" style="width:180px"');
 ?>
 <?php $field('backup_media', 'Copy the media too', 'flag', 'Uploaded images and files go to the folder media/ of the same target. A file deleted on the site stays in the copy.'); ?>
+<div class="row">
+	<label for="remote_backup_keep_days"><?= e(t('Keep off-site backups for (days)')) ?></label>
+	<div><input class="textfield" type="number" id="remote_backup_keep_days" name="remote_backup_keep_days" min="0" max="3650" value="<?= e($values['remote_backup_keep_days']) ?>">
+	<span class="help"><?= e(t('Older database backups that this site uploaded are deleted from the target after each upload; the newest one always stays. 0 = keep them all. Files this site did not upload are never deleted.')) ?></span></div>
+</div>
 <?php if ($remoteStatus !== ''): [$when, $how] = explode('|', $remoteStatus, 2) + [1 => '']; ?>
 <p class="notice<?= $how === 'ok' ? ' notice-ok' : ' notice-error' ?>"><?= e($how === 'ok' ? t('The last copy was uploaded %s.', $when) : t('The last attempt %s failed: %s', $when, t($how))) ?></p>
 <?php endif ?>
@@ -34,6 +39,7 @@ $field('backup_region', 'Region (S3 only)', 'text', 'For example eu-central-1. F
 <p class="help"><?= e(t('Save the settings, then click “Create backup now” – the copy uploads right away and you will see whether the connection works.')) ?></p>
 </details>
 <?php $field('auto_backups', 'Automatic backups', 'flag', 'Every day something changed on the site, otherwise once a week – while an administrator works in the administration or cron runs. The last 10 backups are kept.'); ?>
+<p class="help"><?= e(t('Backups older than %d days are removed as well (the newest one always stays), so data you erase does not linger in them for long.', Talea\Core\Backup::MAX_AGE_DAYS)) ?></p>
 <p><button class="btn" type="submit" formaction="<?= e($module->url('backup')) ?>"><?= e(t('Create backup now')) ?></button></p>
 <?php if ($backups !== [] && Talea\Core\Sites::enabled() && count(Talea\Core\Sites::all($app->db())) > 1): ?>
 <p class="help"><?= e(t('This install has several sites: a restore puts back every site of the install, not only this one.')) ?></p>
@@ -48,7 +54,7 @@ $field('backup_region', 'Region (S3 only)', 'text', 'For example eu-central-1. F
 	<td><?= e($z['file']) ?></td>
 	<td class="number"><?= e(format_date((new DateTimeImmutable())->setTimestamp((int) $z['time']), true)) ?></td>
 	<td class="number"><?= format_count($z['size'] / 1024) ?> kB</td>
-	<td class="actions"><a href="<?= e($module->url('download_backup', ['file' => $z['file']])) ?>"><?= e(t('Download')) ?></a> · <button class="navigation" type="submit" formaction="<?= e($module->url('restore_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Restore the database from this backup? Everything added to the site since it was created (pages, news, enquiries, settings) will be lost. The current state is saved to a new backup first.')) ?>"><?= e(t('Restore')) ?></button> · <button class="navigation danger" type="submit" formaction="<?= e($module->url('delete_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Delete backup?')) ?>"><?= e(t('Delete')) ?></button></td>
+	<td class="actions"><button class="navigation" type="submit" formaction="<?= e($module->url('download_backup')) ?>" name="file" value="<?= e($z['file']) ?>"><?= e(t('Download')) ?></button> · <button class="navigation" type="submit" formaction="<?= e($module->url('restore_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(Talea\Core\RestoreGuard::confirmText(Talea\Core\RestoreGuard::lostSince($app->db(), (int) $z['time']), (int) $z['time'])) ?>"><?= e(t('Restore')) ?></button> · <button class="navigation danger" type="submit" formaction="<?= e($module->url('delete_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Delete backup?')) ?>"><?= e(t('Delete')) ?></button></td>
 </tr>
 <?php endforeach ?>
 </tbody>

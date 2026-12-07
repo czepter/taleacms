@@ -335,7 +335,7 @@ trait SettingsTools
 
         // counting.since: the day visits began to be counted by the browser's beacon (null when no older figures exist); the figures
         // of earlier days counted every request and are not comparable
-        return $report + \Talea\Mcp\Untrusted::mark(['landing_pages', 'campaigns', 'referrers', 'referrers_of_enquiries', 'search']) + ['statistics_on' => \Talea\Front\Stats::enabled($this->app->settings()), 'counting' => ['method' => \Talea\Front\Stats::method(), 'changed_on' => $report['counting_since']]];
+        return $report + \Talea\Mcp\Untrusted::mark(['landing_pages', 'campaigns', 'referrers', 'referrers_of_enquiries', 'search', 'site_searches']) + ['statistics_on' => \Talea\Front\Stats::enabled($this->app->settings()), 'counting' => ['method' => \Talea\Front\Stats::method(), 'changed_on' => $report['counting_since']]];
     }
 
     /** get_search_performance: what Search engines → Performance shows, for whoever may open it (the Statistics right) */

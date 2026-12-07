@@ -686,8 +686,8 @@ final class Pages extends Module
             $data['text'] = \Talea\Core\Html::forUser($post('text'), $this->app->auth());
         }
         if ($this->app->auth()->isAdmin() && !\Talea\Core\Demo::active()) {
-            // code in <head> of this page only (2.3); never in the public demo – administrators, like the code for the whole site
-            $data['head_code'] = trim((string) ($in['head_code'] ?? '')) !== '' ? mb_substr((string) $in['head_code'], 0, 20000) : null;
+            // code in <head> of this page only (2.3); never in the public demo – administrators, like the code for the whole site; a change needs a fresh proof
+            [$data['head_code'], $headCodeRefusal] = \Talea\Admin\PageHeadCode::fromInput($this->app, $page, $in, $keepPlace);
         }
         // scheduled publishing: only for a hidden page with a future time; a past time publishes the page right away.
         // Input without the field (a settings tab other than Publishing) keeps the stored schedule – for whoever may publish.
@@ -706,7 +706,7 @@ final class Pages extends Module
             $data['publish_at'] = null;
         }
         $data['translation_of'] = $data['language'] === '' ? null : ($this->db->value("SELECT page_id FROM {pages} WHERE page_id = ? AND language = '' AND page_id <> ?", [$this->db->internalId('pages', $post('translation_of')), $id]) ?: null);
-        $errors = [];
+        $errors = isset($headCodeRefusal) ? ['current_password' => $headCodeRefusal] : [];
         if ($data['title'] === '') {
             $errors['title'] = 'Enter the page title.';
         }

@@ -111,7 +111,7 @@ final class SeoFieldsMcpTest extends SiteTestCase
         $admin->post('/admin.php?module=transfer&action=export', ['_csrf' => $site->csrf()]);
         preg_match_all('/export-[0-9a-z-]+\.zip/', $admin->get('/admin.php?module=transfer')->body, $m);
         $zipFile = $site->workDir('seo') . '/' . max($m[0]);
-        file_put_contents($zipFile, $admin->get('/admin.php?module=transfer&action=download&file=' . max($m[0]))->body);
+        file_put_contents($zipFile, $admin->postAdmin('/admin.php?module=transfer&action=download', ['file' => max($m[0])])->body);
 
         $new = Site::boot(['web' => 'export', 'siteName' => 'Seo new', 'extensions' => ['news']]);
         try {

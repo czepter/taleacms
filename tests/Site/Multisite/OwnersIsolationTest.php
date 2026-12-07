@@ -283,7 +283,7 @@ final class OwnersIsolationTest extends SiteTestCase
         $file = basename($files[0]);
 
         $beta = $this->betaAdmin();
-        $this->assertSame(403, $beta->get('/admin.php?module=settings&action=download_backup&file=' . $file, $this->host(true))->status);
+        $this->assertSame(403, $beta->postAdmin('/admin.php?module=settings&action=download_backup', ['file' => $file], $this->host(true))->status);
         $tab = $beta->get('/admin.php?module=settings&tab=backups', $this->host(true));
         $this->assertStringNotContainsString($file, $tab->body, 'the install\'s backups are not listed to B');
         $made = $beta->post('/admin.php?module=settings&action=backup', ['_csrf' => $tab->csrf()], $this->host(true));
@@ -291,11 +291,11 @@ final class OwnersIsolationTest extends SiteTestCase
         $this->assertStringNotContainsString($file, $made->body);
         // every spelling of the action reaches the same method (PHP ignores case in method names) and is refused the same way
         foreach (['downloadbackup', 'Download_Backup', 'DOWNLOADBACKUP', 'download__backup', 'download_backup_', '_download_backup', 'downloadBackup'] as $spelling) {
-            $r = $beta->get('/admin.php?module=settings&action=' . $spelling . '&file=' . $file, $this->host(true));
+            $r = $beta->postAdmin('/admin.php?module=settings&action=' . $spelling, ['file' => $file], $this->host(true));
             $this->assertContains($r->status, [403, 404], $spelling);
             $this->assertStringNotContainsString('CREATE TABLE', $r->body, $spelling);
         }
-        $this->assertSame(403, $beta->get('/admin.php?module=settings&action=downloadbackup&file=' . $file, $this->host(true))->status, 'the spelling without the underscore');
+        $this->assertSame(403, $beta->postAdmin('/admin.php?module=settings&action=downloadbackup', ['file' => $file], $this->host(true))->status, 'the spelling without the underscore');
         foreach (['deletebackup' => ['file' => $file], 'deletelog' => [], 'mediabackup' => [], 'restorebackup' => ['file' => $file], 'backup' => []] as $spelling => $data) {
             $r = $beta->post('/admin.php?module=settings&action=' . $spelling, ['_csrf' => $tab->csrf()] + $data, $this->host(true));
             $this->assertSame(403, $r->status, $spelling);

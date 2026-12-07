@@ -143,23 +143,43 @@ final class MigrationReport
         } else {
             $problems[] = 'not_read';
         }
-        if ($old !== null && $target['type'] !== '') {
-            if ($old['description'] !== '' && $target['description'] === '') {
-                $problems[] = 'no_description';
-            }
-            if ($old['form'] && !$target['form'] && $target['type'] !== 'news') {
-                $problems[] = 'form_missing';
-            }
-            if ($old['images'] >= 3 && $target['images'] * 2 < $old['images']) {
-                $problems[] = 'fewer_images';
-            }
-            if (self::titleChanged($old['title'], $target['title'])) {
-                $problems[] = 'title_changed';
-            }
+        if ($old !== null) {
+            array_push($problems, ...self::compare($old, $target));
         }
 
         return ['old' => '/' . $path, 'new' => $target['url'], 'status' => $status, 'problems' => $problems,
             'old_title' => $old['title'] ?? '', 'new_title' => $target['title'], 'old_form' => (bool) ($old['form'] ?? false), 'read' => $old !== null];
+    }
+
+    /**
+     * What got lost between an old page and where its address leads now. A news list (the list itself, a category or a tag page) has no
+     * images and no form of its own to compare: the old list showed its entries' pictures, this one is drawn from the news.
+     *
+     * @param array{title: string, description: string, form: bool, images: int} $old
+     * @param array<string, mixed> $target a resolve() answer
+     * @return list<string> problem codes
+     */
+    public static function compare(array $old, array $target): array
+    {
+        if ($target['type'] === '') {
+            return [];
+        }
+        $problems = [];
+        $list = $target['type'] === 'news_list';
+        if ($old['description'] !== '' && $target['description'] === '') {
+            $problems[] = 'no_description';
+        }
+        if ($old['form'] && !$target['form'] && !$list && $target['type'] !== 'news') {
+            $problems[] = 'form_missing';
+        }
+        if (!$list && $old['images'] >= 3 && $target['images'] * 2 < $old['images']) {
+            $problems[] = 'fewer_images';
+        }
+        if (self::titleChanged($old['title'], $target['title'])) {
+            $problems[] = 'title_changed';
+        }
+
+        return $problems;
     }
 
     /** @var array<int, array<string, mixed>>|null the untouched starter pages (one query per batch) */
@@ -240,11 +260,23 @@ final class MigrationReport
             return $page !== null ? self::page($page, $db) : ['type' => 'home', 'title' => (string) $settings->get('site_name'), 'description' => (string) $settings->get('site_description'), 'form' => false, 'images' => 0, 'visible' => true];
         }
         if ($s[0] === 'news' && count($s) === 2) {
-            $n = $db->one('SELECT title, seo_title, seo_description, intro, text, visible FROM {news} WHERE slug = ? AND deleted_at IS NULL', [$s[1]]);
+            $n = $db->one('SELECT title, seo_title, seo_description, intro, text, image, visible FROM {news} WHERE slug = ? AND deleted_at IS NULL', [$s[1]]);
 
+            // the lead image is a picture of the item, though it stands beside the text, not in it
             return $n === null ? null : ['type' => 'news', 'title' => (string) ($n['seo_title'] ?: $n['title']),
                 'description' => trim((string) ($n['seo_description'] ?: strip_tags((string) $n['intro']))), 'form' => false,
-                'images' => substr_count(strtolower((string) $n['text']), '<img'), 'visible' => (bool) $n['visible']];
+                'images' => substr_count(strtolower((string) $n['text']), '<img') + (trim((string) $n['image']) !== '' && !str_contains((string) $n['text'], (string) $n['image']) ? 1 : 0), 'visible' => (bool) $n['visible']];
+        }
+        if ($s[0] === 'news' && Extensions::isEnabled($settings, 'news')) {
+            // the news list, a category page and a tag page are drawn from the news: they exist as long as the category or tag does
+            $list = ['type' => 'news_list', 'title' => t('News'), 'description' => '', 'form' => false, 'images' => 0, 'visible' => true];
+            $named = fn (string $table, string $slug): ?string => ($name = $db->value('SELECT name FROM {' . $table . '} WHERE slug = ?', [$slug])) === null ? null : (string) $name;
+            if (count($s) === 1) {
+                return $list;
+            }
+            if (count($s) === 3 && in_array($s[1], ['category', 'tag'], true) && ($name = $named($s[1] === 'tag' ? 'tags' : 'categories', $s[2])) !== null) {
+                return ['title' => $name] + $list;
+            }
         }
         $page = $db->one('SELECT page_id, title, seo_title, description, visible, build, build_draft, text FROM {pages} WHERE slug = ? AND deleted_at IS NULL', [implode('/', $s)]);
         if ($page !== null) {
@@ -335,6 +367,23 @@ final class MigrationReport
     }
 
     /**
+     * Is this a form people fill in (a contact form, a booking, a sign-up), not a search box and not the wrapper of a list? Some systems
+     * wrap a whole news list in a form (Joomla's adminForm, a WebForms page) that holds the entries and only list controls – a page
+     * size, a filter, a sort order – and nothing a person writes into.
+     */
+    public static function isContactForm(\Dom\Element $form): bool
+    {
+        if (\Talea\Builder\HtmlWidgets::isSearchForm($form) || $form->querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="search"]), textarea, select')->length === 0) {
+            return false;
+        }
+        if ($form->querySelector('textarea, input[type="email"], input[type="tel"], input[type="file"], input[type="password"], input[name*="mail"]') !== null) {
+            return true;
+        }
+
+        return $form->querySelectorAll('article')->length < 2 && $form->querySelectorAll('h2 a, h3 a, h4 a')->length < 3;
+    }
+
+    /**
      * What the old page had: its full title, the search engine description, a form (not just a search box) and the
      * number of images in the main content.
      *
@@ -347,7 +396,7 @@ final class MigrationReport
         $description = trim((string) $doc->querySelector('meta[name="description"]')?->getAttribute('content'));
         $form = false;
         foreach ($doc->querySelectorAll('form') as $f) {
-            if (!\Talea\Builder\HtmlWidgets::isSearchForm($f) && $f->querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="search"]), textarea, select')->length > 0) {
+            if (self::isContactForm($f)) {
                 $form = true;
                 break;
             }

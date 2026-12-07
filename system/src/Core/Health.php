@@ -27,6 +27,7 @@ final class Health
         foreach (['pdo_' . $db->dialect()->name() => t('database'), 'mbstring' => t('text with diacritics'), 'gd' => t('image processing')] as $ext => $purpose) {
             $add(t('Server'), t('Extension %s', $ext), extension_loaded($ext), extension_loaded($ext) ? $purpose : t('%s - missing', $purpose));
         }
+        $add(t('Server'), t('Extension %s', 'fileinfo'), Files::finfoAvailable() ? 'ok' : 'warning', Files::finfoAvailable() ? t('checking that an uploaded file is what it claims to be') : t('checking that an uploaded file is what it claims to be - missing: forms then accept only PDF, images, ZIP and Office files by their first bytes'));
         foreach (['exif' => t('correct rotation of photos from phones'), 'intl' => t('language-aware sorting'), 'curl' => t('notifying search engines about new content')] as $ext => $purpose) {
             $add(t('Server'), t('Extension %s', $ext), extension_loaded($ext) ? 'ok' : 'warning', extension_loaded($ext) ? $purpose : t('%s - installing it is recommended', $purpose));
         }
@@ -68,6 +69,13 @@ final class Health
         if (Auth::passkeyOnlyOff()) {
             $add(t('Security'), t('Passkey-only sign-in'), 'warning', t('TALEA_PASSKEY_ONLY_OFF is set: passkey-only sign-in is off, and administrators without an app or backup codes sign in with the password alone. Remove it once you are back in.'));
         }
+        $exposure = Exposure::last($siteSettings);
+        $add(t('Security'), t('Private files'), match ($exposure['state'] ?? '') { 'leak' => 'error', 'unreachable' => 'warning', default => 'ok' }, match ($exposure['state'] ?? '') {
+            'leak' => t('the web server hands out %s – block storage/ and config.php in its configuration (docs/DEPLOYMENT.md)', implode(', ', $exposure['leaks'] ?? [])),
+            'unreachable' => t('not checked: the server could not reach its own address (%s)', (string) ($exposure['error'] ?? '')),
+            'ok' => t('checked %s: storage/ and config.php are not served', format_date(date('Y-m-d H:i:s', (int) ($exposure['time'] ?? 0)), true)),
+            default => t('not checked yet – the daily background job (cron) does it'),
+        });
         $add(t('Security'), t('Security headers'), 'ok', t('the system sends X-Content-Type-Options, Referrer-Policy and X-Frame-Options; the administration also sends a Content-Security-Policy and forbids caching'));
 
         // --- accounts and access (2.8, Core\SecurityHygiene): what the daily check looks at, each item with a link to fix it
@@ -170,6 +178,10 @@ final class Health
                 : t('being checked again with the sanitizers of 3.3.3 by the background tasks: %d records so far, %d changed', $recheck['checked'], $recheck['changed']))
                 . ($recheck['changed'] > 0 ? ' – ' . t('only risky markup was removed; the version before is in the history of each news item, page or collection item') : ''));
         }
+        // the site search: what is not in the stored search text yet is not found; the job "search_index" fills it in
+        $unindexed = Search::pending($db);
+        $add(t('Operation'), t('Site search index'), array_sum($unindexed) === 0 ? 'ok' : 'warning', array_sum($unindexed) === 0 ? t('every page, collection item and news item is in the search')
+            : t('%d page(s), %d collection item(s) and %d news item(s) are not in the search yet – the background tasks fill them in', $unindexed['pages'], $unindexed['items'], $unindexed['news']));
         $given = (int) $db->value('SELECT COUNT(*) FROM {webhook_deliveries} WHERE delivered IS NULL AND next_attempt IS NULL AND created > NOW() - INTERVAL 7 DAY');
         if ($given > 0 || $siteSettings->get('webhook_url') !== '' || $siteSettings->get('webhook_enquiries') !== '') {
             $add(t('Operation'), t('Webhooks'), $given === 0 ? 'ok' : 'warning', $given === 0 ? t('all calls of the last 7 days delivered') : t('%d call(s) of the last 7 days not delivered – see Settings → Webhooks', $given));

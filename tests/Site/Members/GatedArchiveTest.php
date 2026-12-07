@@ -56,7 +56,7 @@ final class GatedArchiveTest extends SiteTestCase
         preg_match('/export-[0-9a-z-]+\.zip/', $old->admin()->get('/admin.php?module=transfer')->body, $m);
         $this->assertNotSame('', $m[0] ?? '', 'the export is listed');
         $zipFile = $old->workDir('gated-move') . '/site.zip';
-        file_put_contents($zipFile, $old->admin()->get('/admin.php?module=transfer&action=download&file=' . $m[0])->body);
+        file_put_contents($zipFile, $old->admin()->postAdmin('/admin.php?module=transfer&action=download', ['file' => $m[0]])->body);
 
         // … and imports it into a new installation
         $new = self::$moved = Site::boot(['web' => 'export', 'siteName' => 'New site', 'extensions' => ['news']]);

@@ -100,7 +100,7 @@ final class AgentNotebookTest extends SiteTestCase
         $page = $this->site()->admin()->get('/admin.php?module=transfer');
         $this->assertSame(1, preg_match('/export-[0-9a-z-]+\.[a-z]*/', $page->body, $m), 'the export appears in the list');
         $file = $m[0];
-        $download = $this->site()->admin()->get('/admin.php?module=transfer&action=download&file=' . $file);
+        $download = $this->site()->admin()->postAdmin('/admin.php?module=transfer&action=download', ['file' => $file]);
 
         $json = $download->body;
         if (str_ends_with($file, '.zip')) {

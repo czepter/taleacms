@@ -57,14 +57,16 @@ echo $app->view->render('admin/list/head', ['primary' => [$module->url('new'), t
 <?php else: ?>
 	<div class="tab-wrap">
 	<table class="listing">
-	<thead><tr><th scope="col"><?= e(t('Subject')) ?></th><th scope="col"><?= e(t('Status')) ?></th><th scope="col"><?= e(t('Recipients')) ?></th><th scope="col"><?= e(t('Sent')) ?></th><th scope="col"><?= e(t('Failed')) ?></th><th scope="col"><span class="visually-hidden"><?= e(t('Actions')) ?></span></th></tr></thead>
+	<thead><tr><th scope="col"><?= e(t('Subject')) ?></th><th scope="col"><?= e(t('Status')) ?></th><th scope="col"><?= e(t('Recipients')) ?></th><th scope="col"><?= e(t('Sent')) ?></th><th scope="col"><?= e(t('Failed')) ?></th><th scope="col"><?= e(t('Skipped')) ?></th><th scope="col"><span class="visually-hidden"><?= e(t('Actions')) ?></span></th></tr></thead>
 	<tbody>
 <?php foreach ($newsletters as $n):
     $edit = $module->url('edit', ['id' => $n['public_id']]);
-    $out = $n['status'] === 'sending' || $n['status'] === 'sent';
+    $out = in_array($n['status'], ['sending', 'paused', 'sent', 'cancelled'], true);
     [$kind, $label, $note] = match ($n['status']) {
         'sent' => ['live', t('Sent'), format_date((string) $n['finished_at'], true)],
-        'sending' => ['planned', t('Sending'), t('%d of %d', (int) $n['sent_count'] + (int) $n['failed_count'], (int) $n['recipients'])],
+        'sending' => ['planned', t('Sending'), t('%d of %d', (int) $n['sent_count'] + (int) $n['failed_count'] + (int) $n['skipped_count'], (int) $n['recipients'])],
+        'paused' => ['error', t('Paused'), t('%d of %d', (int) $n['sent_count'] + (int) $n['failed_count'] + (int) $n['skipped_count'], (int) $n['recipients'])],
+        'cancelled' => ['draft', t('Cancelled'), format_date((string) $n['finished_at'], true)],
         'scheduled' => ['planned', t('Scheduled'), format_date((string) $n['scheduled_at'], true)],
         default => ['draft', t('Draft'), null],
     };
@@ -75,8 +77,9 @@ echo $app->view->render('admin/list/head', ['primary' => [$module->url('new'), t
 		<td class="number"><?= $out ? (int) $n['recipients'] : '—' ?></td>
 		<td class="number"><?= $out ? (int) $n['sent_count'] : '—' ?></td>
 		<td class="number"><?= (int) $n['failed_count'] > 0 ? '<strong>' . (int) $n['failed_count'] . '</strong>' : ($n['status'] === 'sent' ? '0' : '—') ?></td>
+		<td class="number"><?= $out ? (int) $n['skipped_count'] : '—' ?></td>
 		<td class="cell-actions"><?= $app->view->render('admin/list/actions', ['id' => $n['public_id'], 'name' => $n['subject'], 'edit' => $edit, 'csrf' => $csrf,
-            'menu' => $n['status'] === 'sending' ? [] : [['post' => $module->url('delete'), 'fields' => ['id' => $n['public_id']], 'label' => t('Delete'), 'confirm' => t('Delete the newsletter?'), 'danger' => true]]]) ?></td>
+            'menu' => in_array($n['status'], ['sending', 'paused'], true) ? [] : [['post' => $module->url('delete'), 'fields' => ['id' => $n['public_id']], 'label' => t('Delete'), 'confirm' => t('Delete the newsletter?'), 'danger' => true]]]) ?></td>
 	</tr>
 <?php endforeach ?>
 	</tbody>

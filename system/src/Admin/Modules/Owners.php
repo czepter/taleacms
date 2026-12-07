@@ -263,6 +263,9 @@ final class Owners extends Module
         $name = trim(mb_substr($this->request->post('name'), 0, 120));
         $to = $this->request->post('to');
         $target = current(array_filter($owners, fn (array $o): bool => (string) $o['public_id'] === $to)) ?: null;
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->importForm($owners, $name, $to, t('Nothing was imported: %s', t($refusal))); // an archive brings a whole site in, as in Import and export
+        }
         $error = SiteRegistry::limitRefusal($this->db) ?? match (true) {
             $name === '' => 'Fill in the site name.',
             $target === null => 'Choose the owner that gets the site.',

@@ -264,6 +264,6 @@ final class SessionHygieneTest extends SiteTestCase
         $admin = $site->admin();
         $admin->post('/admin.php?module=transfer&action=export', ['_csrf' => $admin->get('/admin.php?module=transfer')->csrf()]);
         $this->assertSame(1, preg_match('/export-\d{8}-\d{6}-[0-9a-f]{16}\.zip/', $admin->get('/admin.php?module=transfer')->body, $m), 'a new export carries a random part in its name');
-        $this->assertSame(200, $admin->get('/admin.php?module=transfer&action=download&file=' . $m[0])->status, 'and it can still be downloaded');
+        $this->assertSame(200, $admin->postAdmin('/admin.php?module=transfer&action=download', ['file' => $m[0]])->status, 'and it can still be downloaded');
     }
 }
