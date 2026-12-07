@@ -763,6 +763,7 @@ return [
     'Another experiment is running on this page and covers the same content. End it first.' => 'Auf dieser Seite läuft bereits ein anderes Experiment mit demselben Inhalt. Beenden Sie es zuerst.',
     'Another field of this form already has this technical name; it was removed.' => 'Ein anderes Feld dieses Formulars hat diesen technischen Namen bereits; er wurde entfernt.',
     'Another page already uses this focus keyword.' => 'Dieses Fokus-Schlüsselwort verwendet bereits eine andere Seite.',
+    'Another person is saving a reply right now – try again in a moment.' => 'Eine andere Person speichert gerade eine Antwort – bitte versuchen Sie es gleich noch einmal.',
     'Another redirect already uses this old address.' => 'Eine andere Weiterleitung verwendet diese alte Adresse bereits.',
     'Another service via a webhook (Make, Zapier, n8n)' => 'Anderer Dienst per Webhook (Make, Zapier, n8n)',
     'Another short link already uses this address.' => 'Diese Adresse wird bereits von einem anderen Kurzlink verwendet.',
