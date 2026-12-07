@@ -142,6 +142,18 @@ final class SiteSearchTest extends SiteTestCase
         $this->assertStringContainsString('lobsters', (string) $site->value('SELECT text FROM tl_pages WHERE page_id = ?', [self::$builderPage]));
     }
 
+    #[Depends('testTheContentIsCreated')]
+    public function testNewsHiddenFromSearchEnginesIsNotInTheSearchEither(): void
+    {
+        $site = $this->site();
+        $this->assertContains('Zebra news', $this->titles('zebra'));
+        $site->exec("UPDATE tl_news SET noindex = 1 WHERE title = 'Zebra news'");
+        $this->assertNotContains('Zebra news', $this->titles('zebra'), 'news with noindex is hidden like a page with noindex');
+        $this->assertNotContains('Zebra news', array_column($site->mcpResult('search_site', ['query' => 'zebra'])['results'], 'title'), 'and from Claude\'s search_site');
+        $site->exec("UPDATE tl_news SET noindex = 0 WHERE title = 'Zebra news'");
+        $this->assertContains('Zebra news', $this->titles('zebra'));
+    }
+
     #[Depends('testWhatAPageHidesIsNotSearchable')]
     public function testADeletedComponentIsNotSearchableOnThePagesThatUsedIt(): void
     {
