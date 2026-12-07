@@ -262,6 +262,7 @@ final class Mailing
         if ($db->run("UPDATE {newsletters} SET status = 'sending', started_at = NOW(), notice = '', outcomes = '', html = ?, text = ? WHERE id = ? AND status IN ('draft', 'scheduled')", [$html, $text, $n['id']])->rowCount() === 0) {
             return;
         }
+        NewsletterStarts::record($db, (string) ($n['public_id'] ?? '')); // a restore of an older backup must not send it again
         // the audience of this moment: the addresses on the suppression list belong to it but are not written to (counted as skipped)
         $people = MailingAudience::count($db, $app->settings(), (string) $n['audience']);
         foreach (array_chunk($people['ids'], 500) as $ids) {

@@ -20,10 +20,10 @@ final class Backup
     public const int MAX_AGE_DAYS = 30;
 
     /**
-     * Tables a backup never holds and a restore never touches: the fingerprints of erased, unsubscribed and bounced addresses (Core\Suppression).
-     * A file that names one is refused.
+     * Tables a backup never holds and a restore never touches: the fingerprints of erased, unsubscribed and bounced addresses (Core\Suppression)
+     * and the record of the newsletters that went out (Core\NewsletterStarts). A file that names one is refused.
      */
-    public const array NEVER_RESTORED = ['suppressions'];
+    public const array NEVER_RESTORED = ['suppressions', 'newsletter_starts'];
 
     /**
      * Owner tables a further owner's backup does not contain and its restore never touches: host names, the site registry, sign-in and
@@ -133,7 +133,7 @@ final class Backup
             throw new \RuntimeException('The backup would be empty – no tables of this site were found in the database.');
         }
         try {
-            $write('-- Talea ' . TALEA_VERSION . ' - database backup ' . date('c') . "\n-- engine: " . $dialect->name() . "\n-- prefixes: " . implode(',', $prefixes) . "\n" . $dialect->dumpPrologue(array_keys($sites)));
+            $write('-- Talea ' . TALEA_VERSION . ' - database backup ' . date('c') . "\n-- engine: " . $dialect->name() . "\n-- prefixes: " . implode(',', $prefixes) . "\n-- install: " . InstallIdentity::id($db) . "\n" . $dialect->dumpPrologue(array_keys($sites)));
             foreach ($sites as $table => $site) {
                 $name = substr($table, strlen($site->prefix));
                 // temporary data is not backed up
@@ -236,7 +236,7 @@ final class Backup
     /**
      * restore(), and what the guard did.
      *
-     * @return array{statements: int, kept: list<string>, blocked: int, erased: int, unsubscribed: int}
+     * @return array{statements: int, kept: list<string>, blocked: int, held: int, erased: int, unsubscribed: int}
      */
     public static function restoreWithReport(Db $db, string $file, bool $keepToday = true): array
     {
@@ -266,7 +266,7 @@ final class Backup
         return self::restoreForOwnerWithReport($db, $file, $keepToday)['statements'];
     }
 
-    /** @return array{statements: int, kept: list<string>, blocked: int, erased: int, unsubscribed: int} */
+    /** @return array{statements: int, kept: list<string>, blocked: int, held: int, erased: int, unsubscribed: int} */
     public static function restoreForOwnerWithReport(Db $db, string $file, bool $keepToday = true): array
     {
         if (self::refusedInDemo()) {
@@ -281,7 +281,7 @@ final class Backup
      * @param list<string> $registered the sites there are now (those of the install, or of the one owner)
      * @param string|null $owner the owner prefix a restore is limited to; null = the whole install
      * @param bool $keepToday keep what protects the site today (Core\RestoreGuard); false only for the demo's reset
-     * @return array{statements: int, kept: list<string>, blocked: int, erased: int, unsubscribed: int}
+     * @return array{statements: int, kept: list<string>, blocked: int, held: int, erased: int, unsubscribed: int}
      */
     private static function apply(Db $db, string $path, array $registered, ?string $owner, bool $keepToday): array
     {
@@ -317,8 +317,12 @@ final class Backup
             }
         }
         $tables = [];
-        $snapshot = $keepToday ? RestoreGuard::capture(array_map(fn (string $p): Db => $db->forOwner($owner ?? Owners::ownerOf($db->installPrefix, $p) ?? $db->installPrefix)->forSite($p), $registered), $owner === null) : null;
-        $report = ['statements' => $count, 'kept' => [], 'blocked' => 0, 'erased' => 0, 'unsubscribed' => 0];
+        $siteOf = fn (string $p): Db => $db->forOwner($owner ?? Owners::ownerOf($db->installPrefix, $p) ?? $db->installPrefix)->forSite($p);
+        // the file is of this installation unless it names another one (a file from before the identity existed is taken for ours)
+        $incoming = self::headerInstall($path, $gz);
+        $sameInstall = $incoming === null || hash_equals(InstallIdentity::id($db), $incoming);
+        $snapshot = $keepToday ? RestoreGuard::capture(array_map($siteOf, $registered), $owner === null, $sameInstall) : null;
+        $report = ['statements' => $count, 'kept' => [], 'blocked' => 0, 'held' => 0, 'erased' => 0, 'unsubscribed' => 0];
         $dialect->restoreBegin($pdo);
         try {
             // sites made after the backup are not in the restored registry: their tables go, or they would be orphans (and on PostgreSQL
@@ -341,9 +345,16 @@ final class Backup
                 }
                 $report['kept'] = $kept['kept'];
                 $report['blocked'] = $kept['blocked'];
+                $report['held'] = $kept['held'];
+                foreach (array_diff($prefixes, $registered, [$db->installPrefix]) as $returned) { // a site dropped since the backup: nothing of today to keep, so nothing may go out from its file
+                    $report['held'] += RestoreGuard::quiet($siteOf($returned));
+                }
             }
         } catch (\Throwable $e) {
             $dialect->restoreEnd($pdo, true);
+            if ($snapshot !== null) {
+                RestoreGuard::lockDown($snapshot); // MySQL has no transaction to roll back: the accounts of the file must not be left able to sign in
+            }
             throw $e;
         }
         $dialect->restoreEnd($pdo, false);
@@ -392,6 +403,22 @@ final class Backup
         if (!in_array($owner ?? $install, $found, true)) {
             throw new \RuntimeException('The backup was made with other table prefixes (' . implode(', ', $found) . ') – the restore was stopped.');
         }
+
+        return $found;
+    }
+
+    /** The installation a backup was made on (its "-- install:" line); null for a file made before the identity existed. */
+    private static function headerInstall(string $path, bool $gz): ?string
+    {
+        $f = $gz ? gzopen($path, 'rb') : fopen($path, 'rb');
+        $found = null;
+        for ($i = 0; $i < 6 && ($row = $gz ? gzgets($f) : fgets($f)) !== false; $i++) {
+            if (preg_match('/^-- install: (\S+)/', $row, $m) === 1) {
+                $found = $m[1];
+                break;
+            }
+        }
+        $gz ? gzclose($f) : fclose($f);
 
         return $found;
     }
