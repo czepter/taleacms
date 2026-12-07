@@ -55,15 +55,17 @@ final class AgentJournal
     /**
      * Starts journaling one tool call of a connection: finds the connection's open session (a change within SESSION_GAP
      * minutes) or opens a new one (always a new one with $fresh). Returns null when the tables are not there yet (before the migration).
+     * A session belongs to a person ($userId): two colleagues whose connections carry the same name have sessions of their own, so
+     * neither can undo the other's work with one click. Sessions from before this was recorded have no person.
      */
-    public static function start(Db $db, string $connection, string $tool, bool $fresh = false): ?self
+    public static function start(Db $db, string $connection, string $tool, bool $fresh = false, ?int $userId = null): ?self
     {
         try {
             $now = date('Y-m-d H:i:s');
             // $fresh: one request of the in-admin assistant is one session, so that its undo takes back just that request
-            $session = $fresh ? null : $db->one('SELECT id FROM {agent_sessions} WHERE connection = ? AND undone_at IS NULL AND last_at > ? ORDER BY id DESC LIMIT 1',
-                [$connection, date('Y-m-d H:i:s', time() - self::SESSION_GAP * 60)]);
-            $id = $session !== null ? (int) $session['id'] : $db->insert('agent_sessions', ['connection' => mb_substr($connection, 0, 100), 'started_at' => $now, 'last_at' => $now, 'calls' => 0]);
+            $session = $fresh ? null : $db->one('SELECT id FROM {agent_sessions} WHERE connection = ? AND ' . ($userId === null ? 'user_id IS NULL' : 'user_id = ?') . ' AND undone_at IS NULL AND last_at > ? ORDER BY id DESC LIMIT 1',
+                array_merge([$connection], $userId === null ? [] : [$userId], [date('Y-m-d H:i:s', time() - self::SESSION_GAP * 60)]));
+            $id = $session !== null ? (int) $session['id'] : $db->insert('agent_sessions', ['connection' => mb_substr($connection, 0, 100), 'user_id' => $userId, 'started_at' => $now, 'last_at' => $now, 'calls' => 0]);
             $db->run('UPDATE {agent_sessions} SET last_at = ?, calls = calls + 1 WHERE id = ?', [$now, $id]);
             $call = (int) $db->value('SELECT calls FROM {agent_sessions} WHERE id = ?', [$id]);
         } catch (\PDOException $e) {
@@ -199,7 +201,7 @@ final class AgentJournal
     /** @return list<array<string, mixed>> the newest sessions with their counts */
     public static function sessions(Db $db, int $limit = 50): array
     {
-        return $db->all('SELECT s.*, (SELECT COUNT(*) FROM {agent_journal} j WHERE j.session_id = s.id AND j.untracked IS NULL) AS rows_changed,
+        return $db->all('SELECT s.*, (SELECT CASE WHEN u.name = \'\' THEN u.username ELSE u.name END FROM {users} u WHERE u.user_id = s.user_id) AS person, (SELECT COUNT(*) FROM {agent_journal} j WHERE j.session_id = s.id AND j.untracked IS NULL) AS rows_changed,
             (SELECT COUNT(*) FROM {agent_journal} j WHERE j.session_id = s.id AND j.untracked IS NOT NULL) AS rows_untracked,
             (SELECT ' . $db->dialect()->groupConcat('j.tool', ', ', 'j.tool', true) . ' FROM {agent_journal} j WHERE j.session_id = s.id) AS tools
             FROM {agent_sessions} s ORDER BY s.id DESC LIMIT ' . max(1, min(200, $limit)));

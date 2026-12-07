@@ -813,18 +813,23 @@ await step('background (mouse): colour, uploaded and picked image, "darken at th
   await page.keyboard.press('Control+Shift+z');
   await page.waitForTimeout(300);
   expect((await bgStyle(page, 'cs1', 'mobile')).background === 'secondary', 'redo did not bring the phone colour back');
+  // the photo's size and position come from desktop (set over MCP: the popover has no field for them)
+  await page.evaluate(() => window.taleaBuilder.applyChange(() => { Object.assign(window.taleaBuilder.find('cs1').p.style.base, { background_size: 'contain', background_position: 'top left' }); }));
+  await popoverAfterSave(page);
   // "darken at the bottom" on a size that only inherits the photo keeps the photo there (a gradient is layered over an image of the same state only)
   await handle(page, 'bg-tab-image').click();
   await handle(page, 'bg-ov-bottom').click();
   await popoverAfterSave(page);
   const darkened = await bgStyle(page, 'cs1', 'mobile');
   expect(/gt-b/.test(darkened.background_image) && darkened.gradient && darkened.background_focal === (await bgStyle(page, 'cs1')).background_focal, `darken on the phone: ${JSON.stringify(darkened)}`);
+  expect(darkened.background_size === 'contain' && darkened.background_position === 'top left', `darken on the phone lost the size or position of the photo: ${JSON.stringify(darkened)}`);
   expect(/gt-b/.test(await node(page, 'cs1').evaluate((n) => getComputedStyle(n).backgroundImage)), 'the photo disappeared on the phone');
   // removing the image there takes the darkening with it, desktop keeps its own
   await handle(page, 'bg-remove').click();
   await popoverAfterSave(page);
   const removed = await bgStyle(page, 'cs1', 'mobile');
   expect(!removed.background_image && !removed.gradient && removed.background === 'secondary' && (await bgStyle(page, 'cs1')).gradient, `remove on the phone: ${JSON.stringify(removed)}`);
+  expect(!removed.background_size && !removed.background_position && (await bgStyle(page, 'cs1')).background_size === 'contain', `remove on the phone left a size or position behind, or touched desktop: ${JSON.stringify(removed)}`);
   await device(page, 'Desktop', 'base');
   const saved = find((await savedBuild(page, 'mouse')).children, 'cs1');
   expect(saved.style.base.background === 'primary' && /gt-b/.test(saved.style.base.background_image) && saved.style.base.gradient && saved.style.base.background_focal && saved.style.mobile.background === 'secondary', `the saved background is ${JSON.stringify(saved.style)}`);
@@ -1216,6 +1221,37 @@ await step('builder (editing): a Style-panel value reaches the draft and the can
   await until(page, () => { const d = window.taleaBuilder.previewDoc(); const h = d && d.querySelector('[data-tl-id="ch1"]'); return !!h && d.defaultView.getComputedStyle(h).textAlign === 'center'; }, null, 'the canvas shows the heading centred');
   const build = await savedBuild(page, 'editing');
   expect(find(build.children, 'ch1').style?.base?.text_align === 'center', 'the saved draft lacks the text alignment');
+});
+
+await step('builder (editing): a decorative image hides its description; background size and position are Style choices', async () => {
+  await openBuilder(page, 'editing');
+  await pick(page, 'cimg');
+  const alt = page.locator('label.bd-field', { hasText: 'Description for blind users (alt)' });
+  await alt.waitFor({ timeout: 5000 });
+  await page.locator('label.bd-tick', { hasText: 'Decorative image' }).locator('input').check();
+  await alt.waitFor({ state: 'detached', timeout: 5000 }); // the switch takes the description field away
+  await idle(page);
+  await until(page, () => { const i = window.taleaBuilder.previewDoc().querySelector('[data-tl-id="cimg"] img, img[data-tl-id="cimg"]'); return !!i && i.getAttribute('alt') === '' && i.getAttribute('aria-hidden') === 'true'; }, null, 'the canvas prints the image with an empty alt and aria-hidden');
+  expect(find((await savedBuild(page, 'editing')).children, 'cimg').content.decorative === true, 'the saved draft lacks the decorative switch');
+  // a section: the two new choices sit in the Background group, and a value reaches the draft for the phone only
+  await openBuilder(page, 'editing');
+  await pick(page, 'cs1', true);
+  await page.getByRole('tab', { name: 'Style' }).first().click();
+  await page.evaluate(() => window.taleaBuilder.applyChange(() => { window.taleaBuilder.state.build.children[0].style = { base: { background_image: 'media/2026/05/gt-b.jpg' } }; }));
+  await idle(page);
+  await device(page, 'Mobile', 'mobile');
+  await pick(page, 'cs1', true);
+  await page.getByRole('tab', { name: 'Style' }).first().click();
+  const size = page.locator('#bd-v-background_size');
+  await page.locator('details', { hasText: 'Background image size' }).first().evaluate((d) => { d.open = true; });
+  await size.waitFor({ timeout: 5000 });
+  expect((await size.locator('option').allTextContents()).join('|').includes('whole image'), 'the size choice does not offer the whole image');
+  await size.selectOption('contain');
+  await page.locator('#bd-v-background_position').selectOption('top left');
+  await idle(page);
+  const style = find((await savedBuild(page, 'editing')).children, 'cs1').style;
+  expect(style.mobile?.background_size === 'contain' && style.mobile?.background_position === 'top left' && !style.base?.background_size, `the saved style is ${JSON.stringify(style)}`);
+  await device(page, 'Desktop', 'base');
 });
 
 await step('builder (editing): an element dragged from the Add panel lands where it is dropped on the canvas', async () => {

@@ -233,9 +233,15 @@ final class Auth
     private function countError(array $user): void
     {
         $errorCount = (int) $user['failed_logins'] + 1;
-        $this->db->update('users', $errorCount >= self::MAX_ERRORS
+        $locks = $errorCount >= self::MAX_ERRORS;
+        $this->db->update('users', $locks
             ? ['failed_logins' => 0, 'locked_until' => date('Y-m-d H:i:s', time() + 900)]
             : ['failed_logins' => $errorCount], ['user_id' => $user['user_id']]);
+        if ($locks) {
+            // the administrators hear about it (Core\Alerts): somebody may be guessing; the event holds the account's name, never what was typed
+            Events::record($this->db, 'security.account_locked', 'warning', t('The account %s was locked for 15 minutes after %d wrong passwords or codes in a row.', (string) $user['username'], self::MAX_ERRORS),
+                ['username' => (string) $user['username']]);
+        }
     }
 
     /**
@@ -246,7 +252,8 @@ final class Auth
     {
         $this->session->set('user_id', $idu);
         $this->session->remove('proof'); // a sign-in starts without proof; the credential that opened it records its own (recordProof)
-        $this->session->set('fingerprint', self::passwordHash($passwordHash));
+        $fingerprint = $this->fingerprint($idu, $passwordHash);
+        $this->session->set('fingerprint', $fingerprint);
         $this->session->set('login_at', time());
         $this->session->set('last_seen', time());
         $this->user = false;
@@ -254,7 +261,7 @@ final class Auth
         if ($remember) {
             $token = bin2hex(random_bytes(32));
             $expires = time() + self::REMEMBER_DAYS * 86400;
-            $this->db->insert('user_remember_tokens', ['user_id' => $idu, 'token_hash' => hash('sha256', $token), 'fingerprint' => self::passwordHash($passwordHash),
+            $this->db->insert('user_remember_tokens', ['user_id' => $idu, 'token_hash' => hash('sha256', $token), 'fingerprint' => $fingerprint,
                 'created_at' => date('Y-m-d H:i:s'), 'expires_at' => date('Y-m-d H:i:s', $expires)]);
             if (random_int(1, 50) === 1) {
                 $this->db->run('DELETE FROM {user_remember_tokens} WHERE expires_at < NOW()');
@@ -286,7 +293,7 @@ final class Auth
         }
         $token = $this->db->one('SELECT * FROM {user_remember_tokens} WHERE token_hash = ? AND expires_at > NOW()', [hash('sha256', $cookie)]);
         $user = $token === null ? null : $this->db->one('SELECT * FROM {users} WHERE user_id = ? AND blocked = FALSE AND operator_user_id IS NULL', [$token['user_id']]);
-        if ($user === null || !hash_equals(self::passwordHash((string) $user['password']), (string) $token['fingerprint'])) {
+        if ($user === null || !hash_equals(self::passwordHash((string) $user['password'], (int) ($user['session_epoch'] ?? 0)), (string) $token['fingerprint'])) {
             $this->forget();
 
             return null;
@@ -313,12 +320,22 @@ final class Auth
     }
 
     /**
-     * Ends the "stay signed in" tokens of the account on every other browser: when two-factor sign-in or a passkey changes
-     * (a lost phone or device must not leave a remembered sign-in behind), or when the owner asks for it in My account.
-     * This browser keeps its own; for another person's account (an administrator resetting it) that ends all of them.
+     * Ends the other sign-ins of the account: the "stay signed in" tokens and known browsers of every other browser, and the live
+     * sessions too (the epoch in their fingerprint moves on). Called when two-factor sign-in or a passkey changes (a lost phone or
+     * device must not leave a sign-in behind), or when the owner asks for it in My account. This browser keeps its own session;
+     * for another person's account (an administrator resetting it) that ends all of them.
      */
     public function forgetOtherDevices(int $idu): void
     {
+        $own = $idu === $this->id(); // asked before the epoch moves: after it, this very session would no longer match
+        $this->db->run('UPDATE {users} SET session_epoch = session_epoch + 1 WHERE user_id = ?', [$idu]);
+        if ($own) {
+            $this->session->set('fingerprint', $this->fingerprint($idu, (string) $this->db->value('SELECT password FROM {users} WHERE user_id = ?', [$idu])));
+            if (self::rememberHash() !== '') {
+                $this->db->run('UPDATE {user_remember_tokens} SET fingerprint = ? WHERE token_hash = ? AND user_id = ?', [$this->session->get('fingerprint'), self::rememberHash(), $idu]);
+            }
+            $this->user = false;
+        }
         $this->db->run('DELETE FROM {user_remember_tokens} WHERE user_id = ? AND token_hash <> ?', [$idu, self::rememberHash()]);
         $this->db->run('DELETE FROM {user_devices} WHERE user_id = ? AND token_hash <> ?', [$idu, self::deviceHash()]);
         Owners::revokeOperator($this->db, $idu); // an operator's rows in the clients go too (their sessions in the clients with them); made again at the next handoff
@@ -345,19 +362,28 @@ final class Auth
     /**
      * Password hash stored in the session: after a password change all other sign-ins of the same account stop being valid
      * (a stolen session, a forgotten computer). By itself it reveals nothing - it is a shortened hash of an already hashed password.
+     * The epoch (users.session_epoch) moves on when the second factor changes and ends the other sign-ins the same way; 0 is the
+     * value before there was one, so sessions that began earlier stay valid.
      */
-    public static function passwordHash(string $hash): string
+    public static function passwordHash(string $hash, int $epoch = 0): string
     {
-        return substr(hash('sha256', 'talea-session|' . $hash), 0, 24);
+        return substr(hash('sha256', 'talea-session|' . $hash . ($epoch > 0 ? '|' . $epoch : '')), 0, 24);
+    }
+
+    /** The fingerprint of a sign-in to the account with this password hash now: password and second-factor epoch. */
+    private function fingerprint(int $idu, string $passwordHash): string
+    {
+        return self::passwordHash($passwordHash, (int) $this->db->value('SELECT session_epoch FROM {users} WHERE user_id = ?', [$idu]));
     }
 
     /** After changing one's own password: this sign-in stays valid (with its "stay signed in" cookie), the others do not. */
     public function refreshAfterPasswordChange(string $newHash): void
     {
         $this->session->regenerate();
-        $this->session->set('fingerprint', self::passwordHash($newHash));
+        $fingerprint = $this->fingerprint((int) $this->id(), $newHash);
+        $this->session->set('fingerprint', $fingerprint);
         if (self::rememberHash() !== '') {
-            $this->db->run('UPDATE {user_remember_tokens} SET fingerprint = ? WHERE token_hash = ? AND user_id = ?', [self::passwordHash($newHash), self::rememberHash(), $this->id()]);
+            $this->db->run('UPDATE {user_remember_tokens} SET fingerprint = ? WHERE token_hash = ? AND user_id = ?', [$fingerprint, self::rememberHash(), $this->id()]);
         }
         // the known browsers of the account end with the old password; this one gets a new token
         $this->db->delete('user_devices', ['user_id' => $this->id()]);
@@ -545,7 +571,8 @@ final class Auth
      */
     private function recordSignIn(int $idu): void
     {
-        $this->db->update('users', ['failed_logins' => 0, 'locked_until' => null, 'last_login_at' => date('Y-m-d H:i:s')], ['user_id' => $idu]);
+        // a link waiting to set a password (a reset, an invitation, one an administrator sent) is of no use to somebody who signed in
+        $this->db->update('users', ['failed_logins' => 0, 'locked_until' => null, 'last_login_at' => date('Y-m-d H:i:s'), 'reset_token_hash' => '', 'reset_sent_at' => null], ['user_id' => $idu]);
     }
 
     /**
@@ -614,10 +641,11 @@ final class Auth
             }
         }
         $hash = $this->session->get('fingerprint');
+        $current = self::passwordHash((string) $user['password'], (int) ($user['session_epoch'] ?? 0));
         if ($hash === null) {
-            $this->session->set('fingerprint', self::passwordHash((string) $user['password'])); // a sign-in from before this check existed
-        } elseif (!hash_equals(self::passwordHash((string) $user['password']), (string) $hash)) {
-            $this->session->remove('user_id'); // the password has changed since the sign-in
+            $this->session->set('fingerprint', $current); // a sign-in from before this check existed
+        } elseif (!hash_equals($current, (string) $hash)) {
+            $this->session->remove('user_id'); // the password or the second factor has changed since the sign-in
 
             return null;
         }

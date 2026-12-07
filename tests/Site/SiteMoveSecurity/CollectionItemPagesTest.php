@@ -181,7 +181,7 @@ final class CollectionItemPagesTest extends SiteTestCase
         $last = $this->newestBackup($site);
         $this->assertNotSame('', $last, 'a backup exists');
 
-        $download = $admin->get('/admin.php?module=settings&action=download_backup&file=' . $last);
+        $download = $admin->postAdmin('/admin.php?module=settings&action=download_backup', ['file' => $last]);
         $this->assertSame(filesize($site->path('storage/backups/' . $last)), strlen($download->body), 'a backup downloads whole (streamed)');
         $this->assertSame('text/html; charset=utf-8', strtolower($admin->get('/admin.php?module=settings&action=media_backup')->headers['content-type'] ?? ''), 'the media ZIP is not built by a GET');
 

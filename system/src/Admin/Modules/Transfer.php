@@ -75,6 +75,19 @@ final class Transfer extends Module
         ]);
     }
 
+    /**
+     * Importing replaces or adds content from a file or another site, and an export carries the whole site out: both need a fresh proof
+     * (Auth::requireFresh), so a stolen session cannot do either. A refusal goes back to the step that asked, which shows what was typed.
+     *
+     * @param array<string, string> $params
+     */
+    private function refuseUnproven(string $action = '', array $params = []): ?Response
+    {
+        $refusal = $this->app->auth()->requireFresh($this->request);
+
+        return $refusal === null ? null : $this->back(t('Nothing was imported or exported: %s', t($refusal)), $action, $params, 'error');
+    }
+
     /** The page where this site can be emptied (several sites, not the first): the existing action of Modules\Sites, with its own name check. */
     private function emptyUrl(): ?string
     {
@@ -147,7 +160,13 @@ final class Transfer extends Module
         if (!$this->request->isPost() || $state === null || $state['phase'] !== 'preview') {
             return $this->back();
         }
-        WebImport::confirm($state, $this->starterKeep(WebImport::starterChoices($this->db, $this->app->settings(), $state)));
+        $keep = $this->starterKeep(WebImport::starterChoices($this->db, $this->app->settings(), $state));
+        $state['options']['keep_starters'] = $keep;
+        WebImport::save($state); // the choices stay in the preview when the proof is missing
+        if (($refusal = $this->refuseUnproven('web_progress', ['id' => $state['id']])) !== null) {
+            return $refusal;
+        }
+        WebImport::confirm($state, $keep);
         WebImport::save($state);
 
         return $this->back('', 'web_progress', ['id' => $state['id']]);
@@ -397,6 +416,10 @@ final class Transfer extends Module
             'add_languages' => $r->postBool('add_languages'),
             'keep_starters' => $this->starterKeep(WpImport::starterChoices($this->db, $this->app->settings(), $state)),
         ];
+        WpImport::saveState($state); // the options stay in the form when the proof is missing
+        if (($refusal = $this->refuseUnproven('preview', ['file' => $state['file']])) !== null) {
+            return $refusal;
+        }
         $state['starters'] = WpImport::newState($state['file'])['starters'];
         $state['phase'] = 'import';
         $state['position'] = 0;
@@ -632,6 +655,10 @@ final class Transfer extends Module
         if ($state['web']['url'] === '' && $state['mapping']['site_url'] === '' && $r->post('site_url') !== '') {
             return $this->back('Enter the address of the site, e.g. https://www.example.com.', 'source_preview', ['file' => $state['file']], 'error');
         }
+        Batch::saveState($state); // the mapping stays in the form when the proof is missing
+        if (($refusal = $this->refuseUnproven('source_preview', ['file' => $state['file']])) !== null) {
+            return $refusal;
+        }
         $state['phase'] = 'import';
         $state['position'] = 0;
         $state['result'] = Batch::newState($state['file'])['result'];
@@ -779,6 +806,9 @@ final class Transfer extends Module
         if (!SiteImport::siteContent($this->db)['empty']) {
             return $this->back('The site already has its own content. A Talea export can be imported only into a new, empty site.', 'talea', ['file' => $file], 'error');
         }
+        if (($refusal = $this->refuseUnproven('talea', ['file' => $file])) !== null) {
+            return $refusal;
+        }
         SiteImport::start($state, (int) $this->app->auth()->id());
 
         return $this->back('', 'talea', ['file' => $file]);
@@ -790,6 +820,9 @@ final class Transfer extends Module
     {
         if (!$this->request->isPost()) {
             return $this->back();
+        }
+        if (($refusal = $this->refuseUnproven()) !== null) {
+            return $refusal;
         }
         try {
             $result = SiteExport::create($this->db, $this->app->settings());
@@ -810,7 +843,10 @@ final class Transfer extends Module
      */
     protected function actionDownload(): Response
     {
-        $path = SiteExport::path($this->request->get('file'));
+        if (!$this->request->isPost()) {
+            return $this->back(); // a button, not a link: the archive holds the whole site, so it is downloaded only on purpose
+        }
+        $path = SiteExport::path($this->request->post('file'));
         if ($path === null) {
             return $this->error('The export does not exist.', 404);
         }

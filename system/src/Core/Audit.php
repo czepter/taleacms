@@ -76,6 +76,7 @@ final class Audit
         $this->findings = [];
         $this->pages();
         $this->parts();
+        $this->forms();
         $this->collections();
         $this->menus();
         $this->news();
@@ -217,6 +218,18 @@ final class Audit
             }
             foreach ($same as [$where, $edit, $url, $target]) {
                 $this->add('title', $where, t('The title “%s” is used %d times – search engines cannot tell the pages apart.', explode('|', $key, 2)[1], count($same)), $edit, $url, $target);
+            }
+        }
+    }
+
+    /** The published forms (records): the builder's check of each one, e.g. a file field that promises more than the server takes. */
+    private function forms(): void
+    {
+        $db = $this->app->db();
+        foreach ($db->all('SELECT form_id, public_id, name, build FROM {forms} WHERE build IS NOT NULL') as $f) {
+            $build = Build::fromJson((string) $f['build']);
+            foreach ($build === null ? [] : Check::builds($build, false, 50) as $c) {
+                $this->add('build', t('Form “%s”', (string) $f['name']), $c['message'], 'admin.php?module=forms&action=detail&id=' . $f['public_id'], null, ['form' => (string) $f['public_id']], $c['id']);
             }
         }
     }

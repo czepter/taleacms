@@ -102,7 +102,7 @@ final class JobOpeningsTest extends SiteTestCase
                 'source' => self::$source, 'element' => self::$element, 'back' => '/job-openings/carpenter', 'as_time' => self::$time, 'as_signature' => self::$signature,
                 'p0' => 'John', 'p1' => 'jan@example.cz', 'p2' => '', 'p4' => 'I am applying.', 'p5' => '1', 'p6' => 'Carpenter',
             ], self::$names), FormNames::map(['p3' => $dir . '/' . $name], self::$names));
-            $this->assertStringContainsString('result=field&field=3', (string) $response->redirect, "$name is not accepted as a CV");
+            $this->assertStringContainsString('result=file_type&field=3', (string) $response->redirect, "$name is not accepted as a CV (the field says it is the type)");
         }
         $this->assertSame($before, $this->sq("SELECT COUNT(*) FROM tl_enquiries WHERE source = 'collection:" . self::$idk . "'"), 'no enquiry was added');
         $this->assertStringContainsString('accept=".pdf,.doc,.docx,.odt,.jpg,.jpeg,.png"', $this->visitor()->get('/job-openings/carpenter')->body, 'the CV field offers documents only');

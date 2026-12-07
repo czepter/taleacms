@@ -30,8 +30,9 @@ $dir = Talea\Core\Language::dirAttribute(Talea\Core\Language::ofContent($app->se
 <?php if ($app->auth()->isAdmin()): ?>
 <section class="website-settings-section" aria-labelledby="ws-head">
 	<h3 id="ws-head"><?= e(t('Code in the head of this page')) ?></h3>
-	<textarea class="textbox code" name="head_code" rows="4" spellcheck="false" aria-labelledby="ws-head" placeholder="&lt;script&gt;…&lt;/script&gt;"><?= e((string) ($page['head_code'] ?? '')) ?></textarea>
+	<textarea class="textbox code" name="head_code" rows="4" spellcheck="false" aria-labelledby="ws-head" placeholder="&lt;script&gt;…&lt;/script&gt;"><?= e(Talea\Admin\PageHeadCode::kept($app, $page) ?? (string) ($page['head_code'] ?? '')) ?></textarea>
 	<p class="help"><?= e(t('Only for this page, after the code for the whole site (Settings → Analytics) – e.g. the conversion tag of a landing page. Mind the cookie consent: code that tracks visitors belongs in the marketing code.')) ?></p>
+<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'ws-head-proof', 'help' => t('Needed when you change the code – unless you signed in less than 10 minutes ago.')]) ?>
 </section>
 <?php endif ?>
 </form>

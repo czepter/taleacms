@@ -202,7 +202,7 @@ final class Kernel
     {
         $request = $this->app->request;
 
-        return $this->early // an add-on's early request hook refused the request
+        return $this->previewPolicy($this->early // an add-on's early request hook refused the request
             ?? $this->siteLifecycle()
             ?? $this->hostRedirect()
             ?? $this->redirect
@@ -217,7 +217,23 @@ final class Kernel
             ?? self::routes()->dispatch((string) ($request->serverValues()['REQUEST_METHOD'] ?? 'GET'), $request->path(), $this->app, [
                 self::class => $this, NewsPages::class => $this->newsPages, CollectionPages::class => $this->collectionPages, Endpoints::class => $this->endpoints, FormLinkPages::class => $this->formLinkPages,
             ])
-            ?? $this->notFound();
+            ?? $this->notFound());
+    }
+
+    /** What a draft preview may load: its own scripts and inline ones, nothing from another server (the page is the author's draft, not the site). */
+    public const string PREVIEW_POLICY = "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'";
+
+    /**
+     * A draft preview (?build=draft – the builder's canvas, the website mode, a signed preview link) answers with a Content-Security-Policy
+     * that keeps scripts from other servers out: the site's own pages keep theirs. A response that sets a policy of its own keeps it.
+     */
+    private function previewPolicy(Response $response): Response
+    {
+        if ($this->app->request->get('build') !== 'draft' || isset($response->headers['Content-Security-Policy']) || !str_starts_with($response->headers['Content-Type'] ?? '', 'text/html')) {
+            return $response;
+        }
+
+        return new Response($response->body, $response->status, $response->headers + ['Content-Security-Policy' => self::PREVIEW_POLICY]);
     }
 
     /**

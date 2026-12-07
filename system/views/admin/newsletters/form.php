@@ -9,7 +9,8 @@
  * @var list<array<string, mixed>> $news published news items to choose from
  * @var list<string> $languages site languages (empty = one language)
  * @var bool $newsEnabled
- * @var int $confirmed confirmed subscribers
+ * @var array<string, int> $audiences who it can go to (all, or a language) => how many subscribers that is now
+ * @var int $confirmed how many subscribers the saved audience of this newsletter is now – the number the person confirms
  * @var ?string $problem why the site cannot send now
  * @var bool $canPublish
  * @var string $email the signed-in user's address for the test
@@ -20,16 +21,37 @@ use Talea\Core\Mailing;
 $id = (int) $n['id'];
 $publicId = (string) ($n['public_id'] ?? '');
 $editable = in_array($n['status'], ['draft', 'scheduled'], true);
+$onItsWay = in_array($n['status'], ['sending', 'paused', 'sent', 'cancelled'], true);
+$audienceName = fn (string $code): string => $code === Talea\Core\MailingAudience::ALL ? t('Everyone') : (Language::AVAILABLE[$code][0] ?? $code);
 $chosen = array_map('intval', array_filter(explode(',', (string) $n['news_ids'])));
 ?>
-<?php if ($n['status'] === 'sending' || $n['status'] === 'sent'): ?>
-<div class="notice">
-	<p><strong><?= e(t($n['status'] === 'sent' ? 'Sent' : 'Sending')) ?></strong> · <?= e(t('Recipients')) ?>: <?= (int) $n['recipients'] ?> · <?= e(t('Sent')) ?>: <?= (int) $n['sent_count'] ?> · <?= e(t('Failed')) ?>: <?= (int) $n['failed_count'] ?></p>
-	<p class="help"><?= e(t('Started %s', format_date((string) $n['started_at'], true))) ?><?= $n['finished_at'] !== null ? ' · ' . e(t('finished %s', format_date((string) $n['finished_at'], true))) : ' · ' . e(t('the e-mails go out in batches each time cron runs')) ?></p>
+<?php if ($onItsWay): ?>
+<div class="notice<?= $n['status'] === 'paused' ? ' notice-warning' : '' ?>">
+	<p><strong><?= e(t(Talea\Core\Mailing::STATUSES[$n['status']])) ?></strong> · <?= e(t('Recipients')) ?>: <?= (int) $n['recipients'] ?> · <?= e(t('Sent')) ?>: <?= (int) $n['sent_count'] ?> · <?= e(t('Failed')) ?>: <?= (int) $n['failed_count'] ?> · <?= e(t('Skipped')) ?>: <?= (int) $n['skipped_count'] ?><?= $n['audience'] !== 'all' ? ' · ' . e(t('Audience')) . ': ' . e($audienceName((string) $n['audience'])) : '' ?></p>
+	<p class="help"><?= e(t('Started %s', format_date((string) $n['started_at'], true))) ?><?= $n['finished_at'] !== null ? ' · ' . e(t('finished %s', format_date((string) $n['finished_at'], true))) : ($n['status'] === 'paused' ? ' · ' . e(t('nothing goes out until you resume it')) : ' · ' . e(t('the e-mails go out in batches each time cron runs'))) ?></p>
+	<p class="help"><?= e(t('Skipped: addresses that unsubscribed, were erased or bounced, and subscribers who left before their turn – nobody is written to twice against their wish.')) ?></p>
+<?php if ($n['notice'] !== '' && isset(Talea\Core\Mailing::NOTICES[$n['notice']])): ?>
+	<p><?= e(t(Talea\Core\Mailing::NOTICES[$n['notice']])) ?></p>
+<?php endif ?>
+<?php if (in_array($n['status'], ['sending', 'paused'], true)): ?>
+	<div class="navigation-row">
+<?php if ($n['status'] === 'sending'): ?>
+		<form class="inline" method="post" action="<?= e($module->url('pause')) ?>"><?= $csrf ?><input type="hidden" name="id" value="<?= e($publicId) ?>"><button class="navigation" type="submit"><?= e(t('Pause')) ?></button></form>
+<?php elseif ($canPublish): ?>
+		<form class="inline" method="post" action="<?= e($module->url('resume')) ?>"><?= $csrf ?><input type="hidden" name="id" value="<?= e($publicId) ?>"><button class="navigation" type="submit"><?= e(t('Resume')) ?></button></form>
+<?php endif ?>
+<?php if ($canPublish): ?>
+		<form class="inline" method="post" action="<?= e($module->url('cancel')) ?>" data-confirm="<?= e(t('Cancel the newsletter? What has not been sent yet will not be sent.')) ?>"><?= $csrf ?><input type="hidden" name="id" value="<?= e($publicId) ?>"><button class="navigation danger" type="submit"><?= e(t('Cancel sending')) ?></button></form>
+<?php endif ?>
+	</div>
+<?php endif ?>
 </div>
 <?php else: ?>
 <?php if ($problem !== null): ?>
 <p class="notice notice-warning"><?= e(t($problem)) ?></p>
+<?php endif ?>
+<?php if ($n['notice'] !== '' && isset(Talea\Core\Mailing::NOTICES[$n['notice']])): ?>
+<p class="notice notice-warning"><?= e(t(Talea\Core\Mailing::NOTICES[$n['notice']])) ?></p>
 <?php endif ?>
 <form class="form" method="post" action="<?= e($module->url('save')) ?>">
 <?= $csrf ?>
@@ -67,6 +89,13 @@ $chosen = array_map('intval', array_filter(explode(',', (string) $n['news_ids'])
 <?php endforeach ?>
 </select><span class="help"><?= e(t('The language of the footer texts and of the latest news items.')) ?></span></div></div>
 <?php endif ?>
+<?php if (count($audiences) > 1): ?>
+<div class="row"><label for="audience"><?= e(t('Audience')) ?></label><div><select id="audience" name="audience">
+<?php foreach ($audiences as $code => $count): ?>
+	<option value="<?= e($code) ?>"<?= $n['audience'] === $code ? ' selected' : '' ?>><?= e($audienceName($code) . ' (' . $count . ')') ?></option>
+<?php endforeach ?>
+</select><span class="help"><?= e(t('Who gets it: every subscriber, or only those who signed up in one language version of the site.')) ?></span></div></div>
+<?php endif ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Save draft')) ?>">
 <?php if ($email !== ''): ?>
 	<button class="navigation" type="submit" name="test" value="1"><?= e(t('Save and send a test to %s', $email)) ?></button>
@@ -80,7 +109,7 @@ $chosen = array_map('intval', array_filter(explode(',', (string) $n['news_ids'])
 <?php if ($editable): ?>
 <h2><?= e(t('Send to subscribers')) ?></h2>
 <?php if ($n['status'] === 'scheduled'): ?>
-<p><?= e(t('Scheduled for %s – the latest news items are taken at that moment.', format_date((string) $n['scheduled_at'], true))) ?></p>
+<p><?= e(t('Scheduled for %s – the latest news items and the audience are taken at that moment.', format_date((string) $n['scheduled_at'], true))) ?></p>
 <?php if ($canPublish): ?>
 <form method="post" action="<?= e($module->url('unschedule')) ?>"><?= $csrf ?><input type="hidden" name="id" value="<?= e($publicId) ?>"><button class="navigation" type="submit"><?= e(t('Cancel scheduling')) ?></button></form>
 <?php endif ?>
@@ -90,6 +119,7 @@ $chosen = array_map('intval', array_filter(explode(',', (string) $n['news_ids'])
 <form class="form" method="post" action="<?= e($module->url('send')) ?>" data-no-page-save data-confirm="<?= e(t('Send the newsletter to %d confirmed subscribers? Save your changes first – the saved version goes out.', $confirmed)) ?>">
 <?= $csrf ?>
 <input type="hidden" name="id" value="<?= e($publicId) ?>">
+<input type="hidden" name="recipients" value="<?= (int) $confirmed ?>">
 <div class="row"><span class="caption"><?= e(t('When')) ?></span><div class="options">
 	<label><input type="radio" name="when" value="now" checked> <?= e(t('now')) ?></label>
 	<label><input type="radio" name="when" value="later"> <?= e(t('at')) ?> <span data-active-when="when=later"><input class="textfield" type="datetime-local" name="at" aria-label="<?= e(t('Date and time of sending')) ?>"></span></label>
@@ -101,7 +131,7 @@ $chosen = array_map('intval', array_filter(explode(',', (string) $n['news_ids'])
 <?php endif ?>
 <div class="navigation-row actions-bottom">
 <a class="navigation" href="<?= e($module->url()) ?>"><?= e(t('All newsletters')) ?></a>
-<?php if ($id > 0 && $n['status'] !== 'sending'): ?>
+<?php if ($id > 0 && !in_array($n['status'], ['sending', 'paused'], true)): ?>
 <form class="inline" method="post" action="<?= e($module->url('delete')) ?>" data-confirm="<?= e(t('Delete the newsletter?')) ?>"><?= $csrf ?><input type="hidden" name="id" value="<?= e($publicId) ?>"><button class="navigation danger" type="submit"><?= e(t('Delete the newsletter')) ?></button></form>
 <?php endif ?>
 </div>

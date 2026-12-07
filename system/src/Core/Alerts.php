@@ -45,7 +45,7 @@ final class Alerts
     }
 
     /** Warnings worth an e-mail (2.10); the rest of the warnings – e.g. a blocked address – stay in the events and System status. */
-    public const array WARNINGS = ['notfound.spike', 'content.expired', 'content.review', 'fleet.site_silent', 'security.account_suspended', 'security.connection_revoked', 'agent_run.missed'];
+    public const array WARNINGS = ['notfound.spike', 'content.expired', 'content.review', 'fleet.site_silent', 'security.account_locked', 'security.account_suspended', 'security.connection_revoked', 'agent_run.missed'];
 
     /** Talea's warnings worth an e-mail and those of the switched-on add-ons (Extension\Api::eventType with $alert). @return list<string> */
     public static function warnings(): array

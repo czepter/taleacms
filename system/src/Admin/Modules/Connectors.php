@@ -33,6 +33,14 @@ final class Connectors extends Module
         $properties = $this->app->session->get('connector_properties');
         $this->app->session->set('connector_properties', null);
 
+        // a save the proof was missing for: the service's form shows what was typed (never the secret)
+        $kept = $this->app->session->get('connector_form');
+        $this->app->session->set('connector_form', null);
+        if (is_array($kept) && isset($services[$kept['service'] ?? ''])) {
+            $services[$kept['service']]['row'] = array_merge((array) $services[$kept['service']]['row'], ['client_id' => $kept['client_id'], 'account' => $kept['account']]) + ['secret' => null];
+            $services[$kept['service']]['config'] = $kept['config'] + $services[$kept['service']]['config'];
+        }
+
         return $this->view('list', 'Integrations', ['services' => $services, 'status' => array_column(Hub::status($this->db), null, 'service'), 'redirectUri' => Hub::redirectUri($this->app),
             'log' => $this->db->all('SELECT created_at, service, action, status, ok, ms, error FROM {connector_log} ORDER BY id DESC LIMIT 30'),
             'queue' => (int) $this->db->value('SELECT COUNT(*) FROM {connector_queue} WHERE next_attempt IS NOT NULL'),
@@ -103,6 +111,12 @@ final class Connectors extends Module
             return $this->back();
         }
         $config = is_array($_POST['config'] ?? null) ? array_map(fn (mixed $v): string => is_scalar($v) ? (string) $v : '', $_POST['config']) : [];
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            // credentials and settings decide where enquiries, hours and reviews go: a fresh proof first, the typed values stay in the form
+            $this->app->session->set('connector_form', ['service' => $key, 'client_id' => $this->request->post('client_id'), 'account' => $this->request->post('account'), 'config' => $config]);
+
+            return $this->back(t('Nothing was saved: %s', t($refusal)), '', [], 'error');
+        }
         Hub::saveCredentials($this->app, $key, $this->request->post('client_id'), $this->request->post('secret'), $this->request->post('account'), $config);
 
         return $this->back('Saved.');
@@ -113,6 +127,9 @@ final class Connectors extends Module
     {
         if (!$this->request->isPost()) {
             return $this->back();
+        }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was connected: %s', t($refusal)), '', [], 'error'); // whoever signs in at the service receives the site's data
         }
         try {
             return Response::redirect(Hub::authorizeUrl($this->app, $this->request->post('service')));

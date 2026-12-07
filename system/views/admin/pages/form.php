@@ -100,7 +100,7 @@ $error = fn (string $field): string => isset($errors[$field]) ? '<span class="er
 	<label for="slug"><?= e(t('URL')) ?></label>
 	<div><span class="help-inline">/<?= e($prefix) ?></span><input class="textfield" type="text" id="slug" name="slug" value="<?= e($segment) ?>" maxlength="110" placeholder="<?= e(t('generated from the title, e.g. o-nas')) ?>"><?= $error('slug') ?></div>
 </div>
-<details class="advanced"<?= $page['description'] !== '' || $page['seo_title'] !== '' || $page['image'] !== '' || $page['noindex'] || !empty($page['password_hash']) || isset($errors['page_password']) || array_filter($contentCheck ?? [], fn (array $r): bool => !$r['ok']) !== [] ? ' open' : '' ?>>
+<details class="advanced"<?= $page['description'] !== '' || $page['seo_title'] !== '' || $page['image'] !== '' || $page['noindex'] || !empty($page['password_hash']) || isset($errors['page_password']) || isset($errors['current_password']) || array_filter($contentCheck ?? [], fn (array $r): bool => !$r['ok']) !== [] ? ' open' : '' ?>>
 <summary><?= e(t('Search engines and sharing')) ?></summary>
 <div class="row">
 	<label for="seo_title"><?= e(t('Search engine title')) ?></label>
@@ -134,6 +134,8 @@ $error = fn (string $field): string => isset($errors[$field]) ? '<span class="er
 	<div><textarea class="textfield wide code" id="head_code" name="head_code" rows="4" spellcheck="false" placeholder="&lt;script&gt;…&lt;/script&gt;"><?= e((string) ($page['head_code'] ?? '')) ?></textarea>
 	<span class="help"><?= e(t('Only for this page, after the code for the whole site (Settings → Analytics) – e.g. the conversion tag of a landing page. Mind the cookie consent: code that tracks visitors belongs in the marketing code.')) ?></span></div>
 </div>
+<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'head-proof', 'error' => isset($errors['current_password']) ? t($errors['current_password']) : null,
+    'help' => t('Needed when you change the code – unless you signed in less than 10 minutes ago.')]) ?>
 <?php endif ?>
 <?php if ($page['page_id']): ?>
 <?= $app->view->render('admin/content_check', ['results' => $contentCheck]) ?>

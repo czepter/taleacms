@@ -665,7 +665,7 @@ trait BuilderActions
         }
         $json = Build::toJson($result['build']);
         $user = $this->app->auth()->user();
-        $this->db->journal = \Talea\Core\AgentJournal::start($this->db, mb_substr('Assistant: ' . ((string) ($user['name'] ?? '') ?: (string) ($user['username'] ?? '')) . ' – ' . $request, 0, 100), 'ask', true);
+        $this->db->journal = \Talea\Core\AgentJournal::start($this->db, mb_substr('Assistant: ' . ((string) ($user['name'] ?? '') ?: (string) ($user['username'] ?? '')) . ' – ' . $request, 0, 100), 'ask', true, (int) $this->app->auth()->id());
         try {
             $this->saveDraft($target, $json);
         } finally {

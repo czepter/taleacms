@@ -15,14 +15,18 @@ final class Publisher
 {
     public const int VERSIONS_KEPT = 20;
 
-    /** Page: the content without the layout is saved into the text – search, llms.txt, the API and the return to text draw on it. */
+    /**
+     * Page: the content without the layout is saved into the text – search, llms.txt, the API and the return to text draw on it. A build
+     * whose elements are hidden by conditions saves an empty text too (everything it said was for a condition), not the earlier one.
+     */
     public static function page(App $app, array $page): void
     {
         $new = FormRecords::adopt($app, 'page:' . (int) $page['page_id'], 'page:' . (int) $page['page_id'], $page['build_draft'] ?? $page['build']);
         self::version($app, ['page_id' => $page['page_id']], $page['build'], $new, $page['updated_at'] ?? null);
         $text = Build::asText(Build::fromJson($new) ?? []);
-        $app->db()->update('pages', ['build' => $new, 'build_draft' => null, 'updated_at' => date('Y-m-d H:i:s')] + ($text !== '' ? ['text' => $text] : []), ['page_id' => $page['page_id']]);
+        $app->db()->update('pages', ['build' => $new, 'build_draft' => null, 'updated_at' => date('Y-m-d H:i:s')] + ($text !== '' || str_contains($new, '"conditions"') ? ['text' => $text] : []), ['page_id' => $page['page_id']]);
         \Talea\Core\SeoScore::refresh($app, 'page', (int) $page['page_id']);
+        \Talea\Core\Search::indexPage($app->db(), (int) $page['page_id']); // found at once, not after the next fill
         \Talea\Front\Cache::clear();
     }
 

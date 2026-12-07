@@ -311,11 +311,22 @@ final class OAuth
     /**
      * Disconnects every app a user connected over OAuth (the Claude connector): its access and refresh tokens go. Called when
      * the password changes – a refresh token lives a year, so a stolen one must not outlive the password. Personal tokens
-     * (kind "token") stay; My account asks about those.
+     * (kind "token") stay; My account asks about those. The authorization codes not yet redeemed go too: a code issued before the
+     * revoke would otherwise still buy a new pair of tokens until it expires.
      */
     public static function revokeConnections(Db $db, int $userId): int
     {
+        $db->delete('oauth_codes', ['user_id' => $userId]);
+
         return $db->run("DELETE FROM {api_tokens} WHERE user_id = ? AND kind <> 'token'", [$userId])->rowCount();
+    }
+
+    /** Disconnects one application of a user: its tokens and its unused authorization codes. @return int how many tokens went */
+    public static function revokeClient(Db $db, int $userId, string $clientId): int
+    {
+        $db->delete('oauth_codes', ['user_id' => $userId, 'client_id' => $clientId]);
+
+        return $db->delete('api_tokens', ['user_id' => $userId, 'client_id' => $clientId]);
     }
 
     /** A known connection access (Mcp\Catalog::CONNECTION_ACCESS); anything else is read-only. */

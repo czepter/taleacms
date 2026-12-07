@@ -193,22 +193,40 @@ final class Images
             'thumb_width' => imagesx($preview), 'thumb_height' => imagesy($preview)];
     }
 
-    /** Deletes the image's files; ignores paths outside media/. */
-    public static function delete(string ...$paths): void
+    /**
+     * Deletes the image's files; ignores paths outside media/. False when a file is still there because the server would not remove it.
+     * Together with an image its variants for srcset and WebP go too, also a copy waiting for approval (MediaStaging). The files themselves
+     * go last, and only when every variant is gone: a variant the server will not remove would leave a Media entry whose image (or
+     * thumbnail) is already missing.
+     */
+    public static function delete(string ...$paths): bool
     {
+        $remove = static function (string $file): bool {
+            $gone = true;
+            foreach ([TALEA_ROOT, MediaStaging::root(true)] as $root) {
+                if (is_file($root . '/' . $file)) {
+                    $gone = @unlink($root . '/' . $file) && $gone;
+                }
+            }
+
+            return $gone;
+        };
+        $images = [];
+        $gone = true;
         foreach ($paths as $path) {
             if (!preg_match('#^(media/' . MediaFolder::OWNER . '\d{4}/\d{2}/[a-z0-9-]+)\.(jpg|png|webp|gif|svg)$#', $path, $m) || !MediaFolder::owns($path)) {
                 continue;
             }
-            // together with the image its variants for srcset and WebP are removed too, also a copy waiting for approval (MediaStaging)
-            foreach ([$path, $path . '.webp', $path . '.avif', $m[1] . '-1200.' . $m[2], $m[1] . '-1200.' . $m[2] . '.webp', $m[1] . '-1200.' . $m[2] . '.avif'] as $file) {
-                foreach ([TALEA_ROOT, MediaStaging::root(true)] as $root) {
-                    if (is_file($root . '/' . $file)) {
-                        unlink($root . '/' . $file);
-                    }
-                }
+            $images[] = $path;
+            foreach ([$path . '.webp', $path . '.avif', $m[1] . '-1200.' . $m[2], $m[1] . '-1200.' . $m[2] . '.webp', $m[1] . '-1200.' . $m[2] . '.avif'] as $variant) {
+                $gone = $remove($variant) && $gone;
             }
         }
+        foreach ($gone ? $images : [] as $path) {
+            $gone = $remove($path) && $gone;
+        }
+
+        return $gone;
     }
 
     /**
