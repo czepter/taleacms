@@ -87,7 +87,7 @@ final class Hotspots extends Element
             $list .= '<li><strong>' . e($point['name']) . '</strong>' . ($text !== '' ? ' – ' . $text : '') . '</li>';
         }
 
-        return '<div' . Text::withClass($a, 'tl-hotspots') . '><div class="tl-hotspots-image"><img src="' . e($k->image($o['src'])) . '"' . self::altAttributes($o['alt'], $o['decorative']) . ' loading="lazy">' . $points . '</div>'
+        return '<div' . Text::withClass($a, 'tl-hotspots') . '><div class="tl-hotspots-image"><img src="' . e($k->image($o['src'])) . '"' . self::altAttributes($o['alt'], !empty($o['decorative'])) . ' loading="lazy">' . $points . '</div>'
             . ($list !== '' ? '<ol class="tl-hotspots-list">' . $list . '</ol>' : '') . '</div>';
     }
 }

@@ -98,7 +98,7 @@ final class Gallery extends Element
             $shape = in_array($layout, ['masonry', 'justified'], true) ? '' : ' style="aspect-ratio:' . e($o['ratio']) . '"';
             $sizes = $layout === 'slideshow' ? '(max-width: 1200px) 100vw, 1200px' : 'auto, (max-width: 700px) 50vw, 400px';
             $html .= '<img src="' . e($src) . '"' . ($srcset !== '' ? ' srcset="' . e($srcset) . '" sizes="' . ($layout === 'slideshow' ? '(max-width: 1200px) 100vw, 1200px' : $sizes) . '"' : '')
-                . self::altAttributes($f['alt'], $o['decorative']) . ' loading="lazy"' . $shape . '>';
+                . self::altAttributes($f['alt'], !empty($o['decorative'])) . ' loading="lazy"' . $shape . '>';
         }
         if ($html === '') {
             $hint = $fromItem ? t('The photos of each item’s gallery appear here.') : t('Add photos in the Content panel.');
