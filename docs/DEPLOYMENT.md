@@ -86,6 +86,12 @@ administration, so a host that has neither keeps making backups only when someon
 leaves a hidden `.talea-*.part` file in `storage/backups/`: the next backup removes those older than an hour and System status shows
 the interrupted run as a failed backup.
 
+Backups in `storage/backups/` are rotated by count and by age: at most 10 files and none older than 30 days, except that the newest file is never
+removed for its age. Personal data that was erased can therefore stay in a backup for up to 30 days; the erasure result says so. With an off-site target,
+Talea deletes the copies it uploaded after the setting *Keep off-site backups for* days (default 90, 0 = keep them all) – only names it recorded in
+`storage/backups/offsite-copies.json`, only after the storage confirmed the delete, never the newest copy. Copies uploaded by an earlier version, and any
+other file at the target, stay. Set a lifecycle rule at the storage as well if you want a hard limit there.
+
 Pin a version with a tag (`...:1.4.2`), follow a minor line (`...:1.4`) or a major (`...:1`). `latest` is the newest stable release;
 a staging site follows a pre-release tag (`X.Y.Z-rc.N`). All tags: docs/RELEASING.md, "Image tags".
 
@@ -224,7 +230,7 @@ release). To go back:
 
 1. stop the containers,
 2. restore the dump from `storage/backups/` taken before the update (Settings → Backups → restore, or the SQL file with
-   your MySQL client),
+   your MySQL client; a restore keeps today's accounts, tokens, keys and mail queues, see the manual, section 13),
 3. start the previous image tag with the same `TALEA_SECRET_KEY` (see The site's secret).
 
 ## Testing an update end to end

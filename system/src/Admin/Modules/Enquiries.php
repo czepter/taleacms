@@ -8,7 +8,7 @@ use Talea\Admin\Module;
 use Talea\Core\Response;
 
 /**
- * Enquiries and messages from the site's forms (the Form element in the builder, Front\Forms). Status: 0 new, 1 read, 2 handled.
+ * Enquiries and messages from the site's forms (the Form element in the builder, Front\Forms). Status: 0 new, 1 read, 2 handled, 3 waiting for the customer (Core\EnquiryStatus).
  * They contain personal data – they delete themselves after the set number of months and can be exported to CSV.
  * Deleting moves an enquiry to the trash (deleted_at): it is left out of every list, count and report and is removed with its
  * attachments after 30 days (emptyTrash) unless someone restores it.
@@ -23,7 +23,7 @@ final class Enquiries extends Module
     public const string ICON = 'enquiries';
     public const string TABLE = 'enquiries';
 
-    public const array STATUSES = [0 => 'new', 1 => 'read', 2 => 'resolved'];
+    public const array STATUSES = [0 => 'new', 1 => 'read', 2 => 'resolved', 3 => 'waiting for the customer'];
     private const int PER_PAGE = 50;
 
     /** How many enquiries the inbox column beside an open enquiry lists. */
@@ -34,7 +34,8 @@ final class Enquiries extends Module
         $filter = $this->request->get('status');
         $trash = $filter === 'trash';
         $conditions = match ($filter) {
-            'open' => ['status < 2'],
+            'open' => ['status <> 2'], // waiting for the customer is still open work
+            'waiting' => ['status = 3'],
             'resolved' => ['status = 2'],
             'mine' => ['assigned_to = ' . (int) $this->app->auth()->id()],
             'spam' => ["category = 'spam'"],
@@ -65,7 +66,7 @@ final class Enquiries extends Module
         }
         $whereParts = 'WHERE ' . implode(' AND ', $conditions); // never empty: the trash condition is always there
         $pageNumber = max(1, $this->request->getInt('page', 1));
-        $columns = 'enquiry_id, public_id, created_at, form, page, topic, email, status, category, priority, data, assigned_to, deleted_at, seat_state';
+        $columns = 'enquiry_id, public_id, created_at, form, page, topic, email, status, waiting_since, category, priority, data, assigned_to, deleted_at, seat_state';
         $order = ($trash ? 'deleted_at DESC, ' : '') . 'created_at DESC, enquiry_id DESC';
         $paging = ' LIMIT ' . self::PER_PAGE . ' OFFSET ' . (($pageNumber - 1) * self::PER_PAGE);
         // multisite: "all sites" is the enquiries of every set-up site, one list (UNION ALL), each row with its site; the other numbers are sums
@@ -86,6 +87,7 @@ final class Enquiries extends Module
         return $this->view('list', 'Enquiries', [
             'enquiries' => $rows, 'total' => $total,
             'filter' => $filter, 'kind' => $kind, 'spam' => $count("category = 'spam' AND deleted_at IS NULL"),
+            'waiting' => $count("status = 3 AND category <> 'spam' AND deleted_at IS NULL"),
             'inTrash' => $count('deleted_at IS NOT NULL'), 'search' => $search, 'pageNumber' => $pageNumber, 'perPage' => self::PER_PAGE,
             'users' => $this->db->pairs("SELECT user_id, CASE WHEN name = '' THEN username ELSE name END FROM {users} WHERE blocked = FALSE ORDER BY 2"),
             'sites' => $all ? array_column($sites, null, 'site_id') : [], 'sitesFilter' => Sites::inboxFilter($this->app, $all),
@@ -108,7 +110,8 @@ final class Enquiries extends Module
             'users' => $this->listAssignees((int) $p['assigned_to']), 'assignedPublicId' => $this->publicId((int) $p['assigned_to'], 'users'),
             // the inbox beside the open enquiry: the latest ones that are not spam (the full list with filters is the list screen)
             'inbox' => $this->db->all("SELECT public_id, created_at, form, email, status, category, data FROM {enquiries} WHERE category <> 'spam' AND deleted_at IS NULL ORDER BY enquiry_id DESC LIMIT " . self::INBOX),
-            'kinds' => \Talea\Core\Triage::names($this->app->settings())]);
+            'kinds' => \Talea\Core\Triage::names($this->app->settings()),
+            'savedReplies' => \Talea\Core\SavedReplies::all($this->db, \Talea\Core\SavedReplies::languageOf($this->app->settings(), (string) $p['page'], $this->request->basePath()))]);
     }
 
     /**
@@ -173,16 +176,75 @@ final class Enquiries extends Module
     /** Form attachment for download (only for a signed-in user with access to enquiries). */
     protected function actionAttachment(): Response
     {
-        $p = $this->db->one('SELECT data FROM {enquiries} WHERE enquiry_id = ?', [$this->idParam()]);
+        $id = $this->idParam();
+        $p = $this->db->one('SELECT data FROM {enquiries} WHERE enquiry_id = ?', [$id]);
         $item = ($p !== null ? (json_decode((string) $p['data'], true) ?: []) : [])[$this->request->getInt('field')] ?? null;
         $path = is_array($item) && preg_match('#^\d{4}/\d{2}/[a-f0-9]{24}\.[a-z0-9]{2,5}$#', (string) ($item[2] ?? '')) ? TALEA_ROOT . '/storage/attachments/' . $item[2] : null;
         if ($path === null || !is_file($path)) {
             return $this->error('The attachment no longer exists.', 404);
         }
         $displayName = preg_replace('/ \([^)]*\)$/', '', (string) $item[1]) ?: basename($path);
+        // who downloaded which file from which record (the field's label and the enquiry, never the visitor's file name)
+        \Talea\Admin\ChangeLog::write($this->app, 'enquiries', 'downloaded form file', mb_substr((string) $item[0], 0, 120) . ' · ' . $this->publicId($id));
 
         return new Response((string) file_get_contents($path), 200, ['Content-Type' => 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff',
             'Content-Disposition' => "attachment; filename*=UTF-8''" . rawurlencode($displayName)]);
+    }
+
+    /**
+     * Saved replies (#364, Core\SavedReplies): one list per language version. Everyone with Enquiries sees and uses them;
+     * administrators and editors write them.
+     */
+    protected function actionReplies(): Response
+    {
+        $s = $this->app->settings();
+        $languages = \Talea\Core\SavedReplies::languages($s);
+        $language = in_array($this->request->get('language'), $languages, true) ? $this->request->get('language') : '';
+
+        return $this->view('replies', t('Saved replies'), ['language' => $language, 'languages' => $languages, 'replies' => \Talea\Core\SavedReplies::all($this->db, $language),
+            'canWrite' => $this->canWriteReplies(), 'max' => \Talea\Core\SavedReplies::MAX]);
+    }
+
+    private function canWriteReplies(): bool
+    {
+        return $this->app->auth()->isAdmin() || $this->app->auth()->isEditor();
+    }
+
+    protected function actionReplySave(): Response
+    {
+        $language = $this->request->post('language');
+        if (!$this->request->isPost() || !$this->canWriteReplies()) {
+            return $this->back('Only administrators and editors can change the saved replies.', 'replies', [], 'error');
+        }
+        $error = \Talea\Core\SavedReplies::save($this->db, $this->app->settings(), $language, $this->request->post('reply'), $this->request->post('name'), $this->request->post('body'));
+
+        return $error === null ? $this->back('Saved.', 'replies', array_filter(['language' => $language])) : $this->back($error, 'replies', array_filter(['language' => $language]), 'error');
+    }
+
+    protected function actionReplyDelete(): Response
+    {
+        $params = array_filter(['language' => $this->request->post('language')]);
+        if (!$this->request->isPost() || !$this->canWriteReplies()) {
+            return $this->back('Only administrators and editors can change the saved replies.', 'replies', $params, 'error');
+        }
+        if (!\Talea\Core\SavedReplies::delete($this->db, $this->request->post('reply'))) {
+            return $this->back('The saved reply does not exist.', 'replies', $params, 'error');
+        }
+
+        return $this->back('The saved reply was deleted.', 'replies', $params);
+    }
+
+    /** Puts a saved reply, with the customer's name, the topic and the company filled in, into the enquiry's drafted reply. */
+    protected function actionReplyUse(): Response
+    {
+        $id = $this->idParam();
+        $enquiry = $this->db->one('SELECT * FROM {enquiries} WHERE enquiry_id = ? AND deleted_at IS NULL', [$id]);
+        $reply = $this->db->byPublicId('saved_replies', $this->request->post('reply'));
+        if ($this->request->isPost() && $enquiry !== null && $reply !== null) {
+            $this->db->update('enquiries', ['suggested_reply' => mb_substr(\Talea\Core\SavedReplies::fill((string) $reply['body'], \Talea\Core\SavedReplies::valuesFor($this->app->settings(), $enquiry)), 0, 5000)], ['enquiry_id' => $id]);
+        }
+
+        return $this->back($reply !== null ? 'The saved reply is in the drafted reply. Read it, then reply by e-mail.' : 'The saved reply does not exist.', 'detail', ['id' => $this->publicId($id)], $reply !== null ? 'ok' : 'error');
     }
 
     /** Who sorts an enquiry by hand, as triaged_by records it. */
@@ -207,6 +269,7 @@ final class Enquiries extends Module
             $before = \Talea\Core\Triage::categories($this->db, $ids);
             $this->db->run('UPDATE {enquiries} SET category = ?, triaged_by = ?, triaged_at = ? WHERE enquiry_id IN (' . $v . ')',
                 [$bulk === 'spam' ? 'spam' : '', mb_substr($this->person(), 0, 40), date('Y-m-d H:i:s')]);
+            $bulk === 'spam' && \Talea\Core\EnquiryStatus::endWaiting($this->db, $ids);
             \Talea\Core\Triage::afterCategories($this->app, $before);
 
             return $bulk === 'spam' ? $this->back(t('Enquiries marked as spam: %d.', count($ids))) : $this->back(t('Enquiries marked as not spam: %d.', count($ids)), '', ['status' => 'spam']);
@@ -217,7 +280,7 @@ final class Enquiries extends Module
 
             return $this->back(t('Enquiries moved to the trash: %d. They can be restored for 30 days (Enquiries → Trash).', $moved));
         }
-        $this->db->run('UPDATE {enquiries} SET status = 2 WHERE enquiry_id IN (' . $v . ')');
+        \Talea\Core\EnquiryStatus::set($this->db, $ids, \Talea\Core\EnquiryStatus::RESOLVED);
 
         return $this->back(t('Enquiries resolved: %d.', count($ids)));
     }
@@ -238,10 +301,15 @@ final class Enquiries extends Module
     {
         if ($this->request->isPost()) {
             $state = $this->request->postInt('status');
-            $this->db->update('enquiries', ['status' => isset(self::STATUSES[$state]) ? $state : 1], ['enquiry_id' => $this->idParam('enquiry_id')]);
+            \Talea\Core\EnquiryStatus::set($this->db, [$this->idParam('enquiry_id')], isset(self::STATUSES[$state]) ? $state : 1);
         }
 
-        return $this->back($this->request->postInt('status') === 2 ? 'The enquiry is resolved.' : 'The enquiry is open again.');
+        // "After replying" under the drafted reply: resolved, waiting for the customer, or still open
+        return $this->back(match ($this->request->postInt('status')) {
+            2 => 'The enquiry is resolved.',
+            3 => 'The enquiry waits for the customer. It comes back when you mark that the customer answered, or when a new enquiry from the same address arrives.',
+            default => 'The enquiry is open again.',
+        });
     }
 
     protected function actionDelete(): Response
@@ -362,6 +430,7 @@ final class Enquiries extends Module
             if ($result['kept_testimonials'] !== []) {
                 $message .= ' ' . t('A testimonial the person sent stays in References – remove it there if they ask.');
             }
+            $message .= ' ' . \Talea\Core\PersonalData::keptText($result['backups_kept_days']);
 
             return $this->back($message, 'personal');
         }

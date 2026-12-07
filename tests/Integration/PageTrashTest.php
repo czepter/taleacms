@@ -28,4 +28,14 @@ final class PageTrashTest extends DatabaseTestCase
         $this->assertFalse(PageTrash::move($this->db(), $id), 'nothing moved');
         $this->assertSame('2020-01-02 03:04:05', substr((string) $this->db()->value('SELECT deleted_at FROM {pages} WHERE page_id = ?', [$id]), 0, 19));
     }
+
+    public function testTrashingAPageASecondTimeMovesNothingAndKeepsTheFirstDate(): void
+    {
+        $id = $this->db()->insert('pages', ['slug' => 'c', 'title' => 'C', 'text' => '', 'visible' => 1]);
+        $this->assertTrue(PageTrash::move($this->db(), $id));
+        $this->db()->run('UPDATE {pages} SET deleted_at = ? WHERE page_id = ?', ['2020-01-02 03:04:05', $id]); // trashed long ago
+
+        $this->assertFalse(PageTrash::move($this->db(), $id), 'the second call moves nothing');
+        $this->assertSame('2020-01-02 03:04:05', substr((string) $this->db()->value('SELECT deleted_at FROM {pages} WHERE page_id = ?', [$id]), 0, 19), 'the 30 days do not start again');
+    }
 }

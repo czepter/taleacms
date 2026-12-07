@@ -84,6 +84,8 @@ final class Settings
         'related_news_auto' => '1',    // related news by tags and category
         'tasks_token' => '',          // secret part of the /tasks URL for cron
         'stats' => '1',          // no longer read since 3.2: the Statistics feature (Core\Extensions 'stats') is the only switch; kept for MCP update_settings
+        'suppression_key' => '',       // key of the fingerprints of erased, unsubscribed and bounced addresses (Core\Suppression): created by itself, sealed with TALEA_SECRET_KEY, kept over a restore
+        'install_id' => '',            // which installation this database is (Core\InstallIdentity): made by itself, named in every backup's header, kept over a restore
         'secret_key' => '',           // created by itself; signs links, salts the statistics hashes and keys the connector credentials – cleared once TALEA_SECRET_KEY replaces it (Antispam::environmentSecret)
         // SEO and GEO
         'indexing' => '1',          // 0 = the whole site noindex + Disallow in robots.txt
@@ -197,6 +199,7 @@ final class Settings
         'backup_folder' => '',        // folder on FTP / bucket name
         'backup_region' => '',        // region S3 (eu-central-1…)
         'remote_backup_status' => '', // "YYYY-MM-DD HH:MM|ok" or the error text
+        'remote_backup_keep_days' => '90', // off-site copies this site uploaded are deleted after this many days (0 = keep them all), RemoteBackup::prune
         'auto_backups' => '1',         // automatic database backup: daily when something changed, otherwise weekly
         'backup_media' => '1',         // copy media/ to the off-site target too, incrementally (1.8)
         'remote_media_status' => '',   // "YYYY-MM-DD HH:MM|ok or error|files waiting"
@@ -216,6 +219,7 @@ final class Settings
         'notification_check' => '0',   // when the check for newly published news items last ran
         'tasks_last_run' => '0',       // when cron last called /tasks (newsletters are sent only while cron runs)
         'newsletter_hourly_limit' => '300', // newsletters: at most this many e-mails per hour (the SMTP relay's limit)
+        'newsletter_footer' => 'You receive this e-mail because you subscribed to our newsletter.', // newsletters: why the e-mail arrived, in the footer next to the sender (a language version has its own: newsletter_footer_de…)
         'data_cleanup' => '0',         // when the daily cleanup of personal data last ran (Core\Notifications)
         'ai_provider' => 'anthropic', // anthropic | openai | google | mistral (Core\Assistant::PROVIDERS)
         'ai_key' => '',              // API key of the AI assistant (never written back into the form)
@@ -235,7 +239,7 @@ final class Settings
      * visitor's version reads its own value, an empty one falls back to the default language's. The cookie bar text and
      * the privacy policy link too.
      */
-    public const array PER_LANGUAGE = ['site_name', 'site_description', 'cookies_text', 'cookies_policy_url'];
+    public const array PER_LANGUAGE = ['site_name', 'site_description', 'cookies_text', 'cookies_policy_url', 'newsletter_footer'];
 
     /** @var array<string, string>|null */
     private ?array $values = null;
@@ -251,7 +255,7 @@ final class Settings
     }
 
     /** Default values that are text for visitors – they are translated into the site language until the administrator changes them. */
-    private const array TRANSLATED_DEFAULTS = ['maintenance_text', 'cookies_text'];
+    private const array TRANSLATED_DEFAULTS = ['maintenance_text', 'cookies_text', 'newsletter_footer'];
 
     public function get(string $key): string
     {
@@ -307,12 +311,18 @@ final class Settings
         if (in_array($key, Vault::SETTINGS, true)) {
             $value = Vault::sealValue($this, $value);
         }
-        $this->db->upsert('settings', ['name' => $key, 'value' => $value], ['name']);
-        if ($this->values !== null) {
-            $this->values[$key] = $value;
-        }
+        $this->setStored($key, $value);
         if ($key === 'news_slug') {
             Routes::setNewsSlug($value);
+        }
+    }
+
+    /** Writes a value exactly as it is to be stored (already sealed where it must be): putting back what raw() read. */
+    public function setStored(string $key, string $stored): void
+    {
+        $this->db->upsert('settings', ['name' => $key, 'value' => $stored], ['name']);
+        if ($this->values !== null) {
+            $this->values[$key] = $stored;
         }
     }
 }

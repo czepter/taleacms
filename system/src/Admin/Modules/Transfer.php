@@ -160,10 +160,13 @@ final class Transfer extends Module
         if (!$this->request->isPost() || $state === null || $state['phase'] !== 'preview') {
             return $this->back();
         }
+        $keep = $this->starterKeep(WebImport::starterChoices($this->db, $this->app->settings(), $state));
+        $state['options']['keep_starters'] = $keep;
+        WebImport::save($state); // the choices stay in the preview when the proof is missing
         if (($refusal = $this->refuseUnproven('web_progress', ['id' => $state['id']])) !== null) {
             return $refusal;
         }
-        WebImport::confirm($state, $this->starterKeep(WebImport::starterChoices($this->db, $this->app->settings(), $state)));
+        WebImport::confirm($state, $keep);
         WebImport::save($state);
 
         return $this->back('', 'web_progress', ['id' => $state['id']]);

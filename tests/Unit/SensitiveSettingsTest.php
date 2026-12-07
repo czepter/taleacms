@@ -22,11 +22,17 @@ final class SensitiveSettingsTest extends TestCase
 
     public function testEveryListedKeyIsInOneGroupOnly(): void
     {
-        $groups = [SensitiveSettings::CODE, SensitiveSettings::CONNECTIONS, SensitiveSettings::WEBHOOKS, SensitiveSettings::BACKUPS];
+        $groups = [SensitiveSettings::CODE, SensitiveSettings::CONNECTIONS, SensitiveSettings::WEBHOOKS, SensitiveSettings::BACKUPS, SensitiveSettings::ADDRESS];
         $this->assertSame(SensitiveSettings::keys(), array_values(array_unique(SensitiveSettings::keys())), 'no key is listed twice');
-        $this->assertSame(array_keys(SensitiveSettings::GROUPS), ['code', 'connections', 'webhooks', 'backups']);
-        $this->assertSame(['code', 'connections', 'webhooks', 'backups'], array_map(fn (array $g): string => SensitiveSettings::group($g[0]), $groups));
+        $this->assertSame(array_keys(SensitiveSettings::GROUPS), ['code', 'connections', 'webhooks', 'backups', 'address']);
+        $this->assertSame(['code', 'connections', 'webhooks', 'backups', 'address'], array_map(fn (array $g): string => SensitiveSettings::group($g[0]), $groups));
         $this->assertSame('', SensitiveSettings::group('site_name'));
+    }
+
+    public function testTheSiteAddressAndTheCaptchaFallbackAreWatched(): void
+    {
+        // reset and invitation links are built from the site address, and the fail-open switch decides whether the CAPTCHA can be passed by an outage
+        $this->assertSame(['site_url', 'redirect_to_site_url', 'captcha_fail_open'], SensitiveSettings::among(['site_name', 'site_url', 'redirect_to_site_url', 'captcha_fail_open']));
     }
 
     public function testEveryCodeAndSecretFieldNeedsAProof(): void

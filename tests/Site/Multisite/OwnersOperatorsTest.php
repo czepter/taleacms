@@ -299,6 +299,18 @@ final class OwnersOperatorsTest extends SiteTestCase
         $site->exec('DELETE FROM tlb_api_tokens WHERE user_id = ?', [$row['user_id']]);
     }
 
+    public function testTheOperatorsRowIsNotAskedForAPasswordItDoesNotHave(): void
+    {
+        $page = '/admin.php?module=settings&tab=webhooks';
+        $client = $this->betaAdmin()->get($page, $this->host(true));
+        $this->assertStringContainsString('name="current_password"', $client->body, 'a client administrator confirms with the password');
+
+        $operator = $this->operatorOnBeta('operator-b3')->get($page, $this->host(true));
+        $this->assertSame(200, $operator->status);
+        $this->assertStringNotContainsString('name="current_password"', $operator->body, 'the row has a password nobody knows');
+        $this->assertStringContainsString('open the site again from the owner console', $operator->body);
+    }
+
     public function testTheOperatorRowGoesWhenTheOperatorDoes(): void
     {
         $site = $this->site();

@@ -136,6 +136,7 @@
     "gallery": [
         "arrow_position",
         "caption",
+        "decorative",
         "folder",
         "label",
         "layout",
@@ -155,6 +156,7 @@
     ],
     "hotspots": [
         "alt",
+        "decorative",
         "points",
         "src"
     ],
@@ -166,6 +168,7 @@
     "image": [
         "alt",
         "caption",
+        "decorative",
         "link",
         "priority",
         "src"
@@ -257,7 +260,8 @@
         "text"
     ],
     "text": [
-        "html"
+        "html",
+        "link_style"
     ],
     "timeline": [
         "milestones"

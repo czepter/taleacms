@@ -153,6 +153,8 @@ final class Report
             'web_vitals' => WebVitals::pages($db, $since),
             // contact clicks (2.12): calls, e-mails and WhatsApp in total and by page, each counted once per visitor, page and day
             'contact_clicks' => array_intersect_key($clicks, $noClicks) + ['by_page' => array_slice($clicks['by_page'], 0, 20)],
+            // what visitors search for on the site (Core\SearchStats): the terms, and the terms that found nothing
+            'site_searches' => SearchStats::top($db, $since),
             // search engines (2.13, Core\SearchData): the latest snapshot of the period per engine – queries, pages, Google's sitemaps
             'search' => SearchData::report($db, $since),
         ];

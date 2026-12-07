@@ -24,6 +24,7 @@ final class Catalog
         // Site and pages
         'site_info' => ['read', ''],
         'list_pages' => ['read', ''],
+        'search_site' => ['read', ''],
         'get_page' => ['read', ''],
         'create_page' => ['draft', ''],
         'update_page' => ['draft', ''],
@@ -170,6 +171,7 @@ final class Catalog
         'triage_enquiries' => ['read', 'enquiries'],
         'create_form_link' => ['write', 'enquiries'],
         'list_form_links' => ['read', 'enquiries'],
+        'list_saved_replies' => ['read', 'enquiries'],
         'update_form_link' => ['write', 'enquiries'],
         'review_form_answer' => ['write', 'enquiries'],
         'get_blueprint' => ['read', ''],
@@ -241,6 +243,7 @@ final class Catalog
         'draft_newsletter' => ['draft', 'newsletter_signup'],
         'send_test_newsletter' => ['write', 'newsletter_signup'],
         'send_newsletter' => ['destructive', 'newsletter_signup'],
+        'pause_newsletter' => ['write', 'newsletter_signup'],
         'delete_newsletter' => ['destructive', 'newsletter_signup'],
     ];
 

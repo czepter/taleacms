@@ -60,6 +60,26 @@ final class DroppedTest extends TestCase
         $this->assertStringContainsString('script', $dropped['tx1 children[0].content.html']);
     }
 
+    public function testATagThatWasOnlyRenamedIsNotReportedAsRemoved(): void
+    {
+        $html = '<h1>Title</h1><div>Text</div><h5>Small</h5><h6>Smaller</h6>';
+        $this->assertSame([], $this->dropped([['id' => 'tx1', 'type' => 'text', 'content' => ['html' => $html]]]), 'h1 became h2, h5 and h6 became h4, a div became a paragraph: nothing was lost');
+
+        $dropped = $this->dropped([['id' => 'tx1', 'type' => 'text', 'content' => ['html' => $html . '<iframe src="https://x.example"></iframe>']]]);
+        $this->assertSame('Tags this field does not allow were removed: iframe.', $dropped['tx1 children[0].content.html']);
+    }
+
+    public function testNotesOfSeveralItemsKeepTheirOwnPath(): void
+    {
+        $dropped = $this->dropped([['id' => 'ac1', 'type' => 'faq', 'content' => ['items' => [
+            ['question' => 'One', 'answer' => '<p>a</p><iframe src="https://x.example"></iframe>'],
+            ['question' => 'Two', 'answer' => '<p>b</p><object data="x"></object>'],
+        ]]]]);
+        $paths = array_keys($dropped);
+        sort($paths);
+        $this->assertCount(2, $paths, 'one note per item, none overwrites another: ' . json_encode($paths));
+    }
+
     public function testALessThanSignInATextIsNotATag(): void
     {
         $this->assertSame([], $this->dropped([['id' => 'tx1', 'type' => 'text', 'content' => ['html' => '<p>if a &lt; b then</p>']]]));

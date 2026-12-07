@@ -24,6 +24,7 @@ final class SemanticHtml
     private const array PLACEHOLDER = [
         'unreadable_form' => '[form whose fields a script draws – add a form]',
         'video_file' => '[video file – upload it to Media and add a Video element]',
+        'audio_file' => '[sound file – upload it to Media and add a Video element]',
         'frame' => '[embedded content from %s – add an Embed element]',
     ];
 
@@ -54,7 +55,7 @@ final class SemanticHtml
         }
         $html = trim((string) preg_replace(['/<!--.*?-->/s', '/\s+/u'], ['', ' '], $copy->innerHTML));
         foreach ($widgets as $i => $widget) {
-            $replacement = $widget['html'] !== '' ? $widget['html'] : '<p>' . e(sprintf(self::PLACEHOLDER[$widget['kind']] ?? '[' . $widget['kind'] . ']', $widget['host'])) . '</p>';
+            $replacement = $widget['html'] !== '' && !in_array($widget['kind'], ['video_file', 'audio_file'], true) ? $widget['html'] : '<p>' . e(sprintf(self::PLACEHOLDER[$widget['kind']] ?? '[' . $widget['kind'] . ']', $widget['host'])) . '</p>';
             $html = str_replace('<talea-widget title="' . $i . '"></talea-widget>', $replacement, $html);
         }
         $tag = in_array($role, ['header', 'footer'], true) ? $role : 'section';

@@ -98,7 +98,7 @@ class Settings extends Module
         // how long enquiries and job applications are kept and whether the assistant sorts new ones (moved here from the Enquiries screen)
         'enquiries' => ['enquiries_months' => 'number:0:120', 'enquiries_expiry' => 'choice:delete|anonymise', 'job_applications_months' => 'number:0:120', 'triage_assistant' => 'flag', 'spam_assistant' => 'flag'],
         'mail' => ['mail_mode' => 'choice:mail|smtp', 'mail_from' => 'email', 'mail_from_name' => 'text', 'mail_reply_to' => 'email', 'mail_reply_to_name' => 'text', 'smtp_host' => 'pattern:/^[A-Za-z0-9.-]{0,120}$/', 'smtp_port' => 'number:1:65535',
-            'smtp_encryption' => 'choice:tls|ssl|none', 'smtp_provider' => 'choice:' . \Talea\Core\MailServices::CHOICES, 'smtp_user' => 'text', 'smtp_password' => 'secret', 'newsletter_hourly_limit' => 'number:10:100000'],
+            'smtp_encryption' => 'choice:tls|ssl|none', 'smtp_provider' => 'choice:' . \Talea\Core\MailServices::CHOICES, 'smtp_user' => 'text', 'smtp_password' => 'secret', 'newsletter_hourly_limit' => 'number:10:100000', 'newsletter_footer' => 'lines'],
         // the monthly report (2.9) and its archive (#161, Core\ReportArchive): the e-mail switch and the recipients moved here from Mail
         'reports' => ['report_monthly' => 'flag', 'report_recipients' => 'emails'],
         // AI (administrators): the writing assistant's provider, key and model, the instructions it and every Claude connection follow,
@@ -111,7 +111,7 @@ class Settings extends Module
             'newsletter_list' => 'pattern:#^[A-Za-z0-9_-]{0,64}$#', 'newsletter_webhook' => 'url'],
         'webhooks' => ['webhook_enquiries' => 'url', 'webhook_url' => 'url'],
         'backups' => ['remote_backup' => 'choice:off|ftp|s3', 'backup_host' => 'pattern:#^[A-Za-z0-9.:/-]{0,150}$#', 'backup_user' => 'text', 'backup_password' => 'secret',
-            'backup_folder' => 'pattern:#^[A-Za-z0-9._/-]{0,150}$#', 'backup_region' => 'pattern:/^[a-z0-9-]{0,40}$/', 'auto_backups' => 'flag', 'backup_media' => 'flag'],
+            'backup_folder' => 'pattern:#^[A-Za-z0-9._/-]{0,150}$#', 'backup_region' => 'pattern:/^[a-z0-9-]{0,40}$/', 'auto_backups' => 'flag', 'backup_media' => 'flag', 'remote_backup_keep_days' => 'number:0:3650'],
         'console' => [], // paired and changed by its own buttons (Fleet\Link), nothing to save
         'health' => ['health_token' => 'pattern:/^[A-Za-z0-9]{0,64}$/', 'alerts_enabled' => 'flag', 'alerts_email' => 'email', 'alerts_kinds' => 'list:backups|mail|deliveries|jobs|content|notfound|security|fleet|other', 'alerts_interval' => 'choice:0|60|360|1440'], // Alerts::KINDS, INTERVALS
     ];
@@ -133,6 +133,11 @@ class Settings extends Module
                 $field += ['site_name_' . $language => 'text', 'site_description_' . $language => 'lines'];
             }
             $field['screen_collections'] = 'list:' . implode('|', array_keys($this->screenCollections())); // the screen shows only collections that exist
+        }
+        if ($tab === 'mail') {
+            foreach (\Talea\Core\Language::additional($this->app->settings()) as $language) {
+                $field += ['newsletter_footer_' . $language => $field['newsletter_footer']];
+            }
         }
         if ($tab === 'cookies') {
             // the cookie bar text and the policy link for each further language version; empty = as in the default language
@@ -169,8 +174,9 @@ class Settings extends Module
      *
      * @param list<string> $keys
      * @param array<string, string> $before
+     * @param array<string, string> $stored the sealed secrets as they were stored (SensitiveSettings::stored): one that cannot be opened reads as empty
      */
-    private function keepRefused(string $tab, array $keys, array $before): void
+    private function keepRefused(string $tab, array $keys, array $before, array $stored): void
     {
         $settings = $this->app->settings();
         $types = $this->fields($tab);
@@ -179,8 +185,8 @@ class Settings extends Module
             if (!str_starts_with($types[$key] ?? '', 'secret')) {
                 $typed[$key] = $settings->get($key);
             }
-            $settings->set($key, $before[$key]);
         }
+        SensitiveSettings::restore($settings, $keys, $before, $stored);
         $this->retain($tab, $keys, $typed);
     }
 
@@ -316,6 +322,7 @@ class Settings extends Module
         $urlBefore = $settings->get('site_url');
         $instructionsBefore = $settings->get('claude_instructions'); // a change goes to the change log with both texts (#149)
         $override = []; // values saved instead of what the form sent
+        $storedBefore = SensitiveSettings::stored($settings, array_keys($this->fields($tab)));
         $proofBefore = SensitiveSettings::snapshot($settings, array_keys($this->fields($tab))); // code, connections, webhooks and backups need a fresh proof (SensitiveSettings)
         if ($tab === 'analytics' && $this->request->postBool('disconnect')) {
             // "Disconnect" on a service's page empties its fields
@@ -393,7 +400,7 @@ class Settings extends Module
                 $refused[] = t('The other settings are saved, but sign-in was not weakened: %s', t($refusal));
             }
             if ($changed !== []) {
-                $this->keepRefused($tab, $changed, $proofBefore);
+                $this->keepRefused($tab, $changed, $proofBefore, $storedBefore);
                 $refused[] = t('The other settings are saved, but these were not changed (%s): %s', SensitiveSettings::describe($changed), t($refusal));
             }
         }
@@ -546,13 +553,13 @@ class Settings extends Module
         try {
             // the safety backup must not rotate away the file it is about to restore
             $safetyBackup = Backup::create($this->db, 'before_restore', $file);
-            $statementCount = Backup::restore($this->db, $file);
+            $report = Backup::restoreWithReport($this->db, $file);
         } catch (\Throwable $e) {
             $reverted = false;
             if (isset($safetyBackup)) {
                 // failure in the middle of the restore: the database returns by itself to the state before the restore
                 try {
-                    Backup::restore($this->db, $safetyBackup);
+                    Backup::restore($this->db, $safetyBackup, false); // exactly the state before: nothing of today to keep
                     $reverted = true;
                 } catch (\Throwable) {
                     // the revert failed – the administrator runs it manually from the backup $safetyBackup
@@ -565,7 +572,7 @@ class Settings extends Module
         \Talea\Front\Cache::clear();
         ChangeLog::backup($this->app, 'settings', 'backup_restore', $file);
 
-        return $this->back(t('The database has been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $statementCount, $safetyBackup), '', ['tab' => 'backups']);
+        return $this->back(t('The database has been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $report['statements'], $safetyBackup) . \Talea\Core\RestoreGuard::summary($report), '', ['tab' => 'backups']);
     }
 
     /**

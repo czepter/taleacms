@@ -58,6 +58,7 @@ final class Scheduler
         'registration_reminders' => [3600, 'any', 'Course registration: reminder of unanswered requests'],
         'import_recheck' => [0, 'any', 'Imported content checked again with today\'s sanitizers'],
         'media_staging' => [3600, 'any', 'Files waiting for approval: public with the content that uses them, deleted after 30 days'],
+        'search_index' => [60, 'any', 'Site search: pages, items and news not indexed yet'],
         'page_cache' => [0, 'any', 'Page cache: emptied on a new day, warmed after changes'],
         'sites_cleanup' => [3600, 'any', 'Sites in the trash for 30 days: their tables are dropped'],
     ];
@@ -115,6 +116,7 @@ final class Scheduler
             'cleanup' => function (App $app, string $source): string {
                 Notifications::purgePersonalData($app, $source === 'cron'); // from cron on every run, on visits once a day
                 Events::prune($app->db());
+                SearchStats::prune($app->db()); // what visitors searched for, 400 days
                 Antispam::cleanUpCounters();
 
                 return 'ok';
@@ -157,6 +159,7 @@ final class Scheduler
             'booking_reminders' => fn (App $app): string => Booking::remind($app),
             'registration_reminders' => fn (App $app): string => Registrations::remind($app),
             'media_staging' => fn (App $app): string => MediaStaging::cleanup($app->db()),
+            'search_index' => fn (App $app, string $source): string => 'indexed ' . Search::complete($app->db(), $source === 'cron' ? 300 : 50), // a slice a minute, also without cron
             'page_cache' => fn (App $app, string $source): string => \Talea\Front\Cache::maintain($app, $source === 'cron' ? 20.0 : 0.0), // a visit only checks the day
             'import_recheck' => function (App $app, string $source): string {
                 $state = ImportRecheck::run($app->db(), $app->settings(), $source === 'cron' ? 20.0 : 2.0); // nothing to do once done (3.3.3, N63)
