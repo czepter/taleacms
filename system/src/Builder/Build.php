@@ -181,17 +181,21 @@ final class Build
                     }
                 }
             }
-            // a focal point has a meaning only on an image, and a background point only where there is a background picture to move
-            $hasBackground = ($clean['content']['background_video'] ?? '') !== '';
+            // a focal point has a meaning only on an image, and a background point or size only where there is a background picture to move
+            $hasImage = false;
             foreach ($style as $properties) {
-                $hasBackground = $hasBackground || isset($properties['background_image']);
+                $hasImage = $hasImage || isset($properties['background_image']);
             }
+            $hasBackground = $hasImage || ($clean['content']['background_video'] ?? '') !== '';
             foreach ($style as $state => $properties) {
-                foreach (['focal_point' => $className::TYPE === 'image', 'background_focal' => $hasBackground] as $key => $allowed) {
+                foreach (['focal_point' => $className::TYPE === 'image', 'background_focal' => $hasBackground, 'background_size' => $hasImage, 'background_position' => $hasImage] as $key => $allowed) {
                     if (isset($properties[$key]) && (!$allowed || !in_array($state, Style::FOCAL_STATES, true))) {
                         unset($style[$state][$key]);
-                        $errors[$place . '.style.' . $state . '.' . $key] = $key === 'focal_point' ? 'A focal point belongs to an image, in the regular, tablet or phone state – left out.'
-                            : 'A background focal point needs a background image or video on the element, in the regular, tablet or phone state – left out.';
+                        $errors[$place . '.style.' . $state . '.' . $key] = match ($key) {
+                            'focal_point' => 'A focal point belongs to an image, in the regular, tablet or phone state – left out.',
+                            'background_focal' => 'A background focal point needs a background image or video on the element, in the regular, tablet or phone state – left out.',
+                            default => 'The size and position of a background image need a background image on the element, in the regular, tablet or phone state – left out.',
+                        };
                     }
                 }
                 if ($style[$state] === []) {

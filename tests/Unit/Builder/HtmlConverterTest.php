@@ -30,4 +30,14 @@ final class HtmlConverterTest extends TestCase
         $this->assertSame([], \Talea\Builder\Build::sanitize($fromHtml['build'])[1], 'HtmlConverter: the result passes the validator without errors');
         $this->assertSame("<h1>A <em>b</em></h1>\n<p>Jedna.</p><p>Dvě.</p>\n<p><a href=\"/k\">K</a></p>\n<p>Volný text</p>\n<h3>Otázka?</h3><p>Odpověď.</p>", \Talea\Builder\Build::asText($fromHtml['build']), 'Build::asText: semantic content without layout'); // check-english: allow
     }
+
+    /** #366: the size and position of a class's background in a state become the builder's words; what has no word is reported. */
+    public function testBackgroundSizeAndPositionInAClassState(): void
+    {
+        $converted = \Talea\Builder\HtmlConverter::convert('<style>.hero { background-size: cover } @media (max-width: 767px) { .hero { background-size: contain; background-position: left top } }'
+            . ' @media (max-width: 1023px) { .hero { background-position: 20% 80%; background-repeat: repeat } .hero:hover { background-size: 50% 20px } }</style><section class="hero"><h2>A</h2></section>');
+        $this->assertSame(['mobile' => ['background_size' => 'contain', 'background_position' => 'top left'], 'tablet' => ['background_focal' => '20% 80%', 'background_size' => 'repeat']],
+            $converted['class_styles']['hero'], 'HtmlConverter: background-size, -repeat and -position as style words per breakpoint');
+        $this->assertCount(1, array_filter($converted['notes'], fn (string $h): bool => str_contains($h, 'background-size: 50% 20px')), 'HtmlConverter: a measured size is reported');
+    }
 }
