@@ -64,6 +64,10 @@ final class Check
                     }
                 }
                 if ($type === 'form') {
+                    // a file field promises 10 MB; a server that takes less loses the visitor's whole request (Core\FormUploads)
+                    if (\Talea\Core\FormUploads::hasFileField($o) && ($problem = \Talea\Core\FormUploads::problem()) !== null) {
+                        $findings[] = ['id' => $id, 'message' => $problem];
+                    }
                     // a rule kept with broken: true (FormLogic::sanitize) does nothing on the site until it is fixed
                     $broken = array_filter(is_array($o['logic']['rules'] ?? null) ? $o['logic']['rules'] : [], static fn (mixed $r): bool => is_array($r) && !empty($r['broken']));
                     if ($broken !== []) {
