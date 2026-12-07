@@ -665,8 +665,8 @@ layout.
 **A page that stalls the import.** When the server stops the import twice on the same page without that page getting any
 further, the page is skipped, named in the result (in the admin and as `stalled` in `import_website`) and the rest of the
 site comes in; a heavy page that keeps downloading files is finished, not skipped. **Old addresses already in use** are
-listed too (`addresses_in_use` over MCP): when a live page, news item or category of this site already answers at an old
-address, no redirect is written and no link is changed, so you decide which one keeps the address.
+listed too (`addresses_in_use` over MCP): when something on this site (a live page, news item, category, collection item, redirect or system address)
+already answers at an old address, no redirect is written and no link is changed, so you decide which one keeps the address.
 
 **Deleting files from Media.** A file with an imported name (spaces, accents, brackets) can be deleted like any other. When
 the server does not let the file go, its row stays in Media with a message instead of disappearing from the list while the
