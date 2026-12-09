@@ -45,4 +45,47 @@ final class WebsiteImportTest extends TestCase
         $this->assertSame([true, false, false], [(new \Talea\Core\ImageDownloader('https://a.cz', true))->isAllowedUrl('https://cdn.wix.example/x.jpg'),
             (new \Talea\Core\ImageDownloader('https://a.cz'))->isAllowedUrl('https://cdn.wix.example/x.jpg'), (new \Talea\Core\ImageDownloader('https://a.cz', true))->isAllowedUrl('https://user:pw@cdn.example/x.jpg')], '2.6 ImageDownloader: images from any public host only when the import allows it');
     }
+
+    /** @return array{string, string} the address of the first image: from ImageSource::of() and from extract() */
+    private static function image(string $attributes, string $base = 'https://cms.example.de/page'): array
+    {
+        $html = '<img ' . $attributes . '>';
+        $doc = \Dom\HTMLDocument::createFromString('<body>' . $html . '</body>', LIBXML_NOERROR);
+        $page = \Talea\Core\WebImport::extract('<html><head><title>T</title></head><body><main><h1>T</h1><p>' . str_repeat('Long enough text. ', 8) . '</p>' . $html . '</main></body></html>', $base);
+        preg_match('/src="([^"]*)"/', $page['content'], $found);
+
+        return [\Talea\Core\ImageSource::of($doc->querySelector('img'), $base), $found[1] ?? ''];
+    }
+
+    public function testAnImageTakesTheWidestCopyOfItsSrcset(): void
+    {
+        $strapi = '<img src="https://cms.example.de/uploads/large_Photo_1255.webp" srcset="https://cms.example.de/uploads/xsmall_Photo.webp 150w, https://cms.example.de/uploads/small_Photo.webp 480w, '
+            . 'https://cms.example.de/uploads/medium_Photo.webp 768w, https://cms.example.de/uploads/large_Photo.webp 1200w, https://cms.example.de/uploads/xlarge_Photo.webp 1920w, https://cms.example.de/uploads/Photo.webp 2400w">';
+        $page = \Talea\Core\WebImport::extract('<html><head><title>T</title></head><body><main><h1>T</h1><p>' . str_repeat('Long enough text. ', 8) . '</p>' . $strapi . '</main></body></html>', 'https://cms.example.de/');
+        $this->assertStringContainsString('src="https://cms.example.de/uploads/Photo.webp"', $page['content'], 'the Strapi example: the original, not the 1000 px rendition');
+        $this->assertStringNotContainsString('srcset', $page['content']);
+
+        $this->assertSame(['https://a.cz/big.jpg', 'https://a.cz/big.jpg'], self::image('src="/small.jpg" srcset="/small.jpg 300w, /big.jpg 1600w, /mid.jpg 800w"', 'https://a.cz/'), 'the order of the entries does not matter');
+        $this->assertSame(['https://a.cz/x3.jpg', 'https://a.cz/x3.jpg'], self::image('src="/x1.jpg" srcset="/x1.jpg 1x, /x3.jpg 3x, /x2.jpg 2x"', 'https://a.cz/'), 'densities');
+        $this->assertSame('https://a.cz/two.jpg', self::image('src="/x1.jpg" srcset="/x1.jpg, /two.jpg 2x"', 'https://a.cz/')[0], 'no descriptor counts as 1x');
+        $this->assertSame('https://a.cz/w.jpg', self::image('srcset="/x.jpg 4x, /w.jpg 100w"', 'https://a.cz/')[0], 'a width list wins over densities');
+        $this->assertSame('https://cdn.a.cz/w_2000,h_1000/p.jpg', self::image('src="https://cdn.a.cz/w_100,h_100/p.jpg" srcset="https://cdn.a.cz/w_100,h_100/p.jpg 100w, https://cdn.a.cz/w_2000,h_1000/p.jpg 2000w"', 'https://cdn.a.cz/')[0], 'commas inside an address');
+        $this->assertSame('https://a.cz/b.jpg', self::image('srcset="/a.jpg 100w,/b.jpg 200w"', 'https://a.cz/')[0], 'no space after the comma');
+    }
+
+    public function testAnImageKeepsItsSrcWhenTheBiggerCopyIsFarAway(): void
+    {
+        $this->assertSame('https://a.cz/small.jpg', self::image('src="/small.jpg" srcset="https://cdn.other.com/big.jpg 2000w"', 'https://a.cz/')[0], 'another site cannot be fetched: the src stays');
+        $this->assertSame('https://a.cz/big.jpg', self::image('src="https://www.a.cz/small.jpg" srcset="/big.jpg 2000w"', 'https://a.cz/')[0], 'www. is the same site');
+        $this->assertSame('https://cdn.other.com/big.jpg', self::image('srcset="https://cdn.other.com/big.jpg 2000w"', 'https://a.cz/')[0], 'without a src the srcset is all there is');
+    }
+
+    public function testALazyImageAndAPlainImage(): void
+    {
+        $this->assertSame(['https://a.cz/big.jpg', 'https://a.cz/big.jpg'], self::image('src="data:image/gif;base64,R0lG" data-srcset="/small.jpg 400w, /big.jpg 1400w"', 'https://a.cz/'), 'lazy: data-srcset only');
+        $this->assertSame('https://a.cz/big.jpg', self::image('src="data:image/gif;base64,R0lG" srcset="/small.jpg 400w, /big.jpg 1400w"', 'https://a.cz/')[0], 'a placeholder src');
+        $this->assertSame(['https://a.cz/real.jpg', 'https://a.cz/real.jpg'], self::image('data-src="/real.jpg" src="data:image/gif;base64,R0lG"', 'https://a.cz/'), 'data-src wins over the placeholder');
+        $this->assertSame(['https://a.cz/dir/p.jpg', 'https://a.cz/dir/p.jpg'], self::image('src="p.jpg"', 'https://a.cz/dir/'), 'a plain image is made absolute');
+        $this->assertSame(['', ''], self::image('src="data:image/gif;base64,R0lG" srcset="data:image/gif;base64,AAAA 100w"', 'https://a.cz/'), 'nothing usable: the image is dropped');
+    }
 }

@@ -827,16 +827,12 @@ final class WebImport
         }
         // lazy-loaded images get their real address and links their path first: the widgets are cut out of the page after that
         foreach (iterator_to_array($root->querySelectorAll('img')) as $img) {
-            $src = $img->getAttribute('data-src') ?: $img->getAttribute('data-lazy-src') ?: $img->getAttribute('src') ?: '';
-            if ($src === '' || str_starts_with($src, 'data:')) {
-                $srcset = $img->getAttribute('data-srcset') ?: $img->getAttribute('srcset') ?: '';
-                $src = $srcset !== '' ? trim((string) preg_replace('/\s+\S+$/', '', trim((string) explode(',', $srcset)[array_key_last(explode(',', $srcset))]))) : '';
-            }
-            if ($src === '' || str_starts_with($src, 'data:')) {
+            $src = ImageSource::of($img, $url);
+            if ($src === '') {
                 $img->remove();
                 continue;
             }
-            $img->setAttribute('src', self::absolute($src, $url));
+            $img->setAttribute('src', $src);
         }
         foreach (iterator_to_array($root->querySelectorAll('a[href]')) as $a) {
             $href = $a->getAttribute('href') ?? '';

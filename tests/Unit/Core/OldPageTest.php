@@ -135,4 +135,20 @@ final class OldPageTest extends TestCase
             $old->stop();
         }
     }
+
+    public function testImagesCarryTheirWidestCopy(): void
+    {
+        $page = '<html><body><main><section><h2>Hello</h2><p>Some text.</p>'
+            . '<img src="/uploads/large_P.webp" srcset="/uploads/small_P.webp 480w, /uploads/P.webp 2400w" alt="One">'
+            . '<img data-srcset="/uploads/s.webp 300w, /uploads/l.webp 1500w" src="data:image/gif;base64,R0lG" alt="Two">'
+            . '<img data-src="/uploads/lazy.webp" alt="Three"></section></main></body></html>';
+        foreach (['sections', 'semantic'] as $format) {
+            $html = OldPage::analyse($page, 'https://old.example/', [], 0, null, $format)['sections'][0]['html'];
+            $this->assertStringContainsString('src="https://old.example/uploads/P.webp"', $html, $format);
+            $this->assertStringContainsString('src="https://old.example/uploads/l.webp"', $html, $format . ': a lazy image keeps its address');
+            $this->assertStringContainsString('src="https://old.example/uploads/lazy.webp"', $html, $format . ': an image with data-src and no src');
+            $this->assertStringNotContainsString('large_P', $html, $format);
+            $this->assertStringNotContainsString('data:image', $html, $format);
+        }
+    }
 }

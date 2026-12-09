@@ -209,6 +209,13 @@ final class OldPage
         foreach (iterator_to_array($copy->querySelectorAll('script, style, noscript, template, link, meta')) as $drop) {
             $drop->remove();
         }
+        foreach (iterator_to_array($copy->querySelectorAll('img')) as $img) {
+            // the widest copy, also of a lazy image that has only data-src / data-srcset
+            $best = ImageSource::of($img, $url);
+            if ($best !== '') {
+                $img->setAttribute('src', $best);
+            }
+        }
         foreach (iterator_to_array($copy->querySelectorAll('*')) as $node) {
             foreach (iterator_to_array($node->attributes) as $attribute) {
                 $name = strtolower($attribute->name);

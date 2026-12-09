@@ -40,6 +40,13 @@ final class SemanticHtml
                 $drop->remove();
             }
         }
+        foreach (iterator_to_array($copy->querySelectorAll('img')) as $img) {
+            // the widest copy of the image, also of a lazy one that has only data-src / data-srcset (before pixels(), which drops an image without src)
+            $best = ImageSource::of($img, $url);
+            if ($best !== '') {
+                $img->setAttribute('src', $best);
+            }
+        }
         self::icons($copy);
         self::pixels($copy);
         self::flatten($copy);
