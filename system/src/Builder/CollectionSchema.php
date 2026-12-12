@@ -92,8 +92,9 @@ final class CollectionSchema
      * @param array<string, mixed> $issuer the company node itself (Front\Company::schema) – the hiring organization of a job posting;
      *        a Person issuer gives no job posting (it needs an organisation, Core\Audit says so) and no worksFor/parentOrganization
      * @param bool $directApply the item page carries an application form (a job posting then says directApply)
+     * @param string $language the site's default language: the day names a branch's opening hours may use (the item's own language first)
      */
-    public static function forItem(array $collection, array $item, string $url, string $description, string $image, string $issuerId, array $issuer = [], bool $directApply = false): ?array
+    public static function forItem(array $collection, array $item, string $url, string $description, string $image, string $issuerId, array $issuer = [], bool $directApply = false, string $language = ''): ?array
     {
         $schema = self::of($collection);
         if ($schema === null) {
@@ -124,6 +125,8 @@ final class CollectionSchema
         $offer = is_numeric($price) && $schema['currency'] !== '' ? ['@type' => 'Offer', 'price' => $price, 'priceCurrency' => $schema['currency'], 'url' => $url] : null;
         $node = ['@type' => $schema['type'], 'name' => $name, 'url' => $url, 'description' => $description, 'image' => $image];
 
+        $language = (string) ($item['language'] ?? '') ?: $language;
+
         return array_filter($node + match ($schema['type']) {
             'Service' => ['serviceType' => $value('serviceType'), 'areaServed' => $value('areaServed'), 'provider' => ['@id' => $issuerId], 'offers' => $offer],
             'Person' => ['jobTitle' => $value('jobTitle'), 'email' => $value('email'), 'telephone' => $value('telephone'),
@@ -133,7 +136,7 @@ final class CollectionSchema
                 + ['organizer' => ['@id' => $issuerId], 'offers' => $offer],
             // the branch belongs to the company; hours that do not parse are left out rather than guessed
             'LocalBusiness' => ['address' => $value('address'), 'telephone' => $value('telephone'), 'email' => $value('email'), 'geo' => self::geo($value('geo')),
-                'openingHoursSpecification' => \Talea\Core\Hours::specification($value('openingHours')) ?: null, 'parentOrganization' => $organization ? ['@id' => $issuerId] : null],
+                'openingHoursSpecification' => \Talea\Core\Hours::specification($value('openingHours'), $language) ?: null, 'parentOrganization' => $organization ? ['@id' => $issuerId] : null],
         }, fn (mixed $v): bool => $v !== '' && $v !== null);
     }
 

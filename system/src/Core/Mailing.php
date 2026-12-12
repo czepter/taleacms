@@ -149,6 +149,40 @@ final class Mailing
         ]);
     }
 
+    /**
+     * A new draft with the content of a newsletter in any state: subject, preview text, introduction, news, button and
+     * language, through save() like any new draft. Never copied: the audience, the schedule, the frozen e-mail, the counts and
+     * the dates; the author is who copies it. Chosen news items that are not published now are left out, and a language the
+     * site no longer has becomes the site language; the notes say so.
+     *
+     * @param array<string, mixed> $changes values that go over the copied ones (as for save())
+     * @return array{id: int, notes: list<string>} the draft and English sentences for its author
+     * @throws \InvalidArgumentException when the newsletter does not exist or a change is refused
+     */
+    public static function duplicate(App $app, int $id, array $changes = []): array
+    {
+        $db = $app->db();
+        $n = self::byId($db, $id) ?? throw new \InvalidArgumentException('The newsletter does not exist.');
+        $copy = array_intersect_key($n, array_flip(['subject', 'preheader', 'intro', 'news_mode', 'news_count', 'button_label', 'button_url', 'language']));
+        $notes = [];
+        $chosen = array_values(array_filter(array_map('intval', explode(',', (string) $n['news_ids']))));
+        $copy['news_ids'] = array_values(array_filter($chosen, fn (int $news): bool => // the condition of newsItems()
+            $db->value('SELECT 1 FROM {news} WHERE news_id = ? AND visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL', [$news]) !== null));
+        if ($n['news_mode'] === 'chosen' && !isset($changes['news_ids']) && count($copy['news_ids']) < count($chosen)) {
+            $notes[] = 'Chosen news items that are not published now were left out of the copy – they can be chosen once they are published.';
+            if ($copy['news_ids'] === []) {
+                $copy['news_mode'] = 'none';
+            }
+        }
+        $s = $app->settings();
+        if ($n['language'] !== '' && !in_array($n['language'], [Language::defaults($s), ...Language::additional($s)], true)) {
+            $notes[] = 'The site no longer has the language of the original – the copy is set to the site language.';
+            $copy['language'] = '';
+        }
+
+        return ['id' => self::save($app, $changes + $copy), 'notes' => $notes];
+    }
+
     /** Deletes a newsletter that is not being sent right now (a sent one leaves only the site's own records). */
     public static function delete(App $app, int $id): void
     {

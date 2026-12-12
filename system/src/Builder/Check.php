@@ -20,11 +20,12 @@ final class Check
      * @param array<int, array<string, mixed>> $components published builds of the components by id (Components::builds), for their headings
      * @param bool $item the build is shown for an item: the template of a collection's items or a component (its {{fields}} have values)
      * @param list<string>|null $itemKeys the keys that item has (itemKeys()): a "filled" display condition naming another key is reported; null = not known
+     * @param string|null $siteEmail the site's e-mail: forms whose notification does not arrive are reported first (formRecipients); null = not checked
      * @return list<array{id: ?string, message: string}>
      */
-    public static function builds(array $build, bool $headings, int $max = self::MAX, array $components = [], bool $item = false, ?array $itemKeys = null): array
+    public static function builds(array $build, bool $headings, int $max = self::MAX, array $components = [], bool $item = false, ?array $itemKeys = null, ?string $siteEmail = null): array
     {
-        $findings = [];
+        $findings = $siteEmail === null ? [] : self::formRecipients($build, $siteEmail);
         $tags = static fn (mixed $x): bool => is_string($x) && str_contains($x, '{{');
         $walk = static function (array $children, bool $item, ?array $keys) use (&$walk, &$findings, $tags): void {
             foreach ($children as $p) {
@@ -114,6 +115,77 @@ final class Check
         }
 
         return array_slice($findings, 0, $max);
+    }
+
+    /**
+     * The wrapper of a news item (NewsWrapper): the page of a news item has its title as the only main heading. With the news
+     * item's header the wrapper must not print another one, without it the wrapper has to print the title. The same in panels.js.
+     *
+     * @param array<string, mixed> $build sanitized build
+     * @return list<array{id: ?string, message: string}>
+     */
+    public static function newsWrapper(array $build): array
+    {
+        [$headings, $titles, $component, $contentId] = [[], 0, false, null];
+        foreach (NewsWrapper::elements($build['children'] ?? []) as $p) {
+            $type = $p['type'] ?? '';
+            $id = isset($p['id']) ? (string) $p['id'] : null;
+            $content = implode("\n", array_filter(is_array($p['content'] ?? null) ? $p['content'] : [], is_string(...)));
+            if ($type === Elements\PageContent::TYPE) {
+                $contentId ??= $id;
+            } elseif ($type === Elements\Component::TYPE) {
+                // what the component does with the title is not known here – no false alarm
+                $component = $component || str_contains((string) json_encode($p['content'] ?? []), '{{title}}');
+            } elseif ($type === Elements\Heading::TYPE ? ($p['tag'] ?? '') === 'h1' : preg_match('/<h1\b/i', $content) === 1) {
+                $headings[] = $id;
+                $titles += str_contains($content, '{{title}}') ? 1 : 0;
+            }
+        }
+        if (!NewsWrapper::withoutHeader($build)) {
+            return $headings === [] ? [] : [['id' => $headings[0], 'message' => t('The news item prints its title as the main heading (h1), so the page has two. Turn on “Leave out the news item’s title” in the Page content element, or give this heading another level.')]];
+        }
+        if ($titles === 0 && !$component) {
+            return [['id' => $contentId, 'message' => t('The news item’s own title is left out, but no main heading (h1) of the wrapper holds {{title}} – the page has no title. Add a Heading h1 with {{title}}.')]];
+        }
+
+        return count($headings) > 1 ? [['id' => $headings[1], 'message' => t('The page has more than one main heading (h1) – keep just one.')]] : [];
+    }
+
+    /**
+     * Forms whose notification would not reach the people it names: the parts of the recipients and the hidden copy that are no e-mail
+     * address (Front\Forms skips them), and a form with no usable recipient on a site without its e-mail: what it sends is only stored.
+     *
+     * @param array<string, mixed> $build sanitized build
+     * @return list<array{id: ?string, message: string}>
+     */
+    public static function formRecipients(array $build, string $siteEmail): array
+    {
+        $findings = [];
+        $walk = static function (array $children) use (&$walk, &$findings, $siteEmail): void {
+            foreach ($children as $p) {
+                if (!is_array($p)) {
+                    continue;
+                }
+                if (($p['type'] ?? '') === Elements\Form::TYPE) {
+                    $o = is_array($p['content'] ?? null) ? $p['content'] : [];
+                    $id = isset($p['id']) ? (string) $p['id'] : null;
+                    [$visible, $hidden] = array_map(static fn (string $key): string => is_string($o[$key] ?? null) ? $o[$key] : '', ['recipient', 'bcc']);
+                    $invalid = \Talea\Front\Forms::invalidRecipients($visible . ' ' . $hidden);
+                    if ($invalid !== []) {
+                        $findings[] = ['id' => $id, 'message' => t('The form sends no notification to %s – not a valid e-mail address. Correct Notification e-mails or Hidden copy (Bcc).', implode(', ', $invalid))];
+                    }
+                    if (\Talea\Front\Forms::recipients($visible, $hidden, $siteEmail)[0] === []) {
+                        $findings[] = ['id' => $id, 'message' => t('Nobody gets an e-mail about what the form sends: it has no valid notification e-mail and the site has no e-mail. Fill in Notification e-mails, or the site e-mail in Settings → General.')];
+                    }
+                }
+                if (is_array($p['children'] ?? null)) {
+                    $walk($p['children']);
+                }
+            }
+        };
+        $walk(is_array($build['children'] ?? null) ? $build['children'] : []);
+
+        return $findings;
     }
 
     /**

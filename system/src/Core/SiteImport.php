@@ -688,8 +688,9 @@ final class SiteImport
     /** The public settings of the export (the same allowlist the export uses); the address of this site stays. */
     private function applySettings(string $file, string $fromVersion): void
     {
-        $values = json_decode((string) @file_get_contents(self::workFolder($file, $this->folder) . '/settings.json'), true);
-        foreach (is_array($values) ? $values : [] as $key => $value) {
+        $values = (array) json_decode((string) @file_get_contents(self::workFolder($file, $this->folder) . '/settings.json'), true);
+        uksort($values, fn (int|string $a, int|string $b): int => ($b === 'site_language') <=> ($a === 'site_language')); // opening hours need the imported language
+        foreach ($values as $key => $value) {
             $key = (string) $key;
             if (!is_scalar($value) || $key === 'site_url' || !SiteExport::exportsSetting($key)) {
                 continue;
@@ -710,7 +711,7 @@ final class SiteImport
                 'booking_lead_hours', 'booking_horizon_days', 'booking_cancel_hours', 'booking_reminder_hours', 'booking_hold_hours' => is_numeric($value) ? Booking::settingValue($key, (int) $value) : null,
                 // a field of the admin form is validated like the form and MCP do (3.3.3, N55): company_map or social_*
                 // "javascript:…" from a crafted archive is dropped and the setting keeps its value
-                default => \Talea\Admin\Modules\Settings::checkable($key) ? \Talea\Admin\Modules\Settings::verifyValue($key, $value) : mb_substr($value, 0, 20_000),
+                default => \Talea\Admin\Modules\Settings::checkable($key) ? \Talea\Admin\Modules\Settings::verifyValue($key, $value, Language::defaults($this->settings)) : mb_substr($value, 0, 20_000),
             };
             if ($value !== null) {
                 $this->settings->set($key, $value);

@@ -6,6 +6,7 @@ namespace Talea\Admin\Modules;
 
 use Talea\Admin\Module;
 use Talea\Admin\BuilderActions;
+use Talea\Admin\CollectionOrderActions;
 use Talea\Core\Language;
 use Talea\Core\Calendar;
 use Talea\Core\Notices;
@@ -24,6 +25,7 @@ final class Collections extends Module
     use BuilderActions {
         actionBuilder as protected openBuilder;
     }
+    use CollectionOrderActions;
 
     /** Confirmed registrations the screen lists before "Show all". */
     private const int CONFIRMED_SHOWN = 10;
@@ -213,7 +215,7 @@ final class Collections extends Module
             }
         }
 
-        $items = $this->db->all('SELECT item_id, public_id, name, slug, sort_order, visible, language, created_at, deleted_at, valid_until, review_by, data, image FROM {collection_items} WHERE ' . $where
+        $items = $this->db->all('SELECT item_id, public_id, name, slug, sort_order, visible, publish_at, language, created_at, deleted_at, valid_until, review_by, data, image FROM {collection_items} WHERE ' . $where
             . ' ORDER BY ' . ($trash ? 'deleted_at DESC' : 'language, sort_order, name'), $params);
         // a calendar collection shows the seats of each course (null = not a calendar, no column)
         $seats = null;

@@ -265,8 +265,8 @@ final class Kernel
     }
 
     /**
-     * What waits for someone, shown next to its menu item: new enquiries (spam left out, as in their list) and bookings to
-     * confirm that have not ended yet. One query per page through indexes, only for the modules the person may open.
+     * What waits for someone, shown next to its menu item: new enquiries (spam left out, as in their list) and booking requests
+     * that can still be accepted (Core\BookingRequests::WAITING). One query per page through indexes, only for the modules the person may open.
      *
      * @param array<string, class-string<Module>> $modules the modules the person may open (modules())
      * @return array<string, int> ident => count, only counts above 0
@@ -275,7 +275,7 @@ final class Kernel
     {
         $counts = array_intersect_key([
             'enquiries' => "(SELECT COUNT(*) FROM {enquiries} WHERE status = 0 AND category <> 'spam' AND deleted_at IS NULL)",
-            'bookings' => "(SELECT COUNT(*) FROM {bookings} WHERE status = 'pending' AND ends_at > NOW())",
+            'bookings' => '(SELECT COUNT(*) FROM {bookings} WHERE ' . \Talea\Core\BookingRequests::WAITING . ')',
         ], $modules);
         if ($counts === []) {
             return [];
@@ -521,6 +521,9 @@ final class Kernel
             $items[] = ['label' => 'News from authors awaiting publication', 'url' => $this->app->url('admin.php?module=news&status=awaiting_publication'), 'count' => $awaiting, 'examples' => []];
         }
         foreach (\Talea\Core\PendingReview::all($this->app, $modules) as $p) {
+            if ($p['kind'] === 'booking_requests') {
+                continue; // listed above, with the menu's count
+            }
             $items[] = ['label' => $p['label'], 'url' => $this->app->url($p['url']), 'count' => $p['count'], 'examples' => $p['examples']];
         }
         // multisite: what waits on the other sites (administrators, as the "all sites" inboxes); a row opens that site's list there
@@ -551,7 +554,7 @@ final class Kernel
             }
             try {
                 $row = $this->app->db()->forSite($site['prefix'])->one("SELECT (SELECT COUNT(*) FROM {enquiries} WHERE status = 0 AND category <> 'spam' AND deleted_at IS NULL) AS enquiries,"
-                    . " (SELECT COUNT(*) FROM {bookings} WHERE status = 'pending' AND ends_at > NOW()) AS bookings") ?? [];
+                    . ' (SELECT COUNT(*) FROM {bookings} WHERE ' . \Talea\Core\BookingRequests::WAITING . ') AS bookings') ?? [];
             } catch (\Throwable) {
                 continue; // a site whose tables are behind must not break the list
             }
@@ -654,7 +657,7 @@ final class Kernel
         $before = date('Y-m-d 00:00:00', strtotime('-' . (2 * $days - 1) . ' days'));
 
         return ['days' => $days, 'parts' => array_keys($parts), 'report' => $report]
-            + (isset($parts['enquiries']) ? ['unread' => (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE status = 0 AND deleted_at IS NULL')] : [])
+            + (isset($parts['enquiries']) ? ['unread' => (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE status = 0 AND category <> \'spam\' AND deleted_at IS NULL')] : [])
             + (isset($parts['bookings']) ? ['bookings' => [
                 'count' => (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ?', [$since]),
                 'previous' => (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ? AND created_at < ?', [$before, $since]),

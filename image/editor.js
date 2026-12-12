@@ -53,6 +53,9 @@
 	// a pasted frame only from a service the site embeds itself – the same list as [data-insert] in image/web.js
 	var EMBED = /^https:\/\/(www\.youtube-nocookie\.com\/embed\/|player\.vimeo\.com\/video\/|maps\.google\.com\/maps\?|calendly\.com\/|calendar\.google\.com\/calendar\/appointments\/schedules\/|docs\.google\.com\/forms\/d\/e\/|forms\.office\.com\/Pages\/ResponsePage\.aspx\?|tally\.so\/embed\/|form\.typeform\.com\/to\/|airtable\.com\/embed\/|open\.spotify\.com\/embed\/|w\.soundcloud\.com\/player\/\?)/;
 	var REL = ['noopener', 'noreferrer', 'nofollow', 'ugc', 'sponsored'];
+	// what the texts of a page ('texts') and a one-paragraph text such as a heading ('line') let in when pasting – the tags of
+	// Builder\PageTexts::RICH_TAGS; with a table, a picture… the text could not be opened in that form again
+	var BEYOND_TEXT = { texts: /<(?!\/?(?:p|br|strong|b|em|i|u|s|sub|sup|mark|a|ul|ol|li|h2|h3|h4|blockquote)\b)/i, line: /<(?!\/?(?:br|strong|b|em|i|u|s|sub|sup|mark|a)\b)/i };
 
 	// The browser drops whitespace and control characters from an address before it reads the scheme ("java\tscript:", " JavaScript:");
 	// entities are already decoded in an attribute value.
@@ -374,7 +377,11 @@
 	}
 
 	function createEditor(field) {
-		var small = field.getAttribute('data-editor') === 'small';
+		var mode = field.getAttribute('data-editor');
+		// the texts of a page (Pages → Change the texts): no source code and no images, and a text nobody changed goes back
+		// exactly as it came
+		var texts = mode === 'texts' || mode === 'line';
+		var small = mode === 'small' || texts;
 		var wrapper = document.createElement('div');
 		wrapper.className = 'editor' + (small ? ' editor-small' : '');
 		var tabList = document.createElement('div');
@@ -391,8 +398,14 @@
 		var state = document.createElement('div');
 		state.className = 'editor-status';
 		var source = false;
+		var original = field.value, shown = null; // the value as it came and what the surface made of it (texts of a page)
 
-		function toField() { if (!source) { field.value = cleanHtml(surface.innerHTML); } count(); field.dispatchEvent(new Event('input', { bubbles: true })); }
+		function write() {
+			var html = cleanHtml(surface.innerHTML), before = field.value;
+			field.value = texts && html === shown ? original : html;
+			return !texts || field.value !== before;
+		}
+		function toField() { if (!source && !write()) { return; } count(); field.dispatchEvent(new Event('input', { bubbles: true })); }
 		// the field's HTML is shown through the cleanup as inert nodes: it also comes from the builder canvas and the AI assistant
 		function fromField() { showClean(surface, field.value.trim() || '<p><br></p>', false, true); }
 		function count() {
@@ -411,6 +424,7 @@
 
 		BUTTONS.forEach(function (t) {
 			if (small && t[3] === 'large') { return; }
+			if (mode === 'line' && t[0] !== 'B' && t[0] !== 'I' && t[2] !== link) { return; }
 			var b = document.createElement('button');
 			b.type = 'button';
 			b.textContent = t[0];
@@ -434,7 +448,7 @@
 			html.setAttribute('aria-pressed', source ? 'true' : 'false');
 			(source ? field : surface).focus();
 		});
-		tabList.appendChild(html);
+		if (!texts) { tabList.appendChild(html); }
 		state.appendChild(document.createElement('span'));
 		state.appendChild(document.createElement('span'));
 
@@ -445,6 +459,7 @@
 		wrapper.appendChild(state);
 		field.classList.add('editor-field');
 		fromField();
+		shown = cleanHtml(surface.innerHTML);
 		statement('defaultParagraphSeparator', 'p');
 
 		// table editing: the toolbar shows when the cursor is in a table
@@ -492,22 +507,29 @@
 			var transfer = e.clipboardData;
 			if (hasImages(transfer)) {
 				e.preventDefault();
+				if (texts) { return; }
 				upload(transfer.files).then(function (newItems) { newItems.forEach(function (o) { statement('insertHTML', imageHtml(o)); }); toField(); });
 				return;
 			}
 			var inserted = transfer.getData('text/html');
-			if (inserted) { e.preventDefault(); statement('insertHTML', cleanHtml(inserted, true)); toField(); }
+			if (!inserted) { return; }
+			e.preventDefault();
+			inserted = cleanHtml(inserted, true);
+			if (texts && BEYOND_TEXT[mode].test(inserted)) { statement('insertText', transfer.getData('text/plain')); } else { statement('insertHTML', inserted); }
+			toField();
 		});
 		surface.addEventListener('dragover', function (e) { if (hasImages(e.dataTransfer) || (e.dataTransfer.types || []).indexOf('Files') !== -1) { e.preventDefault(); wrapper.classList.add('editor-drag-over'); } });
 		surface.addEventListener('dragleave', function () { wrapper.classList.remove('editor-drag-over'); });
 		surface.addEventListener('drop', function (e) {
 			wrapper.classList.remove('editor-drag-over');
+			if (texts && e.dataTransfer && BEYOND_TEXT[mode].test(cleanHtml(e.dataTransfer.getData('text/html'), true))) { e.preventDefault(); return; }
 			// a file other than an image (PDF…): not uploaded, but the browser must not open it in place of the form - unsaved text would be gone
 			if (!hasImages(e.dataTransfer)) { if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); } return; }
 			e.preventDefault();
+			if (texts) { return; }
 			upload(e.dataTransfer.files).then(function (newItems) { surface.focus(); newItems.forEach(function (o) { statement('insertHTML', imageHtml(o)); }); toField(); });
 		});
-		if (field.form) { field.form.addEventListener('submit', function () { if (!source) { field.value = cleanHtml(surface.innerHTML); } }); }
+		if (field.form) { field.form.addEventListener('submit', function () { if (!source) { write(); } }); }
 		count();
 		// the editor helper (accessibility check, AI assistant) redraws the editor after writing into the field
 		window.taleaEditors = window.taleaEditors || {};

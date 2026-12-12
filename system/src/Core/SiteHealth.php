@@ -90,7 +90,7 @@ final class SiteHealth
                 $rows[] = [$ownerName, $name, substr($first, 0, 7), $i === 0 ? $db->tablesSize() : '',
                     (int) $db->value('SELECT COUNT(*) FROM {mail} WHERE sent_at >= ? AND sent_at < ?', [$from, $to]),
                     (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ? AND created_at < ?', [$from, $to]),
-                    (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE created_at >= ? AND created_at < ?', [$from, $to])];
+                    (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE category <> \'spam\' AND created_at >= ? AND created_at < ?', [$from, $to])];
             }
         }
 

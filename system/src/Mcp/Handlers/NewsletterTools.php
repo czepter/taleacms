@@ -51,10 +51,19 @@ trait NewsletterTools
         $byId = fn (): array => $mailing::byId($db, (int) ($a['id'] ?? 0)) ?? throw new \InvalidArgumentException('The newsletter does not exist. Use list_newsletters.');
 
         $current = isset($a['id']) && (int) $a['id'] > 0 ? $byId() : null;
-        $id = $mailing::save($this->app, array_intersect_key($a, array_flip(['subject', 'preheader', 'intro', 'news_mode', 'news_count', 'news_ids', 'button_label', 'button_url', 'language', 'audience'])), (int) ($current['id'] ?? 0));
+        $values = array_intersect_key($a, array_flip(['subject', 'preheader', 'intro', 'news_mode', 'news_count', 'news_ids', 'button_label', 'button_url', 'language', 'audience']));
+        $notes = [];
+        if (isset($a['copy_of']) && $a['copy_of'] !== '') {
+            if ($current !== null) {
+                throw new \InvalidArgumentException('Give id (to change a newsletter) or copy_of (to start a new draft from one), not both.');
+            }
+            ['id' => $id, 'notes' => $notes] = $mailing::duplicate($this->app, (int) $a['copy_of'], $values);
+        } else {
+            $id = $mailing::save($this->app, $values, (int) ($current['id'] ?? 0));
+        }
         $n = (array) $mailing::byId($db, $id);
 
-        return $this->newsletter($n) + ['text' => str_replace($mailing::UNSUBSCRIBE, '(unsubscribe link)', $mailing::render($this->app, $n)[1]),
+        return $this->newsletter($n) + ($notes === [] ? [] : ['notes' => $notes]) + ['text' => str_replace($mailing::UNSUBSCRIBE, '(unsubscribe link)', $mailing::render($this->app, $n)[1]),
             'audiences' => $this->newsletterAudiences(), 'sending_problem' => $mailing::problem($this->app)];
     }
 

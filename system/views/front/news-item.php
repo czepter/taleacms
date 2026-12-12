@@ -6,9 +6,11 @@
  *                                     image_srcset, image_alt, image_caption_html, faq_html - ready-made HTML, just output it
  * @var callable(string): string $url
  * @var list<array<string, mixed>> $souvisejici
+ * @var bool $header  the date, category, author, title and cover; false = the wrapper prints them (Builder\NewsWrapper)
  */
 ?>
 <article class="news">
+<?php if ($header): ?>
 	<header>
 		<p class="news-info">
 			<time datetime="<?= e(date('c', strtotime($newsItem['published_at']))) ?>"><?= e(format_date($newsItem['published_at'])) ?></time>
@@ -21,6 +23,7 @@
 	</header>
 <?php if ($newsItem['image'] !== ''): ?>
 	<figure class="news-image"><img src="<?= e($newsItem['image']) ?>"<?= ($newsItem['image_srcset'] ?? '') !== '' ? ' srcset="' . e($newsItem['image_srcset']) . '" sizes="(max-width: 900px) 100vw, 900px"' : '' ?> alt="<?= e($newsItem['image_alt'] ?? '') ?>" fetchpriority="high"><?= $newsItem['image_caption_html'] ?? '' ?></figure>
+<?php endif ?>
 <?php endif ?>
 	<div class="lead"><?= $newsItem['intro'] ?></div>
 <?php if (!empty($newsItem['updated_at'])): ?>

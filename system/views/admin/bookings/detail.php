@@ -13,9 +13,11 @@
 use Talea\Core\Booking;
 
 $pending = $b['status'] === 'pending';
+$passed = $pending && Talea\Core\BookingRequests::timePassed($b); // too late to accept, other times and a refusal stay
 $id = '<input type="hidden" name="id" value="' . e($b['public_id']) . '">';
-$kinds = ['confirmed' => 'live', 'pending' => 'hidden', 'done' => 'draft', 'declined' => 'off', 'cancelled' => 'off', 'no_show' => 'error'];
-$notes = $b['cancelled_at'] !== null ? [['text' => format_date((string) $b['cancelled_at'], true) . ' (' . t(match ((string) $b['cancelled_by']) { 'customer' => 'by the customer', 'claude' => 'by Claude', default => 'in the administration' }) . ')', 'kind' => 'neutral']] : [];
+$kinds = ['confirmed' => 'live', 'pending' => 'hidden', 'done' => 'draft', 'declined' => 'off', 'expired' => 'off', 'cancelled' => 'off', 'no_show' => 'error'];
+// an expired request was closed by nobody: the date stands alone
+$notes = $b['cancelled_at'] !== null ? [['text' => format_date((string) $b['cancelled_at'], true) . ($b['status'] === 'expired' ? '' : ' (' . t(match ((string) $b['cancelled_by']) { 'customer' => 'by the customer', 'claude' => 'by Claude', default => 'in the administration' }) . ')'), 'kind' => 'neutral']] : [];
 $days = [];
 foreach ($free as $slot) {
     $days[substr($slot, 0, 10)][] = $slot;
@@ -36,7 +38,9 @@ foreach ($free as $slot) {
 		<dt><?= e(t('Reminder')) ?></dt><dd><?= $b['reminded_at'] !== null ? e(t('sent %s', format_date((string) $b['reminded_at'], true))) : e(t('not yet')) ?> · <?= e(t('the customer may cancel online until %s', format_date($deadline, true))) ?></dd>
 <?php endif ?>
 	</dl>
-<?php if ($pending && $b['hold_until'] !== null): ?>
+<?php if ($passed): ?>
+	<div class="notice notice-warning"><?= e(t('The time of this request has passed, so it can no longer be accepted – propose other times or decline the request.')) ?></div>
+<?php elseif ($pending && $b['hold_until'] !== null): ?>
 	<div class="notice notice-warning"><?= e(strtotime((string) $b['hold_until']) > time() ? t('The time is held until %s.', format_date((string) $b['hold_until'], true)) : t('The hold ran out on %s – the time is free for others, but you can still answer.', format_date((string) $b['hold_until'], true))) ?></div>
 <?php endif ?>
 </section>
@@ -45,14 +49,18 @@ foreach ($free as $slot) {
 	<h2><?= e(t('Your answer')) ?></h2>
 	<fieldset class="answer-options">
 		<legend class="visually-hidden"><?= e(t('Your answer')) ?></legend>
+<?php if (!$passed): ?>
 		<label class="answer-tile"><input class="visually-hidden" type="radio" name="answer" id="answer-accept" checked><span class="answer-title"><?= e(t('Accept')) ?></span><span class="answer-effect"><?= e(t('The appointment is booked.')) ?></span></label>
-		<label class="answer-tile"><input class="visually-hidden" type="radio" name="answer" id="answer-propose"><span class="answer-title"><?= e(t('Propose other times')) ?></span><span class="answer-effect"><?= e(t('Up to three free times to choose from.')) ?></span></label>
+<?php endif ?>
+		<label class="answer-tile"><input class="visually-hidden" type="radio" name="answer" id="answer-propose"<?= $passed ? ' checked' : '' ?>><span class="answer-title"><?= e(t('Propose other times')) ?></span><span class="answer-effect"><?= e(t('Up to three free times to choose from.')) ?></span></label>
 		<label class="answer-tile"><input class="visually-hidden" type="radio" name="answer" id="answer-decline"><span class="answer-title"><?= e(t('Decline')) ?></span><span class="answer-effect"><?= e(t('The request is closed.')) ?></span></label>
 	</fieldset>
+<?php if (!$passed): ?>
 	<form class="answer-section answer-accept" method="post" action="<?= e($module->url('confirm')) ?>" data-no-page-save><?= $csrf ?><?= $id ?>
 		<button class="btn" type="submit"><?= e(t('Confirm the appointment')) ?></button>
 		<p class="help"><?= e(t('The customer gets the confirmation with the calendar and cancel links.')) ?></p>
 	</form>
+<?php endif ?>
 <?php if ((string) $b['email'] !== '' && $free !== []): ?>
 	<form class="answer-section answer-propose" method="post" action="<?= e($module->url('propose')) ?>" data-no-page-save><?= $csrf ?><?= $id ?>
 <?php if ($proposals !== []): ?>

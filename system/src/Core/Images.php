@@ -293,9 +293,33 @@ final class Images
      *
      * @param string $path path from the site root without a leading slash (media/2026/09/foto.jpg)
      */
-    /** The dominant color of the image as #rrggbb (average over the whole area); null when the file cannot be loaded. */
+    /**
+     * A WebP with transparency, told from the first bytes of the file (the alpha flag of VP8X and VP8L): nothing is decoded,
+     * and the encoder sets the flag only when the image really has a transparent pixel. Every other or missing file: false.
+     */
+    public static function transparentWebp(string $file): bool
+    {
+        $head = is_file($file) ? (string) @file_get_contents($file, false, null, 0, 25) : '';
+        if (strlen($head) < 25 || !str_starts_with($head, 'RIFF') || substr($head, 8, 4) !== 'WEBP') {
+            return false;
+        }
+
+        return match (substr($head, 12, 4)) {
+            'VP8X' => (ord($head[20]) & 0x10) !== 0,
+            'VP8L' => (ord($head[24]) & 0x10) !== 0,
+            default => false,
+        };
+    }
+
+    /**
+     * The dominant color of the image as #rrggbb (average over the whole area); null when the file cannot be loaded or is a
+     * WebP with transparency.
+     */
     public static function color(string $file): ?string
     {
+        if (self::transparentWebp($file)) {
+            return null; // the colour is a placeholder behind the image and would show through
+        }
         $type = is_file($file) ? @getimagesize($file) : false;
         $image = match ($type[2] ?? 0) {
             IMAGETYPE_JPEG => @imagecreatefromjpeg($file),

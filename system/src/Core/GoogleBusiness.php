@@ -241,7 +241,10 @@ final class GoogleBusiness
         }
         if ($action === 'gbp.hours') {
             $body = ['regularHours' => self::regularHours(Hours::week($app->settings())), 'specialHours' => self::specialHours(Hours::exceptions($db), new \DateTimeImmutable('today'))];
-            $answer = Connectors::request($app, Google::KEY, 'PATCH', self::INFORMATION_URL . (string) substr($location, (int) strpos($location, '/locations/') + 1) . '?updateMask=regularHours,specialHours', $body, [], 'gbp.hours');
+            if (!Hours::understood($app->settings())) {
+                unset($body['regularHours']); // unreadable is not "closed all week": the listing keeps the hours it has
+            }
+            $answer = Connectors::request($app, Google::KEY, 'PATCH', self::INFORMATION_URL . (string) substr($location, (int) strpos($location, '/locations/') + 1) . '?updateMask=' . implode(',', array_keys($body)), $body, [], 'gbp.hours');
 
             return $answer['error'];
         }

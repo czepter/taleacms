@@ -249,12 +249,16 @@ trait BuildTargets
     {
         $page = $target['kind'] === 'page';
         $components = $page ? \Talea\Builder\Components::builds($this->app->db()) : [];
-        $keys = match ($target['kind']) {
+        $news = $target['kind'] === 'part' && $target['row']['type'] === 'news_item';
+        $keys = match (true) {
+            $news => \Talea\Builder\NewsWrapper::KEYS,
+            default => match ($target['kind']) {
             'collection' => \Talea\Builder\Check::itemKeys((array) ($target['row']['fields'] ?? []), true),
             'component' => \Talea\Builder\Check::itemKeys((array) ($target['row']['properties'] ?? []), false),
             default => null,
+            },
         };
-        $findings = [...\Talea\Builder\Check::builds($build, $page, components: $components, item: $keys !== null, itemKeys: $keys), ...\Talea\Builder\SampleContent::findings($build)];
+        $findings = [...($news ? \Talea\Builder\Check::newsWrapper($build) : []), ...\Talea\Builder\Check::builds($build, $page, components: $components, item: $keys !== null, itemKeys: $keys, siteEmail: $this->app->settings()->get('site_email')), ...\Talea\Builder\SampleContent::findings($build)];
         // a form that adds to a collection: a mapping a visitor cannot fill loses the answer (Core\CollectionSubmission::mappingProblems)
         foreach (Build::elementsOfType($build, static fn (string $class): bool => $class === \Talea\Builder\Elements\Form::class) as $id => $form) {
             foreach (\Talea\Core\CollectionSubmission::mappingProblems($this->app->db(), (array) ($form['content'] ?? [])) as $message) {
@@ -289,14 +293,14 @@ trait BuildTargets
 
         $variant = $target['kind'] === 'part' && $r['variant'] !== '' ? 'variant=' . rawurlencode($r['variant']) . '&' : '';
 
-        return $this->targetUrl($target) . '?' . ($target['kind'] === 'part' ? 'part=' . $r['type'] . '&' : '') . $variant . 'build=draft&preview_key=' . $key;
+        return $this->targetUrl($target, true) . '?' . ($target['kind'] === 'part' ? 'part=' . $r['type'] . '&' : '') . $variant . 'build=draft&preview_key=' . $key;
     }
 
     /**
      * Public URL where the target is visible (for a site part the home page, news item detail, listing, 404; for a
      * collection the first item).
      */
-    private function targetUrl(array $target): string
+    private function targetUrl(array $target, bool $draft = false): string
     {
         $r = $target['row'];
         if ($target['kind'] === 'popup') {
@@ -323,7 +327,8 @@ trait BuildTargets
             $path = (string) $this->app->db()->value('SELECT slug FROM {pages} WHERE page_id = ?', [$pageId]);
         } else {
             $path = match ($r['type']) {
-                'news_item', 'list' => 'news',
+                'news_item' => \Talea\Builder\NewsWrapper::previewPath($this->app->db(), (string) $r['language'], $draft), // the list does not show the wrapper
+                'list' => 'news',
                 'not_found' => 'this-page-does-not-exist',
                 'form_link' => '_form/' . \Talea\Core\Testimonials::form($this->app)['public_id'],
                 default => '',

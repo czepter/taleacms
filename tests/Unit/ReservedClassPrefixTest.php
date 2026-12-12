@@ -46,7 +46,8 @@ final class ReservedClassPrefixTest extends TestCase
 
     public function testEveryScriptClassHookIsReserved(): void
     {
-        $js = (string) file_get_contents(TALEA_ROOT . '/image/web.js') . (string) file_get_contents(TALEA_ROOT . '/image/forms.js') . (string) file_get_contents(TALEA_ROOT . '/image/lists.js');
+        $js = (string) file_get_contents(TALEA_ROOT . '/image/web.js') . (string) file_get_contents(TALEA_ROOT . '/image/forms.js') . (string) file_get_contents(TALEA_ROOT . '/image/lists.js')
+            . (string) file_get_contents(TALEA_ROOT . '/image/language.js');
         preg_match_all('/\.(tl-[a-z0-9_-]*[a-z0-9])/', $js, $m);
         $hooks = array_values(array_unique($m[1]));
 

@@ -84,7 +84,11 @@ trait BuilderActions
         $schema = ElementSchema::schema($app->auth()->canWriteCode(), $target['language'], $e['parts'], $extensions);
         $components = \Talea\Admin\Modules\Components::listForEditor($this->db);
         $forms = \Talea\Admin\Modules\Forms::listForEditor($this->db);
+        $newsWrapper = str_starts_with((string) ($e['signature'] ?? ''), 'part:news_item:');
         foreach ($schema['elements'] as &$element) {
+            if ($element['type'] === \Talea\Builder\Elements\PageContent::TYPE && !$newsWrapper) {
+                unset($element['properties']['without_header']); // nothing to leave out of the news list and the 404 page
+            }
             if ($element['type'] === 'component') {
                 $element['properties']['component'] = ['type' => 'choice', 'label' => 'Component', 'default' => '',
                     'options' => ['' => '—'] + array_column(array_map(fn (array $k): array => ['id' => (string) $k['id'], 'name' => $k['name']], $components), 'name', 'id')];
@@ -112,8 +116,11 @@ trait BuilderActions
         $data = [
             'page' => ['id' => $e['id'] ?? null, 'title' => $target['title'], 'url' => $e['url'], 'visible' => $e['visible'], 'published' => $target['build'] !== null, 'can_publish' => $app->auth()->canPublish(),
                 'headings' => (bool) ($e['headings'] ?? false), 'description' => (string) ($e['description'] ?? ''), 'image' => (string) ($e['image'] ?? ''), // check before publishing: the page should have one h1 and not skip levels
+                'news_wrapper' => $newsWrapper, // check before publishing: the news item's title is the one main heading
                 'form' => (bool) ($e['form'] ?? false)], // the form builder (Modules\Forms): the build is the form's fields alone
             'build' => Build::fromJson($target['draft'] ?? $target['build']),
+            // a form with no notification address of its own falls back on the site e-mail – the pre-publish check needs to know there is one
+            'site_email' => \Talea\Core\Mail::addresses($app->settings()->get('site_email')) !== [],
             'changed' => $target['draft'] !== null && $target['draft'] !== $target['build'],
             'version' => self::computeBuildVersion($target['draft'] ?? $target['build']),
             'schema' => $schema,
@@ -153,7 +160,7 @@ trait BuilderActions
                 'guide' => \Talea\Admin\Guide::forScreen(static::IDENT, 'builder', '', \Talea\Core\Language::code())],
         ];
 
-        return Response::html($app->view->render('admin/pages/builder', ['app' => $app, 'data' => $data, 'title' => $target['title']]));
+        return Response::html($app->view->render('admin/pages/builder', ['app' => $app, 'data' => $data, 'title' => $target['title'], 'texts' => $e['texts'] ?? null])); // texts: the form for a phone (pages only)
     }
 
     /** Autosaving the draft from the editor (JSON). Returns the sanitized build and the errors the editor shows. */
@@ -195,13 +202,27 @@ trait BuilderActions
         if (($conflict = $this->checkVersionConflict($target)) !== null) {
             return $conflict;
         }
-        if (($refusal = $this->buildRefusal($target, $target['draft'] ?? $target['build']) ?? \Talea\Builder\FormRecords::destinationRefusal($this->app, $target['draft'] ?? $target['build'])) !== null) {
+        if (($refusal = $this->publishBuild($target)) !== null) {
             return Response::json(['ok' => false, 'error' => t($refusal)], 422);
+        }
+
+        return Response::json(['ok' => true]);
+    }
+
+    /**
+     * The guards and the publishing every "publish" of the admin shares (the caller has checked the right to publish and the
+     * version). Returns why the build may not be published (an English text for t()), or null once it is.
+     */
+    private function publishBuild(array $target): ?string
+    {
+        $json = $target['draft'] ?? $target['build'];
+        if (($refusal = $this->buildRefusal($target, $json) ?? \Talea\Builder\FormRecords::destinationRefusal($this->app, $json)) !== null) {
+            return $refusal;
         }
         $this->publishTarget($target);
         ChangeLog::write($this->app, static::IDENT, 'build published', mb_substr($target['title'], 0, 80));
 
-        return Response::json(['ok' => true]);
+        return null;
     }
 
     /**
@@ -449,7 +470,7 @@ trait BuilderActions
         } else {
             $errors = [];
             $discarded = [];
-            $style = Style::sanitize(json_decode((string) ($_POST['style'] ?? ''), true), $name, $errors);
+            $style = Style::sanitize(json_decode((string) ($_POST['style'] ?? ''), true), $name, $errors, true);
             $css = Style::customCss($this->request->post('css'), $discarded);
             \Talea\Core\Look::setClass($this->app->settings(), $name, ['style' => $style, 'css' => $css]);
             if ($errors !== [] || $discarded !== []) {

@@ -7,9 +7,12 @@
 	<label for="ai_crawlers"><?= e(t('AI search engines and assistants')) ?></label>
 	<div><select id="ai_crawlers" name="ai_crawlers">
 		<option value="allow"<?= $values['ai_crawlers'] === 'allow' ? ' selected' : '' ?>><?= e(t('allow – content may appear in AI answers with a link to the site')) ?></option>
+		<option value="search_only"<?= $values['ai_crawlers'] === 'search_only' ? ' selected' : '' ?>><?= e(t('answers only – AI may cite the site with a link, but not train on its content')) ?></option>
 		<option value="block"<?= $values['ai_crawlers'] === 'block' ? ' selected' : '' ?>><?= e(t('disallow – ChatGPT, Claude, Perplexity, Gemini and others')) ?></option>
 	</select>
-	<span class="help"><?= e(t('Well-behaved bots respect the rule; it is not a technical protection.')) ?></span></div>
+	<span class="help"><?= e(t('“Allow” includes training AI models. Gemini has a single switch for its answers and for training, so “answers only” turns off both.')) ?>
+		<?= e(t('Google, Bing and other ordinary search engines are not affected by any of the choices. Some assistants may still open a page when a person asks them to.')) ?>
+		<?= e(t('Well-behaved bots respect the rule; it is not a technical protection.')) ?></span></div>
 </div>
 <div class="row">
 	<label for="url_slash"><?= e(t('Trailing slash in URLs')) ?></label>

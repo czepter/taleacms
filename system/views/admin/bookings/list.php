@@ -51,7 +51,7 @@ echo $app->view->render('admin/list/toolbar', ['tabsLabel' => t('Bookings'),
     'tabs' => array_map(fn (string $key, string $name): array => ['label' => t($name), 'url' => $module->url('', array_filter(['view' => $key === 'upcoming' ? '' : $key]) + array_diff_key($query, ['view' => 1])), 'active' => $shown === $key],
         ['upcoming', 'today', 'past', 'all'], ['Upcoming', 'Today', 'Last 30 days', 'All']),
     'action' => $app->url('admin.php'), 'hidden' => ['module' => 'bookings'] + array_filter(['view' => $shown === 'upcoming' ? '' : $shown]), 'filters' => $filters]);
-$kinds = ['confirmed' => 'live', 'pending' => 'hidden', 'done' => 'draft', 'declined' => 'off', 'cancelled' => 'off', 'no_show' => 'error'];
+$kinds = ['confirmed' => 'live', 'pending' => 'hidden', 'done' => 'draft', 'declined' => 'off', 'expired' => 'off', 'cancelled' => 'off', 'no_show' => 'error'];
 ?>
 <?php if (($services === [] || $staff === []) && !$all): ?>
 <?= $app->view->render('admin/empty', ['icon' => 'booking', 'heading' => t('Set up the booking first.'), 'text' => t('Add a service (what and how long) and a person who offers it. Then put the Booking element on a page – visitors pick a service, a person, a day and a free time.'), 'action' => $isAdmin ? [$module->url('services', ['new' => 1]), t('Add a service')] : null]) ?>
@@ -95,7 +95,7 @@ $kinds = ['confirmed' => 'live', 'pending' => 'hidden', 'done' => 'draft', 'decl
 	<td><div class="cell-text"><span><?= e($who) ?></span><?= $b['anonymised_at'] === null && (string) $b['phone'] !== '' ? '<span class="cell-sub">' . e((string) $b['phone']) . '</span>' : '' ?></div></td>
 	<td><?= $app->view->render('admin/list/status', ['kind' => $kinds[$b['status']] ?? 'draft', 'label' => t(Booking::STATUSES[$b['status']] ?? $b['status'])]) ?></td>
 	<td class="cell-actions"><?php if (($site = $siteOf($b)) !== null): ?><?= $open($site, 'module=bookings&action=detail&id=' . $b['public_id']) ?><?php else: ?><?= $app->view->render('admin/list/actions', ['id' => $b['public_id'], 'name' => $who, 'edit' => null, 'csrf' => $csrf,
-        'quick' => $b['status'] === 'pending' ? ['action' => $module->url('confirm'), 'fields' => ['id' => $b['public_id']], 'label' => t('Confirm'), 'icon' => 'check', 'filled' => true] : null,
+        'quick' => $b['status'] === 'pending' && !Talea\Core\BookingRequests::timePassed($b) ? ['action' => $module->url('confirm'), 'fields' => ['id' => $b['public_id']], 'label' => t('Confirm'), 'icon' => 'check', 'filled' => true] : null,
         'menu' => [['url' => $detail, 'label' => t('Open'), 'icon' => 'eye']]]) ?><?php endif ?></td>
 </tr>
 <?php endforeach ?>

@@ -7,6 +7,7 @@
  * @var Talea\Core\App $app
  * @var array<string, mixed> $data  build, schema, library, classes, action urls (Modules\Pages::actionBuilder)
  * @var string $title
+ * @var ?string $texts  "Change the texts" for a screen the builder does not fit (pages only)
  */
 $version = rawurlencode(TALEA_VERSION);
 $language = Talea\Core\Language::code();
@@ -30,7 +31,10 @@ $language = Talea\Core\Language::code();
 <body class="builder-body">
 <?= $app->session->csrfField() ?>
 <noscript><p class="notice notice-error"><?= e(t('The builder needs JavaScript. The page content can also be edited without it in the page form.')) ?></p></noscript>
-<div class="bd-narrow" role="note"><p><strong><?= e(t('The builder needs a larger screen.')) ?></strong> <?= e(t('Build pages on a computer or tablet. On a phone, edit texts with the “Edit here” button right on the website.')) ?></p>
+<div class="bd-narrow" role="note"><p><strong><?= e(t('The builder needs a larger screen.')) ?></strong> <?= e(t($texts !== null ? 'Build pages on a computer or tablet. On a phone you can change the texts of this page.' : 'Build pages on a computer or tablet. On a phone, edit texts with the “Edit here” button right on the website.')) ?></p>
+<?php if ($texts !== null): ?>
+	<p><a class="btn" href="<?= e($texts) ?>"><?= e(t('Change the texts')) ?></a></p>
+<?php endif ?>
 	<p><a href="<?= e($app->url('admin.php')) ?>"><?= e(t('Back to the administration')) ?></a></p></div>
 <div class="bd" id="builder" hidden></div>
 <script type="application/json" id="builder-data"><?= json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>

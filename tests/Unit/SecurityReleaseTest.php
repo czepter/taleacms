@@ -68,7 +68,8 @@ final class SecurityReleaseTest extends TestCase
     {
         // every data-* attribute a script on the public page mentions must be refused as a custom attribute – a new hook in web.js fails here until it is reserved
         $frontScripts = ['image/web.js' => (string) file_get_contents(TALEA_ROOT . '/image/web.js'), 'image/vitals.js' => (string) file_get_contents(TALEA_ROOT . '/image/vitals.js'),
-            'image/forms.js' => (string) file_get_contents(TALEA_ROOT . '/image/forms.js'), 'image/lists.js' => (string) file_get_contents(TALEA_ROOT . '/image/lists.js')];
+            'image/forms.js' => (string) file_get_contents(TALEA_ROOT . '/image/forms.js'), 'image/lists.js' => (string) file_get_contents(TALEA_ROOT . '/image/lists.js'),
+            'image/language.js' => (string) file_get_contents(TALEA_ROOT . '/image/language.js')];
         foreach (glob(TALEA_SYSTEM . '/views/front/*.php') ?: [] as $frontView) {
             preg_match_all('#<script>(.*?)</script>#s', (string) file_get_contents($frontView), $inlineScripts);
             $frontScripts['views/front/' . basename($frontView)] = implode("\n", $inlineScripts[1]);
@@ -281,7 +282,7 @@ final class SecurityReleaseTest extends TestCase
             \Talea\Admin\Modules\Settings::checkable('company_map'), \Talea\Admin\Modules\Settings::checkable('social_facebook'), \Talea\Admin\Modules\Settings::checkable('design_system'),
             \Talea\Admin\Modules\Settings::verifyValue('company_map', 'javascript:alert(1)'), \Talea\Admin\Modules\Settings::verifyValue('social_x', ' JavaScript:alert(2)'),
             \Talea\Admin\Modules\Settings::verifyValue('social_linkedin', 'https://www.linkedin.com/company/x'), \Talea\Admin\Modules\Settings::verifyValue('company_map', ''),
-            str_contains((string) file_get_contents(TALEA_SYSTEM . '/src/Core/SiteImport.php'), 'Settings::checkable($key) ? \Talea\Admin\Modules\Settings::verifyValue($key, $value)')], '3.3.3 N55: imported company_map and social_* must be web addresses; texts and numbers are checked by their field type');
+            str_contains((string) file_get_contents(TALEA_SYSTEM . '/src/Core/SiteImport.php'), 'Settings::checkable($key) ? \Talea\Admin\Modules\Settings::verifyValue($key, $value,')], '3.3.3 N55: imported company_map and social_* must be web addresses; texts and numbers are checked by their field type');
 
         // N63: imported content checked again – only risky markup changes
         $n63Wp = \Talea\Core\WpContent::safeHtml(...);

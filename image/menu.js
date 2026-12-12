@@ -21,6 +21,12 @@ document.addEventListener('DOMContentLoaded', function () {
 	const NAMES = { page: T('Page'), link: T('Link'), news: T("News"), group: T('Group') };
 	const MAX_DEPTH = 2; // top level, submenu, items of a group inside the submenu
 	let dragged = null;
+	// leaving with unsaved changes asks first: compared with what was loaded, so typing, arrows, dragging, adding and removing all count
+	const loaded = JSON.stringify(items);
+	let submitted = false;
+	window.addEventListener('beforeunload', (e) => {
+		if (!submitted && JSON.stringify(items) !== loaded) { e.preventDefault(); e.returnValue = ''; }
+	});
 
 	function el(tag, attributes, ...children) {
 		const e = document.createElement(tag);
@@ -183,6 +189,7 @@ document.addEventListener('DOMContentLoaded', function () {
 			}
 		}
 		formEl.querySelector('input[name="items"]').value = JSON.stringify(items);
+		submitted = true;
 	});
 
 	render(null);

@@ -137,6 +137,20 @@ final class Mail
         }
     }
 
+    /**
+     * Messages since $since that did not leave: given up after the last attempt or refused for good (each records the event mail.failed; a
+     * failed test e-mail, answered on the spot, records none). How many, and what the mail server last answered ('' when the log no longer has it).
+     *
+     * @return array{count: int, error: string}
+     */
+    public static function failedSince(Db $db, string $since): array
+    {
+        $count = (int) $db->value("SELECT COUNT(*) FROM {events} WHERE type = 'mail.failed' AND created_at > ?", [$since]);
+        $data = $count > 0 ? json_decode((string) $db->value("SELECT data FROM {events} WHERE type = 'mail.failed' AND created_at > ? ORDER BY id DESC LIMIT 1", [$since]), true) : null;
+
+        return ['count' => $count, 'error' => is_array($data) && isset($data['mail']) ? (string) $db->value('SELECT error FROM {mail} WHERE mail_id = ?', [(int) $data['mail']]) : ''];
+    }
+
     /** Another attempt at messages waiting in the queue; called from background tasks. Returns the number sent. */
     public static function processQueue(Settings $siteSettings, int $maxCount = 10): int
     {

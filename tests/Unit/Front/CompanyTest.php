@@ -18,6 +18,44 @@ final class CompanyTest extends TestCase
         $this->assertSame(implode('|', array_keys(\Talea\Front\Company::TYPES)), (new \ReflectionClassConstant(\Talea\Admin\Modules\Settings::class, 'COMPANY_TYPES'))->getValue(), 'Company: the types in Settings match Company::TYPES');
     }
 
+    public function testDayNamesOfTheSiteLanguage(): void
+    {
+        $days = fn (string $line, string $language): ?array => \Talea\Front\Company::parseOpeningHours($line, $language)[0]['days'] ?? null;
+        $week = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+        $lines = [
+            'de' => ['Mo 9-17', 'Di 9-17', 'Mittwochs 9-17', 'Do. 9-17', 'Freitag 9-17', 'Sa 9-17', 'So 9-17'],
+            'cs' => ['Po 9-17', 'Út 9-17', 'St 9-17', 'Čt 9-17', 'Pá 9-17', 'So 9-17', 'Ne 9-17'], // check-english: allow
+            'sk' => ['Po 9-17', 'Ut 9-17', 'St 9-17', 'Št 9-17', 'Piatok 9-17', 'So 9-17', 'Nedeľa 9-17'], // check-english: allow
+            'pl' => ['Pn 9-17', 'Wt 9-17', 'Śr 9-17', 'Czw 9-17', 'Pt 9-17', 'Sobota 9-17', 'Nd 9-17'], // check-english: allow
+            'es' => ['Lunes 9-17', 'Ma 9-17', 'Miércoles 9-17', 'Ju 9-17', 'Vi 9-17', 'Sábados 9-17', 'Do 9-17'], // check-english: allow
+            'fr' => ['Lun 9-17', 'Mardi 9-17', 'Me 9-17', 'Je 9-17', 'Ven 9-17', 'Sam 9-17', 'Di 9-17'],
+            'it' => ['Lunedì 9-17', 'Ma 9-17', 'Me 9-17', 'Gio 9-17', 'Venerdi 9-17', 'Sa 9-17', 'Domenica 9-17'], // check-english: allow
+        ];
+        foreach ($lines as $language => $perDay) {
+            $this->assertSame($week, array_map(fn (string $line): string => $days($line, $language)[0] ?? '?', $perDay), $language);
+            $this->assertSame($week, $days('Mo-Su 9-17', $language), 'English stays understood on a ' . $language . ' site');
+        }
+        $this->assertSame(['Tuesday', 'Wednesday', 'Thursday'], $days('Di-Do 9-17', 'de'));
+        $this->assertSame(['Tuesday', 'Wednesday', 'Thursday'], $days('Di–Do 9-17', 'de-at'), 'a regional version reads the names of its language');
+        $this->assertSame(['Saturday', 'Sunday', 'Monday'], $days('Sa. - Mo.: 9-12', 'de'), 'a range past Sunday');
+        $closed = ['de' => 'So geschlossen', 'cs' => 'Ne zavřeno', 'sk' => 'Ne zatvorené', 'pl' => 'Nd nieczynne', 'es' => 'Do cerrado', 'fr' => 'Di fermé', 'it' => 'Do chiuso']; // check-english: allow
+        foreach ($closed as $language => $line) {
+            $this->assertSame([], \Talea\Front\Company::parseOpeningHours($line, $language), $line);
+            $this->assertSame([], \Talea\Front\Company::parseOpeningHours('Su closed', $language), $language);
+        }
+        // the names are read only on a site in that language: the same letters mean another day elsewhere
+        $this->assertSame([null, null, null], [$days('Di-Do 9-17', ''), $days('Di-Do 9-17', 'en'), \Talea\Front\Company::parseOpeningHours('So geschlossen', 'en')]);
+        $this->assertSame([['Saturday'], ['Sunday']], [$days('So 9-12', 'cs'), $days('So 9-12', 'de')]);
+        $this->assertSame([null, null], [$days('Sonntga 9-12', 'de'), \Talea\Front\Company::parseOpeningHours('Mo geschlosen', 'de')], 'a typo is refused, not read as another day');
+    }
+
+    public function testSettingsValidationUsesTheSiteLanguage(): void
+    {
+        $this->assertSame("Di-Do 9-17\nSo geschlossen", \Talea\Admin\SettingValues::sanitize('hours', "Di-Do 9-17\nSo geschlossen", false, 'de'));
+        $this->assertNull(\Talea\Admin\SettingValues::sanitize('hours', 'Di-Do 9-17', false, 'en'));
+        $this->assertNull(\Talea\Admin\SettingValues::sanitize('hours', 'Di-Do 9-17', false));
+    }
+
     public function testAPersonIssuerIsNoOrganisation(): void
     {
         $person = ['@type' => 'Person', '@id' => 'https://example.com/#owner', 'name' => 'Jane Doe'];

@@ -83,7 +83,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
     private const array SETTINGS_NOT_EXPORTED = [
         'secrets' => ['secret_key', 'install_id', 'suppression_key', 'site_key_secret', 'webhook_secret', 'tasks_token', 'health_token', 'screen_secret', 'indexnow_key', 'captcha_secret', 'smtp_password', 'backup_password', 'ai_key', 'fleet_console_key'],
         'code and trackers' => ['head_code', 'marketing_code', 'cookies_external_code', 'ga4_id', 'gtm_id', 'matomo_url', 'matomo_id', 'plausible_domain', 'plausible_url', 'umami_id', 'umami_url',
-            'meta_pixel_id', 'google_ads_id', 'linkedin_partner_id', 'tiktok_pixel_id', 'microsoft_uet_id', 'pinterest_tag_id', 'cookies_mode', 'cookies_log', 'cookies_log_months', 'verification_google', 'verification_bing',
+            'meta_pixel_id', 'google_ads_id', 'linkedin_partner_id', 'tiktok_pixel_id', 'microsoft_uet_id', 'pinterest_tag_id', 'verification_google', 'verification_bing',
             'captcha_provider', 'captcha_site_key', 'captcha_fail_open'],
         'mail, backups, connections, the agency' => ['site_email', 'mail_mode', 'mail_from', 'mail_from_name', 'mail_reply_to', 'mail_reply_to_name', 'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_user', 'smtp_provider',
             'remote_backup', 'backup_host', 'backup_user', 'backup_folder', 'backup_region', 'remote_backup_status', 'auto_backups', 'remote_backup_keep_days', 'backup_media', 'remote_media_status', 'media_sync_check',
@@ -328,6 +328,9 @@ final class SiteRoundTripTest extends DatabaseTestCase
         $set('url_slash', 'slash');
         $set('markdown_versions', '0');
         $set('accessibility_toolbar', '1');
+        $set('cookies_mode', 'none');
+        $set('cookies_log', '0');
+        $set('cookies_log_months', '12');
         $set('ai_crawlers', 'block');
         $set('message_course_registered_subject', 'You are in: {course}');
         $set('message_course_registered_body_de', 'Sie sind angemeldet: {course}');
@@ -406,6 +409,20 @@ final class SiteRoundTripTest extends DatabaseTestCase
         foreach (['german_register', 'member_signup', 'booking_lead_hours', 'url_slash', 'message_course_registered_subject', 'message_course_registered_body_de'] as $key) {
             $this->assertArrayHasKey($key, $before, "the setting $key travels with the site");
         }
+    }
+
+    public function testTheCookieBarAndItsConsentLogTravel(): void
+    {
+        $settings = new Settings(self::$target);
+        $this->assertSame(['none', '0', '12'], [$settings->get('cookies_mode'), $settings->get('cookies_log'), $settings->get('cookies_log_months')]);
+    }
+
+    /** What the result of an import lists as not carried is exactly not carried: a setting that starts to travel leaves the list. */
+    public function testWhatTheResultListsAsNotCarriedIsNotExported(): void
+    {
+        $listed = array_merge(...array_values(SiteExport::NOT_CARRIED));
+        $this->assertSame([], array_values(array_filter($listed, SiteExport::exportsSetting(...))));
+        $this->assertSame([], array_values(array_diff($listed, array_keys(Settings::DEFAULTS))), 'every name is a setting');
     }
 
     public function testRestrictedAndProtectedContentStaysClosed(): void

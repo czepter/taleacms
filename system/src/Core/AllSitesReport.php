@@ -49,7 +49,7 @@ final class AllSitesReport
             $now = $days($monthStart->format('Y-m-d'), $monthEnd->format('Y-m-d'));
             $before = $days($previous->format('Y-m-d'), $monthStart->format('Y-m-d'));
             $out[] = ['name' => (string) $name, 'visits' => (int) $now['visits'], 'views' => (int) $now['views'], 'previous_visits' => (int) $before['visits'], 'previous_views' => (int) $before['views'],
-                'enquiries' => (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE deleted_at IS NULL AND created_at >= ? AND created_at < ?', [$from, $to]),
+                'enquiries' => (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE deleted_at IS NULL AND category <> \'spam\' AND created_at >= ? AND created_at < ?', [$from, $to]),
                 'signups' => (int) $db->value('SELECT COUNT(*) FROM {subscribers} WHERE status = 1 AND created_at >= ? AND created_at < ?', [$from, $to]),
                 'bookings' => (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ? AND created_at < ?', [$from, $to])];
         }

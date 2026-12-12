@@ -111,7 +111,7 @@ final class Settings
         'seo_card' => 'large',                           // large | small: the twitter:card of pages with a share image
         'seo_audit_score' => '',                         // the last site audit score and the one before; written only by the admin Site audit screen (Audit::scored(true)); MCP never stores it
         'seo_audit_previous' => '',
-        'ai_crawlers' => 'allow',   // allow | block (GPTBot, ClaudeBot, PerplexityBot...)
+        'ai_crawlers' => 'allow',   // allow | search_only (AI answers yes, training no) | block – the robots are in Front\Seo
         'url_slash' => 'none',         // none (/path) | slash (/path/) | html (/path.html) – the preferred form is canonical, the others redirect
         'llms_txt' => '1',
         'imported_recheck' => '',      // imported content checked again with today's sanitizers, JSON state (Core\ImportRecheck, 3.3.3)

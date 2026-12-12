@@ -89,6 +89,25 @@ export const state = {
 	changed: !!D.changed, saving: false, hidden: {}, timer: null, version: D.version || '', saved: '', retries: 0, signed_in: false, conflict: false, cleaned: null, errors: {}, collapsed: {}, openItems: {}, editedClass: null, draggedNode: null, dragging: null, editingCanvas: false, placing: null, zoom: '', pasteTimer: null, multi: [], gesture: false, keepEditing: false, refreshAfterGesture: false,
 };
 
+/*
+ * A form whose notification would not reach the people it names, per field – Builder\Check::formRecipients. An address is
+ * what Core\Mail::addresses accepts; without a valid one in either field the site e-mail has to take the notification.
+ */
+const ADDRESS = /^[\w!#$%&'*+/=?^`{|}~-]+(\.[\w!#$%&'*+/=?^`{|}~-]+)*@[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+export function recipientProblems(content) {
+	const parts = (key) => String(content[key] || '').split(/[\s,;]+/).filter(Boolean);
+	const problems = {};
+	['recipient', 'bcc'].forEach((key) => {
+		const invalid = parts(key).filter((a) => !ADDRESS.test(a));
+		if (invalid.length) { problems[key] = T('The form sends no notification to %s – not a valid e-mail address. Correct Notification e-mails or Hidden copy (Bcc).').replace('%s', () => Array.from(new Set(invalid)).join(', ')); }
+	});
+	if (!D.site_email && ![...parts('recipient'), ...parts('bcc')].some((a) => ADDRESS.test(a))) {
+		const nobody = T('Nobody gets an e-mail about what the form sends: it has no valid notification e-mail and the site has no e-mail. Fill in Notification e-mails, or the site e-mail in Settings → General.');
+		problems.recipient = problems.recipient ? problems.recipient + ' ' + nobody : nobody;
+	}
+	return problems;
+}
+
 /** The screen sizes a style value can come from, the current one first: a smaller size takes what a wider one sets. */
 export const CHAIN = { base: ['base'], tablet: ['tablet', 'base'], mobile: ['mobile', 'tablet', 'base'] };
 /** A style value that one screen size sets itself (undefined where it does not). */

@@ -211,7 +211,9 @@
         "button_text",
         "consent"
     ],
-    "page_content": [],
+    "page_content": [
+        "without_header"
+    ],
     "pricing_table": [
         "plans"
     ],

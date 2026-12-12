@@ -31,13 +31,28 @@ final class SiteExport
     public const array SETTINGS = ['site_name', 'site_description', 'keywords', 'site_url', 'logo', 'favicon', 'design_system', 'company_name', 'company_type', 'company_id', 'company_vat_id', 'company_register', 'company_representative', 'company_street', 'company_city', 'company_postcode', 'company_country', 'company_phone', 'company_hours', 'company_map', 'company_gps', 'dark_mode',
         'footer_text', 'social_facebook', 'social_instagram', 'social_x', 'social_youtube', 'social_linkedin',
         'time_zone', 'site_language', 'additional_languages', 'home_page', 'news_slug', 'company_email', 'theme_switcher', 'news_per_page', 'extensions', 'share_image', 'share_image_auto',
-        'cookies_policy_url', 'cookies_text', 'newsletter_footer', 'schema_org', 'robots_extra', 'llms_txt', 'maintenance_text', 'share_buttons', 'article_outline', 'related_news_auto',
+        'cookies_policy_url', 'cookies_text', 'cookies_mode', 'cookies_log', 'cookies_log_months', 'newsletter_footer', 'schema_org', 'robots_extra', 'llms_txt', 'maintenance_text', 'share_buttons', 'article_outline', 'related_news_auto',
         'screen_mode', 'screen_seconds', 'screen_collections', 'screen_news', 'screen_hours', 'screen_clock',
         'seo_separator', 'seo_title_home', 'seo_title_page', 'seo_title_news', 'seo_title_item', 'seo_title_category', 'seo_title_tag', 'seo_description_page', 'seo_description_news', 'seo_description_item',
         'seo_capitalize', 'seo_robots', 'seo_hide_empty_terms', 'seo_card', // the screen mode without its secret (2.11)
         // how the site speaks and behaves for visitors, and the rules of the booking set-up and the member login whose rows travel too
         'german_register', 'url_slash', 'markdown_versions', 'accessibility_toolbar', 'ai_crawlers', 'member_signup',
         'booking_lead_hours', 'booking_horizon_days', 'booking_cancel_hours', 'booking_reminder_hours', 'booking_hold_hours'];
+
+    /**
+     * What an export never carries, listed on the result of the import: text => settings it stands for. The same for every export (the
+     * archive does not say what the old site had set). Measuring stays out on purpose: a copy of a site must never count into the
+     * account of the live one.
+     */
+    public const array NOT_CARRIED = [
+        'Analytics IDs and tracking codes, the custom code of the site and of its pages, and the code of an external cookie service (Settings → Analytics, Settings → Privacy and cookies)'
+            => ['ga4_id', 'gtm_id', 'matomo_url', 'matomo_id', 'plausible_domain', 'plausible_url', 'umami_id', 'umami_url', 'meta_pixel_id', 'google_ads_id', 'linkedin_partner_id', 'tiktok_pixel_id', 'microsoft_uet_id', 'pinterest_tag_id', 'head_code', 'marketing_code', 'cookies_external_code'],
+        'The CAPTCHA and how long enquiries are kept (Settings → Privacy and cookies)' => ['captcha_provider', 'captcha_site_key', 'captcha_secret', 'captcha_fail_open', 'enquiries_months'],
+        'Search engine indexing and verification codes (Settings → SEO and GEO)' => ['indexing', 'verification_google', 'verification_bing', 'indexnow', 'security_contact'],
+        'The site e-mail and how mail is sent (Settings → General, Settings → Mail)' => ['site_email', 'mail_mode', 'mail_from', 'mail_reply_to', 'smtp_host', 'smtp_password'],
+        'Connected services and their keys: AI, webhooks, off-site backups' => ['ai_provider', 'ai_key', 'webhook_url', 'webhook_secret', 'remote_backup', 'backup_password'],
+        'User accounts and passwords, enquiries, bookings, subscribers and visit statistics' => [],
+    ];
 
     /**
      * Is this setting in the archive? The allow-list SETTINGS, a language variant of a per-language setting (site_name_de) and the
@@ -484,8 +499,9 @@ final class SiteExport
             . "                 content_id (public id of the page, news item or collection item), group_id (public id of the group). Members themselves are personal data and stay.\n"
             . "notice_log       audit trail of official notice boards (2.11): item_id (public id of the collection item), action, at, by, fields (JSON) – append-only\n"
             . "\nAddresses on the site: page /<seo_link>; other language versions have the prefix /<language>/.\n"
-            . "\nNot in the export on purpose: user accounts and passwords, keys and tokens, mail and backup settings, enquiries,\n"
-            . "subscribers and visit statistics. Another Talea site imports this file in Import and export -> Import from Talea.\n"
+            . "\nNot in the export on purpose: user accounts and passwords, keys and tokens, mail and backup settings, analytics\n"
+            . "ids and tracking codes, enquiries, subscribers and visit statistics.\n"
+            . "Another Talea site imports this file in Import and export -> Import from Talea.\n"
             . "To restore this same site, use the database backup (Settings -> Backups).\n";
     }
 }

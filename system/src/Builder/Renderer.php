@@ -84,8 +84,9 @@ final class Renderer
         if (isset($conditions['languages']) && !in_array($k->app->languagePrefix, $conditions['languages'], true)) {
             return false;
         }
-        // the current item (collection item or component): at least one of the fields has a value; outside an item nothing is filled
-        if (isset($conditions['filled']) && !self::anyFilled($conditions['filled'], $k->item)) {
+        // the current item (collection item or component), or the news item in its wrapper: at least one of the fields has a value;
+        // outside both nothing is filled
+        if (isset($conditions['filled']) && !self::anyFilled($conditions['filled'], $k->item ?? $k->newsItem)) {
             return false;
         }
         if (isset($conditions['url_parameter']['name'])) {
@@ -148,10 +149,13 @@ final class Renderer
         // a build saved by an older version may lack properties the element got later – they are filled with the default value
         $p['content'] = (is_array($p['content'] ?? null) ? $p['content'] : []) + array_map(fn (array $field): mixed => $field['default'] ?? '', $className::properties());
         $k->types[$className::TYPE] = true;
-        if ($k->item !== null) {
+        if ($k->item !== null || $k->newsItem !== null) {
             // a list keeps the filter as it was written: whether it asked the item for a value (and got none) is told by the {{field}} in it
             $filterWritten = (string) ($p['content']['filter_value'] ?? '');
-            $p['content'] = self::fillItem($className::properties(), $p['content'] ?? [], $k->item);
+            $p['content'] = $k->item !== null
+                ? self::fillItem($className::properties(), $p['content'] ?? [], $k->item)
+                // in the wrapper of a news item only its own keys are filled, every other {{token}} stays for whoever fills it
+                : NewsWrapper::fillCover($p, self::fillItem($className::properties(), $p['content'] ?? [], $k->newsItem, true), $k->newsItem);
             if ($className === Elements\CollectionList::class) {
                 $p['filter_written'] = $filterWritten;
             }
@@ -164,7 +168,7 @@ final class Renderer
         };
         $style = $p['style'] ?? [];
         // behaviour of a content property (a header transparent at the top): after the element's own style, so that the style cannot undo it
-        $customCss = trim((string) ($p['css'] ?? '') . ' ' . $className::behaviourCss($p, $k));
+        $customCss = trim(Style::storedCss((string) ($p['css'] ?? '')) . ' ' . $className::behaviourCss($p, $k));
         $hasStyle = $style !== [] || $customCss !== '';
         // inside a Collection list the element repeats: style through the class s-<id>, not through the id (an id must be on the page only once)
         $isRepeated = $k->inLoop > 0;
@@ -231,17 +235,18 @@ final class Renderer
      *
      * @param array<string, array<string, mixed>> $properties
      * @param array<string, array{0: string, 1: string}> $values
+     * @param bool $knownOnly a {{key}} without a value stays as it is (Collections::fill)
      */
-    private static function fillItem(array $properties, array $content, array $values): array
+    private static function fillItem(array $properties, array $content, array $values, bool $knownOnly = false): array
     {
         foreach ($properties as $key => $def) {
             if (is_string($content[$key] ?? null)) {
-                $content[$key] = Collections::fill($content[$key], $def['type'], $values);
+                $content[$key] = Collections::fill($content[$key], $def['type'], $values, $knownOnly);
             } elseif ($def['type'] === 'values' && is_array($content[$key] ?? null)) {
                 // a component in a collection list: the item's {{field}} in property values (checked only later by the property type)
-                $content[$key] = array_map(fn (mixed $v): mixed => is_string($v) ? Collections::fill($v, 'text', $values) : $v, $content[$key]);
+                $content[$key] = array_map(fn (mixed $v): mixed => is_string($v) ? Collections::fill($v, 'text', $values, $knownOnly) : $v, $content[$key]);
             } elseif ($def['type'] === 'items' && is_array($content[$key] ?? null)) {
-                $content[$key] = array_map(fn (array $item): array => self::fillItem($def['fields'], $item, $values), $content[$key]);
+                $content[$key] = array_map(fn (array $item): array => self::fillItem($def['fields'], $item, $values, $knownOnly), $content[$key]);
             }
         }
 

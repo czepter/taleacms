@@ -69,7 +69,7 @@ $chosen = array_map('intval', array_filter(explode(',', (string) $n['news_ids'])
 </div></div>
 <div class="row" data-active-when="news_mode=chosen"><span class="caption"><?= e(t('Chosen news items')) ?></span><div class="options options-list">
 <?php foreach ($news as $c): ?>
-	<label><input type="checkbox" name="news_ids[]" value="<?= e($c['public_id']) ?>"<?= in_array((int) $c['news_id'], $chosen, true) ? ' checked' : '' ?>> <?= e(($c['language'] !== '' ? strtoupper((string) $c['language']) . ' · ' : '') . $c['title']) ?> <span class="help"><?= e(format_date((string) $c['published_at'])) ?></span></label>
+	<label><input type="checkbox" name="news_ids[]" value="<?= e($c['public_id']) ?>"<?= in_array((int) $c['news_id'], $chosen, true) ? ' checked' : '' ?>> <?= e(($c['language'] !== '' ? strtoupper((string) $c['language']) . ' · ' : '') . $c['title']) ?> <span class="help"><?= e(format_date((string) $c['published_at'])) ?><?= !empty($c['unpublished']) ? ' · ' . e(t('not published')) : '' ?></span></label>
 <?php endforeach ?>
 <?php if ($news === []): ?><p class="help"><?= e(t('No published news items yet.')) ?></p><?php endif ?>
 </div></div>
@@ -131,6 +131,9 @@ $chosen = array_map('intval', array_filter(explode(',', (string) $n['news_ids'])
 <?php endif ?>
 <div class="navigation-row actions-bottom">
 <a class="navigation" href="<?= e($module->url()) ?>"><?= e(t('All newsletters')) ?></a>
+<?php if ($id > 0): ?>
+<form class="inline" method="post" action="<?= e($module->url('duplicate')) ?>"><?= $csrf ?><input type="hidden" name="id" value="<?= e($publicId) ?>"><button class="navigation" type="submit"><?= e(t('Duplicate as a new draft')) ?></button></form>
+<?php endif ?>
 <?php if ($id > 0 && !in_array($n['status'], ['sending', 'paused'], true)): ?>
 <form class="inline" method="post" action="<?= e($module->url('delete')) ?>" data-confirm="<?= e(t('Delete the newsletter?')) ?>"><?= $csrf ?><input type="hidden" name="id" value="<?= e($publicId) ?>"><button class="navigation danger" type="submit"><?= e(t('Delete the newsletter')) ?></button></form>
 <?php endif ?>

@@ -28,6 +28,9 @@ final class PageFrame
     /** The shown page is the home page: in every language version its URL is the root (/, /en/), not its slug (that redirects). */
     public bool $isHome = false;
 
+    /** The news list is shown (not a category, tag or search): its counterpart is the news list of another version. */
+    public bool $isNewsList = false;
+
     /** Shared builder state for the whole page (page build, header, footer, wrapper) – one CSS without repetition. */
     private ?\Talea\Builder\Context $context = null;
 
@@ -64,8 +67,7 @@ final class PageFrame
             $meta['noindex'] = true; // restricted content and the member pages: never indexed, never cached
         }
         // business facts (2.10) in the content outside the builder (news, text pages), the title and the description
-        $content = \Talea\Core\Privacy::fillCookieTable($content, $this->app); // {{cookie_table}} on the cookie policy page (2.14)
-        $content = \Talea\Core\Facts::fill($content, $this->app);
+        $content = $this->fillContent($content);
         // add-on tokens (3.0) are not filled here: the content already holds what a visitor sent (the search query) – they are
         // filled in what editors wrote, in Renderer::html() and authored() (3.3.2, N38)
         $title = \Talea\Core\Facts::fillText($title, $this->app);
@@ -75,6 +77,7 @@ final class PageFrame
         $seo = new Seo($this->app);
         $newsItem = $meta['article'] ?? null;
         unset($meta['article']);
+        $this->context()->currentNewsId = (int) ($newsItem['news_id'] ?? 0); // the News element leaves it out
         if ($status === 200 && empty($meta['noindex'])) {
             // visits are counted by the browser's beacon (image/vitals.js -> Front\Stats::view), not by this request: the page only says where
             // to send it, and for which news item. Real-user speed (2.8) is measured on the same page views – never in previews or the
@@ -148,12 +151,12 @@ final class PageFrame
         $html = $this->localizeSystemLinks($html);
         $html = $this->normalizeInternalLinks($html);
         // image/web.js only on pages that need it (gallery and photos in text, video, sharing, tabs, before and after, modal, a sent form,
-        // counter, countdown, submenu – Esc closes it, popups, language versions – browser language on the first visit,
+        // counter, countdown, submenu – Esc closes it, popups,
         // the store locator – search, nearest, map, the enquiry basket and comparing products). Contact clicks (2.12, Core\Conversions): a phone number, an e-mail address
         // or a WhatsApp link anywhere on the page – a footer with the phone number is enough – keeps the script too, but only
         // when a click would be counted (the statistics are on, a visitor, no preview: the same switch as the speed beacon)
         $countsClicks = !empty($meta['vitals']) && preg_match(\Talea\Core\Conversions::LINK_PATTERN, $html);
-        if (!$countsClicks && !preg_match('/data-(insert|share|copy|tabs|before-after|booking|form|sent|counter|countdown|theme-option|locator|product|basket|recaptcha)|popover role="dialog"|gallery|class="(?:text|lead)[" ][\s\S]*?<img|cookies-|<li class="submenu|data-popup=|id="tl-experiments"|rel="alternate" hreflang=/', $html)) {
+        if (!$countsClicks && !preg_match('/data-(insert|share|copy|tabs|before-after|booking|form|sent|counter|countdown|theme-option|locator|product|basket|recaptcha)|popover role="dialog"|gallery|class="(?:text|lead)[" ][\s\S]*?<img|cookies-|<li class="submenu|data-popup=|id="tl-experiments"/', $html)) {
             $html = (string) preg_replace('#<script src="[^"]*/image/web\.js[^"]*"[^>]*></script>\n?#', '', $html);
         }
         if (!str_contains($html, ' data-collection="')) { // image/lists.js only with a collection list (Builder\Elements\CollectionList)
@@ -175,6 +178,14 @@ final class PageFrame
         return $this->gated
             ? new Response($html, $status, ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'private, no-store', 'X-Robots-Tag' => 'noindex'])
             : Response::html($html, $status);
+    }
+
+    /** The tokens of a content outside the builder: the cookie table and the business facts. */
+    private function fillContent(string $content): string
+    {
+        $content = \Talea\Core\Privacy::fillCookieTable($content, $this->app); // {{cookie_table}} on the cookie policy page (2.14)
+
+        return \Talea\Core\Facts::fill($content, $this->app);
     }
 
     /**
@@ -201,7 +212,9 @@ final class PageFrame
         $ids = ($this->counterpart[0] ?? '') === 'pages' ? (int) $this->counterpart[2]['page_id'] : null;
         $previewVariant = preg_match(\Talea\Builder\SiteParts::VARIANT_PATTERN, $r->get('variant')) ? $r->get('variant') : '';
         $allDrafts = $this->sitePreview;
-        $render = function (string $type) use ($db, $k, $preview, $editor, $language, $ids, $previewVariant, $allDrafts): ?string {
+        $news = $meta['news_item'] ?? null; // values of the news item and the news item without its header (NewsPages)
+        unset($meta['news_item']);
+        $render = function (string $type) use ($db, $k, $preview, $editor, $language, $ids, $previewVariant, $allDrafts, $news): ?string {
             try {
                 $variant = $preview === $type ? $previewVariant : \Talea\Builder\SiteParts::pageVariant($db, $type, $language, $ids);
                 $tried = \Talea\Core\Look::triedPart($type);
@@ -218,8 +231,13 @@ final class PageFrame
             }
             $k->editor = $editor && $preview === $type;
             $k->source = 'part:' . $type . ':' . $language . ($variant !== '' ? ':' . $variant : '');
+            if ($type === 'news_item' && $news !== null && \Talea\Builder\NewsWrapper::isUsed($build)) {
+                $k->newsItem = $news['values']; // for this build only, never for the header, the footer or a popup
+                $build = \Talea\Builder\NewsWrapper::prioritizeCover($build);
+                $k->content = \Talea\Builder\NewsWrapper::withoutHeader($build) ? $this->fillContent($news['without_header']()) : $k->content;
+            }
             $html = \Talea\Builder\Renderer::html($build, $k);
-            $k->editor = false;
+            [$k->editor, $k->newsItem] = [false, null];
 
             return $html;
         };
@@ -313,51 +331,94 @@ final class PageFrame
     }
 
     /**
-     * Language switcher for the template: code => [name, url, is active]. For a news item it leads to its translation,
-     * otherwise to the counterpart of the page or category, and when there is none, to the version's home page.
-     * An empty array = the site has a single language.
+     * Language switcher for the template: code => [name, url, is active]. For a news item it leads to its translation, on the
+     * news list to the list of the other version, otherwise to the counterpart of the page or category, and when there is
+     * none, to the version's home page. An empty array = the site has a single language.
+     *
+     * 'hreflang' is for search engines only (Seo::head), the switcher does not read it: the version has the counterpart,
+     * search engines may index it (not noindex, no password, not for members only) and its language is finished.
      *
      * @param array<string, mixed>|null $newsItem
-     * @return array<string, array{name:string, url:string, active:bool, translated:bool}>
+     * @return array<string, array{name:string, url:string, active:bool, translated:bool, hreflang:bool}>
      */
     private function languages(?array $newsItem): array
     {
         $siteSettings = $this->app->settings();
+        $db = $this->app->db();
         // an unfinished language (without a published translation of the home page) is not offered by the switcher; it stays
         // on its own pages
-        $publishedLanguages = Language::published($siteSettings, $this->app->db());
+        $publishedLanguages = Language::published($siteSettings, $db);
         $additional = array_values(array_filter(Language::additional($siteSettings), fn (string $j): bool => in_array($j, $publishedLanguages, true) || $j === Language::siteColumn()));
         if ($additional === []) {
             return [];
         }
-        $translations = [];
+        $translations = []; // language column => path
+        $unlisted = []; // language column => true: the counterpart exists, but search engines do not get it
+        $take = function (array $rows, string $path) use (&$translations, &$unlisted): void {
+            foreach ($rows as $t) {
+                $translations[(string) $t['language']] = $path . $t['slug'];
+                $unlisted[(string) $t['language']] = !empty($t['noindex']) || !empty($t['password_hash']) || !empty($t['gated']);
+            }
+        };
+        $gated = fn (string $type, string $column): string => 'CASE WHEN ' . \Talea\Core\Members::notGated($type, $column) . ' THEN 0 ELSE 1 END AS gated';
         if ($newsItem !== null) {
             $original = (int) ($newsItem['translation_of'] ?: $newsItem['news_id']);
-            $translations = array_map(fn (string $seo): string => 'news/' . $seo, $this->app->db()->pairs('SELECT language, slug FROM {news} WHERE (news_id = ? OR translation_of = ?) AND visible = TRUE AND published_at <= NOW()', [$original, $original]));
+            $take($db->all('SELECT language, slug, noindex, ' . $gated('news', 'news_id') . ' FROM {news} WHERE (news_id = ? OR translation_of = ?) AND visible = TRUE AND deleted_at IS NULL AND published_at <= NOW()', [$original, $original]), 'news/');
         } elseif ($this->collectionItem !== null) {
             [$idk, $collection, $seo] = $this->collectionItem;
-            $translations = array_map(fn (string $s): string => $collection . '/' . $s, $this->app->db()->pairs('SELECT language, slug FROM {collection_items} WHERE collection_id = ? AND slug = ? AND visible = TRUE', [$idk, $seo]));
+            $take($db->all('SELECT language, slug, noindex, ' . $gated('item', 'item_id') . ' FROM {collection_items} WHERE collection_id = ? AND slug = ? AND visible = TRUE AND deleted_at IS NULL', [$idk, $seo]), $collection . '/');
         } elseif ($this->counterpart !== null && !$this->isHome) {
             // category or page: the original + its translations
             [$table, $key, $row, $path] = $this->counterpart;
             $original = (int) ($row['translation_of'] ?: $row[$key]);
-            $condition = $table === 'pages' ? ' AND visible = TRUE' : '';
-            $translations = array_map(fn (string $seo): string => $path . $seo, $this->app->db()->pairs("SELECT language, slug FROM {{$table}} WHERE ({$key} = ? OR translation_of = ?){$condition}", [$original, $original]));
+            if ($table === 'pages') {
+                $take($db->all('SELECT language, slug, noindex, password_hash, ' . $gated('page', 'page_id') . ' FROM {pages} WHERE (page_id = ? OR translation_of = ?) AND visible = TRUE AND deleted_at IS NULL', [$original, $original]), $path);
+            } else {
+                // an empty category is noindex when the site hides empty terms (Front\NewsPages::category)
+                $empty = $siteSettings->bool('seo_hide_empty_terms') ? 'CASE WHEN EXISTS (SELECT 1 FROM {news} n WHERE n.category_id = t.category_id AND n.visible = TRUE AND n.deleted_at IS NULL AND n.published_at <= NOW()) THEN 0 ELSE 1 END AS noindex' : '0 AS noindex';
+                $take($db->all("SELECT t.language, t.slug, {$empty} FROM {{$table}} t WHERE (t.{$key} = ? OR t.translation_of = ?)", [$original, $original]), $path);
+            }
+        } elseif ($this->isNewsList && !$this->isHome) {
+            // the news list – its counterpart is the list of every version with a published news item (as the news sitemap)
+            foreach ($db->all('SELECT DISTINCT c.language FROM {news} c WHERE c.visible = TRUE AND c.deleted_at IS NULL AND c.published_at <= NOW() AND ' . \Talea\Core\Members::notGated('news', 'c.news_id')) as $t) {
+                $translations[(string) $t['language']] = 'news';
+            }
+            // the shown list leads to itself even while it is empty, but then search engines get no pair
+            $unlisted[Language::siteColumn()] = !isset($translations[Language::siteColumn()]);
+            $translations[Language::siteColumn()] = 'news';
         }
         $root = $this->app->request->basePath() . '/';
+        $seo = new Seo($this->app);
         $result = [];
         foreach ([Language::defaults($siteSettings), ...$additional] as $code) {
             $column = Language::column($siteSettings, $code);
-            $prefix = $column === '' ? '' : $column . '/';
+            // the address as it is served (news address, url_slash): hreflang never points at a redirect
+            $path = $translations[$column] ?? '';
+            $listed = isset($translations[$column]) && empty($unlisted[$column]);
+            if ($this->isHome) {
+                $listed = $this->homeListed($column);
+            }
             $result[$code] = [
                 'name' => Language::AVAILABLE[$code][0],
-                'url' => $root . $prefix . ($translations[$column] ?? ''),
+                'url' => $root . $seo->address($path, $column),
                 'active' => $code === Language::code(),
                 'translated' => isset($translations[$column]),
+                'hreflang' => $listed && ($column === '' || in_array($code, $publishedLanguages, true)),
             ];
         }
 
         return $result;
+    }
+
+    /** Whether search engines may index the home page of a language version (without a home page of its own: the news list). */
+    private function homeListed(string $column): bool
+    {
+        $id = $this->homePageId($column);
+        $page = $id > 0 ? $this->app->db()->one('SELECT page_id, noindex, password_hash FROM {pages} WHERE page_id = ? AND visible = TRUE AND deleted_at IS NULL', [$id]) : null;
+
+        return $page === null
+            ? Extensions::isEnabled($this->app->settings(), 'news')
+            : !$page['noindex'] && $page['password_hash'] === null && !\Talea\Core\Members::isGated($this->app->db(), 'page', (int) $page['page_id']);
     }
 
     /** @var list<array{title:string, slug:string, intro:bool}>|null */
@@ -459,15 +520,16 @@ final class PageFrame
         ];
     }
 
-    /** Home page ID in the shown site version's language (counterpart of the page from Settings); 0 = the news listing is home. */
-    public function homePageId(): int
+    /** Home page ID in a language version ('' = the default one, null = the shown one; counterpart of the page from Settings); 0 = the news listing is home. */
+    public function homePageId(?string $language = null): int
     {
         $id = $this->app->settings()->int('home_page');
-        if ($id === 0 || Language::siteColumn() === '') {
+        $language ??= Language::siteColumn();
+        if ($id === 0 || $language === '') {
             return $id;
         }
 
-        return (int) $this->app->db()->value('SELECT page_id FROM {pages} WHERE translation_of = ? AND language = ?', [$id, Language::siteColumn()]);
+        return (int) $this->app->db()->value('SELECT page_id FROM {pages} WHERE translation_of = ? AND language = ?', [$id, $language]);
     }
 
     /**

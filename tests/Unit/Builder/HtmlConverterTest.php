@@ -36,9 +36,9 @@ final class HtmlConverterTest extends TestCase
     {
         $converted = \Talea\Builder\HtmlConverter::convert('<style>.hero { background-size: cover } @media (max-width: 767px) { .hero { background-size: contain; background-position: left top } }'
             . ' @media (max-width: 1023px) { .hero { background-position: 20% 80%; background-repeat: repeat } .hero:hover { background-size: 50% 20px } }</style><section class="hero"><h2>A</h2></section>');
-        $this->assertSame(['mobile' => ['background_size' => 'contain', 'background_position' => 'top left'], 'tablet' => ['background_focal' => '20% 80%', 'background_size' => 'repeat']],
-            $converted['class_styles']['hero'], 'HtmlConverter: background-size, -repeat and -position as style words per breakpoint');
-        $this->assertCount(1, array_filter($converted['notes'], fn (string $h): bool => str_contains($h, 'background-size: 50% 20px')), 'HtmlConverter: a measured size is reported');
+        $this->assertSame(['mobile' => ['background_size' => 'contain', 'background_position' => 'top left'], 'tablet' => ['background_focal' => '20% 80%', 'background_size' => 'repeat'],
+            'css' => ['hover_tablet' => 'background-size: 50% 20px;']],
+            $converted['class_styles']['hero'], 'HtmlConverter: background-size, -repeat and -position as style words per breakpoint; a measured size stays as CSS');
     }
 
     /** #366: a size word and the pattern word are one style key; the size read in the same rule is kept and the repeat is reported. */

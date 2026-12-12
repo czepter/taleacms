@@ -11,9 +11,11 @@ namespace Talea\Core;
 final class Health
 {
     /**
+     * @param bool $details true = the administrator's own System status page: it may name a file and quote the mail server; what leaves the
+     *        site (status.json, the heartbeat, the monthly report, get_health) gets counts only
      * @return list<array{group:string, name:string, status:string, info:string, links?: list<array{text:string, url:string}>}> status: ok | warning | error; links = where to fix it (a user, a connection)
      */
-    public static function checks(App $app): array
+    public static function checks(App $app, bool $details = false): array
     {
         $k = [];
         $add = function (string $group, string $name, bool|string $state, string $info, array $links = []) use (&$k): void {
@@ -153,7 +155,9 @@ final class Health
         $add(t('Operation'), t('Media size'), 'ok', self::size(MediaFolder::bytes(MediaFolder::dir())));
         $remote = explode('|', RemoteBackup::cleanStatus($app->settings(), $app->settings()->get('remote_backup_status')), 2);
         if ($app->settings()->get('remote_backup') !== 'off') {
-            $add(t('Operation'), t('Off-site backups'), ($remote[1] ?? '') === 'ok' ? 'ok' : 'warning', ($remote[1] ?? '') === 'ok' ? t('last copy uploaded %s', $remote[0]) : (($remote[1] ?? '') !== '' ? t('last attempt %s failed: %s', $remote[0], $remote[1]) : t('no copy has been made yet')));
+            $copy = RemoteBackup::mediaProblem($app->settings(), $details); // a failed media copy or files left out of it
+            $add(t('Operation'), t('Off-site backups'), ($remote[1] ?? '') === 'ok' && $copy === null ? 'ok' : 'warning', (($remote[1] ?? '') === 'ok' ? t('last copy uploaded %s', $remote[0]) : (($remote[1] ?? '') !== '' ? t('last attempt %s failed: %s', $remote[0], $remote[1]) : t('no copy has been made yet')))
+                . ($copy === null ? '' : '; ' . $copy . ' – ' . t('see Settings → Backups')));
         } else {
             $add(t('Operation'), t('Off-site backups'), 'warning', t('off – backups are stored only on the same server as the site (Settings → Backups)'));
         }
@@ -209,7 +213,15 @@ final class Health
         if ($problems !== []) {
             $add(t('Operation'), t('Problems in the last 7 days'), 'warning', implode(', ', array_map(fn (string $type, int $n): string => $type . ' ×' . $n, array_keys($problems), $problems)));
         }
-        $add(t('Operation'), t('Mail delivery'), $smtp || function_exists('mail') ? 'ok' : 'warning', $smtp ? t('via SMTP server %s', $app->settings()->get('smtp_host')) : (function_exists('mail') ? t('using the server\'s mail() function – SMTP is more reliable (Settings → Mail)') : t('the mail() function is disabled – set up SMTP (Settings → Mail)')));
+        $transport = $smtp ? t('via SMTP server %s', $app->settings()->get('smtp_host')) : (function_exists('mail') ? t('using the server\'s mail() function – SMTP is more reliable (Settings → Mail)') : t('the mail() function is disabled – set up SMTP (Settings → Mail)'));
+        // set up is not delivered: what the queue gave up on in the last week
+        $unsent = Mail::failedSince($db, date('Y-m-d H:i:s', time() - 7 * 86400));
+        $answer = $details && $unsent['error'] !== '' ? RemoteBackup::failureText($unsent['error'], $app->settings()->get('smtp_password'), $app->settings()->get('smtp_user')) : '';
+        $add(t('Operation'), t('Mail delivery'), ($smtp || function_exists('mail')) && $unsent['count'] === 0 ? 'ok' : 'warning', match (true) {
+            $unsent['count'] === 0 => $transport,
+            $answer !== '' => t('%d message(s) of the last 7 days could not be sent, see Settings → Mail – last answer: %s', $unsent['count'], $answer) . ' – ' . $transport,
+            default => t('%d message(s) of the last 7 days could not be sent, see Settings → Mail', $unsent['count']) . ' – ' . $transport,
+        });
 
         // --- rows of switched-on add-ons (API 2, Extension\Api::healthRows), e.g. the domain watch
         return [...$k, ...\Talea\Extension\Registry::healthRows($app)];

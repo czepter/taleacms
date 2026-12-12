@@ -677,6 +677,7 @@
             "audience": "string",
             "button_label": "string",
             "button_url": "string",
+            "copy_of": "string",
             "id": "string",
             "intro": "string",
             "language": "string",

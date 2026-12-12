@@ -47,7 +47,7 @@ final class ImageHtml
                 $toAdd .= ' width="' . (int) $o['image_width'] . '" height="' . (int) $o['image_height'] . '"';
             }
             // background color only for photos: a PNG is often a logo or an illustration with transparency and a colored
-            // rectangle would show through behind it;
+            // rectangle would show through behind it (a transparent WebP gets no color either, Images::color);
             // focal point: where the crop centers when the photo fills a different shape (object-fit: cover); a placement's --tl-focal wins over the file's point
             $style = (strtolower($m[4]) !== 'png' && preg_match('/^#[0-9a-f]{6}$/', (string) $o['color']) ? 'background-color:' . $o['color'] . ';' : '')
                 . (preg_match('/^\d{1,3}% \d{1,3}%$/', (string) ($o['focal_point'] ?? '')) ? 'object-position:var(--tl-focal, ' . $o['focal_point'] . ');' : '');

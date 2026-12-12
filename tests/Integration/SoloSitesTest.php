@@ -115,6 +115,7 @@ final class SoloSitesTest extends DatabaseTestCase
         $two = $db->forSite('tl2_');
         $two->insert('stats_days', ['day' => $day, 'visits' => 4, 'views' => 6]);
         $two->insert('enquiries', ['created_at' => date('Y-m-d H:i:s'), 'email' => 'a@example.com', 'data' => '{}']);
+        $two->insert('enquiries', ['created_at' => date('Y-m-d H:i:s'), 'email' => 'spam@example.com', 'data' => '{}', 'category' => 'spam']);
         $two->insert('subscribers', ['email' => 'sub@example.com', 'token' => str_repeat('b', 32), 'status' => 1, 'created_at' => date('Y-m-d H:i:s')]);
 
         $overview = SiteFigures::overview($db);
@@ -155,6 +156,7 @@ final class SoloSitesTest extends DatabaseTestCase
         $two = $db->forSite('tl2_');
         $two->insert('stats_days', ['day' => $month->format('Y-m-15'), 'visits' => 7, 'views' => 9]);
         $two->insert('enquiries', ['created_at' => $month->format('Y-m-10 10:00:00'), 'email' => 'x@example.com', 'data' => '{}']);
+        $two->insert('enquiries', ['created_at' => $month->format('Y-m-11 10:00:00'), 'email' => 'spam@example.com', 'data' => '{}', 'category' => 'spam']);
 
         $sections = AllSitesReport::collect($this->app(), $month);
         $this->assertSame(['Two', 'Three'], array_column($sections, 'name'));

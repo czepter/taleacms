@@ -38,7 +38,7 @@ final class Booking
     }
 
     /** status => label (admin, translated with t()) */
-    public const array STATUSES = ['pending' => 'waiting for confirmation', 'confirmed' => 'confirmed', 'declined' => 'declined', 'done' => 'done', 'no_show' => 'did not come', 'cancelled' => 'cancelled'];
+    public const array STATUSES = ['pending' => 'waiting for confirmation', 'confirmed' => 'confirmed', 'declined' => 'declined', 'expired' => 'expired without an answer', 'done' => 'done', 'no_show' => 'did not come', 'cancelled' => 'cancelled'];
 
     /**
      * Statuses that keep the time occupied. A pending booking (3.3, a service that needs the provider's confirmation) holds
@@ -881,13 +881,13 @@ final class Booking
             . implode(' AND ', $where) . ' ORDER BY b.starts_at, b.id LIMIT ' . max(1, min(500, (int) ($filter['limit'] ?? 200))), $params);
     }
 
-    /** Marks a booking done or did not come (only a confirmed one, after it started). */
     /** What a booking is called in the change log: its service and time (never its row number or the customer). */
     private static function label(Db $db, array $booking): string
     {
         return trim((string) ($booking['service'] ?? $db->value('SELECT name FROM {booking_services} WHERE id = ?', [(int) ($booking['service_id'] ?? 0)])) . ' ' . substr((string) ($booking['starts_at'] ?? ''), 0, 16));
     }
 
+    /** Marks a booking done or did not come (only a confirmed one, after it started). */
     public static function setStatus(App $app, array $booking, string $status): bool
     {
         if (!in_array($status, ['done', 'no_show'], true) || $booking['status'] !== 'confirmed') {
@@ -949,20 +949,25 @@ final class Booking
 
     /**
      * The provider accepts a pending booking: it becomes confirmed and the customer gets the regular confirmation.
-     * Returns null, or the error text (the hold ran out and somebody else took the time meanwhile).
+     * Returns null, or the error text (the time has passed, or the hold ran out and somebody else took the time meanwhile).
      */
     public static function confirm(App $app, array $booking, string $by): ?string
     {
         $db = $app->db();
+        $passed = 'The time of this request has passed, so it can no longer be accepted – propose other times or decline the request.';
         if ($booking['status'] !== 'pending') {
             return 'Only a booking waiting for confirmation can be accepted.';
+        }
+        if (BookingRequests::timePassed($booking)) {
+            return $passed;
         }
         $buffer = (int) (self::service($db, (int) $booking['service_id'])['buffer_min'] ?? 0);
         if (self::occupied($db, (int) $booking['staff_id'], (string) $booking['starts_at'], (string) $booking['ends_at'], $buffer, (int) $booking['id'])) {
             return 'This time has been taken meanwhile – propose other times or decline the request.';
         }
-        if ($db->run("UPDATE {bookings} SET status = 'confirmed', hold_until = NULL WHERE id = ? AND status = 'pending'", [(int) $booking['id']])->rowCount() === 0) {
-            return 'Only a booking waiting for confirmation can be accepted.';
+        // the conditions again in the write itself: the request may have been answered, or its time may have come, since it was read
+        if ($db->run('UPDATE {bookings} SET status = \'confirmed\', hold_until = NULL WHERE id = ? AND ' . BookingRequests::WAITING, [(int) $booking['id']])->rowCount() === 0) {
+            return (self::find($db, (int) $booking['id'])['status'] ?? '') === 'pending' ? $passed : 'Only a booking waiting for confirmation can be accepted.';
         }
         $db->delete('booking_proposals', ['booking_id' => (int) $booking['id']]);
         $token = self::rotateToken($db, (int) $booking['id']);
@@ -1031,13 +1036,22 @@ final class Booking
             }
             $rows[] = [$slot . ':00', date('Y-m-d H:i:s', strtotime($slot . ' +' . $service['duration_min'] . ' minutes'))];
         }
-        $db->transaction(function (Db $db) use ($booking, $rows, $app): void {
+        $open = $db->transaction(function (Db $db) use ($booking, $rows, $app): bool {
+            // read again under a lock: a colleague may have answered the request, or BookingRequests::closeExpired() closed it, meanwhile
+            if ($db->value('SELECT status FROM {bookings} WHERE id = ? FOR UPDATE', [(int) $booking['id']]) !== 'pending') {
+                return false;
+            }
             $db->delete('booking_proposals', ['booking_id' => (int) $booking['id']]);
             foreach ($rows as [$start, $end]) {
                 $db->insert('booking_proposals', ['booking_id' => (int) $booking['id'], 'starts_at' => $start, 'ends_at' => $end]);
             }
             $db->run('UPDATE {bookings} SET hold_until = ?, hold_reminded_at = NULL WHERE id = ?', [date('Y-m-d H:i:s', strtotime('+' . max(1, $app->settings()->int('booking_hold_hours')) . ' hours')), (int) $booking['id']]);
+
+            return true;
         });
+        if (!$open) {
+            return 'This request is no longer waiting for an answer.';
+        }
         $token = self::rotateToken($db, (int) $booking['id']);
         $booking = (self::find($db, (int) $booking['id']) ?? $booking) + ['token' => $token];
         ChangeLog::write($app, $by === 'claude' ? 'claude' : 'bookings', 'propose', self::label($app->db(), $booking));
@@ -1215,7 +1229,7 @@ final class Booking
                 default => t('New booking: %s, %s', (string) $booking['service'], $when),
             };
             if ($what === 'pending' || $what === 'hold_expired') {
-                $text .= "\n" . t('Accept it, decline it or propose other times there.');
+                $text .= "\n" . (BookingRequests::timePassed($booking) ? t('Its time has passed – propose other times or decline it there.') : t('Accept it, decline it or propose other times there.'));
             }
 
             return Mail::send($s, $recipient, $subject, $text, '', (string) $booking['email'] !== '' ? ['Reply-To' => (string) $booking['email']] : []);
@@ -1260,7 +1274,7 @@ final class Booking
 
     /**
      * The hourly part of the reminder job: the provider is reminded once of every pending request whose hold ran out
-     * without an answer. The customer gets nothing – no automatic rejection.
+     * without an answer. The customer gets nothing, also later when BookingRequests::closeExpired() closes the request.
      */
     private static function remindHolds(App $app): int
     {
@@ -1286,7 +1300,8 @@ final class Booking
 
     /**
      * The hourly reminder job (Core\Scheduler): confirmed bookings starting within the set hours, each reminded once
-     * (reminded_at). A booking made inside the window gets no reminder – the confirmation just arrived.
+     * (reminded_at). A booking made inside the window gets no reminder – the confirmation just arrived. Requests without an
+     * answer are looked after also with the reminders switched off: remindHolds(), BookingRequests::closeExpired().
      */
     public static function remind(App $app): string
     {
@@ -1295,8 +1310,10 @@ final class Booking
             return 'off';
         }
         $held = self::remindHolds($app);
+        $closed = BookingRequests::closeExpired($app);
+        $requests = ($held > 0 ? ', holds ' . $held : '') . ($closed > 0 ? ', closed ' . $closed : '');
         if ($hours <= 0) {
-            return $held > 0 ? 'holds ' . $held : 'off';
+            return $requests !== '' ? ltrim($requests, ', ') : 'off';
         }
         $db = $app->db();
         $sent = 0;
@@ -1316,7 +1333,7 @@ final class Booking
             }
         }
 
-        return 'sent ' . $sent . ($held > 0 ? ', holds ' . $held : '');
+        return 'sent ' . $sent . $requests;
     }
 
     /* ---------- personal data ---------- */

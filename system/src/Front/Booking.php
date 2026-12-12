@@ -129,6 +129,9 @@ final class Booking
         if ($booking['status'] === 'cancelled' || $booking['status'] === 'declined') {
             return [t('Appointment cancelled'), $details . '<p>' . e(t('This appointment is cancelled.')) . '</p>', 200];
         }
+        if ($booking['status'] === 'expired') {
+            return [t('Your request'), $details . '<p>' . e(t('This request is closed. Please contact us or choose a new time.')) . '</p>', 200];
+        }
         if ($booking['status'] === 'pending') {
             return [t('Your request'), $details . '<p>' . e(t('We have your request and will get back to you. It is not confirmed yet.')) . '</p>', 200];
         }

@@ -38,7 +38,7 @@ final class ParityTest extends TestCase
             'cookie_scan' => 'admin: the cookie scan runs daily on its own (2.14); Claude reads the table in processing_record', 'processing_record' => 'processing_record',
             'accessibility_statement' => 'admin: the draft page is the administrator’s step (2.14); Claude reads the text with accessibility_statement'];
         $parity = [
-            'pages' => $builderParity + ['list' => $readOnly, 'website' => $readOnly, 'settings_save' => 'update_page', 'seo_bulk_save' => 'update_page', 'seo_add_type' => 'edit_build', 'seo_keyword_add' => 'update_page', 'seo_check' => $readOnly, 'new' => $readOnly, 'edit' => $readOnly, 'export' => $readOnly, 'save' => 'update_page', 'save_text' => 'update_page',
+            'pages' => $builderParity + ['texts' => 'edit_build', 'list' => $readOnly, 'website' => $readOnly, 'settings_save' => 'update_page', 'seo_bulk_save' => 'update_page', 'seo_add_type' => 'edit_build', 'seo_keyword_add' => 'update_page', 'seo_check' => $readOnly, 'new' => $readOnly, 'edit' => $readOnly, 'export' => $readOnly, 'save' => 'update_page', 'save_text' => 'update_page',
                 'delete' => 'trash_page', 'restore' => 'restore_from_trash', 'delete_permanently' => 'admin: the trash empties itself after 30 days',
                 'duplicate' => 'admin: a copy of a page – Claude creates the page and saves the build', 'import' => 'admin: upload of a page export file',
                 'build_text' => 'admin: back from the builder to a text page', 'restore_version' => 'admin: text revisions of a text page', 'compare' => $readOnly,
@@ -51,7 +51,7 @@ final class ParityTest extends TestCase
             'collections' => $builderParity + ['list' => $readOnly, 'new' => $readOnly, 'preset' => 'create_collection', 'edit' => $readOnly, 'items' => $readOnly, 'item' => $readOnly,
                 'save' => 'update_collection', 'delete' => 'delete_collection', 'save_item' => 'save_collection_item', 'delete_item' => 'delete_collection_item',
                 'restore_item' => 'restore_from_trash', 'delete_item_permanently' => 'admin: the trash empties itself after 30 days', 'duplicate_item' => 'admin: a copy of an item – Claude saves a new one',
-                'restore_item_version' => 'restore_item_version', 'signature' => 'get_email_signature', 'notice_log' => 'list_notice_log', 'bulk_items' => 'save_collection_item',
+                'restore_item_version' => 'restore_item_version', 'signature' => 'get_email_signature', 'notice_log' => 'list_notice_log', 'bulk_items' => 'save_collection_item', 'save_order' => 'save_collection_item',
                 'registrations' => $readOnly, 'registrations_print' => 'admin: a print view of what list_registrations returns', 'registration' => 'update_registration',
                 'cancel_course' => 'cancel_course', 'review_link' => 'create_form_link', 'review_answer' => 'review_form_answer'],
             // 2.15: requests to Claude – staff write them in the admin (not over MCP: a request is what a person asks Claude), Claude reads and answers them
@@ -69,7 +69,7 @@ final class ParityTest extends TestCase
                 'service_delete' => 'admin: removing a service is the administrator’s decision; save_booking_service switches it off', 'staff' => $readOnly, 'staff_edit' => $readOnly, 'staff_save' => 'save_booking_staff',
                 'staff_delete' => 'admin: removing a person is the administrator’s decision; save_booking_staff switches them off', 'off_save' => 'save_booking_staff', 'off_delete' => 'save_booking_staff', 'settings' => 'update_settings'],
             'subscribers' => ['list' => $readOnly, 'csv' => $readOnly, 'delete' => 'admin: subscribers’ addresses stay out of MCP', 'lift' => 'admin: lifting the suppression of an address is a person’s decision', 'sync' => 'admin: mailing service keys', 'retry' => 'admin: mailing service keys'],
-            'newsletters' => ['list' => $readOnly, 'new' => $readOnly, 'edit' => $readOnly, 'preview' => $readOnly, 'save' => 'draft_newsletter', 'test' => 'send_test_newsletter',
+            'newsletters' => ['list' => $readOnly, 'new' => $readOnly, 'edit' => $readOnly, 'preview' => $readOnly, 'save' => 'draft_newsletter', 'duplicate' => 'draft_newsletter', 'test' => 'send_test_newsletter',
                 'send' => 'send_newsletter', 'unschedule' => 'send_newsletter', 'delete' => 'delete_newsletter', 'pause' => 'pause_newsletter',
                 'resume' => 'admin: only a person lets a paused newsletter go on – Claude may pause (pause_newsletter), never resume', 'cancel' => 'admin: cancelling what is on its way drops the rest for good – a person decides, Claude may only pause (pause_newsletter)'],
             'categories' => ['list' => $readOnly, 'new' => $readOnly, 'edit' => $readOnly, 'save' => 'update_category', 'delete' => 'delete_category'],

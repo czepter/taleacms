@@ -16,8 +16,8 @@ use Talea\Builder\Build;
  */
 final class Pages extends Module
 {
-    use \Talea\Admin\BuilderActions {
-        actionBuilder as protected openBuilder;
+    use \Talea\Admin\BuilderActions, \Talea\Admin\PageTextsActions {
+        \Talea\Admin\BuilderActions::actionBuilder as protected openBuilder;
     }
 
     public const string IDENT = 'pages';
@@ -817,7 +817,7 @@ final class Pages extends Module
         return [
             'id' => (string) $page['public_id'], 'url' => $url, 'preview' => $url . '?build=draft&editor=1', 'visible' => (bool) $page['visible'], 'parts' => false, 'headings' => true, 'description' => (string) $page['description'], 'image' => (string) $page['image'],
             'back' => ['url' => $this->url('website', ['id' => (string) $page['public_id']]), 'text' => t('Website')], 'settings' => $this->url('website', ['id' => (string) $page['public_id'], 'tab' => 'page']),
-            'signature' => 'page:' . (int) $page['page_id'],
+            'signature' => 'page:' . (int) $page['page_id'], 'texts' => $this->url('texts', $target['params']), // texts: what a phone offers instead of the builder
         ];
     }
 

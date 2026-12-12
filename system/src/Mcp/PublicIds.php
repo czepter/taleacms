@@ -52,7 +52,7 @@ final class PublicIds
         'list_bookings' => ['staff' => 'booking_staff', 'service' => 'booking_services'], 'booking_availability' => ['staff' => 'booking_staff', 'service' => 'booking_services'],
         'save_booking_service' => ['id' => 'booking_services', 'staff.*' => 'booking_staff'], 'save_booking_staff' => ['id' => 'booking_staff', 'services.*' => 'booking_services', 'service_hours.*.service' => 'booking_services'],
         'cancel_booking' => ['id' => 'bookings'], 'confirm_booking' => ['id' => 'bookings'], 'decline_booking' => ['id' => 'bookings'], 'propose_booking_times' => ['id' => 'bookings'],
-        'draft_newsletter' => ['id' => 'newsletters', 'news_ids.*' => 'news'], 'send_test_newsletter' => ['id' => 'newsletters'], 'send_newsletter' => ['id' => 'newsletters'], 'pause_newsletter' => ['id' => 'newsletters'],
+        'draft_newsletter' => ['id' => 'newsletters', 'copy_of' => 'newsletters', 'news_ids.*' => 'news'], 'send_test_newsletter' => ['id' => 'newsletters'], 'send_newsletter' => ['id' => 'newsletters'], 'pause_newsletter' => ['id' => 'newsletters'],
         'delete_newsletter' => ['id' => 'newsletters'],
         'list_requests' => ['id' => 'requests'], 'update_request' => ['id' => 'requests'], 'layout_queue' => ['done.*' => 'pages'],
         'get_site' => ['id' => 'fleet_sites'], 'fleet_plan' => ['id' => 'fleet_sites'],

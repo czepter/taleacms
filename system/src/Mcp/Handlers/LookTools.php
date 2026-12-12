@@ -66,7 +66,7 @@ trait LookTools
         foreach (array_unique(array_merge(array_keys($conversion['classes']), array_keys($conversion['class_styles']))) as $className) {
             // merged: a rule only for :hover or @media keeps the class base and the other states (replace: true = the whole class anew)
             $previous = empty($a['replace']) ? (\Talea\Core\Look::classes($db, $siteSettings, true)[$className] ?? null) : null; // the draft, when there is one
-            $style = ($conversion['class_styles'][$className] ?? []) + (array) ($previous['style'] ?? []);
+            $style = \Talea\Builder\Style::mergeStates($conversion['class_styles'][$className] ?? [], (array) ($previous['style'] ?? []));
             $css = $conversion['classes'][$className] ?? (string) ($previous['css'] ?? '');
             // a change of an existing class goes to the draft look, a new class is live at once (it changes nothing published)
             \Talea\Core\Look::setClass($siteSettings, $className, ['style' => $style, 'css' => $css]) ? $inDraft[] = $className : $stored[] = $className;
