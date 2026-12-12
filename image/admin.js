@@ -342,11 +342,16 @@
 	}
 
 	// Warning before leaving a form with unsaved changes (the Website settings sidebar too: its own buttons post other forms)
-	document.querySelectorAll('form.form, form.website-settings-form').forEach(function (form) {
-		var changed = false;
+	document.querySelectorAll('form.form, form.website-settings-form, form[data-unsaved]').forEach(function (form) {
+		// data-unsaved-changed: the server sent the form back with what was typed (the texts of a page after a conflict)
+		var changed = form.hasAttribute('data-unsaved-changed');
 		form.addEventListener('input', function () { changed = true; });
 		form.addEventListener('change', function () { changed = true; });
 		form.addEventListener('submit', function () { changed = false; });
+		// fields outside the form that belong to it by form="…" (the Order column of collection items): their events do not reach it
+		Array.prototype.forEach.call(form.elements, function (field) {
+			if (!form.contains(field)) { field.addEventListener('input', function () { changed = true; }); }
+		});
 		window.addEventListener('beforeunload', function (e) {
 			if (changed) { e.preventDefault(); e.returnValue = ''; }
 		});

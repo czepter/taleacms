@@ -92,4 +92,20 @@ final class CompanyTest extends SiteTestCase
         $this->assertSame('Jane Doe', $person['name'] ?? null, 'the Person node in the graph');
         $this->assertSame([], array_intersect(['legalName', 'logo', 'vatID', 'identifier', 'openingHoursSpecification', 'geo', 'hasMap'], array_keys($person)), 'no organisation properties on a person');
     }
+
+    #[Depends('testCompanyDetailsAreSaved')]
+    public function testOpeningHoursInTheSiteLanguage(): void
+    {
+        $this->site()->exec("UPDATE tl_settings SET value = 'de' WHERE name = 'site_language'");
+        $this->adminPost('/admin.php?module=settings&action=save', $this->company("Di-Do 9-17\nSo geschlossen"), '/admin.php?module=business');
+        $this->assertSame("Di-Do 9-17\nSo geschlossen", str_replace("\r", '', $this->site()->settingValue('company_hours')), 'German day names are accepted on a German site');
+        $this->site()->clearPageCache();
+        $home = $this->site()->client()->get('/')->body;
+        $this->assertStringContainsString('"dayOfWeek":["Tuesday","Wednesday","Thursday"],"opens":"09:00","closes":"17:00"', $home);
+
+        // the language changes and the stored names are no longer understood: Business details says so
+        $this->site()->exec("UPDATE tl_settings SET value = 'en' WHERE name = 'site_language'");
+        $this->assertPage('/admin.php?module=business', 200, 'does not understand the day names', message: 'unreadable hours are named');
+        $this->adminPost('/admin.php?module=settings&action=save', $this->company('Mon-Fri 8-17'), '/admin.php?module=business');
+    }
 }

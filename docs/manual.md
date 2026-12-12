@@ -74,6 +74,13 @@ administrators.
 Open the builder from **Pages → Builder** (or the “Edit here” link on the site). The middle is the **canvas – the real
 page**, on the left the **Add / Structure** panel, on the right the properties of the selected element.
 
+**On a phone** the builder does not fit; it offers **Change the texts** instead. Headings, texts, button labels, lists,
+quotes, questions and the other texts of the page stand in one form, section by section, for each language version that is
+built in the builder. **Save draft** keeps the changes for later; **Save and publish** (with the right to publish) puts the
+whole draft on the site. Bold, links and lists stay, only the fields you changed are written, and nothing is saved when
+somebody else changed the page meanwhile – the form then shows their text next to yours. Pictures, button links, forms,
+components, collection lists, tables and the layout are changed in the builder on a computer.
+
 - **Adding:** click an element or a ready-made section in the Add panel, or **drag it onto the canvas** – a blue line shows
   where it will land (a frame means inside a container). Hover over a ready-made section to see its preview.
 - **Moving:** the **floating toolbar** above the selected element has a move grip (four arrows) – drag it elsewhere (Alt-drag
@@ -111,7 +118,10 @@ page**, on the left the **Add / Structure** panel, on the right the properties o
   flagged, in the pre-publish check as well as in the page check and the SEO marks of the preview. Imports and *build from HTML*
   never mark an image decorative; that is your decision.
 - **Classes:** in the **Advanced** tab, give an element a class (e.g. `karta`). A class style applies to every element with
-  that class across the site – ideal for a repeated look.
+  that class across the site – ideal for a repeated look. In the class panel, **Custom CSS** belongs to the state you are
+  editing (regular, hover, press, tablet, phone), so effects without a style field (`filter`, `clip-path`, `float`, a changed
+  token) can be set per state; Claude's conversion from CSS keeps them too. Declarations that load files or leave a bracket or
+  quote open are refused and named.
 - **Shortcuts:** Ctrl+Z undo, Ctrl+Shift+Z redo, Ctrl+D duplicate, Ctrl+C / Ctrl+V copy and paste (even between pages),
   Delete removes, Esc selects the parent element, **?** opens help – where you can also start the **editor tour**.
 - **Copy between Talea sites:** Ctrl+C puts the element into the system clipboard as text together with its classes and
@@ -190,7 +200,7 @@ The page has tabs:
   checks WCAG contrast; change any pair marked in red.
 - **Dark mode** – off (always light), matching the visitor's device, or always dark – with its own text, background and surface
   colours. A **switcher for visitors** adds a light / dark / match-device choice to the header next to the languages; the
-  choice is remembered in the visitor's browser.
+  choice is remembered in the visitor's browser. The browser’s toolbar takes the background colour of the look shown.
 - **Fonts and sizes** – heading and text fonts (also your own WOFF2 files), base font on phones and monitors, heading ratio,
   content width, and the **typography styles** (Main title, Section heading, Lead…) you pick for elements in the builder.
   The pickers list system fonts (nothing to download) and a **font library** of 28 open-source families – sans-serif, serif,
@@ -231,11 +241,19 @@ Class names starting with `tl-` belong to Talea's own elements and cannot be use
   **Company details** elements fill themselves.
 - **Wrappers** (news item, news list, 404 page) add sections around content the system assembles. The **Page content**
   element marks where the system inserts it.
+- **News item wrapper:** it can place parts of the news item itself. Write `{{title}}`, `{{date}}`, `{{category}}`,
+  `{{category_url}}` (a link), `{{image}}` (the cover, as the source of an Image) and `{{image_caption}}` into headings,
+  texts, links and images, then switch on **Leave out the news item’s title …** on the **Page content** element so nothing
+  appears twice (the author goes too and has no placeholder). **Show only when filled** works for the same fields, for
+  example a section only for news with a cover. The builder shows the newest news item, or a sample while there is none,
+  and its check warns when the page would have no main heading or two. A **News** element on a news item page leaves out
+  the item being read.
 - **Variants:** for the header and footer, choose **Add variant**, name it and tick the pages. The variant applies only
   there. An empty variant hides the part – handy for a landing page.
 
 **Appearance → Menu** builds the main menu and the footer menu: pages, custom links, news and groups, with one submenu
 level under each item. Reorder by dragging or with the arrows. Until you save it, the menu is built from pages “in navigation”.
+Leaving the page with unsaved changes asks first.
 
 **Appearance → Pop-ups** are windows over the page – a newsletter sign-up, a download for an e-mail, an announcement
 bar, a discount or an event. Start from a ready-made template, build the content in the builder and publish it; then set
@@ -271,6 +289,8 @@ a `{{heading}}` tag. For each use, fill in the values in the Content panel; an e
 
 1. Create a collection and its fields (short text, longer text, formatted text, image, link, number, date).
 2. Add items.
+   To reorder them, type new numbers in the **Order** column of the item list and press **Save order** (smaller =
+   earlier).
 3. In the builder, insert a **Collection list**. Its inside is the template for one card – put `{{nazev}}` (name),
    `{{url}}` (item page) or your own field tags into texts, images and links. The Content panel shows the available tags.
 
@@ -315,7 +335,10 @@ all of it over the connection.
 The **Form** element (or the *Enquiry form* section) adds an enquiry form. In the Content panel you set the fields (text,
 email, phone, list, radio buttons, several ticked options, date, number, consent, and a hidden value – e.g. the product the
 form is about, sent with every enquiry but never shown), button text, thank-you message or thank-you page, a confirmation
-to the sender and the notification email. Hidden fields and a submission limit fight spam without CAPTCHA or cookies.
+to the sender and the notification email. A part of the notification addresses that is no e-mail address is skipped, and
+the form says so: at the field in the builder, in the check before publishing, in Claude's check and in the site audit; a
+form that notifies nobody, on a site without its own e-mail, is reported the same way. An enquiry recognised as spam does not
+count in Statistics, the monthly report or the usage figures. Hidden fields and a submission limit fight spam without CAPTCHA or cookies.
 If spam still gets through, **Settings → Privacy and cookies → Spam check for forms** adds hCaptcha, Google reCAPTCHA v3 or
 Cloudflare Turnstile on top (2.6): the provider's script loads only on pages with a form, the answer is checked on the
 server, the secret key never leaves the admin, and a single form can opt out in its settings.
@@ -375,6 +398,12 @@ starts from a template; change the wording, the subject or both, per language. P
 whose placeholder is missing is added at the end. **Back to the template** removes your change, and **Send me a test** mails the
 saved text to your own address with example values. Texts that were set on the Bookings screen moved here unchanged.
 
+**Booking requests.** A service that needs your confirmation turns a booking into a request: accept it, decline it or propose other
+times. The requests waiting for you are on Home, and the menu counts those that can still be accepted. Once the requested time has
+passed it can no longer be accepted; you can still propose other times or decline. A request nobody answered is closed a day after
+its time and every proposed one, as *expired without an answer*: the customer gets no e-mail, and the monthly report counts it on
+its own. **Book an appointment** on an enquiry opens a new booking with the sender's name, e-mail and phone filled in.
+
 Submitted messages are in **Enquiries → Inbox**: status (new, read, waiting for the customer, resolved), reply by email, CSV export. A deleted enquiry
 goes to the **Trash** tab of the inbox and can be restored for 30 days; then it is deleted for good with its attachments. **Enquiries → Forms**
 lists every form of the site – on which page, site part, pop-up or item template it stands, whether it is published or only in a
@@ -405,7 +434,9 @@ back to the form with a message that names both limits, and a file that is too l
 missing says so at its field. Site audit, the builder's check and Claude's check warn when a form allows larger files than
 the server accepts, and **System status** warns when the PHP extension *fileinfo* is missing (without it a file's type is
 recognised only by its first bytes, for PDF, images, ZIP and Office files). Each download of a file from an enquiry is written to the
-**Change log** with the person and the file.
+**Change log** with the person and the file. If the server cannot write a file into `storage/attachments` (typically wrong
+ownership after a move), the enquiry is still saved and e-mailed, says at the field that the file could not be stored, and
+an error event is recorded.
 
 **Where leads came from.** Turn on **Settings → Cookies → Remember where leads came from** and every enquiry and newsletter
 sign-up also records the **first page of the visit**, its campaign and the site that sent the visitor – even when the form
@@ -441,6 +472,10 @@ needs the publishing permission). Two things must be set up first, and the scree
 - **cron** calling the tasks address from **Settings → Health** every few minutes: the e-mails go out in batches on each
   call, so a newsletter never stalls on a quiet site.
 
+**Duplicate as a new draft** starts from any newsletter, also a sent one: subject, texts, news items, button and language are
+copied, chosen news items that are not published now are left out (the page says so), and you choose the audience and the time
+again. Chosen news items stay chosen, in their order, however old they are.
+
 Every e-mail carries the subscriber's own unsubscribe link and one-click unsubscribe for mail clients. Nothing tracks
 opens; links to your site carry `utm` parameters, so **Statistics** show the visits a newsletter brought. The list of
 recipients is kept only while sending – afterwards only the counts and dates remain. Claude can draft newsletters and send
@@ -474,7 +509,10 @@ tests too, and sends to subscribers only when you ask.
 ## 8. Company details
 
 **Business details:** registered name, business type, company ID, VAT ID, address, phone, **opening hours** (one per
-line, e.g. “Mo–Fr 8:00–17:00”, “Sa 9–12”, “Su closed”), map link and coordinates. The **Company details** element shows
+line, e.g. “Mo–Fr 8:00–17:00”, “Sa 9–12”, “Su closed”), map link and coordinates. Day names and the word for closed are
+understood in English and in the site’s default language (German, Czech, Slovak, Polish, Spanish, French, Italian):
+on a German site “Di–Do 9–17” and “So geschlossen” work. The same letters can mean another day in another language, so
+check the hours after changing the site language; Business details says when it can no longer read them. The **Company details** element shows
 them anywhere on the site and search engines receive them as structured data – so Google shows your hours and address.
 For an **imprint** (legal notice, Impressum) fill in the commercial register entry and who represents the company, then
 create a page from the **Imprint** template (Pages → New page) – the Company details element in *Imprint* mode lists all
@@ -508,6 +546,16 @@ starts as a copy of the original page's build, so the layout stays the same and 
 header and footer of a new language start as a copy of the default language's ones.
 A language whose home page has no published translation yet is not offered to visitors: it stays out of the language
 switcher, `hreflang` and the sitemap until you publish its home page, so you can prepare a translation in peace.
+`hreflang` names only versions search engines may index: a translation with a password, hidden from search engines or for
+members only is left out of it, while the switcher still leads there. The news lists of the versions are linked to each other.
+
+**AI search engines and assistants** (Settings → SEO and GEO) has three choices: *allow* (content may appear in AI answers,
+training included), *answers only* (AI may cite the site with a link; robots that collect training data are asked to stay
+away) and *disallow*. It writes `robots.txt`, a request well-behaved robots respect, not a technical protection. Ordinary
+search engines are not affected. Gemini has one switch for its answers and for training, so *answers only* turns off both.
+
+Photos in news and page texts, like gallery photos, open in the viewer with a click, or from the keyboard with Tab and Enter
+or Space.
 
 On the first visit, a visitor whose browser prefers one of the site's languages is sent to that version of the page (when it
 has a translation); their choice in the language switcher is remembered in the browser, without cookies. Search engine
@@ -703,7 +751,9 @@ redirects, the media library and its files, the site name, company details, lang
 id (a UUID) in the export and keeps it on the new site, so exporting the new site again gives the same ids; the database's
 own numbers are not in the file. Every link between rows – a page's parent, a news item's category and tags, the pages of a
 menu or a pop-up, a component or a booking service inside a build, the home page – is the public id of the row it points to,
-and the import points it at the new site's own keys. Every build goes through the same checks as a save in the builder. User accounts, passwords, keys, tokens and the mail and backup settings are never in an export,
+and the import points it at the new site's own keys. Every build goes through the same checks as a save in the builder. The cookie bar's mode and
+the consent log settings travel too; analytics ids and tracking codes stay behind on purpose, and the result of the import lists
+what to set up again. User accounts, passwords, keys, tokens and the mail and backup settings are never in an export,
 so the new site keeps its own; imported news belong to you. The import works only on an empty site – a fresh install,
 optionally with a starter site.
 
@@ -732,6 +782,8 @@ what it finds.
 **System status** (Settings → System status) lists what is wrong first: the groups with a warning or an error come first and are
 open, the groups that are fine are folded with a tick. It also shows when the personal-data clean-up last ran (a warning after
 two days without a run), the errors of the last 24 hours and, apart, PHP notices about outdated functions, which never stop a page.
+**Mail delivery** turns to a warning when messages of the last 7 days could not be sent: it gives their number and what the
+mail server last answered.
 
 **Private files.** Once a day the site writes a harmless test file into `storage/` and `storage/backups/` and asks its own address for it, and for
 `config.php`. If the web server hands any of them out, System status shows an error (and an alert is recorded), because backups, exports and
@@ -761,7 +813,9 @@ ones, so no connection breaks.
 [DEPLOYMENT.md](DEPLOYMENT.md)) – every day something changed on the
 site, otherwise once a week; the last 10 are kept, and none older than 30 days (the newest always stays). **Off-site copies** upload each backup to an FTPS server or S3 storage
 (Amazon S3, Backblaze B2, Wasabi, Cloudflare R2) and copy the `media/` folder to the same place – only new and changed
-files, in the background, so even a large media library gets there bit by bit. The tab shows whether the copy is complete. A copy
+files, in the background, so even a large media library gets there bit by bit. The tab shows whether the copy is complete. A file
+the storage refuses or the server cannot read does not stop the others: after three tries it is left out, tried again once a day,
+when it changes and by **Create backup now**, and named on the tab and in System status. A copy
 that fails (the database or the media) is an alert (`backup.failed`) like a failed backup, and System status shows the reason without
 passwords or paths. Restoring a backup keeps the file it restores, even when it is the oldest. The off-site copies of the database that Talea
 uploaded are deleted from the target after 90 days (the setting *Keep off-site backups for*, 0 keeps them all): the newest copy always stays, a

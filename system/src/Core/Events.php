@@ -16,10 +16,12 @@ final class Events
     /** Known types => what they mean (for Claude and the documentation). Other code may add types; these are the stable ones. */
     public const array TYPES = [
         'enquiry.received' => 'A form on the site was sent.',
+        'enquiry.attachment_failed' => 'A file sent with a form could not be written to storage/attachments (typically wrong ownership after a move to another server); the enquiry was saved and says so at the field – the form and how many files, never a file name or the sender.',
         'booking.created' => 'An appointment was booked online (3.0; the service, the person and the time – never the customer).',
         'booking.cancelled' => 'An appointment was cancelled – by the customer, the administration or Claude.',
         'booking.confirmed' => 'A requested appointment was accepted (3.3) – by the provider, or by the customer picking a proposed time.',
         'booking.declined' => 'A requested appointment was declined by the provider (3.3).',
+        'booking.expired' => 'Requested appointments nobody answered were closed a day after their time (the count, once per hourly run) – not a refusal, the customers got no e-mail.',
         'connector.connected' => 'An outside service was connected.',
         'connector.failed' => 'A delivery to an outside service failed after all retries.',
         'testimonial.received' => 'A customer sent a testimonial (a hidden draft reference).',

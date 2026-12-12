@@ -54,6 +54,12 @@ final class Context
     /** @var array<string, array{0: string, 1: string}|array{0: string, 1: string, 2: int, 3: bool, 4: bool}>|null values of the collection item for {{tags}} (inside a Collection list and on the item page) */
     public ?array $item = null;
 
+    /** @var array<string, array{0: string, 1: string}>|null values of the news item while its wrapper renders, when the wrapper places them (NewsWrapper) */
+    public ?array $newsItem = null;
+
+    /** The news item of the shown page: a News element does not list it (0 = not a news item page). */
+    public int $currentNewsId = 0;
+
     /** Collection list depth: the elements inside repeat, so they get their style through a class, not through the id. */
     public int $inLoop = 0;
 

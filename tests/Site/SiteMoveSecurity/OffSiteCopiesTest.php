@@ -169,4 +169,91 @@ final class OffSiteCopiesTest extends SiteTestCase
         }
         $this->assertSame('1', (string) $site->value("SELECT COUNT(*) FROM tl_events WHERE type = 'backup.failed' AND data LIKE '%\"media\":true%'"), 'a failing media copy is recorded once');
     }
+
+    /** One file the storage refuses does not stop the others: after three tries it is left out, named to the administrator and tried daily or when it changes. */
+    #[Depends('testAFailedCopyIsRecordedWithoutItsSecrets')]
+    public function testOneRefusedFileDoesNotStopTheCopy(): void
+    {
+        $site = $this->site();
+        $dir = $site->workDir('s3-picky');
+        self::$log = $dir . '/puts.log';
+        file_put_contents($dir . '/router.php', <<<'PHP'
+            <?php
+            file_put_contents(__DIR__ . '/puts.log', $_SERVER['REQUEST_METHOD'] . ' ' . $_SERVER['REQUEST_URI'] . "\n", FILE_APPEND);
+            if (str_contains($_SERVER['REQUEST_URI'], 'refused') && $_SERVER['REQUEST_METHOD'] === 'PUT') {
+                http_response_code(403);
+                echo '<Error><Code>AccessDenied</Code><Message>Not this one</Message></Error>';
+                return true;
+            }
+            http_response_code($_SERVER['REQUEST_METHOD'] === 'DELETE' ? 204 : 200);
+            return true;
+            PHP);
+        $port = $site->startPhp($dir, 'router.php');
+        mkdir($site->path('media/2026/11'), 0775, true);
+        file_put_contents($site->path('media/2026/11/a-refused.txt'), "refused\n");
+        file_put_contents($site->path('media/2026/11/b-fine.txt'), "fine\n");
+        $site->setting('auto_backups', '0');
+        $site->setting('backup_test_url', 'http://127.0.0.1:' . $port);
+        $site->setting('remote_media_status', '');
+        @unlink($site->path('storage/backups/media-copy.json')); // without the failure notes of the outage before
+        $site->exec("DELETE FROM tl_events WHERE type = 'backup.failed'");
+        $run = function () use ($site): string {
+            $this->clearPuts();
+            $site->setting('media_sync_check', '0');
+            $site->runTasks();
+
+            return $this->puts();
+        };
+        $status = static fn (): string => substr((string) strstr((string) $site->value("SELECT value FROM tl_settings WHERE name = 'remote_media_status'"), '|'), 1);
+
+        $first = $run();
+        $this->assertStringContainsString('PUT /talea-backups/media/2026/11/b-fine.txt', $first, 'the file behind the refused one is copied in the same run');
+        $this->assertStringContainsString('PUT /talea-backups/media/talea-check.tmp', $first, 'the storage is asked whether it takes files at all');
+        $this->assertStringContainsString('rejected the upload (code 403)', $status());
+        $run();
+        $run();
+        $this->assertSame('ok, 1 file(s) could not be copied|0', $status(), 'left out after three tries');
+        $this->assertStringNotContainsString('a-refused', $run(), 'and not tried again on every run');
+        $this->assertSame('1', (string) $site->value("SELECT COUNT(*) FROM tl_events WHERE type = 'backup.failed'"), 'one event when it started failing');
+
+        $this->assertPage('/admin.php?module=settings&tab=backups', 200, 'Media: 1 file(s) could not be copied, the first is media/2026/11/a-refused.txt', message: 'Settings → Backups names the file');
+        $this->assertPage('/admin.php?module=status', 200, 'media: 1 file(s) could not be copied, the first is media/2026/11/a-refused.txt', message: 'System status names it');
+        $health = $site->mcpText('get_health', []);
+        $this->assertStringContainsString('media: 1 file(s) could not be copied', $health);
+        $this->assertStringNotContainsString('a-refused', $health, 'a file name does not leave the site');
+
+        $manifest = json_decode((string) file_get_contents($site->path('storage/backups/media-copy.json')), true);
+        $manifest['failed']['media/2026/11/a-refused.txt']['last'] = time() - 90000;
+        file_put_contents($site->path('storage/backups/media-copy.json'), json_encode($manifest));
+        $this->assertStringContainsString('a-refused', $run(), 'a day later it is tried again');
+
+        file_put_contents($site->path('media/2026/11/a-refused.txt'), "changed and longer\n");
+        $this->assertStringContainsString('a-refused', $run(), 'a changed file starts again');
+
+        $run();
+        $run();
+        $this->clearPuts();
+        $this->backupNow();
+        $this->assertStringContainsString('a-refused', $this->puts(), 'Create backup now tries left-out files again');
+    }
+
+    /** A storage that takes nothing is the storage's problem: no file is given up for it, however long it lasts. */
+    #[Depends('testOneRefusedFileDoesNotStopTheCopy')]
+    public function testAStorageThatRefusesEverythingUsesUpNoTries(): void
+    {
+        $site = $this->site();
+        $dir = $site->workDir('s3-shut');
+        file_put_contents($dir . '/router.php', "<?php http_response_code(403); echo '<Error><Code>AccessDenied</Code></Error>'; return true;");
+        $site->setting('backup_test_url', 'http://127.0.0.1:' . $site->startPhp($dir, 'router.php'));
+        foreach (['c', 'd', 'e', 'f'] as $name) {
+            file_put_contents($site->path('media/2026/11/' . $name . '.txt'), $name . "\n");
+        }
+        for ($i = 0; $i < 5; $i++) {
+            $site->setting('media_sync_check', '0');
+            $site->runTasks();
+        }
+
+        $manifest = json_decode((string) file_get_contents($site->path('storage/backups/media-copy.json')), true);
+        $this->assertSame([0], array_values(array_unique(array_column(array_diff_key($manifest['failed'], ['media/2026/11/a-refused.txt' => 1]), 'tries'))), 'no try counted');
+    }
 }

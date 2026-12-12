@@ -1,7 +1,7 @@
 /* Talea – page builder, the panels around the canvas: the top bar (history, devices, versions, sharing, comments, help with the
  * tour, publishing with the pre-publish check) and the left panel (Add: elements, my and ready-made sections, the AI; Structure: the tree). */
 import { T, D, TYPY, BP, state, root, dom, el, icon, text, query, confirmAction, find, contains, withNewIds, newElement, labelText, applyChange, back, forward,
-	save, stopSaving, rejectInvalid, conflictDialog, selection, insert, move, redraw, redrawPanels, setState } from './core.js';
+	save, stopSaving, rejectInvalid, conflictDialog, selection, insert, move, redraw, redrawPanels, setState, recipientProblems } from './core.js';
 import { previewSize, refreshPreview, hiddenOnCanvas, showSpot, dropAt, endPlacing } from './canvas.js';
 
 /* ---------- top bar ---------- */
@@ -90,6 +90,8 @@ function check() {
 			if (p.type === 'button' && (!o.link || o.link === '#')) { findings.push([p.id, T('The button “%s” leads nowhere – add a link.').replace('%s', o.text || '')]); }
 			if (p.type === 'image' && !o.src) { findings.push([p.id, T('No image selected – it will not appear on the site.')]); }
 			if (p.type === 'image' && o.src && !o.alt && !tags(o.src)) { findings.push([p.id, T('The image has no description for blind visitors (alt).')]); }
+			// a notification that reaches nobody or not everyone named – Builder\Check::formRecipients
+			if (p.type === 'form') { Object.values(recipientProblems(o)).forEach((message) => findings.push([p.id, message])); }
 			// a form rule kept with broken: true does nothing on the site until it is fixed – Builder\Check::builds
 			const broken = p.type === 'form' && o.logic && Array.isArray(o.logic.rules) ? o.logic.rules.map((r, n) => (r && r.broken ? (r.label ? '“' + String(r.label).slice(0, 40) + '”' : '#' + (n + 1)) : null)).filter(Boolean) : [];
 			if (broken.length) { findings.push([p.id, T('The form “%s” has rules that do nothing until you fix them in the form logic: %s.').replace('%s', () => o.name || '').replace('%s', () => broken.join(', '))]); }
@@ -105,6 +107,7 @@ function check() {
 		});
 	})(state.build.children, !!D.detail_collection, itemKeys);
 	findings.push(...contrastCheck());
+	if (D.page.news_wrapper) { findings.push(...newsWrapperCheck()); }
 	if (D.page.headings) {
 		const h1 = headings.filter((n) => n[1] === 1);
 		if (!h1.length) { findings.push([headings[0] ? headings[0][0] : null, T('The page has no main heading (h1) – search engines and screen readers use it to tell what the page is about.')]); }
@@ -112,6 +115,28 @@ function check() {
 		headings.forEach((n, i) => { if (i > 0 && n[1] > headings[i - 1][1] + 1) { findings.push([n[0], T('The heading “%s” skips a level (h%d → h%d).').replace('%s', n[2].slice(0, 40)).replace('%d', headings[i - 1][1]).replace('%d', n[1])]); } });
 	}
 	return findings;
+}
+/** The title of a news item in its wrapper: exactly one main heading – Builder\Check::newsWrapper. */
+function newsWrapperCheck() {
+	const headings = [];
+	let titles = 0, component = false, contentId = null, without = false;
+	(function walk(children) {
+		children.forEach((p) => {
+			const content = Object.values(p.content || {}).filter((v) => typeof v === 'string').join('\n');
+			if (p.type === 'page_content') {
+				if (contentId === null) { contentId = p.id; without = !!(p.content || {}).without_header; }
+			} else if (p.type === 'component') {
+				component = component || JSON.stringify(p.content || {}).includes('{{title}}');
+			} else if (p.type === 'heading' ? p.tag === 'h1' : /<h1\b/i.test(content)) {
+				headings.push(p.id);
+				if (content.includes('{{title}}')) { titles++; }
+			}
+			if (p.children && p.type !== 'collection_list') { walk(p.children); }
+		});
+	})(state.build.children);
+	if (!without) { return headings.length ? [[headings[0], T('The news item prints its title as the main heading (h1), so the page has two. Turn on “Leave out the news item’s title” in the Page content element, or give this heading another level.')]] : []; }
+	if (!titles && !component) { return [[contentId, T('The news item’s own title is left out, but no main heading (h1) of the wrapper holds {{title}} – the page has no title. Add a Heading h1 with {{title}}.')]]; }
+	return headings.length > 1 ? [[headings[1], T('The page has more than one main heading (h1) – keep just one.')]] : [];
 }
 /**
  * Text contrast on the canvas (WCAG AA: 4.5 : 1, large text 3 : 1): the text color against the first opaque surface below it.

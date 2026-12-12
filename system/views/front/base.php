@@ -33,8 +33,9 @@ $site = array_filter(['LinkedIn' => $web->get('social_linkedin'), 'Facebook' => 
 <html lang="<?= e($language ?? 'en') ?>"<?= Talea\Core\Language::dirAttribute($language ?? 'en') ?><?= $dark ? ' data-dark' : '' ?><?= $web->get('dark_mode') === 'dark' ? ' data-theme="dark"' : '' ?>>
 <head>
 <meta charset="utf-8">
-<?php if ($dark && $web->get('theme_switcher') === '1'): ?>
-<script>try{var t=localStorage.getItem('tl-theme'),r=document.documentElement;if(t==='auto')r.removeAttribute('data-theme');else if(t==='light'||t==='dark')r.setAttribute('data-theme',t)}catch(e){}</script>
+<?php if (Talea\Front\SiteIdentity::hasThemeSwitcher($web)): // the script also sets the toolbar colour, so its tags come first ?>
+<?= Talea\Front\SiteIdentity::themeColor($web) ?>
+<script>try{var t=localStorage.getItem('tl-theme'),r=document.documentElement;if(t==='auto')r.removeAttribute('data-theme');else if(t==='light'||t==='dark')r.setAttribute('data-theme',t);else t='';if(t)document.querySelectorAll('meta[data-theme-colors]').forEach(function(m,i){m.content=m.getAttribute('data-theme-colors').split(' ')[t==='auto'?i:t==='dark'?1:0]})}catch(e){}</script>
 <?php endif ?>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <?php

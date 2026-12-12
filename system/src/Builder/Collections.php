@@ -618,9 +618,10 @@ final class Collections
      *
      * @param array<string, array{0: string, 1: string}> $values
      */
-    public static function fill(string $text, string $target, array $values): string
+    public static function fill(string $text, string $target, array $values, bool $knownOnly = false): string
     {
-        if (!str_contains($text, '{{')) {
+        // $knownOnly: a {{key}} without a value stays as written (the news item wrapper), otherwise it is left out
+        if (!str_contains($text, '{{') || $knownOnly && !(preg_match_all(self::PLACEHOLDER_PATTERN, $text, $used) && array_intersect($used[1], array_keys($values)) !== [])) {
             return $text;
         }
         // one pass: a filled-in value is not scanned again ({{…}} tags written in a field's text stay text)
@@ -631,8 +632,11 @@ final class Collections
         $isolate = in_array($target, ['html', 'inline_text'], true) && \Talea\Core\Language::isRtl(\Talea\Core\Language::code())
             ? static fn (string $html): string => $html === '' ? '' : '<bdi>' . $html . '</bdi>'
             : static fn (string $html): string => $html;
-        $result = (string) preg_replace_callback($pattern, function (array $m) use ($target, $values, $isolate): string {
+        $result = (string) preg_replace_callback($pattern, function (array $m) use ($target, $values, $isolate, $knownOnly): string {
             $key = ($m[1] ?? '') !== '' ? $m[1] : $m[2];
+            if ($knownOnly && !isset($values[$key])) {
+                return $m[0];
+            }
             [$h, $type] = $values[$key] ?? ['', 'text'];
             if ($target === 'html' && ($m[1] ?? '') !== '') {
                 // a paragraph with only a tag of formatted or longer text is replaced whole (otherwise <p><p>…</p></p> would result)

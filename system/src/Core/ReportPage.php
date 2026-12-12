@@ -16,7 +16,7 @@ namespace Talea\Core;
 final class ReportPage
 {
     /** What waits at the end of the month (MonthlyReport 'waiting', the kinds of Core\PendingReview) => label. */
-    private const array WAITING = ['requests_done' => 'Requests Claude finished – review the drafts', 'page_drafts' => 'Pages with unpublished changes', 'draft_comments' => 'Unresolved comments on drafts',
+    private const array WAITING = ['booking_requests' => 'Booking requests waiting for your answer', 'requests_done' => 'Requests Claude finished – review the drafts', 'page_drafts' => 'Pages with unpublished changes', 'draft_comments' => 'Unresolved comments on drafts',
         'news_drafts' => 'News drafts to publish', 'hidden_items' => 'Hidden collection items changed in the last 30 days', 'proposed_hours' => 'Proposed exceptions to the opening hours',
         'part_drafts' => 'Site parts with unpublished changes', 'look_draft' => 'Unpublished changes of the look'];
 

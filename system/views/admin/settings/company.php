@@ -50,8 +50,11 @@ $field('company_email', 'Public email', 'email', 'Contact for visitors and searc
 </fieldset>
 <fieldset>
 <legend><?= e(t('Opening hours and map')) ?></legend>
+<?php if (!Talea\Core\Hours::understood($app->settings())): ?>
+<p class="notice notice-warning"><?= e(t(Talea\Core\Hours::NOT_UNDERSTOOD)) ?></p>
+<?php endif ?>
 <?php
-$field('company_hours', 'Opening hours', 'lines', 'One day or range of days per line: “Mo–Fr 8:00–17:00”, “Sa 9–12”, “Su closed”, lunch break “Tu 8–12, 13–17”. Empty = no opening hours.', 'rows="5" spellcheck="false"');
+$field('company_hours', 'Opening hours', 'lines', 'One day or range of days per line: “Mo–Fr 8:00–17:00”, “Sa 9–12”, “Su closed”, lunch break “Tu 8–12, 13–17”. Day names in English or in the site’s language. Empty = no opening hours.', 'rows="5" spellcheck="false"');
 $field('company_map', 'Map link', 'url', 'Link to the place on Mapy.cz or Google Maps – the Company details element turns it into a “Show on map” link.');
 $field('company_gps', 'Coordinates (optional)', 'text', 'Latitude and longitude, e.g. 50.0875, 14.4213 – a more precise location for maps and search engines.', 'maxlength="40"');
 ?>

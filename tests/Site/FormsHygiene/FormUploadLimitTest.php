@@ -167,6 +167,37 @@ final class FormUploadLimitTest extends SiteTestCase
         $this->assertStringContainsString('accepts files up to 10 MB', (string) json_encode($read['check'] ?? []), 'the check Claude gets for a form says so too');
     }
 
+    /** A storage/ the server cannot write to (typically after a move) must not cost the enquiry: it is kept, e-mailed and says which file is missing. */
+    #[Depends('testDownloadingAFormFileIsLoggedWithWhoAndWhich')]
+    public function testAnAttachmentThatCannotBeStoredKeepsTheEnquiry(): void
+    {
+        $site = $this->site();
+        $folder = $site->path('storage/attachments');
+        rename($folder, $folder . '-kept');
+        file_put_contents($folder, 'a file where the folder should be: nothing can be written into it');
+        $site->exec("DELETE FROM tl_ip_checks WHERE type = 'form'");
+        $site->exec('DELETE FROM tl_mail');
+        try {
+            $this->assertMatchesRegularExpression('/result=ok#/', $this->send([], ['2' => $this->file('cv.txt', 100)]), 'the visitor gets the usual answer, not an error page');
+        } finally {
+            unlink($folder);
+            rename($folder . '-kept', $folder);
+        }
+
+        $this->assertSame('2', $this->sql('SELECT COUNT(*) FROM tl_enquiries'), 'the enquiry is stored');
+        $answers = json_decode((string) $site->value('SELECT data FROM tl_enquiries ORDER BY enquiry_id DESC LIMIT 1'), true);
+        $document = array_values(array_filter($answers, static fn (array $a): bool => $a[0] === 'Document'))[0];
+        $this->assertStringContainsString('cv.txt', $document[1]);
+        $this->assertStringContainsString('the file could not be stored', $document[1], 'the file is named at its field');
+        $this->assertArrayNotHasKey(2, $document, 'no path to a file that is not there');
+        $this->assertStringContainsString('the file could not be stored', (string) $site->value("SELECT body FROM tl_mail WHERE recipient = 'owner@example.test' ORDER BY mail_id DESC LIMIT 1")
+            . $site->value("SELECT subject FROM tl_mail WHERE recipient = 'owner@example.test' ORDER BY mail_id DESC LIMIT 1"), 'the notification says so too');
+        $event = $site->rows("SELECT severity, message, data FROM tl_events WHERE type = 'enquiry.attachment_failed'");
+        $this->assertCount(1, $event);
+        $this->assertSame('error', $event[0]['severity']);
+        $this->assertStringNotContainsString('cv.txt', $event[0]['message'] . $event[0]['data'], 'the event names no file and no sender');
+    }
+
     private function formElement(): string
     {
         return $this->open()[1]->field('element');

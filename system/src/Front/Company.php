@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Talea\Front;
 
+use Talea\Core\Language;
 use Talea\Core\Settings;
 
 /**
@@ -46,6 +47,27 @@ final class Company
         'mo' => 'Monday', 'tu' => 'Tuesday', 'we' => 'Wednesday', 'th' => 'Thursday', 'fr' => 'Friday', 'sa' => 'Saturday', 'su' => 'Sunday',
     ];
 
+    /**
+     * Day names of the site's own language, Monday first: the word, its plural and its usual abbreviations, lower case. A
+     * list is read only on a site in that language, because the same letters mean another day elsewhere (German "So" is
+     * Sunday, Czech "So" Saturday). A word is compared as written first and only then without diacritics.
+     */
+    private const array DAY_NAMES = [
+        'cs' => ['pondělí po pon pond', 'úterý út', 'středa středy st stř', 'čtvrtek čtvrtky čt čtv', 'pátek pátky pá pát', 'sobota soboty so sob', 'neděle ne ned'], // check-english: allow
+        'de' => ['montag montags mo mon', 'dienstag dienstags di die', 'mittwoch mittwochs mi mit', 'donnerstag donnerstags do don', 'freitag freitags fr fre', 'samstag samstags sonnabend sonnabends sa sam', 'sonntag sonntags so son'],
+        'es' => ['lunes lu lun', 'martes ma mar', 'miércoles mi mié', 'jueves ju jue', 'viernes vi vie', 'sábado sábados sá sáb', 'domingo domingos do dom'], // check-english: allow
+        'fr' => ['lundi lundis lu lun', 'mardi mardis ma mar', 'mercredi mercredis me mer', 'jeudi jeudis je jeu', 'vendredi vendredis ve ven', 'samedi samedis sa sam', 'dimanche dimanches di dim'],
+        'it' => ['lunedì lu lun', 'martedì ma mar', 'mercoledì me mer', 'giovedì gi gio', 'venerdì ve ven', 'sabato sabati sa sab', 'domenica domeniche do dom'], // check-english: allow
+        'pl' => ['poniedziałek poniedziałki po pon pn', 'wtorek wtorki wt wto', 'środa środy śr śro', 'czwartek czwartki cz czw', 'piątek piątki pt pią', 'sobota soboty sb so sob', 'niedziela niedziele nd ndz nie niedz'], // check-english: allow
+        'sk' => ['pondelok pondelky po pon pond', 'utorok utorky ut uto', 'streda stredy st str stred', 'štvrtok štvrtky št štv', 'piatok piatky pi pia', 'sobota soboty so sob', 'nedeľa nedele ne ned'], // check-english: allow
+    ];
+
+    /** The word for closed after a day in the same languages, without diacritics; "closed" and a dash work everywhere. */
+    private const array CLOSED_WORDS = [
+        'cs' => 'zavreno', 'de' => 'geschlossen|ruhetag', 'es' => 'cerrado|cerrada', 'fr' => 'ferme|fermee', 'it' => 'chiuso|chiusa',
+        'pl' => 'zamkniete|nieczynne', 'sk' => 'zatvorene|zavrete',
+    ];
+
     /** Address in lines (street; postcode and city; country, only when it is not Czech). @return list<string> */
     public static function address(Settings $s): array
     {
@@ -63,41 +85,67 @@ final class Company
     }
 
     /**
-     * Parses opening hours for schema.org. An unknown line = null (Settings rejects it with a message).
+     * Parses opening hours as written in Business details, one rule per line ("Mo-Fr 8:00-17:00", "Sa 9-12", "Su closed").
+     * Day names and the word for closed: English everywhere, those of $language (DAY_NAMES) as well. An unknown line =
+     * null (Settings rejects it with a message).
      *
+     * @param string $language the language the text is written in: the site's default language for Business details
      * @return list<array{days: list<string>, from: string, to: string}>|null
      */
-    public static function parseOpeningHours(string $text): ?array
+    public static function parseOpeningHours(string $text, string $language = ''): ?array
     {
+        $language = Language::base($language);
+        $closed = 'closed|-' . (isset(self::CLOSED_WORDS[$language]) ? '|' . self::CLOSED_WORDS[$language] : '');
         $result = [];
         foreach (array_filter(array_map('trim', preg_split('/\R/u', $text) ?: [])) as $row) {
-            $r = mb_strtolower(remove_diacritics(str_replace(['–', '—', '−'], '-', $row)));
-            if (!preg_match('/^([a-z]{2})[a-z.]*\s*(?:-\s*([a-z]{2})[a-z.]*)?\s*:?\s+(.+)$/', $r, $m) || !isset(self::DAYS[$m[1]]) || ($m[2] !== '' && !isset(self::DAYS[$m[2]]))) {
+            $r = mb_strtolower(str_replace(['–', '—', '−'], '-', $row));
+            if (!preg_match('/^(\p{L}+)\.?\s*(?:-\s*(\p{L}+)\.?)?\s*:?\s+(.+)$/u', $r, $m)) {
                 return null;
             }
-            $days = self::dayRange($m[1], $m[2]);
-            if (preg_match('/^(closed|-)$/', trim($m[3]))) {
+            $from = self::dayNamed($m[1], $language);
+            $to = $m[2] === '' ? $from : self::dayNamed($m[2], $language);
+            if ($from === null || $to === null) {
+                return null;
+            }
+            $hours = trim(remove_diacritics($m[3]));
+            if (preg_match('/^(' . $closed . ')$/', $hours)) {
                 continue;
             }
-            foreach (preg_split('/\s*[,;]\s*/', trim($m[3])) ?: [] as $segment) {
+            foreach (preg_split('/\s*[,;]\s*/', $hours) ?: [] as $segment) {
                 if (!preg_match('/^(\d{1,2})(?:[:.](\d{2}))?\s*-\s*(\d{1,2})(?:[:.](\d{2}))?$/', $segment, $c) || (int) $c[1] > 24 || (int) $c[3] > 24) {
                     return null;
                 }
-                $result[] = ['days' => $days, 'from' => sprintf('%02d:%s', $c[1], $c[2] !== '' ? $c[2] : '00'), 'to' => sprintf('%02d:%s', $c[3], ($c[4] ?? '') !== '' ? $c[4] : '00')];
+                $result[] = ['days' => self::dayRange($from, $to), 'from' => sprintf('%02d:%s', $c[1], $c[2] !== '' ? $c[2] : '00'), 'to' => sprintf('%02d:%s', $c[3], ($c[4] ?? '') !== '' ? $c[4] : '00')];
             }
         }
 
         return $result;
     }
 
-    /** @return list<string> */
-    private static function dayRange(string $from, string $to): array
+    /**
+     * The day a lower-case word names, 0 = Monday; null = none. The list of the language first, then English by the first
+     * two letters ("Mo", "Mon", "Monday"): no English pair means another day in any of the listed languages.
+     */
+    private static function dayNamed(string $word, string $language): ?int
     {
-        $order = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-        $a = array_search(self::DAYS[$from], $order, true);
-        $b = $to === '' ? $a : array_search(self::DAYS[$to], $order, true);
+        foreach ([false, true] as $plain) { // as written first: Slovak "st" is Wednesday, only "št" is Thursday // check-english: allow
+            foreach (self::DAY_NAMES[$language] ?? [] as $day => $names) {
+                if (in_array($plain ? remove_diacritics($word) : $word, explode(' ', $plain ? remove_diacritics($names) : $names), true)) {
+                    return $day;
+                }
+            }
+        }
+        $english = array_search(substr(remove_diacritics($word), 0, 2), array_keys(self::DAYS), true);
 
-        return $b >= $a ? array_slice($order, (int) $a, (int) $b - (int) $a + 1) : array_merge(array_slice($order, (int) $a), array_slice($order, 0, (int) $b + 1));
+        return $english === false ? null : $english;
+    }
+
+    /** @return list<string> the days from one to another, by their position in the week; a range may wrap past Sunday */
+    private static function dayRange(int $from, int $to): array
+    {
+        $order = array_values(self::DAYS);
+
+        return $to >= $from ? array_slice($order, $from, $to - $from + 1) : array_merge(array_slice($order, $from), array_slice($order, 0, $to + 1));
     }
 
     /**
@@ -132,7 +180,7 @@ final class Company
             'address' => count($url) > 1 ? $url : null,
             'geo' => is_numeric($lat) && is_numeric($lng) ? ['@type' => 'GeoCoordinates', 'latitude' => (float) $lat, 'longitude' => (float) $lng] : null,
             'hasMap' => $s->get('company_map'),
-            'openingHoursSpecification' => $type !== 'Organization' ? (\Talea\Core\Hours::specification($s->get('company_hours')) ?: null) : null,
+            'openingHoursSpecification' => $type !== 'Organization' ? (\Talea\Core\Hours::specification($s->get('company_hours'), Language::defaults($s)) ?: null) : null,
             'sameAs' => array_values(array_filter(array_map($s->get(...), ['social_facebook', 'social_instagram', 'social_x', 'social_youtube', 'social_linkedin']))) ?: null,
         ], fn (mixed $v): bool => $v !== null && $v !== '') + $facts;
 

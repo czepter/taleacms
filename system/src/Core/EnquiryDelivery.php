@@ -84,6 +84,28 @@ final class EnquiryDelivery
     }
 
     /**
+     * Name, e-mail and phone of a stored enquiry, to start a booking from it. The stored answers keep no field types: they come
+     * from the form it was sent with, and an answer that form does not have (any more) is told by its value.
+     *
+     * @param array<string, mixed> $enquiry source, element, email, data
+     * @return array{name: string, email: string, phone: string}
+     */
+    public static function person(Db $db, array $enquiry): array
+    {
+        $element = \Talea\Front\Forms::findElement($db, (string) $enquiry['source'], (string) $enquiry['element'], \Talea\Builder\Elements\Form::TYPE);
+        $types = array_column((array) ($element['content']['fields'] ?? []), 'type', 'label');
+        $fields = [];
+        foreach ((array) json_decode((string) $enquiry['data'], true) as $answer) {
+            [$label, $value] = [(string) ($answer[0] ?? ''), (string) ($answer[1] ?? '')];
+            $phone = preg_match('/^\+?[()\d\s\/.-]{6,30}$/', $value) === 1 && preg_match_all('/\d/', $value) >= 7 && preg_match('/^\d{4}-\d{2}-\d{2}/', $value) !== 1;
+            $fields[] = [$label, $value, (string) ($types[$label] ?? ($phone ? 'tel' : (\Talea\Front\FormMail::isName($value) ? 'text' : 'textarea')))];
+        }
+        $lead = self::lead($fields, (string) $enquiry['email']);
+
+        return ['name' => $lead['name'], 'email' => (string) $enquiry['email'], 'phone' => $lead['phone']];
+    }
+
+    /**
      * The lead mapped by field type: the e-mail, the phone, the first text field labelled like a name (otherwise the first
      * text field), a company field, and the rest as "Label: value" lines – without the consent tick.
      *

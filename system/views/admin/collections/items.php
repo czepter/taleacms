@@ -110,7 +110,7 @@ $summary = function (array $p) use ($fields): string {
 <?= $app->view->render('admin/empty', ['icon' => 'collections', 'heading' => t('The collection is empty.'), 'text' => t('Add the first item – then put it on the site with the Collection list element in the builder.'), 'action' => [$module->url('item', ['id' => $k['public_id']]), t('Add item')]]) ?>
 <?php elseif ($items === []): ?>
 <?= $app->view->render('admin/empty', ['icon' => 'collections', 'heading' => t('No item matches the filter.'), 'text' => '', 'action' => [$module->url('items', ['id' => $k['public_id']]), t('Clear filter')]]) ?>
-<?php else: ?>
+<?php else: $orderFields = 0; ?>
 <div class="tab-wrap">
 <table class="listing">
 <thead><tr><th scope="col" class="cell-select"><input type="checkbox" data-select-all="bulk" form="bulk" aria-label="<?= e(t('Select all')) ?>"></th><th scope="col"><?= e(t('Item')) ?></th><th scope="col"><?= e(t('Order')) ?></th><?php if ($downloads !== null): ?><th scope="col" title="<?= e(t('Downloads of the stable address /…/latest: the last 30 days / total. Bots are not counted.')) ?>"><?= e(t('Downloads (30 days / total)')) ?></th><?php endif ?><?php if ($seats !== null): ?><th scope="col"><?= e(t('Seats')) ?></th><?php endif ?><th scope="col"><?= e(t('Status')) ?></th><th scope="col"><span class="visually-hidden"><?= e(t('Actions')) ?></span></th></tr></thead>
@@ -145,7 +145,7 @@ $summary = function (array $p) use ($fields): string {
 		<span class="cell-thumb"><?= $src !== null ? '<img src="' . e($src) . '" alt="" loading="lazy" width="44" height="44">' : $icon('media') ?></span>
 		<div class="cell-text"><span class="cell-row"><a class="cell-title" href="<?= e($edit) ?>" title="<?= e($p['name']) ?>"><?= e($p['name']) ?></a><?= $p['language'] !== '' ? ' <span class="tag">' . e(strtoupper($p['language'])) . '</span>' : '' ?></span><?php if (($sub = $summary($p)) !== ''): ?><span class="cell-sub"><?= e($sub) ?></span><?php endif ?></div>
 	</div></td>
-	<td class="number"><?= (int) $p['sort_order'] ?></td>
+	<td class="number"><?php if (Talea\Admin\Modules\Collections::publishedRefusal($app->auth(), $p) === null): $orderFields++; ?><input class="textfield number-short" type="number" name="order[<?= e($p['public_id']) ?>]" value="<?= (int) $p['sort_order'] ?>" min="-9999" max="9999" form="item-order" aria-label="<?= e(t('Order of %s', $p['name'])) ?>"><?php else: ?><?= (int) $p['sort_order'] ?><?php endif ?></td>
 <?php if ($downloads !== null): ?>
 	<td class="number download"><?= (int) ($downloads[(int) $p['item_id']][0] ?? 0) ?> / <?= (int) ($downloads[(int) $p['item_id']][1] ?? 0) ?></td>
 <?php endif ?>
@@ -164,6 +164,10 @@ $summary = function (array $p) use ($fields): string {
 </tbody>
 </table>
 </div>
+<?php if ($orderFields > 0): // the fields of the Order column carry form="item-order", so the rows keep their own forms ?>
+<form id="item-order" method="post" action="<?= e($module->url('save_order', ($language !== '' ? ['language' => $language] : []) + array_combine(array_map(fn (string $key): string => 'field_' . $key, array_keys($fieldFilter)), array_values($fieldFilter)))) ?>" data-unsaved><?= $csrf ?><input type="hidden" name="collection_id" value="<?= e($k['public_id']) ?>">
+	<p class="navigation-row actions-bottom"><button class="navigation" type="submit"><?= e(t('Save order')) ?></button> <span class="help inline"><?= e(t('Smaller number = earlier in the list.')) ?></span></p></form>
+<?php endif ?>
 <?php
 $languageSelect = '';
 if ($siteLanguages !== []) {

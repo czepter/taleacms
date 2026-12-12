@@ -79,7 +79,8 @@ echo $app->view->render('admin/list/head', ['primary' => [$module->url('new'), t
 		<td class="number"><?= (int) $n['failed_count'] > 0 ? '<strong>' . (int) $n['failed_count'] . '</strong>' : ($n['status'] === 'sent' ? '0' : '—') ?></td>
 		<td class="number"><?= $out ? (int) $n['skipped_count'] : '—' ?></td>
 		<td class="cell-actions"><?= $app->view->render('admin/list/actions', ['id' => $n['public_id'], 'name' => $n['subject'], 'edit' => $edit, 'csrf' => $csrf,
-            'menu' => in_array($n['status'], ['sending', 'paused'], true) ? [] : [['post' => $module->url('delete'), 'fields' => ['id' => $n['public_id']], 'label' => t('Delete'), 'confirm' => t('Delete the newsletter?'), 'danger' => true]]]) ?></td>
+            'menu' => [['post' => $module->url('duplicate'), 'fields' => ['id' => $n['public_id']], 'label' => t('Duplicate as a new draft')],
+                ...(in_array($n['status'], ['sending', 'paused'], true) ? [] : [['post' => $module->url('delete'), 'fields' => ['id' => $n['public_id']], 'label' => t('Delete'), 'confirm' => t('Delete the newsletter?'), 'danger' => true]])]]) ?></td>
 	</tr>
 <?php endforeach ?>
 	</tbody>

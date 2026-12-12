@@ -6,6 +6,8 @@ namespace Talea\Front;
 
 use Talea\Core\Antispam;
 use Talea\Core\App;
+use Talea\Core\ErrorReport;
+use Talea\Core\Events;
 use Talea\Core\Language;
 use Talea\Core\Mail;
 use Talea\Core\Registrations;
@@ -289,12 +291,19 @@ final class Forms
         }
         // attachments outside public folders (storage/ is not reachable from the web); only a signed-in user can download
         // them in Enquiries
+        $notStored = 0;
         foreach ($attachments as $index => [$tmp, $extension]) {
             $path = date('Y/m') . '/' . bin2hex(random_bytes(12)) . '.' . $extension;
-            $target = TALEA_ROOT . '/storage/attachments/' . $path;
-            if ((is_dir(dirname($target)) || mkdir(dirname($target), 0775, true)) && move_uploaded_file($tmp, $target)) {
+            if (self::storeFile($tmp, TALEA_ROOT . '/storage/attachments/' . $path)) {
                 $data[$index][2] = $path;
+            } else {
+                // the enquiry is kept and says so: in its detail, the notification and everything that gets its fields
+                $data[$index][1] = t('%s – the file could not be stored', $data[$index][1]);
+                $notStored++;
             }
+        }
+        if ($notStored > 0) {
+            $this->attachmentsNotStored((string) $element['id'], $notStored);
         }
 
         $db = $this->app->db();
@@ -353,7 +362,7 @@ final class Forms
         if ($link !== null) {
             \Talea\Core\FormLinks::finish($db, $link, 0, $consent);
         }
-        \Talea\Core\Events::record($db, 'enquiry.received', 'info', t('Form “%s” sent from %s', mb_substr((string) $element['content']['name'], 0, 80), mb_substr($back, 0, 120)),
+        Events::record($db, 'enquiry.received', 'info', t('Form “%s” sent from %s', mb_substr((string) $element['content']['name'], 0, 80), mb_substr($back, 0, 120)),
             ['enquiry' => $idp, 'form' => (string) $element['id'], 'source' => $source]); // the form and the page, never the sender
         \Talea\Core\Triage::afterSubmit($this->app, $idp); // what is certain is sorted at once (a job application, 2.12)
         $spam = \Talea\Core\Triage::spam($this->app, $idp);
@@ -404,6 +413,27 @@ final class Forms
         $thankYouUrl = self::thankYouPage($r, (string) ($element['content']['thank_you_page'] ?? ''), (string) $element['content']['name']);
 
         return $thankYouUrl !== null ? Response::redirect($thankYouUrl, 303) : $redirectUri('ok');
+    }
+
+    /**
+     * Moves an uploaded file to its place in storage/; false when the folder cannot be made or written to. Silenced on purpose: the
+     * error handler turns a warning into an exception, and the whole enquiry would be lost with its file.
+     */
+    private static function storeFile(string $tmp, string $target): bool
+    {
+        $folder = dirname($target);
+
+        return (is_dir($folder) || @mkdir($folder, 0775, true) || is_dir($folder)) && @move_uploaded_file($tmp, $target);
+    }
+
+    /** Typically wrong ownership of storage/ after a move to another server: an error event (and report) – how many, never a file name. */
+    private function attachmentsNotStored(string $formId, int $files): void
+    {
+        error_log('Talea: ' . $files . ' file(s) of a form could not be written to storage/attachments – check that it is writable');
+        ErrorReport::message($files . ' file(s) of a form could not be written to storage/attachments', 'error', ['fingerprint' => ['attachment-store']]);
+        Events::record($this->app->db(), 'enquiry.attachment_failed', 'error',
+            t('A file sent with a form could not be stored; the enquiry was saved without it. Check that the folder storage/attachments is writable.'),
+            ['form' => $formId, 'files' => $files]);
     }
 
     /**
@@ -644,10 +674,8 @@ final class Forms
     {
         $list = function (string $field): array {
             $valid = [];
-            foreach (preg_split('/[\s,;]+/', $field, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $address) {
-                if (Mail::addresses($address) !== []) {
-                    $valid[strtolower($address)] ??= $address;
-                }
+            foreach (array_diff(self::splitRecipients($field), self::invalidRecipients($field)) as $address) {
+                $valid[strtolower($address)] ??= $address;
             }
 
             return $valid;
@@ -662,5 +690,21 @@ final class Forms
         }
 
         return [array_slice(array_values($to), 0, 5), array_slice(array_values($bcc), 0, 5)];
+    }
+
+    /** @return list<string> the parts of a recipient field, separated by commas, semicolons or spaces */
+    private static function splitRecipients(string $field): array
+    {
+        return preg_split('/[\s,;]+/', $field, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    }
+
+    /**
+     * The parts of a recipient field that are no e-mail address, so recipients() skips them (Builder\Check::formRecipients).
+     *
+     * @return list<string>
+     */
+    public static function invalidRecipients(string $field): array
+    {
+        return array_values(array_unique(array_filter(self::splitRecipients($field), static fn (string $part): bool => Mail::addresses($part) === [])));
     }
 }

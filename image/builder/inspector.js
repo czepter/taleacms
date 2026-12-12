@@ -2,7 +2,7 @@
  * state, the advanced settings (tag, classes, anchor, custom CSS and attributes, display conditions) and editing a shared class. */
 import { T, D, TYPY, STYLE, BP, contentDir, state, dom, emit, el, icon, clone, newId, query, confirmAction, find, elementPath, elementByPath, labelText,
 	applyChange, save, selection, offset, duplicateSelected, removeSelected, redrawPanels, setState, askName, elementCollection, setComponents,
-	openComponent } from './core.js';
+	openComponent, recipientProblems } from './core.js';
 import { refreshPreview, startPlacing, endPlacing, copyDialog, pasteDialog } from './canvas.js';
 import { redrawLeft } from './panels.js';
 import { structuredField } from './structured.js';
@@ -88,7 +88,7 @@ function aiRewrites(p) {
 function placeholderHint(collection) {
 	const tags = (collection.builtin === false ? [] : [['name', T("Name")], ['url', T('Detail address')], ['date', T('Date')]]).concat(collection.fields.map((p) => [p.key, p.label]));
 	if (!tags.length) { return null; }
-	return el('div', { class: 'bd-html-tags' }, el('span', {}, (collection.builtin === false ? T('Component properties “%s” – insert into text, image or link:') : T('Fields of collection “%s” – insert into text, image or link:')).replace('%s', collection.name)),
+	return el('div', { class: 'bd-html-tags' }, el('span', {}, (collection.hint || (collection.builtin === false ? T('Component properties “%s” – insert into text, image or link:') : T('Fields of collection “%s” – insert into text, image or link:'))).replace('%s', collection.name)),
 		el('div', {}, tags.map(([key, name]) => el('button', { type: 'button', title: name, onclick: (e) => {
 			const htmlTag = '{{' + key + '}}';
 			if (navigator.clipboard) { navigator.clipboard.writeText(htmlTag); }
@@ -236,8 +236,8 @@ function contentPanel(panel, p, s) {
 		: p.type === 'form' && key === 'mapping' ? formMappingField(def, p)
 		: field(listCollection && key in COLLECTION_FIELD_KEYS ? collectionFieldChoice(def, listCollection, COLLECTION_FIELD_KEYS[key], p.content[key]) : def, p.content[key], (h) => {
 		if (JSON.stringify(p.content[key]) !== JSON.stringify(h)) { applyChange(() => { p.content[key] = h; emit('content', p, key, h); }, 'content:' + p.id + ':' + key); }
-		if ((p.type === 'collection_list' && key === 'collection') || steers(key)) { redrawRight(); } // the field choices follow the collection, a „when“ follows its property
-	}, { error: state.errors[state.selectedPath + '.content.' + key], element: p, key: key })));
+		if ((p.type === 'collection_list' && key === 'collection') || steers(key) || (p.type === 'form' && (key === 'recipient' || key === 'bcc'))) { redrawRight(); } // the field choices follow the collection, a „when“ follows its property, an address is checked
+	}, { error: state.errors[state.selectedPath + '.content.' + key] || (p.type === 'form' ? recipientProblems(p.content)[key] : undefined), element: p, key: key })));
 }
 
 /* ---------- a form that adds to a collection (Core\CollectionSubmission) ---------- */
@@ -538,12 +538,15 @@ function inherited(style, key) {
 	return '';
 }
 
+/** The name of the edited state: "hover and focus · Mobile", "Tablet"… */
+function stateLabel() { return [{ hover: T('hover and focus'), active: T('press') }[state.elementState], state.elementState && state.bp === 'base' ? '' : BP[state.bp]].filter(Boolean).join(' · '); }
+
 /** Style panel: $cil is an element ({styl}) or a class record; a change goes through zmen (element) or ulozTridu (class). */
 function stylePanel(panel, target, changeKey, shouldSave) {
 	target.style = target.style && !Array.isArray(target.style) ? target.style : {};
 	const s = currentState();
 	panel.append(el('div', { class: 'bd-status-style' },
-		el('span', {}, T('Editing: '), el('strong', {}, [{ hover: T('hover and focus'), active: T('press') }[state.elementState], state.elementState && state.bp === 'base' ? '' : BP[state.bp]].filter(Boolean).join(' · '))),
+		el('span', {}, T('Editing: '), el('strong', {}, stateLabel())),
 		el('span', { class: 'bd-group', role: 'group', 'aria-label': T('Element state') }, [['', T("Regular")], ['hover', T("Hover")], ['active', T('Press')]].map(([k, n]) =>
 			el('button', { type: 'button', class: 'bd-btn', 'aria-pressed': String(state.elementState === k), title: k === 'hover' ? T('Mouse hover – also applies to keyboard focus') : null, onclick: () => { state.elementState = k; redrawRight(); } }, n)))));
 	// copying only the style (without content) between elements and pages – the browser keeps it
@@ -553,7 +556,7 @@ function stylePanel(panel, target, changeKey, shouldSave) {
 		el('button', { type: 'button', class: 'bd-btn', disabled: !clipboard() || shouldSave, onclick: () => {
 			const v = clipboard();
 			if (!v) { return; }
-			applyChange(() => { target.style = JSON.parse(JSON.stringify(v.style || {})); if (v.classes && v.classes.length) { target.classes = v.classes.slice(); } else { delete target.classes; } });
+			applyChange(() => { target.style = JSON.parse(JSON.stringify(v.style || {})); delete target.style.css; /* a class's own CSS per state has no place on an element */ if (v.classes && v.classes.length) { target.classes = v.classes.slice(); } else { delete target.classes; } });
 			redrawRight();
 		} }, T('Paste style'))));
 	if (s !== 'base') { panel.append(el('p', { class: 'placeholder', style: 'margin:0 0 8px;font-size:12px;color:var(--text-weak)' }, T('Empty field = same value as on the larger screen (grey).'))); }
@@ -772,16 +775,23 @@ function advancedPanel(panel, p, s) {
 /* ---------- editing a shared class ---------- */
 
 const classTimer = {};
+const classEdits = {};
 function classesPanel() {
 	const name = state.editedClass;
 	const record = D.classes[name] || (D.classes[name] = { style: {}, css: '' });
 	if (Array.isArray(record.style)) { record.style = {}; }
+	const cssError = el('small', { class: 'bd-error-field', role: 'alert' });
 	const saveClass = () => {
+		const edit = classEdits[name] = (classEdits[name] || 0) + 1;
+		D.classes[name] = record; // the panel redrawn for another state reads what was typed, also before it is saved
 		setState(T('Unsaved…'));
 		clearTimeout(classTimer[name]); // a timer for each class separately – switching to another class does not cancel saving the previous one
 		classTimer[name] = setTimeout(() => query(D.urls.class, { name: name, style: JSON.stringify(record.style), css: record.css }).then((j) => {
 			if (!j.ok) { setState(j.error, true); return; }
+			const local = D.classes[name];
 			D.classes = j.classes;
+			if (classEdits[name] !== edit) { D.classes[name] = local; } // typed on while this was saving: the newer text stays
+			cssError.textContent = j.errors ? Object.values(j.errors).join(' ') : '';
 			setState(j.errors ? T('Class saved with a warning') : T('Class saved – it applies on all pages'), !!j.errors);
 			refreshPreview();
 		}), 500);
@@ -796,14 +806,25 @@ function classesPanel() {
 		return;
 	}
 	stylePanel(panel, record, 'class:' + name, saveClass);
-	const css = el('textarea', { rows: 5, placeholder: 'transition: transform .2s;', oninput: (e) => { record.css = e.target.value; saveClass(); } });
-	css.value = record.css || '';
+	// custom CSS belongs to the state being edited: the base one to the class itself, the others to its style (Style::STATE_CSS)
+	const shown = currentState();
+	const css = el('textarea', { rows: 5, placeholder: 'transition: transform .2s;', oninput: (e) => {
+		if (shown === 'base') {
+			record.css = e.target.value;
+		} else {
+			const own = record.style.css = record.style.css || {};
+			if (e.target.value.trim()) { own[shown] = e.target.value; } else { delete own[shown]; }
+			if (!Object.keys(own).length) { delete record.style.css; }
+		}
+		saveClass();
+	} });
+	css.value = shown === 'base' ? record.css || '' : (record.style.css || {})[shown] || '';
 	const whereParts = el('p', { class: 'bd-empty', style: 'text-align:left;padding:0' }, T('Checking where the class is used…'));
 	query(D.urls.class, { name: name, usage: '1' }).then((j) => {
 		whereParts.textContent = j.ok ? (j.usage.length ? T('Used in: ') + j.usage.join(', ') : T('The class is not used in any published or draft build yet.')) : '';
 	});
 	const newName = el('input', { type: 'text', value: name, 'aria-label': T('New class name') });
-	panel.append(el('h3', {}, T('Custom CSS')), el('label', { class: 'bd-field' }, el('span', {}, T('Extra declarations (property: value;)')), css),
+	panel.append(el('h3', {}, T('Custom CSS') + (shown === 'base' ? '' : ' · ' + stateLabel())), el('label', { class: 'bd-field' }, el('span', {}, T('Extra declarations (property: value;)')), css, cssError),
 		el('h3', {}, T('Where it is used')), whereParts);
 	if (D.urls.delete_section) { // renaming and deleting is allowed to an administrator (the change affects the whole site)
 		panel.append(el('h3', {}, T('Rename')), el('span', { class: 'bd-field-row' }, newName, el('button', { type: 'button', class: 'bd-btn', onclick: () => {

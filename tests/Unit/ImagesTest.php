@@ -125,4 +125,28 @@ final class ImagesTest extends TestCase
             $this->assertNull(\Talea\Core\Images::color($temporary), 'Images::color: a missing file');
         }
     }
+
+    /** a colour placeholder behind a transparent WebP would show through as a box: it gets none, its thumbnail neither */
+    public function testATransparentWebpHasNoPlaceholderColour(): void
+    {
+        @mkdir(TALEA_ROOT . '/media/' . date('Y/m'), 0775, true);
+        foreach ([true, false] as $transparent) {
+            $tmp = tempnam(sys_get_temp_dir(), 'obr');
+            $image = imagecreatetruecolor(900, 600);
+            imagealphablending($image, false);
+            imagesavealpha($image, true);
+            imagefill($image, 0, 0, imagecolorallocatealpha($image, 200, 30, 30, $transparent ? 127 : 0));
+            imagefilledrectangle($image, 0, 0, 100, 100, imagecolorallocate($image, 10, 10, 10));
+            imagewebp($image, $tmp, 85);
+            $saved = \Talea\Core\Images::saveFile($tmp, 'logo.webp');
+            foreach (['image_path', 'thumb_path'] as $file) {
+                $path = TALEA_ROOT . '/' . $saved[$file];
+                $this->assertSame($transparent, \Talea\Core\Images::transparentWebp($path), $file);
+                $this->assertSame($transparent, \Talea\Core\Images::color($path) === null, $file);
+            }
+            \Talea\Core\Images::delete($saved['image_path'], $saved['thumb_path']);
+            @unlink($tmp);
+        }
+        $this->assertFalse(\Talea\Core\Images::transparentWebp(__FILE__), 'anything else is not a transparent WebP');
+    }
 }

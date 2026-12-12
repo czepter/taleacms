@@ -106,6 +106,9 @@ final class Enquiries extends Module
         }
 
         return $this->view('detail', t('Enquiry') . ' – ' . ($p['email'] !== '' ? $p['email'] : format_date($p['created_at'], true)), ['p' => $p, 'data' => json_decode((string) $p['data'], true) ?: [],
+            // "Book an appointment" starts a booking with the sender (Modules\Bookings::actionNew), for whoever may open Bookings
+            'bookUrl' => isset($this->kernel->modules()[Bookings::IDENT]) && ($p['anonymised_at'] ?? null) === null && $p['category'] !== 'spam'
+                ? $this->app->url('admin.php?module=bookings&action=new&enquiry=' . $p['public_id']) : null,
             'testimonials' => \Talea\Core\FormLinks::ofEnquiry($this->db, (int) $p['enquiry_id']),
             'users' => $this->listAssignees((int) $p['assigned_to']), 'assignedPublicId' => $this->publicId((int) $p['assigned_to'], 'users'),
             // the inbox beside the open enquiry: the latest ones that are not spam (the full list with filters is the list screen)

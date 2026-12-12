@@ -13,8 +13,21 @@ use Talea\Core\App;
  */
 final class Seo
 {
-    /** Bots of AI services that the switch in Settings applies to. */
-    private const array AI_BOTS = ['GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-User', 'anthropic-ai', 'PerplexityBot', 'Perplexity-User', 'Google-Extended', 'Applebot-Extended', 'CCBot', 'Bytespider', 'Amazonbot', 'meta-externalagent', 'cohere-ai'];
+    /**
+     * Robots of AI companies whose pages go into training – asked to stay away by "answers only" and by "disallow" of the
+     * setting ai_crawlers. Checked against the companies' own pages in December 2026. One name for training and answers
+     * together (Google-Extended = the Gemini app, meta-externalagent, Amazonbot) or without a clear statement (CCBot = an open
+     * archive anybody may train on, Bytespider, cohere-ai, anthropic-ai) belongs here: the promise is "no training".
+     * __usage_ai-training is no robot but a proposed shared "no training" signal (an IETF draft): Google and Microsoft plan to
+     * read it in 2027 – plans, so no text for people promises it. Ordinary search (Googlebot, Bingbot, Applebot) must never be
+     * in either list.
+     */
+    public const array AI_TRAINING_BOTS = ['GPTBot', 'ClaudeBot', 'anthropic-ai', 'Google-Extended', 'Applebot-Extended', 'CCBot', 'Bytespider', 'Amazonbot', 'meta-externalagent', 'cohere-ai',
+        'MistralAI-Training', '__usage_ai-training'];
+
+    /** Robots that index pages for AI answers with a link, or open a page because a person asked – only "disallow" asks them to stay away. */
+    public const array AI_SEARCH_BOTS = ['OAI-SearchBot', 'ChatGPT-User', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Perplexity-User', 'meta-webindexer', 'meta-externalfetcher',
+        'Amzn-SearchBot', 'Amzn-User', 'MistralAI-Index', 'MistralAI-User', 'DuckAssistBot'];
 
     private readonly string $siteSettings;
 
@@ -53,6 +66,21 @@ final class Seo
         return ($this->app->site['kind'] ?? '') === 'preview';
     }
 
+    /**
+     * The AI robots that get "Disallow: /" for a value of ai_crawlers. The others get no group of their own: a robot with its
+     * own group stops reading the rules of "User-agent: *" (the administration, search results, previews).
+     *
+     * @return list<string>
+     */
+    public static function blockedAiBots(string $setting): array
+    {
+        return match ($setting) {
+            'block' => [...self::AI_TRAINING_BOTS, ...self::AI_SEARCH_BOTS],
+            'search_only' => self::AI_TRAINING_BOTS,
+            default => [],
+        };
+    }
+
     public function robotsTxt(): string
     {
         $s = $this->app->settings();
@@ -66,11 +94,9 @@ final class Seo
             return "# Indexing of the site is turned off in Settings.\nUser-agent: *\nDisallow: /\n";
         }
         $rows = ['User-agent: *', 'Disallow: /admin.php', 'Disallow: /admin/', 'Disallow: /admin$', 'Disallow: /search', 'Disallow: /*?preview=', ''];
-        if ($s->get('ai_crawlers') === 'block') {
-            foreach (self::AI_BOTS as $bot) {
-                $rows[] = 'User-agent: ' . $bot;
-            }
-            array_push($rows, 'Disallow: /', '');
+        $blocked = self::blockedAiBots($s->get('ai_crawlers'));
+        if ($blocked !== []) {
+            array_push($rows, ...array_map(fn (string $bot): string => 'User-agent: ' . $bot, $blocked), ...['Disallow: /', '']);
         }
         if (trim($s->get('robots_extra')) !== '') {
             array_push($rows, trim($s->get('robots_extra')), '');
@@ -366,17 +392,30 @@ final class Seo
             $h[] = '<meta property="og:image:width" content="' . ShareImage::WIDTH . '">';
             $h[] = '<meta property="og:image:height" content="' . ShareImage::HEIGHT . '">';
         }
-        // language versions: hreflang only to existing translations (news item, page, category, collection item), on the home
-        // page to the home page of each version
+        // language versions: hreflang only to existing translations that search engines may index (PageFrame::languages), on
+        // the home page to the home page of each version. The set is mutual: a page that is not in it itself (noindex, a
+        // password, an unfinished language) prints none, and neither does a further page of a list (?page=2 has no counterpart)
         $defaults = \Talea\Core\Language::defaults($s);
-        foreach ($meta['languages'] ?? [] as $code => $j) {
-            if ($j['translated'] || ($meta['main'] ?? false)) {
-                $h[] = '<link rel="alternate" hreflang="' . e(\Talea\Core\Language::tag($code)) . '" href="' . e($this->app->request->origin() . $j['url']) . '">';
-                if ($code === $defaults) {
-                    // a visitor in a language the site does not have gets the default version
-                    $h[] = '<link rel="alternate" hreflang="x-default" href="' . e($this->app->request->origin() . $j['url']) . '">';
-                }
+        $hreflang = array_filter($meta['languages'] ?? [], fn (array $j): bool => $j['hreflang']);
+        if (!empty($meta['noindex']) || $this->app->request->getInt('page', 1) > 1 || !in_array(true, array_column($hreflang, 'active'), true)) {
+            $hreflang = [];
+        }
+        foreach ($hreflang as $code => $j) {
+            $h[] = '<link rel="alternate" hreflang="' . e(\Talea\Core\Language::tag($code)) . '" href="' . e($this->app->request->origin() . $j['url']) . '">';
+            if ($code === $defaults) {
+                // a visitor in a language the site does not have gets the default version
+                $h[] = '<link rel="alternate" hreflang="x-default" href="' . e($this->app->request->origin() . $j['url']) . '">';
             }
+        }
+        // image/language.js sends a first-time visitor to the version in the browser's language: also from and to pages search engines
+        // do not get – there the script reads the versions here, not from the hreflang set
+        $versions = array_filter($meta['languages'] ?? [], fn (array $j): bool => $j['translated'] || ($meta['main'] ?? false));
+        if (count($versions) > 1 && array_diff_key($versions, $hreflang) !== []) {
+            $urls = [];
+            foreach ($versions as $code => $j) {
+                $urls[\Talea\Core\Language::tag($code)] = $j['url'];
+            }
+            $h[] = '<meta name="tl-versions" content="' . e((string) json_encode($urls, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) . '">';
         }
         $h[] = '<meta property="og:locale" content="' . \Talea\Core\Language::AVAILABLE[\Talea\Core\Language::code()][1] . '">';
         if (($meta['description'] ?? '') !== '' || ($meta['share_description'] ?? '') !== '') {
@@ -412,6 +451,10 @@ final class Seo
         // phone number, an e-mail address or a WhatsApp link only when the tag names the endpoint in data-conversion
         $clicks = !empty($meta['vitals']) ? ' data-conversion="' . e($this->app->url('conversion')) . '"' : '';
         $h[] = '<script src="' . e($this->app->url('image/web.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::SCRIPT_TEXTS) . $clicks . '></script>';
+        // the browser's language on the first visit: only where there is a version to go to
+        if (count($versions) > 1 || count($hreflang) > 1) {
+            $h[] = '<script src="' . e($this->app->url('image/language.js')) . '?v=' . $version . '" defer blocking="render"></script>';
+        }
         // sliders (carousel arrows and dots, automatic change, gallery slideshow): a script of their own, kept by Front\PageFrame only on a page with a slider
         $h[] = '<script src="' . e($this->app->url('image/slider.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::SLIDER_SCRIPT_TEXTS) . '></script>';
         // forms (steps, conditions, the estimate): a script of their own, kept by Front\PageFrame only on a page with a form
@@ -443,7 +486,7 @@ final class Seo
      * Texts that image/web.js shows to the visitor (wrapped in T() or A() there); the site dictionary translates
      * them like any other text.
      */
-    public const array SCRIPT_TEXTS = ['Previous photo', 'Next photo', 'Close',
+    public const array SCRIPT_TEXTS = ['Previous photo', 'Next photo', 'Close', 'Enlarge photo', 'Enlarge photo: %s',
         'Added to the enquiry.', 'Show the enquiry', 'Enquiry', 'Compare', 'Clear', 'Quantity', 'Remove', 'You can compare up to four products.',
         'Previous month', 'Next month', 'No free times on this day.', 'Choose a service first.', 'Loading…', 'Chosen time: %s'];
 
@@ -638,7 +681,7 @@ final class Seo
             if (!empty($meta['item'])) {
                 // a collection item page: its schema.org type from the collection (service, person, product, event, question)
                 $node = \Talea\Builder\CollectionSchema::forItem($meta['item']['collection'], $meta['item']['item'], $this->app->request->origin() . $this->app->url(ltrim($this->app->request->path(), '/')),
-                    (string) ($meta['description'] ?? ''), (string) ($meta['image'] ?? ''), (string) $issuer['@id'], $issuer, (bool) ($meta['item']['form'] ?? false)); // the whole company node: the hiring organization of a job posting (2.11); a page with a form is a direct application
+                    (string) ($meta['description'] ?? ''), (string) ($meta['image'] ?? ''), (string) $issuer['@id'], $issuer, (bool) ($meta['item']['form'] ?? false), \Talea\Core\Language::defaults($this->app->settings())); // the whole company node: the hiring organization of a job posting (2.11); a page with a form is a direct application
                 if ($node !== null) {
                     $chart[] = $node;
                 }

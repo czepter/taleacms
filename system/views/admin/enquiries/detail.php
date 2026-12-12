@@ -14,6 +14,7 @@
  * @var list<array<string, mixed>> $inbox the latest enquiries (not spam) for the column beside this one
  * @var array<string, string> $kinds key => name of the site's kinds (Core\Triage::names)
  * @var list<array<string, mixed>> $savedReplies the saved replies of the enquiry's language version (Core\SavedReplies)
+ * @var ?string $bookUrl a new booking with the sender filled in, null without Bookings
  */
 use Talea\Admin\Modules\Enquiries;
 
@@ -56,6 +57,9 @@ $pageLink = $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank"
 <div class="enquiry-bar">
 <?php if ($p['email'] !== ''): ?>
 	<a class="btn" href="mailto:<?= e($p['email']) ?>?subject=<?= e(rawurlencode('Re: ' . $p['form'])) ?><?= ($p['suggested_reply'] ?? '') !== '' ? '&amp;body=' . e(rawurlencode((string) $p['suggested_reply'])) : '' ?>"><?= $icon('reply') ?><?= e(t(($p['suggested_reply'] ?? '') !== '' ? 'Reply by email with the draft' : 'Reply by email')) ?></a>
+<?php endif ?>
+<?php if ($bookUrl !== null): ?>
+	<a class="navigation" href="<?= e($bookUrl) ?>"><?= $icon('booking') ?><?= e(t('Book an appointment')) ?></a>
 <?php endif ?>
 <?php if ($waiting): ?>
 	<form class="inline" method="post" action="<?= e($module->url('status')) ?>"><?= $csrf ?><input type="hidden" name="enquiry_id" value="<?= e($p['public_id']) ?>"><input type="hidden" name="status" value="1"><button class="navigation" type="submit"><?= $icon('reply') ?><?= e(t('Customer answered')) ?></button></form>

@@ -96,22 +96,37 @@
 		open(list, list.indexOf(img), !!(gallery && gallery.hasAttribute('data-fullscreen')));
 	}
 
+	/* whether a click opens this image – the one test for the mouse, the keyboard and the attributes below. An image inside a
+	   link or another control belongs to that control; on the builder's canvas an image is content, never a button (the address
+	   together with the marks only a signed-in editor gets: ?editor=1 alone is a public page) */
+	var PHOTOS = '.text, .lead, figure.gallery, .tl-gallery';
+	var canvas = new URLSearchParams(location.search).get('editor') === '1' && !!document.querySelector('[data-tl-id]');
+	function isPhoto(img) {
+		return !canvas && img.tagName === 'IMG' && !!img.closest(PHOTOS) && !img.closest('a, button, summary, label, [contenteditable]');
+	}
+
 	document.addEventListener('click', function (e) {
-		var img = e.target;
-		if (img.tagName !== 'IMG' || img.closest('a') || !img.closest('.text, .lead, figure.gallery, .tl-gallery')) { return; }
-		openFrom(img);
+		if (isPhoto(e.target)) { openFrom(e.target); }
 	});
 
-	/* a gallery photo is a button for the keyboard too: Tab reaches it, Enter or Space opens the viewer */
-	document.querySelectorAll('.tl-gallery img').forEach(function (img) {
-		if (img.closest('a') || img.getAttribute('aria-hidden') === 'true') { return; } // a decorative photo is hidden from assistive technology, so it must not be a stop for the keyboard
-		img.tabIndex = 0;
-		img.setAttribute('role', 'button');
-	});
+	/* a photo is a button for the keyboard too: Tab reaches it, Enter or Space opens the viewer; without this script it stays a
+	   plain image. A decorative photo is hidden from assistive technology, so it must not be a stop for the keyboard */
+	function markPhotos() {
+		document.querySelectorAll(PHOTOS).forEach(function (place) {
+			place.querySelectorAll('img').forEach(function (img) {
+				if (!isPhoto(img) || img.getAttribute('aria-hidden') === 'true') { return; }
+				img.tabIndex = 0;
+				img.setAttribute('role', 'button');
+				img.setAttribute('aria-label', img.alt.trim() ? T('Enlarge photo: %s').replace('%s', function () { return img.alt; }) : T('Enlarge photo'));
+			});
+		});
+	}
+	markPhotos();
+	document.addEventListener('talea:list', markPhotos); // a collection list swapped without a reload
 	document.addEventListener('keydown', function (e) {
 		var img = e.target;
-		if ((e.key === 'Enter' || e.key === ' ') && img.tagName === 'IMG' && img.closest('.tl-gallery') && img.getAttribute('role') === 'button') {
-			e.preventDefault();
+		if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && img.tagName === 'IMG' && img.getAttribute('role') === 'button' && isPhoto(img)) {
+			e.preventDefault(); // the space bar would scroll the page
 			openFrom(img);
 		}
 	});
@@ -575,6 +590,8 @@
 			if (v === 'auto') { root.removeAttribute('data-theme'); } else { root.setAttribute('data-theme', v); }
 			try { localStorage.setItem('tl-theme', v); } catch (err) { /* the choice applies to this page only */ }
 			mark(v);
+			// the colour of the browser's toolbar (Front\SiteIdentity::themeColor): the same line is in the head script of views/front/base.php
+			document.querySelectorAll('meta[data-theme-colors]').forEach(function (m, i) { m.content = m.getAttribute('data-theme-colors').split(' ')[v === 'auto' ? i : v === 'dark' ? 1 : 0]; });
 			var offer = b.closest('[popover]');
 			if (offer && offer.matches(':popover-open')) { offer.hidePopover(); }
 		});
@@ -815,34 +832,6 @@
 	renderBasket();
 	markCompared();
 	renderBar();
-})();
-
-/* ---------- language versions: on the first visit the version in the browser's language, then always the visitor's choice ----------
- * No cookies – the choice is in localStorage. Redirects only on entering the site (not while browsing), only to a page that has
- * a translation in that language (hreflang links in the head), and never search engine bots. A click in the language switcher changes the choice. */
-(function () {
-	var alternatives = document.querySelectorAll('link[rel="alternate"][hreflang]:not([hreflang="x-default"])');
-	if (alternatives.length < 2 || navigator.webdriver || /bot|crawl|spider|slurp|facebookexternalhit|preview|lighthouse|headless/i.test(navigator.userAgent)) { return; }
-	var save = function (language) { try { localStorage.setItem('tl-language', language); } catch (e) { /* storage unavailable – nothing */ } };
-	document.addEventListener('click', function (e) {
-		var link = e.target.closest && e.target.closest('.tl-languages a[hreflang], .tl-languages-select a[hreflang]');
-		if (link) { save(link.getAttribute('hreflang')); }
-	});
-	var storedItem = null;
-	try { storedItem = localStorage.getItem('tl-language'); } catch (e) { return; }
-	if (storedItem) { return; }
-	var version = {};
-	alternatives.forEach(function (l) { version[l.getAttribute('hreflang').toLowerCase().slice(0, 2)] = l.href; });
-	var current = (document.documentElement.lang || '').toLowerCase().slice(0, 2);
-	var wanted = null;
-	(navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || '']).some(function (j) {
-		j = String(j).toLowerCase().slice(0, 2);
-		if (version[j]) { wanted = j; return true; }
-		return false;
-	});
-	save(wanted || current);
-	var fromSite = document.referrer !== '' && document.referrer.indexOf(location.origin + '/') === 0;
-	if (wanted && wanted !== current && !fromSite) { location.replace(version[wanted]); }
 })();
 
 /* ---------- online booking (3.0, Builder\Elements\Booking): the plain select of the next free times becomes a small month

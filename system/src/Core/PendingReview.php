@@ -14,6 +14,7 @@ final class PendingReview
 {
     /** kind => [label, the admin section that opens it (Module::IDENT)] – in the order the dashboard shows them */
     public const array KINDS = [
+        'booking_requests' => ['Booking requests waiting for your answer', 'bookings'],
         'requests_done' => ['Requests Claude finished – review the drafts', 'requests'],
         'page_drafts' => ['Pages with unpublished changes', 'pages'],
         'draft_comments' => ['Unresolved comments on drafts', 'pages'],
@@ -74,6 +75,14 @@ final class PendingReview
         $titles = fn (array $rows, string $column): array => array_values(array_map(fn (array $r): string => (string) $r[$column], $rows));
 
         switch ($kind) {
+            case 'booking_requests':
+                if (!Booking::isOn($app->settings())) {
+                    return null;
+                }
+
+                // the service and the time only, never the customer (Claude reads this list too)
+                return [BookingRequests::waitingCount($db), 'admin.php?module=bookings&status=pending&view=all',
+                    array_map(fn (array $b): string => $b['service'] . ' · ' . format_date((string) $b['starts_at'], true), BookingRequests::waiting($db, self::EXAMPLES))];
             case 'requests_done':
                 // marked done with a note from Claude: the requester reviews the drafts it links
                 $where = "FROM {requests} r WHERE r.status = 'done' AND r.done_at >= NOW() - INTERVAL " . self::REQUEST_DAYS . ' DAY'

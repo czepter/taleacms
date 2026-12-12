@@ -33,8 +33,13 @@ $field('backup_region', 'Region (S3 only)', 'text', 'For example eu-central-1. F
 <?php if ($remoteStatus !== ''): [$when, $how] = explode('|', $remoteStatus, 2) + [1 => '']; ?>
 <p class="notice<?= $how === 'ok' ? ' notice-ok' : ' notice-error' ?>"><?= e($how === 'ok' ? t('The last copy was uploaded %s.', $when) : t('The last attempt %s failed: %s', $when, t($how))) ?></p>
 <?php endif ?>
-<?php if ($mediaStatus !== '' && $values['backup_media'] === '1'): [$when, $how, $waiting] = explode('|', $mediaStatus, 3) + [1 => '', 2 => '0']; ?>
-<p class="notice<?= $how === 'ok' ? ((int) $waiting === 0 ? ' notice-ok' : '') : ' notice-error' ?>"><?= e($how !== 'ok' ? t('Media: the last attempt %s failed: %s', $when, t($how)) : ((int) $waiting === 0 ? t('Media: the copy is complete (checked %s).', $when) : t('Media: %d files are still waiting – the copy continues in the background.', (int) $waiting))) ?></p>
+<?php if ($mediaStatus !== '' && $values['backup_media'] === '1'): $copy = Talea\Core\RemoteBackup::copyState($mediaStatus); ?>
+<p class="notice<?= $copy['result'] === 'ok' ? ($copy['waiting'] === 0 ? ' notice-ok' : '') : ' notice-error' ?>"><?= e(match (true) {
+    $copy['result'] === 'skipped' => t('Media: %d file(s) could not be copied, the first is %s (checked %s). Check the name and the permissions of the file and what the storage accepts, then click “Create backup now” to try again.', $copy['skipped'], Talea\Core\RemoteBackup::firstSkipped() ?: '–', $copy['at']),
+    $copy['result'] !== 'ok' => t('Media: the last attempt %s failed: %s', $copy['at'], t($copy['text'])),
+    $copy['waiting'] === 0 => t('Media: the copy is complete (checked %s).', $copy['at']),
+    default => t('Media: %d files are still waiting – the copy continues in the background.', $copy['waiting']),
+}) ?></p>
 <?php endif ?>
 <p class="help"><?= e(t('Save the settings, then click “Create backup now” – the copy uploads right away and you will see whether the connection works.')) ?></p>
 </details>

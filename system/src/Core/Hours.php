@@ -34,13 +34,22 @@ final class Hours
     public static function week(Settings $s): array
     {
         $week = array_fill_keys(self::DAYS, []);
-        foreach (Company::parseOpeningHours($s->get('company_hours')) ?? [] as $row) {
+        foreach (Company::parseOpeningHours($s->get('company_hours'), Language::defaults($s)) ?? [] as $row) {
             foreach ($row['days'] as $day) {
                 $week[$day][] = [$row['from'], $row['to']];
             }
         }
 
         return $week;
+    }
+
+    /** Shown when the stored hours cannot be read: after a change of the site language their day names were written in. */
+    public const string NOT_UNDERSTOOD = 'The site does not understand the day names in the opening hours, so it works as if there were none. Write them again in the site language or as Mo, Tu, We, Th, Fr, Sa, Su.';
+
+    /** False when Business details hold opening hours this site cannot read: nothing may be deleted elsewhere because of it. */
+    public static function understood(Settings $s): bool
+    {
+        return Company::parseOpeningHours($s->get('company_hours'), Language::defaults($s)) !== null;
     }
 
     /**
@@ -255,12 +264,13 @@ final class Hours
      * OpeningHoursSpecification rows with the days, opens and closes. [] when the text is empty or a line does not parse
      * (Company::parseOpeningHours): rather no hours than wrong ones. Shared by the company and a branch (2.11).
      *
+     * @param string $language the language the text is written in
      * @return list<array<string, mixed>>
      */
-    public static function specification(string $text): array
+    public static function specification(string $text, string $language = ''): array
     {
         return array_map(fn (array $h): array => ['@type' => 'OpeningHoursSpecification', 'dayOfWeek' => $h['days'], 'opens' => $h['from'], 'closes' => $h['to']],
-            Company::parseOpeningHours($text) ?? []);
+            Company::parseOpeningHours($text, $language) ?? []);
     }
 
     /**

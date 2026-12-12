@@ -182,7 +182,7 @@ final class Audit
                 $this->add('sample', $where, t('The page text still has placeholders in square brackets (%s) – fill them in or delete them.', implode(', ', array_slice($found, 0, 3))), $edit, $url, $target);
             }
             if ($build !== null) {
-                foreach (Check::builds($build, true, 50, $components) as $c) {
+                foreach (Check::builds($build, true, 50, $components, siteEmail: $this->app->settings()->get('site_email')) as $c) {
                     $this->add('build', $where, $c['message'], 'admin.php?module=pages&action=builder&id=' . $this->app->db()->publicId('pages', (int) $p['page_id']), $url, $target, $c['id']);
                 }
             }
@@ -228,7 +228,7 @@ final class Audit
         $db = $this->app->db();
         foreach ($db->all('SELECT form_id, public_id, name, build FROM {forms} WHERE build IS NOT NULL') as $f) {
             $build = Build::fromJson((string) $f['build']);
-            foreach ($build === null ? [] : Check::builds($build, false, 50) as $c) {
+            foreach ($build === null ? [] : Check::builds($build, false, 50, siteEmail: $this->app->settings()->get('site_email')) as $c) {
                 $this->add('build', t('Form “%s”', (string) $f['name']), $c['message'], 'admin.php?module=forms&action=detail&id=' . $f['public_id'], null, ['form' => (string) $f['public_id']], $c['id']);
             }
         }
@@ -241,7 +241,9 @@ final class Audit
             $where = t('Site part “%s”', trim($c['type'] . ' ' . $c['variant'] . ' ' . $c['language']));
             $edit = 'admin.php?module=parts&action=builder&type=' . rawurlencode((string) $c['type']) . ($c['variant'] !== '' ? '&variant=' . rawurlencode((string) $c['variant']) : '') . '&language=' . rawurlencode((string) $c['language']);
             $this->links((string) $c['build'], $where, $edit, null, ['part' => (string) $c['type']]);
-            foreach (Check::builds((array) Build::fromJson((string) $c['build']), false, 50) as $f) {
+            $partBuild = (array) Build::fromJson((string) $c['build']);
+            $news = $c['type'] === 'news_item';
+            foreach ([...($news ? Check::newsWrapper($partBuild) : []), ...Check::builds($partBuild, false, 50, item: $news, itemKeys: $news ? \Talea\Builder\NewsWrapper::KEYS : null, siteEmail: $this->app->settings()->get('site_email'))] as $f) {
                 $this->add('build', $where, $f['message'], $edit, null, ['part' => (string) $c['type']], $f['id']);
             }
         }

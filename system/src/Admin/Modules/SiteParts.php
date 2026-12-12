@@ -189,7 +189,7 @@ final class SiteParts extends Module
         // a variant is shown on the first page it applies to
         $page = $target['row']['variant'] !== '' ? (json_decode((string) $target['row']['pages'], true) ?: [])[0] ?? null : null;
         $path = $page !== null ? (string) $this->db->value('SELECT slug FROM {pages} WHERE page_id = ?', [(int) $page]) : match ($type) {
-            'news_item' => ($seo = $this->db->value('SELECT slug FROM {news} WHERE visible = TRUE AND deleted_at IS NULL AND published_at <= NOW() AND language = ? ORDER BY published_at DESC LIMIT 1', [$language])) !== null ? 'news/' . $seo : 'news',
+            'news_item' => \Talea\Builder\NewsWrapper::previewPath($this->db, $language, false),
             'list' => 'news',
             'not_found' => 'this-page-does-not-exist',
             'form_link' => '_form/' . \Talea\Core\Testimonials::form($this->app)['public_id'],
@@ -197,9 +197,14 @@ final class SiteParts extends Module
         };
         $url = $this->app->url(($language !== '' ? $language . '/' : '') . $path);
 
+        // the canvas of a news item wrapper also works on a site without news (a sample), and offers its {{values}} as an item template does
+        $canvas = $type === 'news_item' && $page === null ? $this->app->url(($language !== '' ? $language . '/' : '') . \Talea\Builder\NewsWrapper::previewPath($this->db, $language, true)) : $url;
+
         return [
-            'url' => $url, 'preview' => $url . '?part=' . $type . '&build=draft&editor=1' . ($target['row']['variant'] !== '' ? '&variant=' . rawurlencode($target['row']['variant']) : ''),
+            'url' => $url, 'preview' => $canvas . '?part=' . $type . '&build=draft&editor=1' . ($target['row']['variant'] !== '' ? '&variant=' . rawurlencode($target['row']['variant']) : ''),
             'visible' => true, 'parts' => true,
+            'collection' => $type !== 'news_item' ? null : ['slug' => '', 'name' => t(BuilderSiteParts::TYPES[$type][0]), 'fields' => \Talea\Builder\NewsWrapper::builderFields(), 'detail' => false, 'builtin' => false,
+                'hint' => t('The news item – insert into text, image or link:')],
             'back' => $this->backToBuilder() ?? ['url' => $this->url(), 'text' => t('Site parts')], 'settings' => null, 'signature' => 'part:' . $type . ':' . $language . ($target['row']['variant'] !== '' ? ':' . $target['row']['variant'] : ''),
         ];
     }

@@ -19,8 +19,12 @@ final class SettingValues
         };
     }
 
-    /** The value of a settings field cleaned by its type (the grammar is described at Modules\Settings::FIELDS); null = invalid. */
-    public static function sanitize(string $type, string $value, bool $checked): ?string
+    /**
+     * The value of a settings field cleaned by its type (the grammar is described at Modules\Settings::FIELDS); null = invalid.
+     *
+     * @param string $language the site's default language: the day names opening hours may use
+     */
+    public static function sanitize(string $type, string $value, bool $checked, string $language = ''): ?string
     {
         [$kind, $parameter] = explode(':', $type, 2) + [1 => ''];
 
@@ -48,7 +52,7 @@ final class SettingValues
             'timezone' => in_array($value, \DateTimeZone::listIdentifiers(), true) ? $value : null,
             'pattern' => preg_match($parameter, $value) ? $value : null,
             'message' => mb_strlen($value) <= \Talea\Core\Messages::MAX && \Talea\Core\Messages::check($parameter, $value) === null ? str_replace("\r\n", "\n", $value) : null,
-            'hours' => \Talea\Front\Company::parseOpeningHours($value) !== null ? mb_substr(trim($value), 0, 1000) : null,
+            'hours' => \Talea\Front\Company::parseOpeningHours($value, $language) !== null ? mb_substr(trim($value), 0, 1000) : null,
             default => null,
         };
     }

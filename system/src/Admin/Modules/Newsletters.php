@@ -90,6 +90,24 @@ final class Newsletters extends Module
         return $this->back('The newsletter was saved.', 'edit', ['id' => $this->publicId($id)]);
     }
 
+    /** "Duplicate as a new draft" of any newsletter, also a sent one (Mailing::duplicate); opens the copy. */
+    protected function actionDuplicate(): Response
+    {
+        if (!$this->request->isPost()) {
+            return $this->back();
+        }
+        try {
+            $copy = Mailing::duplicate($this->app, $this->idParam());
+        } catch (\InvalidArgumentException $e) {
+            return $this->back(t($e->getMessage()), '', [], 'error');
+        }
+        if ($copy['notes'] !== []) {
+            $this->app->session->flash('info', implode(' ', array_map(fn (string $note): string => t($note), $copy['notes'])));
+        }
+
+        return $this->back('This is the copy, a new draft. Check who it goes to before you send it.', 'edit', ['id' => $this->publicId($copy['id'])]);
+    }
+
     /** The e-mail as subscribers get it, for the preview frame; links open in a new window. */
     protected function actionPreview(): Response
     {
@@ -219,6 +237,14 @@ final class Newsletters extends Module
         $languages = Language::additional($s) === [] ? [] : [Language::defaults($s), ...Language::additional($s)];
         $news = \Talea\Core\Extensions::isEnabled($s, 'news')
             ? $this->db->all('SELECT news_id, public_id, title, published_at, language FROM {news} WHERE visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL ORDER BY published_at DESC, news_id DESC LIMIT 40') : [];
+        // the chosen items come first, in their order, however old or not yet published: the browser sends the ticked boxes in the
+        // order of the list, so saving keeps them and their order, and adds newly ticked ones after them
+        $chosen = [];
+        foreach (\Talea\Core\Extensions::isEnabled($s, 'news') ? array_filter(explode(',', (string) $n['news_ids'])) : [] as $newsId) { // at most Mailing::MAX_NEWS
+            $chosen[] = $this->db->one('SELECT news_id, public_id, title, published_at, language, CASE WHEN visible = TRUE AND published_at <= NOW() THEN 0 ELSE 1 END AS unpublished FROM {news} WHERE news_id = ? AND deleted_at IS NULL', [(int) $newsId]);
+        }
+        $chosen = array_column(array_filter($chosen), null, 'news_id');
+        $news = array_values($chosen + array_column($news, null, 'news_id'));
 
         // who it can go to and how many each audience is now (the person confirms the number of the saved audience)
         $audiences = [];

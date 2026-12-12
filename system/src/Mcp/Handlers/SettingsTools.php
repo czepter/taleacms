@@ -151,7 +151,7 @@ trait SettingsTools
                 $errors[$key] = 'In agency mode only the operator can change the "Created and maintained by" card.';
                 continue;
             }
-            $clean = preg_match(self::MCP_SETTINGS, $key) && is_scalar($value) ? \Talea\Admin\Modules\Settings::verifyValue($key, is_bool($value) ? ($value ? '1' : '0') : (string) $value) : null;
+            $clean = preg_match(self::MCP_SETTINGS, $key) && is_scalar($value) ? \Talea\Admin\Modules\Settings::verifyValue($key, is_bool($value) ? ($value ? '1' : '0') : (string) $value, \Talea\Core\Language::defaults($siteSettings)) : null;
             if ($clean !== null && $message !== null && \Talea\Core\Messages::isTemplate($siteSettings, $key, $clean)) {
                 $clean = ''; // the template itself is no own text
             }

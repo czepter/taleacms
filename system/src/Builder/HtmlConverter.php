@@ -43,7 +43,7 @@ final class HtmlConverter
     /**
      * @param bool $admin a Custom HTML element may be created (for SVG and embedded maps)
      * @param list<array{kind: string, html: string, host: string}> $widgets the widgets behind the markers of an imported page
-     * @return array{build: array<string, mixed>, classes: array<string, string>, class_styles: array<string, array<string, array<string, string>>>, notes: list<string>}
+     * @return array{build: array<string, mixed>, classes: array<string, string>, class_styles: array<string, array<string, mixed>>, notes: list<string>}
      */
     public static function convert(string $html, bool $admin = false, array $widgets = []): array
     {
@@ -652,7 +652,8 @@ final class HtmlConverter
 
     /**
      * Rules ".class { … }" from <style> become shared classes. ".class:hover" and @media (max-width: …) are converted to class
-     * states (hover, tablet up to 1023 px, mobile up to 767 px) – the declarations that have a counterpart in the builder style. The rest is reported.
+     * states (hover, tablet up to 1023 px, mobile up to 767 px): declarations with a counterpart in the builder style as its
+     * properties, other safe ones as the state's own CSS (Style::STATE_CSS). The rest is reported.
      */
     private function styles(string $css): void
     {
@@ -726,7 +727,7 @@ final class HtmlConverter
         };
     }
 
-    /** Declarations into a class state (hover, tablet…) as style properties; what cannot be converted is reported. */
+    /** Declarations into a class state (hover, tablet…): style properties, else the state's own CSS; what is not allowed is reported. */
     private function addClassState(string $className, string $state, string $declarations): void
     {
         if (!isset(Style::STATUSES[$state])) {
@@ -734,17 +735,32 @@ final class HtmlConverter
         }
         $sizeWord = false; // background-size and background-repeat share one style word: a size read in this rule is kept, the pattern is left out
         $repeatAt = null;
-        foreach (preg_split('/;(?![^(]*\))/', $declarations) ?: [] as $d) {
+        foreach (Style::splitDeclarations($declarations) as $d) {
             if (!str_contains($d, ':')) {
                 continue;
             }
             [$property, $value] = array_map('trim', explode(':', $d, 2));
-            $properties = Style::fromCss($property, $value);
+            $property = strtolower($property);
+            // own declarations follow the properties in the rule: a property that the same one or a shorthand of it kept
+            // earlier would override has to stay after it
+            $own = (string) ($this->classStyles[$className][Style::STATE_CSS][$state] ?? '');
+            $follows = array_filter(Style::splitDeclarations($own), function (string $kept) use ($property): bool {
+                $earlier = (string) strstr($kept, ':', true);
+
+                return $earlier === $property || str_starts_with($property, $earlier . '-') || str_starts_with($earlier, $property . '-');
+            }) !== [];
+            $properties = $follows ? null : Style::fromCss($property, $value);
             if ($properties === null) {
-                $this->messages[] = 'Class .' . $className . ' (' . $state . '): the builder cannot do the declaration “' . mb_substr(trim($d), 0, 60) . '” in this state – left out.';
+                $discarded = [];
+                $safe = Style::stateCss($d, $discarded);
+                if ($safe !== '') {
+                    $this->classStyles[$className][Style::STATE_CSS][$state] = trim($own . ' ' . $safe);
+                }
+                if ($discarded !== []) {
+                    $this->messages[] = 'Class .' . $className . ' (' . $state . '): the declaration “' . mb_substr(trim($d), 0, 60) . '” is not allowed – left out.';
+                }
                 continue;
             }
-            $property = strtolower($property);
             if ($property === 'background-size') {
                 $sizeWord = true;
                 if ($repeatAt !== null) {

@@ -94,6 +94,12 @@ $rowsDone = array_sum(array_map(fn (array $v): int => (int) ($v['ok'] ?? 0) + (i
 <?php endforeach ?>
 </ul></details>
 <?php endif ?>
+<p><?= e(t('An export never carries these – set them up on this site:')) ?></p>
+<ul>
+<?php foreach (Talea\Core\SiteExport::NOT_CARRIED as $item => $settings): ?>
+	<li><?= e(t($item)) ?></li>
+<?php endforeach ?>
+</ul>
 <p><?= e(t('The state before the import is in backup %s (Settings → Backups). Check the site, then delete the export file – it is no longer needed.', $state['backup'])) ?></p>
 <p class="navigation-row"><a class="navigation" href="<?= e($app->url('')) ?>"><?= e(t('View site')) ?></a> <a class="navigation" href="<?= e($module->url()) ?>"><?= e(t('Back to Import and export')) ?></a></p>
 <?php endif ?>

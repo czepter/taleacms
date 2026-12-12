@@ -78,7 +78,7 @@ class Settings extends Module
         'address' => ['maintenance' => 'flag', 'maintenance_text' => 'text', 'indexing' => 'flag', 'redirect_to_site_url' => 'flag'],
         'seo' => [
             'schema_org' => 'flag', 'share_image' => 'text', 'share_image_auto' => 'flag', 'verification_google' => 'pattern:/^[A-Za-z0-9_-]{0,100}$/',
-            'verification_bing' => 'pattern:/^[A-Za-z0-9]{0,64}$/', 'robots_extra' => 'lines', 'ai_crawlers' => 'choice:allow|block', 'url_slash' => 'choice:none|slash|html', 'llms_txt' => 'flag', 'markdown_versions' => 'flag', 'indexnow' => 'flag',
+            'verification_bing' => 'pattern:/^[A-Za-z0-9]{0,64}$/', 'robots_extra' => 'lines', 'ai_crawlers' => 'choice:allow|search_only|block', 'url_slash' => 'choice:none|slash|html', 'llms_txt' => 'flag', 'markdown_versions' => 'flag', 'indexnow' => 'flag',
             'security_contact' => 'pattern:#^([^\s@<>]+@[^\s@<>]+\.[a-z]{2,}|https://[^\s<>]+)?$#i',
         ],
         // title templates and the like have no screen on the SEO tab yet; kept apart so saving that tab never switches their flags off. Types for checking values from the Claude connection
@@ -263,7 +263,7 @@ class Settings extends Module
             'connected' => $this->request->get('connected') === '1',
             'invalidFields' => $invalid['fields'],
             'values' => $invalid['values'] + $values,
-            'checks' => $tab === 'health' ? Health::checks($this->app) : [],
+            'checks' => $tab === 'health' ? Health::checks($this->app, true) : [],
             'remoteStatus' => RemoteBackup::cleanStatus($settings, $settings->get('remote_backup_status')),
             'mediaStatus' => RemoteBackup::cleanStatus($settings, $settings->get('remote_media_status')),
             'tasksToken' => $settings->get('tasks_token'),
@@ -377,7 +377,7 @@ class Settings extends Module
                 $value = (string) $this->db->internalId('pages', $value); // the form carries the public id of the page (0 = news listing)
             }
             $value = str_starts_with($type, 'message:') && Messages::isTemplate($settings, $key, $value) ? '' : $value; // still the template: no own text
-            $clean = SettingValues::sanitize($type, $value, $this->request->postBool($key));
+            $clean = SettingValues::sanitize($type, $value, $this->request->postBool($key), \Talea\Core\Language::defaults($settings));
             if ($clean !== null && $key === 'news_slug' && \Talea\Core\Routes::slugError($clean, $this->db) !== null) {
                 $clean = null; // the hint under the field lists what is not allowed
             }
@@ -505,7 +505,7 @@ class Settings extends Module
             return $this->back(t('Backup %s is ready, but the off-site copy could not be uploaded: %s', $file, t($remote)), '', ['tab' => 'backups'], 'error');
         }
         // the media go along (only new and changed files); what does not fit in this request continues in the background
-        $media = \Talea\Core\RemoteBackup::syncMedia($this->app->settings(), 20);
+        $media = \Talea\Core\RemoteBackup::syncMedia($this->app->settings(), 20, true); // files left out before are tried again
         if ($media !== null) {
             return $this->back(t('Backup %s is ready, but the media could not be copied: %s', $file, t($media)), '', ['tab' => 'backups'], 'error');
         }
@@ -865,8 +865,9 @@ class Settings extends Module
     /**
      * A settings value validated the same way as in the admin form (for MCP). null = unknown key or invalid value.
      * Switches take yes/no, on/off, true/false, 1/0 (SettingValues::flag); any other word is invalid, never "off".
+     * $language: the site's default language, for the day names of opening hours.
      */
-    public static function verifyValue(string $key, string $value): ?string
+    public static function verifyValue(string $key, string $value, string $language = ''): ?string
     {
         $type = self::fieldType($key);
         if ($type === null || str_starts_with($type, 'secret') || str_starts_with($type, 'list')) {
@@ -877,6 +878,6 @@ class Settings extends Module
             return SettingValues::flag($value);
         }
 
-        return SettingValues::sanitize($type, trim($value), false);
+        return SettingValues::sanitize($type, trim($value), false, $language);
     }
 }

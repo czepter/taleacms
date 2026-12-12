@@ -2926,3 +2926,26 @@ form:not(:has(input[name=from][value=""]:checked)) .site-design { display: none;
 .fleet-month .fleet-day { font-size: 12px; color: var(--text-weak); }
 .fleet-group > summary .badge { margin-inline-start: auto; }
 .fleet-group table { margin-block: 8px 16px; }
+
+/* Pages → Change the texts: one column for a phone, 16px fields (phones zoom into smaller ones) */
+.page-texts-intro { max-width: 760px; color: var(--text-weak); }
+.page-texts-intro strong { color: var(--text); }
+.page-texts { max-width: 760px; }
+.page-texts section + section { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
+.page-texts h2 { margin: 0 0 16px; font-size: 18px; overflow-wrap: anywhere; }
+.page-texts-number { display: block; font-size: 13px; font-weight: 400; color: var(--text-weak); }
+.page-texts-field { margin-bottom: 18px; }
+.page-texts-field > label, .page-texts-label { display: block; margin: 0 0 6px; font-weight: 600; }
+.page-texts-field .textfield, .page-texts-field .textbox, .page-texts-field .editor-surface { box-sizing: border-box; width: 100%; font-size: 16px; }
+.page-texts-field .textfield { min-height: 44px; }
+.page-texts-field textarea.textbox:not(.editor-field) { display: block; min-height: 0; field-sizing: content; }
+.page-texts-rich > textarea.textbox { display: none; } /* HTML is never shown: the small editor takes its place, without JavaScript it goes back as it is */
+.page-texts-rich .editor-tools button { min-width: 40px; min-height: 40px; }
+.page-texts-rich .editor-small .editor-surface { min-height: 48px; padding: 10px 12px; font-family: inherit; line-height: 1.55; }
+.page-texts .textfield:not(:placeholder-shown) ~ .page-texts-empty { display: none; } /* what an emptied text means, only while it is empty */
+.page-texts-elsewhere { margin: 0; color: var(--text-weak); overflow-wrap: anywhere; }
+.page-texts-now { margin: 6px 0 0; padding: 8px 12px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+.page-texts-save { position: sticky; bottom: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 24px; padding: 12px 0; border-top: 1px solid var(--line); background: var(--surface); }
+.page-texts-save button { min-height: 44px; }
+.page-texts-save .help { flex-basis: 100%; margin: 0; }
+html:has(.page-texts-save) { scroll-padding-block: 80px 120px; } /* a focused field never ends up under the header or the save bar */

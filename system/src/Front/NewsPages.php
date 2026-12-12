@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Talea\Front;
 
+use Talea\Builder\NewsWrapper;
 use Talea\Core\App;
 use Talea\Core\Language;
 use Talea\Core\Response;
@@ -21,6 +22,7 @@ final class NewsPages
 
     public function showNewsList(bool $home = false): Response
     {
+        [$this->frame->isNewsList, $this->frame->isHome] = [true, $home];
         $pageNumber = max(1, $this->app->request->getInt('page', 1));
         [$news, $total] = $this->news->listPublished($pageNumber);
         if (!$home) {
@@ -81,6 +83,13 @@ final class NewsPages
         $auth = $this->app->auth();
         $preview = $this->app->request->get('preview') === '1' && $auth->hasModule('news');
         $newsItem = $this->news->bySlug($seo, $preview);
+        if ($newsItem === null && $seo === NewsWrapper::SAMPLE_SLUG && $this->app->request->get('part') === 'news_item' && $this->app->request->get('build') === 'draft'
+            && ($auth->isAdmin() || $this->kernel->canSeeDraft('part:news_item:' . Language::siteColumn()))) {
+            // the builder of the wrapper on a site without news: a sample to design on (NewsWrapper::previewPath)
+            [$content, $meta] = $this->newsContent(NewsWrapper::sample());
+
+            return $this->frame->page(t('News'), $content, ['noindex' => true] + $meta);
+        }
         if ($newsItem !== null && $preview && ($authors = $auth->managedAuthors()) !== null && !in_array((int) $newsItem['author_id'], $authors, true)) {
             $preview = false;
             $newsItem = $this->news->bySlug($seo); // someone else's item: only if it is published
@@ -114,12 +123,7 @@ final class NewsPages
         $newsItem = (new NewsText($this->app))->complete($newsItem);
         $newsItem['tags'] = $this->app->db()->all('SELECT s.name, s.slug FROM {tags} s JOIN {news_tags} cs ON cs.tag_id = s.tag_id WHERE cs.news_id = ? ORDER BY s.name', [$newsItem['news_id']]);
 
-        $content = $this->frame->view->render('news-item', [
-            // what the editor wrote; the item itself stays as it is for the description and structured data
-            'newsItem' => array_map(PageFrame::authored(...), array_filter(array_intersect_key($newsItem, ['intro' => 1, 'text' => 1, 'faq_html' => 1, 'image_caption_html' => 1]), is_string(...))) + $newsItem,
-            'url' => $this->app->url(...),
-            'souvisejici' => $this->app->settings()->bool('related_news_auto') ? $this->news->similar($newsItem) : [],
-        ]);
+        [$content, $wrapper] = $this->newsContent($newsItem, $this->app->settings()->bool('related_news_auto') ? $this->news->similar($newsItem) : []);
 
         return $this->frame->page($newsItem['seo_title'] !== '' ? $newsItem['seo_title'] : $newsItem['title'], $content, [
             'article' => $newsItem,
@@ -128,8 +132,24 @@ final class NewsPages
             'image' => $newsItem['image'],
             'noindex' => (bool) $newsItem['noindex'],
             'type' => 'article',
-            'part' => 'news_item',
-        ] + $this->frame->seoMeta('news', $newsItem, ['category' => (string) $newsItem['category_name']]));
+        ] + $wrapper + $this->frame->seoMeta('news', $newsItem, ['category' => (string) $newsItem['category_name']]));
+    }
+
+    /**
+     * The news item as its view prints it, and what its wrapper needs: the values it may place itself and the news item
+     * without its header and cover (Builder\NewsWrapper).
+     *
+     * @param array<string, mixed> $newsItem
+     * @param list<array<string, mixed>> $related
+     * @return array{0: string, 1: array<string, mixed>} content and meta for PageFrame::page()
+     */
+    private function newsContent(array $newsItem, array $related = []): array
+    {
+        // what the editor wrote, its add-on tokens run once for both renders; the item itself stays as it is for the description and structured data
+        $shown = array_map(PageFrame::authored(...), array_filter(array_intersect_key($newsItem, ['intro' => 1, 'text' => 1, 'faq_html' => 1, 'image_caption_html' => 1]), is_string(...))) + $newsItem;
+        $render = fn (bool $header): string => $this->frame->view->render('news-item', ['newsItem' => $shown, 'url' => $this->app->url(...), 'souvisejici' => $related, 'header' => $header]);
+
+        return [$render(true), ['part' => 'news_item', 'news_item' => ['values' => NewsWrapper::values($newsItem, $this->app->url(...)), 'without_header' => fn (): string => $render(false)]]];
     }
 
     public function search(): Response

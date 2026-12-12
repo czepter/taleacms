@@ -139,7 +139,7 @@ final class PagesFlowTest extends SiteTestCase
         $body = $this->visitor()->get('/')->body;
         $this->assertStringContainsString('tl-languages-select--up tl-languages-element', $body, 'language switcher element in the footer (menu upwards)');
         $this->assertStringContainsString('hreflang="cs" lang="cs"', $body, 'language switcher links the translation');
-        $this->assertStringContainsString('image/web.js', $body, 'web.js for the browser language');
+        $this->assertStringContainsString('image/language.js', $body, 'the script for the browser language');
 
         $site->mcp('save_build', ['part' => 'header', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'tag' => 'header', 'children' => [['type' => 'navigation', 'content' => ['language_switcher' => false]], ['type' => 'navigation', 'content' => ['menu' => 'footer']]]]]]]);
         $this->noCache();

@@ -21,6 +21,14 @@ final class PageContent extends Element
     public const array HTML_TAGS = ['div', 'article'];
     public const bool PARTS_ONLY = true;
 
+    public static function properties(): array
+    {
+        return [
+            // only in the News item wrapper (NewsWrapper) – the builder offers it only there (Admin\BuilderActions)
+            'without_header' => ['type' => 'boolean', 'label' => 'Leave out the news item’s title, date, category, author and cover – the wrapper places them with {{title}}, {{date}}, {{category}} and {{image}}', 'default' => false],
+        ];
+    }
+
     public static function baseCss(): string
     {
         // in the wrapper, more sections follow right below the content – the layout's "at least full screen" height does not belong here

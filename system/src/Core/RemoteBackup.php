@@ -33,6 +33,30 @@ final class RemoteBackup
     /** Seconds between background runs of the media copy when nothing is waiting. */
     private const int MEDIA_INTERVAL = 3600;
 
+    /** Seconds before the next background run after one that failed while files still wait. */
+    private const int RETRY_INTERVAL = 300;
+
+    /** After this many failures a media file is left out: tried once per GIVEN_UP_PAUSE, again when it changes or by “Create backup now”. */
+    public const int COPY_TRIES = 3;
+
+    /** Seconds between two tries of a file that was left out. */
+    public const int GIVEN_UP_PAUSE = 86400;
+
+    /** Files refused one after another that end a run. */
+    private const int REFUSED_IN_ROW = 3;
+
+    /** The code of an upload exception that may concern only the one file; any other error is the target's and ends the run. */
+    public const int FILE_REFUSED = 1;
+
+    /** The cURL errors of a transfer that broke after it had begun: partial file, time-out, empty answer, sending, receiving. */
+    private const array BROKEN_TRANSFER = [18, 28, 52, 55, 56];
+
+    /** The tiny file that shows whether a storage that refused a file takes files at all. */
+    public const string CHECK_FILE = 'media/talea-check.tmp';
+
+    /** The middle part of remote_media_status when everything but the left-out files is copied. */
+    private const string SKIPPED_PATTERN = '/^ok, (\d+) file\(s\) could not be copied$/';
+
     /**
      * A failure of the off-site copy as one short line that is safe to show and to store: the passwords and the user name
      * of the target, credentials in an address, e-mail addresses and the install folder are gone. Pure and idempotent, so a
@@ -71,7 +95,7 @@ final class RemoteBackup
      */
     public static function cleanStatus(Settings $s, string $status): string
     {
-        if (!preg_match('/^([^|]*)\|(.*?)(\|\d+)?$/su', $status, $m) || in_array($m[2], ['', 'ok'], true)) {
+        if (!preg_match('/^([^|]*)\|(.*?)(\|\d+)?$/su', $status, $m) || in_array($m[2], ['', 'ok'], true) || preg_match(self::SKIPPED_PATTERN, $m[2]) === 1) {
             return $status;
         }
 
@@ -214,20 +238,25 @@ final class RemoteBackup
     /**
      * Incremental copy of media/ to the same target as the database backups (1.8), into its folder media/. Only new and
      * changed files go (a manifest remembers what is there); a file deleted on the site stays in the copy. It runs for
-     * at most $seconds and continues next time. Status: remote_media_status = "Y-m-d H:i|ok or error|files waiting".
+     * at most $seconds and continues next time. Status: remote_media_status = "Y-m-d H:i|ok, "ok, N file(s) could not be
+     * copied" or error|files waiting" (copyState).
+     *
+     * A file that cannot be uploaded does not stop the others: it goes to the end of the queue and after COPY_TRIES failures it
+     * is left out, then tried once a day, when it changes, or with $again (“Create backup now”). A target that takes nothing
+     * must not use up the tries of every file, so an error of the connection or of the whole target (an exception without the
+     * code FILE_REFUSED) ends the run and counts for no file, REFUSED_IN_ROW refusals in a row end the run, and refusals count
+     * only when the target then takes a tiny test file.
      *
      * @return string|null error text, null = done or nothing to do
      */
-    public static function syncMedia(Settings $s, int $seconds = 20): ?string
+    public static function syncMedia(Settings $s, int $seconds = 20, bool $again = false): ?string
     {
         if (!self::isOn($s) || !$s->bool('backup_media')) {
             return null;
         }
         $target = self::target($s);
-        $manifest = is_file(self::MEDIA_MANIFEST) ? json_decode((string) file_get_contents(self::MEDIA_MANIFEST), true) : null;
-        if (!is_array($manifest) || ($manifest['target'] ?? '') !== $target) {
-            $manifest = ['target' => $target, 'files' => []]; // a new target gets everything
-        }
+        $stored = is_file(self::MEDIA_MANIFEST) ? json_decode((string) file_get_contents(self::MEDIA_MANIFEST), true) : null;
+        $manifest = is_array($stored) && ($stored['target'] ?? '') === $target ? $stored : ['target' => $target, 'files' => []]; // a new target gets everything
         $pending = [];
         foreach (SiteExport::mediaFiles() as $path => $size) {
             $signature = $size . ':' . (int) @filemtime(TALEA_ROOT . '/' . $path);
@@ -235,50 +264,213 @@ final class RemoteBackup
                 $pending[$path] = $signature;
             }
         }
+        $notes = self::failedNotes($manifest, $pending);
+        // a file left out long ago does not hide a new failure
+        $failedBefore = array_filter($notes, fn (array $note): bool => $note['tries'] < self::COPY_TRIES) !== [];
+        if ($again) {
+            $notes = array_map(fn (array $note): array => ['tries' => 0] + $note, $notes);
+        }
+        $waiting = self::copyOrder($pending, $notes, time());
+        $failed = []; // path => error, in this run
+        $counted = []; // path => true: the failure is the file's, not the target's
         $error = null;
-        $done = 0;
-        if ($pending !== []) {
+        if ($waiting !== []) {
             $start = microtime(true);
+            $path = '';
             try {
-                [$put, $close] = self::open($s);
+                [$put, $close, $delete] = self::open($s);
                 try {
-                    foreach ($pending as $path => $signature) {
+                    $refused = [];
+                    $inRow = 0;
+                    foreach ($waiting as $path => $signature) {
                         if (microtime(true) - $start > $seconds) {
                             break;
                         }
-                        $put($path, TALEA_ROOT . '/' . $path);
+                        $local = TALEA_ROOT . '/' . $path;
+                        clearstatcache(true, $local);
+                        if (!is_file($local)) {
+                            unset($waiting[$path]); // deleted since the list was made
+                            continue;
+                        }
+                        if (!is_readable($local)) {
+                            $failed[$path] = t('A file of the site cannot be read – check its permissions.');
+                            $counted[$path] = true;
+                            continue;
+                        }
+                        try {
+                            $put($path, $local);
+                        } catch (\RuntimeException $e) {
+                            if ($e->getCode() !== self::FILE_REFUSED) {
+                                throw $e;
+                            }
+                            $failed[$path] = $e->getMessage();
+                            $refused[$path] = true;
+                            if (++$inRow >= self::REFUSED_IN_ROW) {
+                                break;
+                            }
+                            continue;
+                        }
+                        $inRow = 0;
                         $manifest['files'][$path] = $signature;
-                        $done++;
+                        unset($waiting[$path], $notes[$path]);
+                    }
+                    if ($refused !== [] && self::takesFiles($put, $delete)) {
+                        $counted += $refused;
                     }
                 } finally {
                     $close();
                 }
             } catch (\Throwable $e) {
-                $error = self::clean($s, $e->getMessage());
+                $error = $e->getMessage();
+                if ($path !== '' && isset($waiting[$path])) {
+                    $failed[$path] = $error; // not counted, but another file is first next time
+                }
             }
+        }
+        foreach ($failed as $path => $message) {
+            $isCounted = isset($counted[$path]);
+            $tries = min(self::COPY_TRIES, ($notes[$path]['tries'] ?? 0) + ($isCounted ? 1 : 0));
+            $last = $isCounted ? time() : ($notes[$path]['last'] ?? 0);
+            unset($notes[$path]);
+            $notes[$path] = ['signature' => $pending[$path], 'tries' => $tries, 'last' => $last]; // to the end of the queue
+            if ($isCounted && $tries >= self::COPY_TRIES) {
+                unset($waiting[$path]); // left out
+            } else {
+                $error ??= $message;
+            }
+        }
+        $manifest['failed'] = $notes;
+        if ($notes === []) {
+            unset($manifest['failed']);
+        }
+        if ($manifest !== $stored) {
             if (!is_dir(Backup::FOLDER)) {
                 @mkdir(Backup::FOLDER, 0775, true);
             }
             file_put_contents(self::MEDIA_MANIFEST, (string) json_encode($manifest, JSON_UNESCAPED_SLASHES), LOCK_EX);
         }
-        $failing = !in_array(explode('|', $s->get('remote_media_status'))[1] ?? '', ['', 'ok'], true);
-        $s->set('remote_media_status', date('Y-m-d H:i') . '|' . ($error ?? 'ok') . '|' . (count($pending) - $done));
+        $failing = $failedBefore || self::copyState($s->get('remote_media_status'))['result'] === 'failed';
+        $skipped = count(array_filter($notes, fn (array $note): bool => $note['tries'] >= self::COPY_TRIES));
+        $error = $error === null ? null : self::clean($s, $error);
+        $text = $error ?? ($skipped === 0 ? 'ok' : 'ok, ' . $skipped . ' file(s) could not be copied');
+        $s->set('remote_media_status', date('Y-m-d H:i') . '|' . $text . '|' . count($waiting));
         if ($error !== null && !$failing) {
-            // once when the copy starts failing, not on every hourly retry
+            // once when the copy starts failing, not on every retry
             Events::record($s->db(), 'backup.failed', 'error', t('The off-site copy of the media failed: %s', $error), ['offsite' => true, 'media' => true]);
         }
 
         return $error;
     }
 
-    /** From background tasks: at most once an hour, or right away while files are still waiting. */
+    /**
+     * The failed files of the manifest that are still the same file – one that changed, was copied or is gone from the site
+     * starts again with no failures. Pure.
+     *
+     * @param array<string, mixed> $manifest
+     * @param array<string, string> $pending path => signature
+     * @return array<string, array{signature: string, tries: int, last: int}>
+     */
+    public static function failedNotes(array $manifest, array $pending): array
+    {
+        $notes = [];
+        foreach ((array) ($manifest['failed'] ?? []) as $path => $note) {
+            if (is_array($note) && isset($pending[$path]) && ($note['signature'] ?? '') === $pending[$path]) {
+                $notes[$path] = ['signature' => $pending[$path], 'tries' => max(0, (int) ($note['tries'] ?? 0)), 'last' => (int) ($note['last'] ?? 0)];
+            }
+        }
+
+        return $notes;
+    }
+
+    /**
+     * The order of an upload: the files that have not failed, then the failed ones, the longest waiting first; a left-out one
+     * only when GIVEN_UP_PAUSE passed since its last try. Pure.
+     *
+     * @param array<string, string> $pending path => signature
+     * @param array<string, array{signature: string, tries: int, last: int}> $notes failedNotes()
+     * @return array<string, string>
+     */
+    public static function copyOrder(array $pending, array $notes, int $now): array
+    {
+        $again = array_filter($notes, fn (array $note): bool => $note['tries'] < self::COPY_TRIES || $now - $note['last'] >= self::GIVEN_UP_PAUSE);
+
+        return array_diff_key($pending, $notes) + array_map(fn (array $note): string => $note['signature'], $again);
+    }
+
+    /** Does the target take a tiny file? Deleted again; a target that refuses deletion keeps it and the next check overwrites it. */
+    private static function takesFiles(callable $put, callable $delete): bool
+    {
+        $local = Backup::FOLDER . '/.upload-' . bin2hex(random_bytes(6)) . '.tmp';
+        try {
+            if ((!is_dir(Backup::FOLDER) && !@mkdir(Backup::FOLDER, 0775, true)) || @file_put_contents($local, "Talea checks that the storage takes files.\n") === false) {
+                return false;
+            }
+            $put(self::CHECK_FILE, $local);
+        } catch (\Throwable) {
+            return false;
+        } finally {
+            @unlink($local);
+        }
+        try {
+            $delete(self::CHECK_FILE);
+        } catch (\Throwable) {
+            // it stays there
+        }
+
+        return true;
+    }
+
+    /**
+     * What remote_media_status says. result: '' (no copy yet) | ok | skipped (all but the left-out files) | failed. Pure.
+     *
+     * @return array{at: string, result: string, text: string, waiting: int, skipped: int}
+     */
+    public static function copyState(string $status): array
+    {
+        [$at, $text, $waiting] = explode('|', $status, 3) + [1 => '', 2 => '0'];
+        $skipped = preg_match(self::SKIPPED_PATTERN, $text, $m) === 1 ? (int) $m[1] : 0;
+
+        return ['at' => $at, 'result' => $skipped > 0 ? 'skipped' : ($text === '' || $text === 'ok' ? $text : 'failed'), 'text' => $text, 'waiting' => (int) $waiting, 'skipped' => $skipped];
+    }
+
+    /** The first left-out media file, '' = none. */
+    public static function firstSkipped(): string
+    {
+        $manifest = is_file(self::MEDIA_MANIFEST) ? json_decode((string) file_get_contents(self::MEDIA_MANIFEST), true) : null;
+        foreach ((array) ($manifest['failed'] ?? []) as $path => $note) {
+            if (is_array($note) && (int) ($note['tries'] ?? 0) >= self::COPY_TRIES) {
+                return (string) $path;
+            }
+        }
+
+        return '';
+    }
+
+    /** What is wrong with the media copy, for System status; null = nothing. The file is named only where $details may be shown. */
+    public static function mediaProblem(Settings $s, bool $details): ?string
+    {
+        if (!self::isOn($s) || !$s->bool('backup_media')) {
+            return null;
+        }
+        $copy = self::copyState($s->get('remote_media_status'));
+
+        return match (true) {
+            $copy['result'] === 'skipped' && $details && ($first = self::firstSkipped()) !== '' => t('media: %d file(s) could not be copied, the first is %s', $copy['skipped'], $first),
+            $copy['result'] === 'skipped' => t('media: %d file(s) could not be copied', $copy['skipped']),
+            $copy['result'] === 'failed' => t('media: the last attempt %s failed', $copy['at']),
+            default => null,
+        };
+    }
+
+    /** From background tasks: at most once an hour, right away while files are still waiting, a few minutes after an error. */
     public static function syncMediaInBackground(Settings $s, int $seconds): void
     {
         if (!self::isOn($s) || !$s->bool('backup_media')) {
             return;
         }
-        $waiting = (int) (explode('|', $s->get('remote_media_status'))[2] ?? 0);
-        if ($waiting === 0 && time() - $s->int('media_sync_check') < self::MEDIA_INTERVAL) {
+        $copy = self::copyState($s->get('remote_media_status'));
+        $pause = $copy['waiting'] === 0 ? self::MEDIA_INTERVAL : ($copy['result'] === 'failed' ? self::RETRY_INTERVAL : 0);
+        if (time() - $s->int('media_sync_check') < $pause) {
             return;
         }
         $s->set('media_sync_check', (string) time());
@@ -318,9 +510,10 @@ final class RemoteBackup
             curl_setopt_array($ch, self::ftpOptions($s->get('backup_user'), $s->get('backup_password'), $f, (int) filesize($local)));
             $ok = curl_exec($ch);
             $error = curl_error($ch);
+            $refused = self::ftpsFileRefused(curl_errno($ch), (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), curl_getinfo($ch, CURLINFO_PRETRANSFER_TIME) > 0);
             fclose($f);
             if ($ok === false) {
-                throw new \RuntimeException('The file could not be uploaded to the FTP server ' . $host . ($error !== '' ? ': ' . $error : '') . '.');
+                throw new \RuntimeException('The file could not be uploaded to the FTP server ' . $host . ($error !== '' ? ': ' . $error : '') . '.', $refused ? self::FILE_REFUSED : 0);
             }
         };
 
@@ -345,7 +538,7 @@ final class RemoteBackup
      */
     public static function ftpDeleteOptions(string $user, string $password, string $folder, string $name): array
     {
-        if (preg_match(self::COPY_NAME, $name) !== 1 || preg_match('/[\x00-\x1f]/', $folder) === 1) {
+        if ((preg_match(self::COPY_NAME, $name) !== 1 && $name !== self::CHECK_FILE) || preg_match('/[\x00-\x1f]/', $folder) === 1) {
             throw new \InvalidArgumentException('Only the backups of this site are deleted.');
         }
         $path = trim(trim($folder, '/') . '/' . $name, '/');
@@ -360,6 +553,27 @@ final class RemoteBackup
             CURLOPT_CONNECTTIMEOUT => 15, CURLOPT_TIMEOUT => 60,
             CURLOPT_RETURNTRANSFER => true,
         ];
+    }
+
+    /**
+     * Can a failed FTPS upload be the fault of this one file – its name or folder refused (cURL 25 and 9), or the transfer broken
+     * after it had begun? A failed connection, sign-in or certificate, a closing server (421) and a full disk or quota (452, 552)
+     * concern every file. Pure.
+     */
+    public static function ftpsFileRefused(int $errno, int $reply, bool $sending): bool
+    {
+        return !in_array($reply, [421, 452, 552], true) && (in_array($errno, [9, 25], true) || ($sending && in_array($errno, self::BROKEN_TRANSFER, true)));
+    }
+
+    /**
+     * The same for S3: the storage refused the request (4xx, 500), or the transfer broke after it had begun. A failed connection,
+     * a redirect, "slow down" (429), an overloaded storage (502–504) and a full one (a quota) concern every file. Whether a refusal
+     * was about the file (a 403 may be either) is found out by takesFiles(). Pure.
+     */
+    public static function s3FileRefused(int $status, string $errorCode, int $errno, bool $sending): bool
+    {
+        return $status >= 400 ? $status <= 500 && $status !== 429 && stripos($errorCode, 'quota') === false
+            : $status < 200 && $sending && in_array($errno, self::BROKEN_TRANSFER, true);
     }
 
     public static function ftpUrl(string $host, string $folder, string $remote): string
@@ -421,12 +635,13 @@ final class RemoteBackup
             $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
             fclose($f);
             if ($code < 200 || $code >= 300) {
-                throw new \RuntimeException('The storage rejected the upload (code ' . $code . ')' . (preg_match('#<Message>([^<]+)#', $response, $m) ? ': ' . $m[1] : ($code === 0 ? ': could not connect' : '')) . '.');
+                $refused = self::s3FileRefused($code, preg_match('#<Code>([^<]+)</Code>#', $response, $c) === 1 ? $c[1] : '', curl_errno($ch), curl_getinfo($ch, CURLINFO_PRETRANSFER_TIME) > 0);
+                throw new \RuntimeException('The storage rejected the upload (code ' . $code . ')' . (preg_match('#<Message>([^<]+)#', $response, $m) ? ': ' . $m[1] : ($code === 0 ? ': could not connect' : '')) . '.', $refused ? self::FILE_REFUSED : 0);
             }
         };
 
         $delete = function (string $name) use ($s, $host, $bucket, $base): void {
-            if (preg_match(self::COPY_NAME, $name) !== 1) {
+            if (preg_match(self::COPY_NAME, $name) !== 1 && $name !== self::CHECK_FILE) {
                 throw new \InvalidArgumentException('Only the backups of this site are deleted.');
             }
             $uri = '/' . implode('/', array_map(rawurlencode(...), explode('/', $bucket . '/' . $name)));
