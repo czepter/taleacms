@@ -26,4 +26,32 @@ final class RoutesTest extends TestCase
         $this->assertSame(['This URL is used by the system, choose another one.', 'This URL is used by the system, choose another one.', 'This URL is used by the system, choose another one.', 'This URL is used by the system, choose another one.', null, null, null], [Routes::systemSlugError('mcp'), Routes::systemSlugError('en'), Routes::systemSlugError('Blog'), Routes::systemSlugError('a/b'), Routes::systemSlugError('blog'), Routes::systemSlugError('news'), Routes::systemSlugError('')], 'Routes: the news address must not be a system path or have a bad shape');
         Routes::setNewsSlug(null);
     }
+
+    public function testNormalizeLink(): void
+    {
+        $origin = 'https://example.com';
+        $n = fn (string $href, string $mode, string $base = '', array $languages = []): string => Routes::normalizeLink($href, $mode, $origin, $base, $languages);
+
+        // every form comes out in the form of the setting; the query and the fragment stay behind the path
+        $this->assertSame(['/seite/', '/seite/', '/seite/?a=1#x', '/seite/#x'], [$n('/seite', 'slash'), $n('/seite.html', 'slash'), $n('/seite?a=1#x', 'slash'), $n('/seite/#x', 'slash')]);
+        $this->assertSame(['/seite', '/seite', '/seite?a=1&amp;b=2', '/a/b'], [$n('/seite/', 'none'), $n('/seite.html', 'none'), $n('/seite/?a=1&amp;b=2', 'none'), $n('/a/b/', 'none')]);
+        $this->assertSame(['/seite.html', '/seite.html', '/a/b.html#top'], [$n('/seite', 'html'), $n('/seite/', 'html'), $n('/a/b/#top', 'html')]);
+        // an address on the site's own origin keeps its origin; another host is external
+        $this->assertSame(['https://example.com/seite/', 'HTTPS://EXAMPLE.COM/seite/', 'https://example.org/seite', 'https://example.com.evil.test/seite', 'https://example.com'], [$n('https://example.com/seite', 'slash'), $n('HTTPS://EXAMPLE.COM/seite', 'slash'), $n('https://example.org/seite', 'slash'), $n('https://example.com.evil.test/seite', 'slash'), $n('https://example.com', 'slash')]);
+        // what is not a page stays: files, media, anchors, mail, the home page, protocol-relative and relative addresses, system and admin addresses
+        foreach (['/', '/#top', '/?a=1', '#top', 'mailto:a@b.cz', 'tel:+4912', '/media/photo', '/media/photo.jpg', '/files/menu.pdf', '/news/x.md', '/rss.xml', '//cdn.example.org/x', 'seite', '?page=2', '/api/x', '/mcp', '/form', '/_view', '/admin/news', '/image/logo.svg', '/storage/x', '/seite//', ''] as $keep) {
+            $this->assertSame($keep, $n($keep, 'slash'), $keep);
+            $this->assertSame($keep, $n($keep, 'none'), $keep);
+        }
+        // a language version: its home page is /de/ in every form, the pages below it follow the setting
+        $this->assertSame(['/de/', '/de', '/de/kontakt/', '/de/kontakt', '/fr/kontakt', '/en/'], [$n('/de/', 'slash', '', ['de']), $n('/de', 'none', '', ['de']), $n('/de/kontakt', 'slash', '', ['de']), $n('/de/kontakt/', 'none', '', ['de']), $n('/fr/kontakt/', 'none', '', ['de']), $n('/en/', 'none', '', ['de', 'en'])]);
+        $this->assertSame('/de/_course/x', $n('/de/_course/x', 'slash', '', ['de']));
+        // a site in a folder: only links into the folder are the site's
+        $this->assertSame(['/site/seite/', '/other/seite', '/site/', '/site/de/kontakt/'], [$n('/site/seite', 'slash', '/site'), $n('/other/seite', 'slash', '/site'), $n('/site/', 'slash', '/site'), $n('/site/de/kontakt', 'slash', '/site', ['de'])]);
+        // idempotent
+        foreach (['none', 'slash', 'html'] as $mode) {
+            $once = $n('/a/b/?x=1#y', $mode);
+            $this->assertSame($once, $n($once, $mode));
+        }
+    }
 }
