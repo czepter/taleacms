@@ -377,6 +377,9 @@ class Settings extends Module
             if ($key === 'short_link_domain') {
                 // its own reason instead of "invalid format": the old value stays and the typed one goes back into the field
                 $domain = \Talea\Core\ShortLinks::normalizeDomain($value, $settings->get('site_url'));
+                if ($domain === \Talea\Core\ShortLinks::normalizeDomain($settings->get($key), $settings->get('site_url'))) {
+                    continue; // untouched: a stored domain that is no longer in force is the notice under the field, not a refused save
+                }
                 if (($domainRefusal = \Talea\Core\ShortLinks::domainError($this->app, $domain)) !== null) {
                     $this->retain($tab, [$key], [$key => mb_substr($value, 0, 300)]);
                 } else {

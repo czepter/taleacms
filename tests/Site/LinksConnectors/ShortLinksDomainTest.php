@@ -293,6 +293,25 @@ final class ShortLinksDomainTest extends \Talea\Tests\Site\Support\SiteTestCase
         $this->assertSame('kept.example.com', $site->settingValue('short_link_domain'), 'the hidden field keeps its value');
     }
 
+    public function testSavingTheTabKeepsAStoredDomainThatIsNoLongerInForce(): void
+    {
+        $site = $this->site();
+        $site->setting('short_link_domain', '127.0.0.1'); // the site's own hostname: stored, but not in force
+        $save = fn (array $fields) => $this->adminPost('/admin.php?module=settings&action=save', ['tab' => 'address'] + $fields, '/admin.php?module=settings&tab=address');
+        $form = fn (): string => $site->admin()->get('/admin.php?module=settings&tab=address')->body;
+
+        $save(['short_link_domain' => '127.0.0.1', 'maintenance_text' => 'Back soon']);
+        $this->assertSame(['127.0.0.1', 'Back soon'], [$site->settingValue('short_link_domain'), $site->settingValue('maintenance_text')]);
+        $page = $form();
+        $this->assertStringNotContainsString('the short-link domain was not changed', $page);
+        $this->assertDoesNotMatchRegularExpression('~name="short_link_domain"[^>]*aria-invalid="true"~', $page);
+        $this->assertStringContainsString('The stored short-link domain 127.0.0.1 is not in use', $page, 'the notice stays');
+
+        $save(['short_link_domain' => '127.0.0.1:1']); // another value that is not allowed
+        $this->assertSame('127.0.0.1', $site->settingValue('short_link_domain'));
+        $this->assertStringContainsString('the short-link domain was not changed', $form());
+    }
+
     public function testOnlyAnAdministratorSetsIt(): void
     {
         $site = $this->site();
