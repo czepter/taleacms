@@ -146,6 +146,7 @@ final class PageFrame
             $html = (string) preg_replace('/<body[^>]*>/', '$0' . $this->previewBar(), $html, 1);
         }
         $html = $this->localizeSystemLinks($html);
+        $html = $this->normalizeInternalLinks($html);
         // image/web.js only on pages that need it (gallery and photos in text, video, sharing, tabs, before and after, modal, a sent form,
         // counter, countdown, submenu – Esc closes it, popups, language versions – browser language on the first visit,
         // the store locator – search, nearest, map, the enquiry basket and comparing products). Contact clicks (2.12, Core\Conversions): a phone number, an e-mail address
@@ -486,6 +487,28 @@ final class PageFrame
             . 'padding:0.5rem 1rem;background:#16181d;color:#fff;font:600 0.875rem/1.4 system-ui,sans-serif">'
             . '<span>' . e(t('Preview of drafts – visitors still see the published site.')) . '</span>'
             . '<a href="?preview_end=1" style="color:#fff;text-decoration:underline">' . e(t('End the preview')) . '</a></div>';
+    }
+
+    /**
+     * Every link to a page of the site in the form of the url_slash setting, whatever wrote it (rich text, builder parts, a collection's
+     * link field in a template, an old build): the link does not go through a 301 and a change of the setting needs no edit of the
+     * content. Anchors with `download` are left alone (App::normalizeLink says what else stays).
+     */
+    private function normalizeInternalLinks(string $html): string
+    {
+        if (!str_contains($html, 'href=')) {
+            return $html;
+        }
+
+        // possessive, so a long tag cannot exhaust the regex engine; should it fail anyway, the page is served as it is
+        return preg_replace_callback('#<a\b(?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+>#i', function (array $tag): string {
+            if (preg_match('#\sdownload(?=[\s=/>])#i', $tag[0]) === 1) {
+                return $tag[0];
+            }
+
+            return (string) preg_replace_callback('#(\shref=)(["\'])((?:(?!\2).)*+)\2#is',
+                fn (array $m): string => $m[1] . $m[2] . $this->app->normalizeLink($m[3]) . $m[2], $tag[0], 1);
+        }, $html) ?? $html;
     }
 
     /**

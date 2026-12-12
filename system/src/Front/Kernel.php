@@ -733,7 +733,10 @@ final class Kernel
             return $this->notFoundPage($status); // gone (410) or unavailable for legal reasons (451): the 404 page with that status
         }
 
-        return Response::redirect(preg_match('#^https?://#i', $rule['target']) ? $rule['target'] : $this->app->url($rule['target']), in_array($status, [302, 307], true) ? $status : 301);
+        // the target in the form of the url_slash setting, so that the old address needs one step, not a second 301 to the preferred form
+        $target = preg_match('#^https?://#i', $rule['target']) ? $rule['target'] : $this->app->url($rule['target']);
+
+        return Response::redirect($this->app->normalizeLink($target), in_array($status, [302, 307], true) ? $status : 301);
     }
 
     private function notFoundPage(int $status): Response

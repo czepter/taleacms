@@ -114,6 +114,52 @@ final class Routes
         return ['slash' => '/', 'html' => '.html'][$mode] ?? '';
     }
 
+    /** First path segments that are never pages (the administration, uploaded and shipped files): a link to them is left as it is. */
+    private const string NOT_PAGES = '#^/(admin|media|image|storage|extensions)(/|$)#';
+
+    /**
+     * An internal link in the form of the url_slash setting (the same ending the site redirects to), so that following it costs no
+     * 301. Only the path changes: the query and the fragment stay behind it. Left as written: external addresses, mailto: and
+     * tel:, anchors, files (a path with an extension other than .html), the home page and a language's home page, system
+     * addresses (api, mcp, forms …) and the administration. An absolute address on the site's own origin is handled like its path.
+     *
+     * @param string       $origin    the site's origin (https://example.com), '' = no absolute address is internal
+     * @param string       $basePath  the folder the site runs in ('' = the root)
+     * @param list<string> $languages the language versions that have a prefix (/de/…)
+     */
+    public static function normalizeLink(string $href, string $mode, string $origin = '', string $basePath = '', array $languages = []): string
+    {
+        $prefix = '';
+        $rest = $href;
+        if ($origin !== '' && preg_match('#^' . preg_quote($origin, '#') . '(?=/)#i', $href, $m) === 1) {
+            $prefix = $m[0];
+            $rest = substr($href, strlen($prefix));
+        } elseif (!str_starts_with($href, '/') || str_starts_with($href, '//')) {
+            return $href;
+        }
+        preg_match('~^([^?#]*)(.*)$~s', $rest, $parts);
+        [$path, $tail] = [$parts[1], $parts[2]];
+        if ($basePath !== '') {
+            if (!str_starts_with($path, $basePath . '/')) {
+                return $href;
+            }
+            $prefix .= $basePath;
+            $path = substr($path, strlen($basePath));
+        }
+        $internal = $path;
+        if (preg_match('#^/(' . Language::TAG . ')(/.*)?$#', $path, $m) === 1 && in_array($m[1], $languages, true)) {
+            $internal = $m[2] ?? '';
+            if ($internal === '' || $internal === '/') {
+                return $href; // the language's home page is /de/ in every form
+            }
+        }
+        if (!self::pageLike($internal) || str_ends_with($path, '//') || preg_match(self::NOT_PAGES, $internal) === 1) {
+            return $href;
+        }
+
+        return $prefix . preg_replace('#(\.html|/)$#', '', $path) . self::suffix($mode) . $tail;
+    }
+
     /** Redirect target (path + query) when the request URI is not in the preferred form, else null. $internal = path without language prefix. */
     public static function slashRedirect(string $internal, string $requestUri, string $mode): ?string
     {
