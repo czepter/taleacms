@@ -549,7 +549,7 @@ final class WebImport
             'slug' => $seo, 'title' => mb_substr($page['title'], 0, 255), 'intro' => $page['description'] !== '' ? '<p>' . e($page['description']) . '</p>' : '',
             'seo_title' => mb_substr($page['seo']['seo_title'], 0, 255), 'image' => str_contains($page['text'], $page['seo']['image']) ? '' : $page['seo']['image'],
             'text' => $page['text'], 'category_id' => $category, 'language' => $language, 'author_id' => $this->author,
-            'published_at' => $page['date'] !== '' ? $page['date'] : $now, 'visible' => 0, 'edited_at' => $now, 'announced_at' => $now, // never announced (webhook, IndexNow)
+            'published_at' => $page['date'] !== '' ? $page['date'] : $now, 'visible' => 0, 'edited_at' => $now, 'announced_at' => $now, // never announced (webhook)
         ]);
         Search::index($this->db, $idc);
         Media::recordUsage($this->db, $idc, '', '', $page['text']);

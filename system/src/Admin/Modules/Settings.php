@@ -419,7 +419,7 @@ class Settings extends Module
             \Talea\Core\MailServices::settle($settings, $this->request->post('smtp_ses_region'));
         }
         if ($tab === 'seo') {
-            Seo::ensureIndexNowKey($settings);
+            \Talea\Core\IndexNow::ensureKey($settings);
         }
         if ($tab === 'enquiries' && $this->request->hasPost('kind_name')) {
             // the kinds: renamed, described, moved or removed; enquiries of a removed kind count as not sorted again

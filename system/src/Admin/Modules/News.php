@@ -175,7 +175,7 @@ final class News extends Module
         if ($done > 0) {
             \Talea\Front\Cache::clear();
             if ($action === 'publish') {
-                \Talea\Core\Notifications::process($this->app); // newly published news items are announced (webhook, IndexNow)
+                \Talea\Core\Notifications::process($this->app); // newly published news items are announced (webhook)
             }
         }
         $message = match ($action) {
@@ -306,11 +306,8 @@ final class News extends Module
         // a saved news item clears the unsaved state on the server (for a new one it is kept under the number 0)
         $this->db->run('DELETE FROM {news_drafts} WHERE user_id = ? AND news_id IN (0, ?)', [$auth->id(), $id]);
         self::tags($this->db, $id, $r->post('tags'));
-        // a newly published news item is announced (webhook, IndexNow); a scheduled one waits for its time - see Core\Notifications
+        // a newly published news item is announced (webhook); a scheduled one waits for its time - see Core\Notifications
         \Talea\Core\Notifications::process($this->app);
-        if ($data['visible'] && !empty($previous['visible']) && !$data['noindex'] && strtotime($data['published_at']) <= time()) {
-            (new \Talea\Front\Seo($this->app))->indexNow($this->app->newsItemUrl($data['slug'], $data['language']));
-        }
 
         $message = $auth->canPublish() ? 'News item saved.' : 'News item saved. It will appear on the site once an editor publishes it.';
 
@@ -343,9 +340,6 @@ final class News extends Module
         Media::recordUsage($this->db, (int) $newsItem['news_id'], (string) $newsItem['image'], $data['intro'], $data['text']);
         \Talea\Core\Search::index($this->db, (int) $newsItem['news_id']);
         \Talea\Admin\ChangeLog::write($this->app, 'news', 'edited directly on the site', mb_substr($data['title'], 0, 80));
-        if ($newsItem['visible'] && !$newsItem['noindex'] && strtotime((string) $newsItem['published_at']) <= time()) {
-            (new \Talea\Front\Seo($this->app))->indexNow($this->app->newsItemUrl($newsItem['slug'], $newsItem['language']));
-        }
 
         return $this->redirectToSite($r->post('back'), $preview !== '' ? '?' . $preview : '');
     }

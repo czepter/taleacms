@@ -51,7 +51,7 @@ final class RestoreGuardTest extends TestCase
 
     public function testWhatNeverTravelsIsNamedInEveryPlace(): void
     {
-        foreach (['suppressions', 'newsletter_starts'] as $table) {
+        foreach (['suppressions', 'newsletter_starts', 'indexnow_urls'] as $table) {
             $this->assertContains($table, Backup::NEVER_RESTORED, $table . ' is no part of a backup and a file that names it is refused');
             $this->assertContains($table, Sites::TRANSFER_SKIP, $table . ' does not move with a transfer between owners');
             $this->assertStringContainsString("'" . $table . "'", (string) file_get_contents(TALEA_ROOT . '/system/src/Core/Sites.php'), $table . ' is not cloned');

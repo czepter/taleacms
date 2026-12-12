@@ -33,7 +33,7 @@ final class Seo extends Module
             '<path d="M8 4H6a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-2"/>'],
         'redirects' => ['Redirects', 'Send an old address to a new one. A changed page address adds one by itself.', 'extension', 'redirects', 'redirects', 'Redirects',
             '<path d="M4 7h11l-3-3M20 17H9l3 3"/>'],
-        'indexnow' => ['Instant indexing', 'Tells search engines about a new or changed page the moment it is published, instead of waiting for the next visit.', 'setting', 'indexnow', 'settings&tab=seo', 'Settings',
+        'indexnow' => ['Instant indexing', 'Tells search engines about new, changed and removed pages, news items and collection items within minutes, instead of waiting for their next visit.', 'setting', 'indexnow', 'settings&tab=seo', 'Settings',
             '<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>'],
         'llms_txt' => ['Overview for AI assistants', 'A short file at /llms.txt that lists your pages for AI assistants that read websites.', 'setting', 'llms_txt', 'settings&tab=seo', 'Settings',
             '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>'],
@@ -44,14 +44,6 @@ final class Seo extends Module
         [, , $kind, $key] = self::FEATURES[$feature];
 
         return $kind === 'extension' ? Extensions::isEnabled($settings, $key) : $settings->bool($key);
-    }
-
-    /** Instant indexing needs a key the search engines can fetch back; made once, when the feature is on. */
-    public static function ensureIndexNowKey(\Talea\Core\Settings $settings): void
-    {
-        if ($settings->bool('indexnow') && $settings->get('indexnow_key') === '') {
-            $settings->set('indexnow_key', bin2hex(random_bytes(16)));
-        }
     }
 
     protected function actionList(): Response
@@ -72,7 +64,7 @@ final class Seo extends Module
             'score' => $settings->get('seo_audit_score'), 'pages' => $pages, 'keywords' => $keywords,
             'search' => $connected > 0 ? \Talea\Core\SearchInsights::summary($this->db, 'both') : null, 'connected' => $connected,
             'redirects' => (int) $this->db->value('SELECT COUNT(*) FROM {redirects} WHERE active = TRUE'), 'missing' => count(NotFound::pending($this->app, 7)),
-            'noDescription' => $noDescription, 'state' => $state, 'modules' => $this->kernel->modules(),
+            'noDescription' => $noDescription, 'state' => $state, 'indexNow' => $state['indexnow'] ? \Talea\Core\IndexNow::summary($this->app)[1] : '', 'modules' => $this->kernel->modules(),
         ]);
     }
 
@@ -90,7 +82,7 @@ final class Seo extends Module
             Extensions::save($settings, $on ? [...$enabled, $key] : $enabled);
         } else {
             $settings->set($key, $on ? '1' : '0');
-            self::ensureIndexNowKey($settings);
+            \Talea\Core\IndexNow::ensureKey($settings);
         }
 
         return $this->back($on ? t('%s is on.', t($name)) : t('%s is off.', t($name)));

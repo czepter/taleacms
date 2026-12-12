@@ -35,6 +35,7 @@ final class Events
         'mail.failed' => 'An e-mail could not be sent after all attempts.',
         'mail.newsletter_paused' => 'A newsletter paused itself: 5 of the last 50 e-mails failed at the mail server (the newsletter id only). It waits for a person to resume or cancel it.',
         'mail.newsletter_refused' => 'A scheduled newsletter was not sent at its time (its audience or the company details are gone) and went back to the drafts (the newsletter id only).',
+        'indexnow.failed' => 'Search engines did not take the report of new, changed and removed pages three times in a row (Search engines → Overview shows the last answer).',
         'webhook.failed' => 'A webhook call could not be delivered after all attempts.',
         'notfound.spike' => 'An address without a page is being requested often.',
         'redirect.auto' => 'A redirect for an address visitors could not find was created by itself (from, to, score; undo in Redirects).',

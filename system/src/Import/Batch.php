@@ -325,7 +325,7 @@ final class Batch
             'visible' => $status['visible'],
             'seo_title' => mb_substr(trim($p->seoTitle), 0, 255), 'seo_description' => mb_substr(trim($p->seoDescription), 0, 320),
             'edited_at' => $now,
-            'announced_at' => $now, // an old news item is not announced (webhook, IndexNow)
+            'announced_at' => $now, // an old news item is not announced (webhook)
         ]);
         Slug::fromId($this->db, 'news', $idc); // a title with nothing to transliterate: news-<id>, not n-a
         $tags = $m['tags'] === 'tag' ? $p->tagKeys : [];

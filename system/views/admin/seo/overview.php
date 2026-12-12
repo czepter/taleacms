@@ -14,6 +14,7 @@
  * @var int $connected connected search services
  * @var int $noDescription
  * @var array<string, bool> $state feature => on
+ * @var string $indexNow the state of instant indexing in one sentence ('' = the feature is off)
  * @var array<string, class-string<Talea\Admin\Module>> $modules what the person may open
  */
 $tile = fn (string $value, string $unit, string $label, string $url = ''): string => ($url !== '' ? '<a class="tiles-item" href="' . e($url) . '">' : '<div class="tiles-item">')
@@ -51,6 +52,9 @@ $performance = isset($modules['search_performance']) ? $open('search_performance
 	<article class="seo-feature">
 		<div class="seo-feature-head"><span class="cell-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><?= $icon ?></svg></span><h3><?= e(t($name)) ?></h3></div>
 		<p><?= e(t($text)) ?></p>
+<?php if ($feature === 'indexnow' && $indexNow !== ''): ?>
+		<p class="help"><?= e($indexNow) ?></p>
+<?php endif ?>
 		<div class="seo-feature-foot">
 <?php if (isset($modules[$screen]) || str_starts_with($screen, 'settings')): ?>
 			<a href="<?= e($open($screen)) ?>"><?= e(t($linkText)) ?></a>

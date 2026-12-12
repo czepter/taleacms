@@ -190,6 +190,10 @@ final class Health
         if ($given > 0 || $siteSettings->get('webhook_url') !== '' || $siteSettings->get('webhook_enquiries') !== '') {
             $add(t('Operation'), t('Webhooks'), $given === 0 ? 'ok' : 'warning', $given === 0 ? t('all calls of the last 7 days delivered') : t('%d call(s) of the last 7 days not delivered – see Settings → Webhooks', $given));
         }
+        if ($siteSettings->bool('indexnow')) {
+            [$level, $line] = IndexNow::summary($app);
+            $add(t('Operation'), t('Instant indexing'), $level, $line);
+        }
         $cron = $siteSettings->int('tasks_last_run');
         $cronMinutes = $cron > 0 ? (int) floor((time() - $cron) / 60) : null;
         $add(t('Operation'), t('Cron'), $cronMinutes !== null && $cronMinutes <= Mailing::CRON_MINUTES ? 'ok' : 'warning', match (true) {
