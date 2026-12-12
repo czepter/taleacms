@@ -17,7 +17,8 @@ Goal: a self-hosted website builder for small businesses and freelancers, withou
   what fits is filed as an issue and re-implemented in Talea's style. Ported through Kaleta 3.11.0 (issues #40–#58). Skipped on
   purpose: the hardening of the update manifest (the updater is off) and Kaleta's support link. Read through 3.29.1 (#148–#162,
   #292–#294), through 3.40.0 (#331–#342) and through 3.61.0 and 4.0.0-beta.1 (#358–#367; 3.59 to 4.0 are clean-up and the update
-  chain, nothing to port). Left out on purpose from 3.12 on: the team layer (tasks, comments, colleagues, My work),
+  chain, nothing to port), and through 4.0.8 (#391–#400; skipped: the update chain, the fleet's major-version state, job
+  interviews and Google Sans as the default font). Left out on purpose from 3.12 on: the team layer (tasks, comments, colleagues, My work),
   customers and CRM, deals and the pipeline, quotes and price lists, the separate Applications section, and the fleet's update rings and
   maintenance windows (no updater).
 
