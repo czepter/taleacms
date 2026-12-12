@@ -227,6 +227,7 @@ final class ShortLinksDomainTest extends \Talea\Tests\Site\Support\SiteTestCase
         $this->assertSame('http://' . self::HOST . '/flyer', $listed['url']);
         $list = $site->admin()->get('/admin.php?module=short_links')->body;
         $this->assertStringContainsString('>' . self::HOST . '/flyer</a>', $list);
+        $this->assertStringContainsString('data-address="' . self::HOST . '/flyer"', $list, 'what keeps the column wide enough for the address (image/admin.css)');
         $this->assertStringContainsString('http://' . self::HOST . '/flyer</code>', $list, 'what the copy button hands over');
         $this->assertStringContainsString(self::HOST . '/flyer</code>', $site->admin()->get('/admin.php?module=short_links&edit=' . $listed['id'])->body);
         $this->assertStringContainsString('http://' . self::HOST . '/flyer', $site->admin()->get('/admin.php?module=short_links&action=qr&id=' . $listed['id'])->body);

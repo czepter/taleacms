@@ -26,8 +26,8 @@ echo $app->view->render('admin/list/head', ['count' => (string) count($links), '
 <tbody>
 <?php foreach ($links as $n => $z): $editUrl = $module->url('', ['edit' => $z['public_id']]); $utm = array_filter(array_map(fn (string $k): string => (string) $z[$k], Talea\Core\ShortLinks::UTM), fn (string $v): bool => $v !== ''); ?>
 <tr>
-	<td class="cell-main"><div class="cell-row"><a class="cell-title cell-code cell-wrap" href="<?= e($editUrl) ?>"><?= e($z['shown']) ?></a> <code class="visually-hidden" id="short-link-<?= $n ?>"><?= e($z['address']) ?></code><button class="navigation" type="button" data-copy="#short-link-<?= $n ?>"><?= e(t('Copy')) ?></button></div>
-		<?= $z['label'] !== '' ? '<div class="cell-row"><span class="cell-sub" title="' . e($z['label']) . '">' . e($z['label']) . '</span></div>' : '' ?>
+	<td class="cell-main" data-address="<?= e($z['shown']) ?>"><div class="cell-row"><a class="cell-title cell-code cell-wrap" href="<?= e($editUrl) ?>"><?= e($z['shown']) ?></a> <code class="visually-hidden" id="short-link-<?= $n ?>"><?= e($z['address']) ?></code><button class="navigation" type="button" data-copy="#short-link-<?= $n ?>"><?= e(t('Copy')) ?></button></div>
+		<?= $z['label'] !== '' ? '<div class="cell-row cell-label"><span class="cell-sub" title="' . e($z['label']) . '">' . e($z['label']) . '</span></div>' : '' ?>
 <?php if ($z['is_expired']): ?>
 		<div class="cell-row"><span class="tag tag-warning" title="<?= e(t('The short link has expired: visitors land on the home page.')) ?>"><?= e(t('Expired')) ?></span></div>
 <?php elseif ($z['expires_at'] !== null): ?>
