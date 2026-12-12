@@ -212,6 +212,17 @@ final class App
     }
 
     /**
+     * An internal link in the form of the url_slash setting – wherever it was written (text, builder, collection field, redirect
+     * target). Everything else is returned as it is (Routes::normalizeLink).
+     */
+    public function normalizeLink(string $href): string
+    {
+        $settings = $this->settings();
+
+        return Routes::normalizeLink($href, $settings->get('url_slash'), $this->request->origin(), $this->request->basePath(), Language::additional($settings));
+    }
+
+    /**
      * URL of a news item in ITS language version – regardless of which version the current request came from
      * (publication notifications are sent in the background of someone else's visit).
      */
