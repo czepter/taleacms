@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Talea\Core;
 
 /**
- * Notifications about a published news item: webhook and IndexNow. Called right after publishing in the admin and also after
+ * Notifications about a published news item: the webhook (search engines are told by the job Core\IndexNow). Called right after publishing in the admin and also after
  * visits to the site (at most once per minute) - thanks to that, news items scheduled for the future and news items published
  * through Claude (MCP) are announced as soon as their time comes. In the background the mail queue is also sent and links are checked.
  */
@@ -74,7 +74,7 @@ final class Notifications
         if ($db->run('UPDATE {pages} SET visible = TRUE, publish_at = NULL WHERE publish_at IS NOT NULL AND publish_at <= NOW() AND deleted_at IS NULL')->rowCount() + $items > 0) {
             \Talea\Front\Cache::clear();
         }
-        $newsItems = $db->all('SELECT news_id, slug, language, noindex FROM {news} WHERE visible = TRUE AND published_at <= NOW() AND announced_at IS NULL AND ' . \Talea\Core\Members::notGated('news', 'news_id') . ' ORDER BY published_at LIMIT 5');
+        $newsItems = $db->all('SELECT news_id, noindex FROM {news} WHERE visible = TRUE AND published_at <= NOW() AND announced_at IS NULL AND ' . \Talea\Core\Members::notGated('news', 'news_id') . ' ORDER BY published_at LIMIT 5');
         foreach ($newsItems as $c) {
             // mark first: if the notification fails, it must not repeat forever
             if ($db->run('UPDATE {news} SET announced_at = NOW() WHERE news_id = ? AND announced_at IS NULL', [$c['news_id']])->rowCount() === 0) {
@@ -87,7 +87,6 @@ final class Notifications
             }
             Webhook::articlePublished($app, (int) $c['news_id']);
             GoogleBusiness::newsPublished($app, (int) $c['news_id']); // a post on the Business Profile when the administrator opted in (2.13)
-            (new \Talea\Front\Seo($app))->indexNow($app->newsItemUrl($c['slug'], $c['language']));
         }
     }
 }

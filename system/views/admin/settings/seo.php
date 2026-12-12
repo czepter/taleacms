@@ -40,7 +40,7 @@ $field('verification_bing', 'Bing', 'text', 'The content value from the msvalida
 <summary><?= e(t('Advanced')) ?></summary>
 <?php
 $field('schema_org', 'schema.org structured data', 'flag');
-$field('indexnow', 'Notify search engines about new news (IndexNow)', 'flag', 'Bing, Seznam and Yandex will then index them within minutes.');
+$field('indexnow', 'Report new, changed and removed pages to search engines (IndexNow)', 'flag', 'Pages, news items and collection items that go public, change or go away are reported every few minutes, so search engines do not wait for their next visit.');
 $field('llms_txt', 'llms.txt file', 'flag', 'A guide to the site for language models.');
 $field('markdown_versions', 'Plain-text versions (.md)', 'flag', 'Every page, news item and collection item also as plain text without navigation – for language models and AI search engines.');
 $field('robots_extra', 'Custom robots.txt rules', 'lines', '', 'spellcheck="false"');

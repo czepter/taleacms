@@ -61,7 +61,7 @@ final class RestoreGuard
     public const array SETTINGS = [
         ...SensitiveSettings::CONNECTIONS, ...SensitiveSettings::WEBHOOKS, ...SensitiveSettings::BACKUPS,
         'secret_key', 'suppression_key', 'site_key_secret', 'webhook_secret', 'tasks_token', 'health_token', 'screen_secret', 'indexnow_key', 'fleet_console_key',
-        'install_id', 'require_2fa', 'passkey_only', 'auto_suspend', 'remote_backup_status', 'remote_media_status', 'media_sync_check',
+        'install_id', 'require_2fa', 'passkey_only', 'auto_suspend', 'remote_backup_status', 'indexnow_state', 'remote_media_status', 'media_sync_check',
     ];
 
     /**

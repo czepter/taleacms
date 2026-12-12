@@ -20,7 +20,7 @@ use Talea\Admin\Modules\Redirects;
  *  - There are three passes: preview (only counts, does not touch the database), content import and – only on explicit request –
  *    downloading images.
  *  - No accounts are created: a news item belongs to whoever runs the import.
- *  - Imported news items are "announced" right away – hundreds of old texts must not trigger the webhook or IndexNow.
+ *  - Imported news items are "announced" right away – hundreds of old texts must not trigger the webhook.
  *  - A multilingual site (Polylang or WPML – Core\WpLanguages): each post, page, item and category goes to its language version
  *    (the site's default language = the main one), translations point to their original in the default language
  *    (translation_of; collection items share the original's address), and old /en/… and ?lang=en addresses redirect. A
@@ -436,7 +436,7 @@ final class WpImport
             'seo_title' => $plugin['title'], 'seo_description' => $plugin['description'], 'noindex' => $plugin['noindex'],
             'focus_keywords' => $plugin['focus_keywords'], 'canonical_url' => $plugin['canonical_url'],
             'edited_at' => $now,
-            'announced_at' => $now, // an old news item is not announced (webhook, IndexNow)
+            'announced_at' => $now, // an old news item is not announced (webhook)
         ]);
         $seo = Slug::fromId($this->db, 'news', $idc); // a title with nothing to transliterate: news-<id>, not n-a
         foreach (array_slice($p['tags'], 0, 20, true) as $url => $name) {

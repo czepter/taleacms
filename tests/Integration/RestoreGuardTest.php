@@ -33,7 +33,7 @@ final class RestoreGuardTest extends DatabaseTestCase
         $this->made = [];
         $db = $this->db();
         if (!$db->pdo()->inTransaction()) { // the test left the transaction to restore: put the shared tables back to empty
-            foreach (['api_tokens', 'user_permissions', 'newsletter_queue', 'newsletters', 'newsletter_starts', 'subscribers', 'member_sessions', 'member_tokens', 'member_group_links', 'members', 'news', 'categories', 'users'] as $table) {
+            foreach (['api_tokens', 'user_permissions', 'newsletter_queue', 'newsletters', 'newsletter_starts', 'indexnow_urls', 'subscribers', 'member_sessions', 'member_tokens', 'member_group_links', 'members', 'news', 'categories', 'users'] as $table) {
                 if ($db->tableExists($table)) {
                     $db->run('DELETE FROM {' . $table . '}');
                 }

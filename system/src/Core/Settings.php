@@ -130,8 +130,9 @@ final class Settings
         'security_contact' => '',      // who takes reports of security problems (e-mail or https page) – /.well-known/security.txt (2.1)
         'news_slug' => '',          // first segment of the news URLs in every language (blog → /blog/x); empty = news (Core\Routes)
         'markdown_versions' => '1', // <page>.md, /news/<slug>.md, /<collection>/<item>.md
-        'indexnow' => '0',            // after a news item is published, announce its URL to search engines (Bing, Seznam, Yandex)
+        'indexnow' => '0',            // report new, changed and removed addresses to the search engines that take IndexNow (Core\IndexNow, job indexnow)
         'indexnow_key' => '',
+        'indexnow_state' => '',       // JSON written by Core\IndexNow: the last report, the last error, the failures in a row, the wait
         // analytics
         'ga4_id' => '',
         'gtm_id' => '',                // Google Tag Manager container GTM-… (2.6): consent mode and conversion events in the data layer

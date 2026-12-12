@@ -23,6 +23,7 @@ final class Scheduler
      */
     public const array JOBS = [
         'notifications' => [0, 'any', 'Scheduled publishing and announcements'],
+        'indexnow' => [300, 'any', 'Reporting new, changed and removed pages to search engines'],
         'mail' => [0, 'any', 'Sending e-mail'],
         'webhooks' => [0, 'any', 'Webhook deliveries'],
         'newsletter_sync' => [0, 'any', 'Subscribers to the mailing service'],
@@ -90,6 +91,7 @@ final class Scheduler
 
                 return 'ok';
             },
+            'indexnow' => fn (App $app): string => IndexNow::run($app),
             'mail' => fn (App $app, string $source): string => 'sent ' . Mail::processQueue($app->settings(), $source === 'cron' ? 30 : 10),
             'webhooks' => fn (App $app, string $source): string => 'delivered ' . Webhook::processQueue($app->settings(), $source === 'cron' ? 30 : 10),
             'newsletter_sync' => fn (App $app): string => 'synced ' . Newsletter::processQueue($app),

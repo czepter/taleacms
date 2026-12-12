@@ -39,6 +39,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
         'member_tokens' => 'secrets', 'member_sessions' => 'secrets', 'consents' => 'personal data', 'draft_comments' => 'comments of reviewers on drafts', 'mail' => 'the mail queue',
         'suppressions' => 'fingerprints of erased and unsubscribed people: never exported, never cloned',
         'newsletter_starts' => 'which newsletters went out (by public id): never exported, never cloned, never in a backup',
+        'indexnow_urls' => 'which addresses the search engines were told about: sent state, never exported, never cloned, never in a backup',
         'saved_replies' => 'the team\'s answers to enquiries: written by hand per site, not content of the public site',
         // accounts, secrets, connections
         'users' => 'accounts', 'user_passkeys' => 'secrets', 'user_permissions' => 'accounts', 'user_remember_tokens' => 'secrets', 'user_devices' => 'accounts', 'user_sites' => 'accounts',
@@ -87,7 +88,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
             'captcha_provider', 'captcha_site_key', 'captcha_fail_open'],
         'mail, backups, connections, the agency' => ['site_email', 'mail_mode', 'mail_from', 'mail_from_name', 'mail_reply_to', 'mail_reply_to_name', 'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_user', 'smtp_provider',
             'remote_backup', 'backup_host', 'backup_user', 'backup_folder', 'backup_region', 'remote_backup_status', 'auto_backups', 'remote_backup_keep_days', 'backup_media', 'remote_media_status', 'media_sync_check',
-            'webhook_url', 'webhook_enquiries', 'indexnow', 'fleet_console_url', 'fleet_console_name', 'fleet_site_id', 'fleet_last_sent', 'fleet_last_error', 'fleet_kit', 'fleet_kit_version', 'fleet_kit_applied_at', 'fleet_kit_error', 'fleet_web_server',
+            'webhook_url', 'webhook_enquiries', 'indexnow', 'indexnow_state', 'fleet_console_url', 'fleet_console_name', 'fleet_site_id', 'fleet_last_sent', 'fleet_last_error', 'fleet_kit', 'fleet_kit_version', 'fleet_kit_applied_at', 'fleet_kit_error', 'fleet_web_server',
             'agency_enabled', 'agency_name', 'agency_url', 'agency_email', 'agency_phone', 'agency_logo', 'ai_provider', 'ai_model', 'ai_models', 'trusted_proxy', 'security_contact'],
         'this install and its people' => ['redirect_to_site_url', 'maintenance', 'require_2fa', 'passkey_only', 'auto_suspend', 'page_cache', 'stats', 'stats_counting_since', 'indexing', 'look_draft', 'alerts_enabled', 'alerts_email', 'alerts_kinds',
             'alerts_interval', 'alerts_cursor', 'alerts_last_sent', 'report_monthly', 'report_all_sites', 'report_recipients', 'report_last_month', 'claude_change_limit', 'claude_destructive', 'claude_protected_pages', 'claude_instructions',

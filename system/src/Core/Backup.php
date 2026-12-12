@@ -20,10 +20,11 @@ final class Backup
     public const int MAX_AGE_DAYS = 30;
 
     /**
-     * Tables a backup never holds and a restore never touches: the fingerprints of erased, unsubscribed and bounced addresses (Core\Suppression)
-     * and the record of the newsletters that went out (Core\NewsletterStarts). A file that names one is refused.
+     * Tables a backup never holds and a restore never touches: the fingerprints of erased, unsubscribed and bounced addresses (Core\Suppression),
+     * the record of the newsletters that went out (Core\NewsletterStarts) and the addresses reported to the search engines (Core\IndexNow): sent
+     * state. A file that names one is refused.
      */
-    public const array NEVER_RESTORED = ['suppressions', 'newsletter_starts'];
+    public const array NEVER_RESTORED = ['suppressions', 'newsletter_starts', 'indexnow_urls'];
 
     /**
      * Owner tables a further owner's backup does not contain and its restore never touches: host names, the site registry, sign-in and

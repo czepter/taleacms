@@ -137,11 +137,16 @@ final class Seo
         $db = $this->app->db();
         // only enabled and published language versions; content of a disabled or unfinished language is not in the sitemap
         $languages = ['', ...\Talea\Core\Language::published($this->app->settings(), $db)];
-        $pages = ['' => ['changed' => null, 'priority' => '1.0']];
-        foreach (array_slice($languages, 1) as $language) {
-            $pages[$this->address('', $language)] = ['changed' => null, 'priority' => '0.9'];
-        }
         $home = $this->app->settings()->int('home_page');
+        // the home pages carry the change date of their page too: without it a changed home page would go unnoticed (Core\IndexNow)
+        $homeChanged = ['' => $db->value('SELECT updated_at FROM {pages} WHERE page_id = ? AND deleted_at IS NULL', [$home])];
+        foreach (array_slice($languages, 1) as $language) {
+            $homeChanged[$language] = $db->value('SELECT updated_at FROM {pages} WHERE translation_of = ? AND language = ? AND deleted_at IS NULL ORDER BY page_id LIMIT 1', [$home, $language]);
+        }
+        $pages = ['' => ['changed' => $homeChanged[''] ?: null, 'priority' => '1.0']];
+        foreach (array_slice($languages, 1) as $language) {
+            $pages[$this->address('', $language)] = ['changed' => $homeChanged[$language] ?: null, 'priority' => '0.9'];
+        }
         foreach ($db->all('SELECT slug, updated_at, language, canonical_url FROM {pages} WHERE visible = TRUE AND noindex = FALSE AND password_hash IS NULL AND deleted_at IS NULL AND ' . \Talea\Core\Members::notGated('page', 'page_id') . ' AND page_id <> ? AND (translation_of IS NULL OR translation_of <> ?) AND language IN (' . implode(',', array_fill(0, count($languages), '?')) . ')', [$home, $home, ...$languages]) as $r) {
             $address = $this->address($r['slug'], $r['language']);
             // a row whose canonical address is another one is not listed (like noindex rows)
@@ -153,44 +158,57 @@ final class Seo
         return $pages;
     }
 
-    public function sitemapXml(): string
+    /**
+     * Every address the sitemap lists, in its order: absolute address, change date (null = none) and priority. One list for the
+     * sitemap (sitemapXml()) and for Core\IndexNow, which compares it with what it reported last.
+     *
+     * @return list<array{0: string, 1: ?string, 2: string}>
+     */
+    public function sitemapEntries(): array
     {
         $db = $this->app->db();
         // there is one sitemap for all language versions: the URL gets a prefix by the language of the record
-        // a row whose canonical address is another one is not listed (like noindex rows): '' is filtered out below
-        $entry = fn (string $loc, ?string $change, string $priority): string => '<url><loc>' . e($loc) . '</loc>'
-            . ($change !== null ? '<lastmod>' . date('c', strtotime($change)) . '</lastmod>' : '') . '<priority>' . $priority . '</priority></url>';
-        $url = function (string $path, ?string $change = null, string $priority = '0.5', string $language = '', string $canonical = '') use ($entry): string {
+        // a row whose canonical address is another one is not listed (like noindex rows)
+        $entries = [];
+        $add = function (string $path, ?string $change, string $priority, string $language = '', string $canonical = '') use (&$entries): void {
             $loc = $this->root . $this->address($path, $language);
-
-            return $canonical !== '' && !\Talea\Core\Robots::sameAddress($canonical, $loc) ? '' : $entry($loc, $change, $priority);
+            if ($canonical === '' || \Talea\Core\Robots::sameAddress($canonical, $loc)) {
+                $entries[] = [$loc, $change, $priority];
+            }
         };
 
         $languages = ['', ...\Talea\Core\Language::published($this->app->settings(), $db)];
         $inLanguages = ' AND language IN (' . implode(',', array_fill(0, count($languages), '?')) . ')';
-        $xml = [];
         foreach ($this->sitemapPages() as $address => $page) {
-            $xml[] = $entry($this->root . $address, $page['changed'], $page['priority']);
+            $entries[] = [$this->root . $address, $page['changed'], $page['priority']];
         }
-        foreach ($db->all('SELECT k.slug AS collection, p.slug, p.language, COALESCE(p.updated_at, p.created_at) AS changed, p.canonical_url FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.detail = TRUE AND p.visible = TRUE AND p.noindex = FALSE AND p.deleted_at IS NULL AND ' . \Talea\Core\Members::notGated('item', 'p.item_id') . ' AND p.language IN (' . implode(',', array_fill(0, count($languages), '?')) . ') LIMIT 5000', $languages) as $r) {
-            $xml[] = $url($r['collection'] . '/' . $r['slug'], $r['changed'], '0.5', $r['language'], $r['canonical_url']);
+        foreach ($db->all('SELECT k.slug AS collection, p.slug, p.language, COALESCE(p.updated_at, p.created_at) AS changed, p.canonical_url FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.detail = TRUE AND p.visible = TRUE AND p.noindex = FALSE AND p.deleted_at IS NULL AND ' . \Talea\Core\Members::notGated('item', 'p.item_id') . ' AND p.language IN (' . implode(',', array_fill(0, count($languages), '?')) . ') ORDER BY p.item_id LIMIT 5000', $languages) as $r) {
+            $add($r['collection'] . '/' . $r['slug'], $r['changed'], '0.5', $r['language'], $r['canonical_url']);
         }
         if (!\Talea\Core\Extensions::isEnabled($this->app->settings(), 'news')) {
-            return '<?xml version="1.0" encoding="utf-8"?>' . "\n" . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n" . implode("\n", array_filter($xml)) . "\n</urlset>\n";
+            return $entries;
         }
         // news listing, categories and tags only where there is some published news item
         $published = 'visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL AND ' . \Talea\Core\Members::notGated('news', 'news_id'); // gated news is never in the sitemap
         foreach ($db->all("SELECT language, MAX(COALESCE(edited_at, published_at)) AS changed FROM {news} WHERE {$published}{$inLanguages} GROUP BY language", $languages) as $r) {
-            $xml[] = $url('news', $r['changed'], '0.6', $r['language']);
+            $add('news', $r['changed'], '0.6', $r['language']);
         }
         foreach ($db->all("SELECT k.slug, k.language FROM {categories} k WHERE EXISTS (SELECT 1 FROM {news} n WHERE n.category_id = k.category_id AND n.{$published}) AND k.language IN (" . implode(',', array_fill(0, count($languages), '?')) . ')', $languages) as $r) {
-            $xml[] = $url('news/category/' . $r['slug'], null, '0.4', $r['language']);
+            $add('news/category/' . $r['slug'], null, '0.4', $r['language']);
         }
         foreach ($db->all("SELECT slug, language, COALESCE(edited_at, published_at) AS changed, canonical_url FROM {news} WHERE {$published} AND noindex = FALSE{$inLanguages} ORDER BY published_at DESC LIMIT 45000", $languages) as $r) {
-            $xml[] = $url('news/' . $r['slug'], $r['changed'], '0.5', $r['language'], $r['canonical_url']);
+            $add('news/' . $r['slug'], $r['changed'], '0.5', $r['language'], $r['canonical_url']);
         }
 
-        return '<?xml version="1.0" encoding="utf-8"?>' . "\n" . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n" . implode("\n", array_filter($xml)) . "\n</urlset>\n";
+        return $entries;
+    }
+
+    public function sitemapXml(): string
+    {
+        $xml = array_map(fn (array $e): string => '<url><loc>' . e($e[0]) . '</loc>'
+            . ($e[1] !== null ? '<lastmod>' . date('c', strtotime($e[1])) . '</lastmod>' : '') . '<priority>' . $e[2] . '</priority></url>', $this->sitemapEntries());
+
+        return '<?xml version="1.0" encoding="utf-8"?>' . "\n" . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n" . implode("\n", $xml) . "\n</urlset>\n";
     }
 
     /**
@@ -214,27 +232,6 @@ final class Seo
                 'authors' => $c['author_name'] !== null ? [['name' => $c['author_name']]] : null, 'tags' => [$c['category_name']],
             ]), $news),
         ];
-    }
-
-    /**
-     * IndexNow: notifies search engines (Bing, Seznam, Yandex) of a new or changed URL.
-     * Called after a published news item is saved; a failure is ignored, the site must not wait because of it.
-     */
-    /** @param string $url URL on the site from the server root (App::newsItemUrl()) */
-    public function indexNow(string $url): void
-    {
-        if (\Talea\Core\Demo::active()) {
-            return;
-        }
-        $s = $this->app->settings();
-        $host = (string) parse_url($this->siteSettings, PHP_URL_HOST);
-        if (!$s->bool('indexnow') || $s->get('indexnow_key') === '' || !$s->bool('indexing') || $this->isPreview() || in_array($host, ['localhost', '127.0.0.1'], true) || str_ends_with($host, '.test')) {
-            return;
-        }
-        $data = json_encode(['host' => $host, 'key' => $s->get('indexnow_key'), 'keyLocation' => $this->app->request->origin() . $this->app->request->basePath() . '/' . $s->get('indexnow_key') . '.txt', 'urlList' => [$this->app->request->origin() . $url]]);
-        @file_get_contents('https://api.indexnow.org/indexnow', false, stream_context_create(['http' => [
-            'method' => 'POST', 'header' => "Content-Type: application/json; charset=utf-8\r\n", 'content' => $data, 'timeout' => 3, 'ignore_errors' => true,
-        ]]));
     }
 
     /** llms.txt - a guide to the site for language models (https://llmstxt.org). */
