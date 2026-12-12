@@ -67,6 +67,22 @@ final class ShortLinksTest extends DatabaseTestCase
         $this->assertNull($app->db()->one('SELECT 1 FROM {short_links} WHERE short_link_id = ?', [$row['short_link_id']]));
     }
 
+    public function testExpiryIsStoredChangedAndCleared(): void
+    {
+        $app = $this->app();
+        $input = ['target_type' => 'url', 'target_url' => '/offers'];
+        $row = ShortLinks::save($app, $input + ['expires_at' => '2027-03-31T18:00']);
+        $this->assertIsArray($row);
+        $id = (int) $row['short_link_id'];
+        $this->assertSame('2027-03-31 18:00:00', substr((string) $row['expires_at'], 0, 19));
+        $moved = ShortLinks::save($app, $input + ['expires_at' => '2028-01-01'], $id);
+        $this->assertSame('2028-01-01 23:59:00', substr((string) $moved['expires_at'], 0, 19));
+        $this->assertIsString(ShortLinks::save($app, $input + ['expires_at' => '2027-02-30'], $id));
+        $this->assertIsString(ShortLinks::save($app, $input + ['expires_at' => ['2027-01-01']], $id));
+        $this->assertNull(ShortLinks::save($app, $input + ['expires_at' => ''], $id)['expires_at']);
+        ShortLinks::delete($app, $id);
+    }
+
     public function testTargetUrl(): void
     {
         $app = $this->app();

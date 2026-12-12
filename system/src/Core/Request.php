@@ -205,9 +205,12 @@ final class Request
      */
     public function path(): string
     {
-        if ($this->path !== null) {
-            return $this->path;
-        }
+        return $this->path ?? $this->requestedPath();
+    }
+
+    /** The path as it was asked for, whatever setPath() made of it (language prefix, system addresses of a language). */
+    public function requestedPath(): string
+    {
         $fallback = $this->get('path');
         if ($fallback !== '') {
             return '/' . trim($fallback, '/');

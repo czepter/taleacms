@@ -75,7 +75,7 @@ class Settings extends Module
             'company_phone' => 'pattern:/^[+()\d\s\/.-]{0,30}$/', 'company_email' => 'email', 'company_hours' => 'hours', 'company_map' => 'url', 'company_gps' => 'pattern:/^(-?\d{1,2}(\.\d+)?,\s*-?\d{1,3}(\.\d+)?)?$/',
         ],
         // who can see the site (docs/specs/settings-ux.md 5.1); the host names of a site are managed through Modules\Sites
-        'address' => ['maintenance' => 'flag', 'maintenance_text' => 'text', 'indexing' => 'flag', 'redirect_to_site_url' => 'flag'],
+        'address' => ['maintenance' => 'flag', 'maintenance_text' => 'text', 'indexing' => 'flag', 'redirect_to_site_url' => 'flag', 'short_link_domain' => 'text'],
         'seo' => [
             'schema_org' => 'flag', 'share_image' => 'text', 'share_image_auto' => 'flag', 'verification_google' => 'pattern:/^[A-Za-z0-9_-]{0,100}$/',
             'verification_bing' => 'pattern:/^[A-Za-z0-9]{0,64}$/', 'robots_extra' => 'lines', 'ai_crawlers' => 'choice:allow|search_only|block', 'url_slash' => 'choice:none|slash|html', 'llms_txt' => 'flag', 'markdown_versions' => 'flag', 'indexnow' => 'flag',
@@ -322,6 +322,7 @@ class Settings extends Module
         $urlBefore = $settings->get('site_url');
         $instructionsBefore = $settings->get('claude_instructions'); // a change goes to the change log with both texts (#149)
         $override = []; // values saved instead of what the form sent
+        $domainRefusal = null; // why the short-link domain was not saved
         $storedBefore = SensitiveSettings::stored($settings, array_keys($this->fields($tab)));
         $proofBefore = SensitiveSettings::snapshot($settings, array_keys($this->fields($tab))); // code, connections, webhooks and backups need a fresh proof (SensitiveSettings)
         if ($tab === 'analytics' && $this->request->postBool('disconnect')) {
@@ -373,6 +374,16 @@ class Settings extends Module
                 }
                 continue;
             }
+            if ($key === 'short_link_domain') {
+                // its own reason instead of "invalid format": the old value stays and the typed one goes back into the field
+                $domain = \Talea\Core\ShortLinks::normalizeDomain($value, $settings->get('site_url'));
+                if (($domainRefusal = \Talea\Core\ShortLinks::domainError($this->app, $domain)) !== null) {
+                    $this->retain($tab, [$key], [$key => mb_substr($value, 0, 300)]);
+                } else {
+                    $settings->set($key, $domain);
+                }
+                continue;
+            }
             if ($key === 'home_page') {
                 $value = (string) $this->db->internalId('pages', $value); // the form carries the public id of the page (0 = news listing)
             }
@@ -389,7 +400,7 @@ class Settings extends Module
             $settings->set($key, $clean);
         }
         // the refusals of this save are decided by one proof: a wrong password counts once, and one refusal must not let the other's change through
-        $refused = [];
+        $refused = $domainRefusal !== null ? [t('The other settings are saved, but the short-link domain was not changed: %s', t($domainRefusal))] : [];
         $weakens = $tab === 'general' && (self::weakensTwoFactor($twoFactorBefore, $settings->get('require_2fa')) || ($passkeyOnlyBefore && !$settings->bool('passkey_only')));
         $changed = SensitiveSettings::changed($settings, $proofBefore);
         if (($weakens || $changed !== []) && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {

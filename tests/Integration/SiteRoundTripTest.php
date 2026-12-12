@@ -89,7 +89,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
             'remote_backup', 'backup_host', 'backup_user', 'backup_folder', 'backup_region', 'remote_backup_status', 'auto_backups', 'remote_backup_keep_days', 'backup_media', 'remote_media_status', 'media_sync_check',
             'webhook_url', 'webhook_enquiries', 'indexnow', 'fleet_console_url', 'fleet_console_name', 'fleet_site_id', 'fleet_last_sent', 'fleet_last_error', 'fleet_kit', 'fleet_kit_version', 'fleet_kit_applied_at', 'fleet_kit_error', 'fleet_web_server',
             'agency_enabled', 'agency_name', 'agency_url', 'agency_email', 'agency_phone', 'agency_logo', 'ai_provider', 'ai_model', 'ai_models', 'trusted_proxy', 'security_contact'],
-        'this install and its people' => ['redirect_to_site_url', 'maintenance', 'require_2fa', 'passkey_only', 'auto_suspend', 'page_cache', 'stats', 'stats_counting_since', 'indexing', 'look_draft', 'alerts_enabled', 'alerts_email', 'alerts_kinds',
+        'this install and its people' => ['redirect_to_site_url', 'short_link_domain', 'maintenance', 'require_2fa', 'passkey_only', 'auto_suspend', 'page_cache', 'stats', 'stats_counting_since', 'indexing', 'look_draft', 'alerts_enabled', 'alerts_email', 'alerts_kinds',
             'alerts_interval', 'alerts_cursor', 'alerts_last_sent', 'report_monthly', 'report_all_sites', 'report_recipients', 'report_last_month', 'claude_change_limit', 'claude_destructive', 'claude_protected_pages', 'claude_instructions',
             'claude_instructions_seen', 'first_steps_hidden', 'first_steps_skipped', 'appearance_saved', 'tasks_last_run', 'notification_check', 'imported_recheck', 'seo_audit_score', 'seo_audit_previous', 'lead_attribution', 'starter_pages'],
         'about enquiries, subscribers and data kept (which never travel)' => ['enquiries_months', 'triage_assistant', 'spam_assistant', 'enquiry_kinds', 'job_applications_months', 'enquiries_expiry', 'newsletter_hourly_limit', 'data_cleanup',
@@ -296,7 +296,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
             'days' => 3, 'active' => 1, 'sort_order' => 1, 'valid_until' => $day, 'review_by' => $day, 'updated_at' => $now, 'build' => self::build1([['id' => 'pp1', 'type' => 'heading', 'tag' => 'h2', 'content' => ['text' => 'Offer']]])]);
         $db->insert('redirects', ['from_path' => 'old-page', 'to_path' => '/services', 'match_type' => 'exact', 'type' => 302, 'active' => 1, 'auto_score' => null, 'created_at' => $now]);
         $db->insert('short_links', ['path' => 'flyer', 'target_type' => 'page', 'target_id' => $child, 'target_url' => null, 'utm_source' => 'flyer', 'utm_medium' => 'print', 'utm_campaign' => 'autumn',
-            'utm_term' => '', 'utm_content' => '', 'label' => 'Autumn flyer', 'created_at' => '2026-10-10 10:00:00']);
+            'utm_term' => '', 'utm_content' => '', 'label' => 'Autumn flyer', 'expires_at' => '2027-03-31 18:00:00', 'created_at' => '2026-10-10 10:00:00']);
         $db->insert('facts', ['fact_key' => 'founded', 'language' => '', 'label' => 'Founded', 'type' => 'text', 'value' => '1990', 'schema_prop' => '', 'source' => 'Register', 'updated_at' => $now, 'site_id' => 1]);
         $db->insert('hours_exceptions', ['date_from' => $day, 'date_to' => $day, 'closed' => 1, 'hours' => '', 'note' => 'Holiday', 'notice_days' => 5, 'created_at' => $now]);
         $db->insert('notebook', ['topic' => 'history', 'title' => 'Moved', 'text' => 'The site moved.', 'pinned' => 1, 'author' => 'Claude', 'created_at' => '2026-10-11 10:00:00', 'updated_at' => '2026-10-11 10:00:00']);

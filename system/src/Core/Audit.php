@@ -320,16 +320,23 @@ final class Audit
         }
     }
 
-    /** A short link whose content target is gone sends visitors to the home page (Core\ShortLinks::targetUrl): the owner points it somewhere new. */
+    /**
+     * A short link that has ended (Core\ShortLinks::isExpired) or whose content target is gone (targetUrl) sends visitors to the home
+     * page: the owner gives it a new date or points it somewhere new. One finding per link.
+     */
     private function shortLinks(): void
     {
         if (!Extensions::isEnabled($this->app->settings(), 'short_links')) {
             return;
         }
         foreach ($this->app->db()->all('SELECT * FROM {short_links} ORDER BY short_link_id') as $link) {
-            if (ShortLinks::targetUrl($this->app, $link) === null) {
-                $this->add('short_link', '/' . $link['path'], t('The short link leads to content that is no longer public – visitors land on the home page. Point it at something else.'),
-                    'admin.php?module=short_links&edit=' . $link['public_id'], null, ['short_link' => (string) $link['public_id']]);
+            $problem = match (true) {
+                ShortLinks::isExpired($link) => t('The short link has expired – visitors land on the home page. Set a new date, or delete the link if it is no longer needed.'),
+                ShortLinks::targetUrl($this->app, $link) === null => t('The short link leads to content that is no longer public – visitors land on the home page. Point it at something else.'),
+                default => null,
+            };
+            if ($problem !== null) {
+                $this->add('short_link', '/' . $link['path'], $problem, 'admin.php?module=short_links&edit=' . $link['public_id'], null, ['short_link' => (string) $link['public_id']]);
             }
         }
     }

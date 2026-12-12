@@ -2321,6 +2321,7 @@
     },
     "save_short_link": {
         "parameters": {
+            "expires_at": "string",
             "id": "string",
             "label": "string",
             "name": "string",

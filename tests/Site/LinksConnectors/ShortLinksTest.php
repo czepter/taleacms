@@ -99,6 +99,24 @@ final class ShortLinksTest extends \Talea\Tests\Site\Support\SiteTestCase
         $this->assertSame([302, $site->base . '/?utm_source=card', ''], [$r->status, $r->redirect, $r->body]);
     }
 
+    public function testAnExpiredLinkLeadsHomeWithoutCampaignFields(): void
+    {
+        $site = $this->site();
+        $this->link('old-offer', 'url', 'https://example.org/offer', ['utm_source' => 'flyer']);
+        $this->link('summer', 'url', 'https://example.org/summer');
+        $site->exec("UPDATE tl_short_links SET expires_at = ? WHERE path = 'old-offer'", [date('Y-m-d H:i:s', time() - 172800)]);
+        $site->exec("UPDATE tl_short_links SET expires_at = ? WHERE path = 'summer'", [date('Y-m-d H:i:s', time() + 172800)]);
+        $visitor = $site->client('visitor');
+
+        $r = $visitor->get('/old-offer');
+        $this->assertSame([302, $site->base . '/'], [$r->status, $r->redirect]);
+        $this->assertSame(1, $this->hits('old-offer'), 'the visit is counted');
+        $this->assertSame('https://example.org/summer', $visitor->get('/summer')->redirect, 'not expired yet');
+
+        $site->exec("UPDATE tl_short_links SET expires_at = NULL WHERE path = 'old-offer'");
+        $this->assertSame('https://example.org/offer?utm_source=flyer', $visitor->get('/old-offer')->redirect, 'a cleared date revives the link');
+    }
+
     public function testNewsAndCollectionItemTargets(): void
     {
         $site = $this->site();

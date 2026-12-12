@@ -914,6 +914,8 @@ table.listing .cell-title {
 table.listing a.cell-title:hover { text-decoration: underline; }
 table.listing .cell-title.cell-code { font-size: 14px; font-weight: 400; }
 .cell-sub { color: var(--text-weak); font-size: 13px; }
+/* a long target address is cut here instead of widening the table and, with it, the page */
+.cell-cut > .cell-sub { max-width: 40ch; }
 table.listing a.cell-sub { font-weight: 400; color: var(--text-weak); text-decoration: none; }
 table.listing a.cell-sub:hover { color: var(--text); }
 .cell-sub .icon { width: 12px; height: 12px; vertical-align: -1px; }
@@ -1197,6 +1199,8 @@ input[name="selected[]"]:checked { counter-increment: selected; }
 	table.listing-cards td.cell-select { position: absolute; top: 12px; inset-inline-end: 12px; width: auto; padding: 0; }
 	table.listing-cards td.cell-main { min-width: 0; max-width: none; height: auto; padding-left: 14px; padding-inline-end: 48px; }
 	table.listing-cards td.cell-main::before { display: none; }
+	table.listing-cards .cell-wrap { white-space: normal; overflow-wrap: anywhere; } /* a short address in full: its end tells the links apart */
+	table.listing-cards .cell-wrap ~ [data-copy] { flex: none; }
 	table.listing-cards td.cell-actions { width: auto; padding-left: 14px; }
 	table.listing-cards td.cell-actions::before { display: none; }
 	table.listing-cards .row-actions { justify-content: flex-start; }
@@ -1274,6 +1278,9 @@ form.center.small-text .btn {
 .form .row.span-all > label {
 	padding-top: 0;
 }
+/* a long address (a short link on a long domain) wraps instead of widening the page */
+.form .row code,
+.notice { overflow-wrap: anywhere; }
 .form .help {
 	display: block;
 	margin-top: 4px;

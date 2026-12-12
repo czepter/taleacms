@@ -118,6 +118,11 @@ a GET on any other host to the same path on the site address with a 301: with or
 on every host. Passkeys belong to the host they were registered on: after a move, sign in with the password (and the code) on the new
 address and add the passkey again in My account.
 
+**A domain for short links.** "Short-link domain" (Settings → Address and visibility; `short_link_domain`) lets short links answer on a
+second host such as `go.example.com`. Talea does not set that up: point the name to the installation in the DNS, add it to the proxy and
+give it a certificate (on Coolify, add it to the service's domains next to the site address; with several websites, add it under Host
+names and verify it first).
+
 ## Health
 
 `GET /health` answers `200 ok` when the database answers and no migration is pending, and `503` with one word (`migrations pending`,

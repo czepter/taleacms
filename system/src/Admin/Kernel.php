@@ -172,7 +172,7 @@ final class Kernel
         ['settings', 'general', 'site_description', 'Site description'], ['settings', 'general', 'time_zone', 'Time zone'], ['settings', 'general', 'site_language', 'Site language'],
         ['settings', 'general', 'home_page', 'Site home page'], ['settings', 'general', 'footer_text', 'Footer text'], ['settings', 'general', 'require_2fa', 'Two-factor sign-in'], ['settings', 'general', 'passkey_only', 'Passkey-only sign-in'],
         ['settings', 'general', 'news_per_page', 'News items per page'], ['settings', 'general', 'page_cache', 'Page cache'],
-        ['settings', 'address', 'indexing', 'Allow the site in search engines'], ['settings', 'address', 'redirect_to_site_url', 'Redirect other addresses to the site address'],
+        ['settings', 'address', 'indexing', 'Allow the site in search engines'], ['settings', 'address', 'redirect_to_site_url', 'Redirect other addresses to the site address'], ['settings', 'address', 'short_link_domain', 'Short-link domain'],
         ['settings', 'seo', 'share_image', 'Sharing image'], ['settings', 'seo', 'robots_extra', 'Custom robots.txt rules'], ['settings', 'seo', 'ai_crawlers', 'AI search engines and assistants'],
         ['settings', 'seo', 'llms_txt', 'llms.txt file'],
         ['settings', 'cookies', 'cookies_text', 'Banner text'], ['settings', 'cookies', 'captcha_provider', 'Extra spam check'], ['settings', 'cookies', 'accessibility_toolbar', 'Accessibility toolbar for visitors'],
@@ -201,7 +201,8 @@ final class Kernel
         }
         $found = [];
         foreach (self::SETTINGS_SEARCH as [$ident, $tab, $id, $label]) {
-            if (!isset($modules[$ident]) || ($ident === 'settings' && !Modules\Settings::tabAvailable($tab, $settings))) {
+            if (!isset($modules[$ident]) || ($ident === 'settings' && !Modules\Settings::tabAvailable($tab, $settings))
+                || ($id === 'short_link_domain' && !\Talea\Core\Extensions::isEnabled($settings, 'short_links'))) { // the field is not shown then
                 continue;
             }
             $found[] = ['n' => t($label), 'u' => $url('module=' . $ident . ($tab !== '' ? '&tab=' . $tab : '') . '#' . $id),

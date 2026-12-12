@@ -34,7 +34,8 @@ phones. Two things make this more than a redirect:
 
 - No click analytics beyond the counter (no per-day chart, no referrers, no geo). Campaign visits are already counted by the existing
   statistics through the UTM fields.
-- No custom domains for short links (`go.example.com`), no link expiry dates, no password-protected links, no A/B splits.
+- No several short-link domains and no links that exist only on the short domain (one domain per site, one namespace; see "Short-link
+  domain" below), no password-protected links, no A/B splits.
 - No short links for media files or categories/tags in this version (a free URL covers them).
 - No public API beyond MCP.
 
@@ -115,11 +116,37 @@ New table `tl_short_links` (Phinx migration, table DSL; site-scoped, i.e. not an
 | `target_url` | varchar(2000), null | for `url`: a site path or `https://…` |
 | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | varchar(80), default '' | same 80-char cap as `Forms::campaign` |
 | `label` | varchar(120), default '' | the owner's note ("Spring flyer 2027") |
+| `expires_at` | datetime, null | added later, see "Expiry" below; null = never |
 | `hits` | int unsigned, default 0 | |
 | `last_hit_at` | datetime, null | |
 | `created_at` | datetime | |
 
 Deleting content does not delete its short links (the link falls back to the home page and is flagged).
+
+## Short-link domain
+
+A site may name a second host for its short links (setting `short_link_domain`, a host such as `go.example.com`, a port allowed for
+development; Settings → Address and visibility, or `update_settings` with full access). It is one namespace: every link answers on the
+site address and on the short domain.
+
+- **In force** (`ShortLinks::domain`): well formed, `site_url` set, another hostname than `site_url`, and with several websites a
+  verified host name of the same site that is not the primary one and answers on its own. Checked when read, so removing or repurposing
+  the host simply puts the domain out of use (the settings screen says why).
+- **On that host** (`Front\ShortLinkHost`, run by the public kernel before the redirect of other hosts and the page cache): `/<name>` and `/s/<code>` are
+  followed in one hop, internal targets as absolute addresses on `site_url`; `/health`, `/tasks`, `/mcp`, `/oauth/…`, `/.well-known/…`
+  and `/_talea/…` answer as on any host; every other GET or HEAD gets a 302 to the same address on `site_url`; other methods get 404.
+  Maintenance, a running import and a paused or archived site answer as on the site address. The administration is not affected.
+- The `Host` header only chooses this mode; no address is ever built from it. Printed addresses, QR codes and MCP `url` use the domain
+  with the scheme of `site_url`. A change in the admin needs a fresh proof. The setting is not part of a site export.
+- With the Short links feature off, the host follows nothing and forwards everything.
+- While the domain is in force the list of short links says so above it (administrators also get a link to the setting); on a
+  phone the cards of that list show the short address in full.
+
+## Expiry
+
+A link may have an end (`expires_at`, date and time in the site's time zone; a date alone means 23:59). From that moment it leads to the
+home page without campaign fields, like a link whose content is gone; it is marked "Expired" in the list and in MCP and reported by
+`site_audit` (kind `short_link`). The row, the reserved name and the counter stay; a new or cleared date revives the link.
 
 ## Extension
 

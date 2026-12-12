@@ -196,7 +196,7 @@ final class SiteExport
         // short links (Core\ShortLinks): a content target is the public id of the row; the counters are only this site's statistics
         $targets = ['page' => 'pages', 'news' => 'news', 'item' => 'collection_items'];
         self::fields($f, 'short_links', (function () use ($db, $targets): \Generator {
-            foreach ($db->all('SELECT public_id, path, target_type, target_id, target_url, utm_source, utm_medium, utm_campaign, utm_term, utm_content, label, created_at FROM {short_links} ORDER BY short_link_id') as $row) {
+            foreach ($db->all('SELECT public_id, path, target_type, target_id, target_url, utm_source, utm_medium, utm_campaign, utm_term, utm_content, label, expires_at, created_at FROM {short_links} ORDER BY short_link_id') as $row) {
                 $row['target_id'] = isset($targets[$row['target_type']]) ? ($db->publicId($targets[$row['target_type']], (int) $row['target_id']) ?: null) : null;
 
                 yield $row;
@@ -478,7 +478,7 @@ final class SiteExport
             . "news             news: public_id, title, intro and text (HTML), published_at, visible (1 = published), category_id (public id of the category), language,\n"
             . "                 translation_of (public id of the news item it translates), author (a name), tags (list of public ids of tags) and more\n"
             . "redirects        redirects: from_path -> to_path, match_type (exact, contains, starts, ends or regex), type (301, 302, 307, 410 or 451), active, auto_score (NULL = by hand; 0-100 = created by the site itself)\n"
-            . "short_links      short links: public_id, path (a name or s/<code>), target_type (page, news, item or url), target_id (public id of the page, news item or collection item), target_url, utm_source, utm_medium, utm_campaign, utm_term, utm_content, label, created_at\n"
+            . "short_links      short links: public_id, path (a name or s/<code>), target_type (page, news, item or url), target_id (public id of the page, news item or collection item), target_url, utm_source, utm_medium, utm_campaign, utm_term, utm_content, label, expires_at (empty = never), created_at\n"
             . "classes          shared classes of the builder: name, style (JSON), css\n"
             . "site_parts       site parts (header, footer, wrappers): type, language, variant, pages, build, build_draft\n"
             . "components       components: public_id, name, properties, build, build_draft (the \"component\" element refers to a public_id), kit_key (from a fleet kit, 2.16)\n"

@@ -32,8 +32,11 @@ final class SensitiveSettings
     /** Where the backups are copied to and whether they are made. */
     public const array BACKUPS = ['remote_backup', 'backup_host', 'backup_user', 'backup_password', 'backup_folder', 'backup_region', 'auto_backups', 'backup_media', 'remote_backup_keep_days'];
 
-    /** The address of the site: the links of password resets and invitations are built from it, so it decides where a stolen reset link leads. */
-    public const array ADDRESS = ['site_url', 'redirect_to_site_url'];
+    /**
+     * The addresses of the site: the links of password resets and invitations are built from site_url, so it decides where a stolen
+     * reset link leads; printed short addresses and QR codes are built from short_link_domain.
+     */
+    public const array ADDRESS = ['site_url', 'redirect_to_site_url', 'short_link_domain'];
 
     /** The group names a refusal names (translated where they are shown). */
     public const array GROUPS = ['code' => 'code for every page', 'connections' => 'connections to outside services', 'webhooks' => 'webhooks', 'backups' => 'backup settings', 'address' => 'the site address'];
