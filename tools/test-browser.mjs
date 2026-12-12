@@ -455,8 +455,17 @@ async function pick(p, id, corner = false) {
 const scaleOf = (p) => p.evaluate(() => window.taleaBuilder.scale());
 const undoDepth = (p) => p.evaluate(() => window.taleaBuilder.state.undo.length);
 async function mouseDrag(p, locator, dx, dy) {
-  await locator.scrollIntoViewIfNeeded();
-  const b = await locator.boundingBox();
+  // the overlay draws its handles anew after a canvas swap or resize, so the one just found can be gone: it is looked up again
+  let b = null;
+  for (let tries = 0; !b && tries < 10; tries++) {
+    if (tries) await p.waitForTimeout(100);
+    try {
+      await locator.scrollIntoViewIfNeeded();
+      b = await locator.boundingBox();
+    } catch (e) {
+      if (!/not attached/.test(e.message)) throw e;
+    }
+  }
   if (!b) throw new Error(`the drag handle ${locator} has no box: it is not on the canvas (is the canvas being swapped?)`);
   const x = b.x + b.width / 2;
   const y = b.y + b.height / 2;
