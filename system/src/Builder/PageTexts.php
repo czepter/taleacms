@@ -151,7 +151,7 @@ final class PageTexts
         if ($type === 'lines') {
             return ['plain', self::newLines($stored)];
         }
-        preg_match_all('#</?([a-z0-9]+)([^>]*)>#i', $stored, $m);
+        preg_match_all('#</?([a-z0-9]+)((?:[^>"\']|"[^"]*"|\'[^\']*\')*)>#i', $stored, $m);
         $tags = array_unique(array_map(strtolower(...), $m[1]));
         $attributes = trim(implode('', $m[2]), " /\t\n") !== '';
         if (!$attributes && array_diff($tags, $type === 'html' ? ['p', 'br'] : ['br']) === []) {
@@ -163,11 +163,40 @@ final class PageTexts
                 return ['plain', implode("\n\n", array_map($inline, $paragraphs[1]))];
             }
         }
-        if (array_diff($tags, self::RICH_TAGS) === []) {
+        if (array_diff($tags, self::RICH_TAGS) === [] && self::editorKeeps($m[1], $m[2])) {
             return ['rich', $stored];
         }
 
         return ['locked', mb_substr(trim((string) preg_replace('/\s+/u', ' ', self::decode((string) preg_replace('/</', ' <', $stored)))), 0, 120)];
+    }
+
+    /**
+     * Whether the small editor keeps every attribute: it drops all but those of a link (ALLOWED in image/editor.js), so an
+     * edit would lose an anchor, a class or a list's start. Such a text is changed in the builder.
+     *
+     * @param list<string> $tags
+     * @param list<string> $attributes what each tag carries, in the same order
+     */
+    private static function editorKeeps(array $tags, array $attributes): bool
+    {
+        foreach ($attributes as $i => $list) {
+            preg_match_all('#([^\s=/"\'<>]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+)))?#', $list, $found, PREG_SET_ORDER);
+            foreach ($found as $a) {
+                $name = strtolower($a[1]);
+                $value = strtolower(($a[2] ?? '') . ($a[3] ?? '') . ($a[4] ?? ''));
+                $kept = strtolower($tags[$i]) === 'a' && match ($name) {
+                    'href', 'title' => true,
+                    'target' => $value === '_blank',
+                    'rel' => array_diff(preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: [], ['noopener', 'noreferrer', 'nofollow', 'ugc', 'sponsored']) === [],
+                    default => false,
+                };
+                if (!$kept) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /** What was typed as the stored value; $stored is the value of the build the text replaces. */

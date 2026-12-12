@@ -65,7 +65,7 @@ final class NewsWrapper
      */
     public static function previewPath(Db $db, string $language, bool $draft): string
     {
-        $slug = $db->value('SELECT slug FROM {news} WHERE visible = TRUE AND deleted_at IS NULL AND published_at <= NOW() AND language = ? ORDER BY published_at DESC LIMIT 1', [$language]);
+        $slug = $db->value('SELECT slug FROM {news} WHERE visible = TRUE AND deleted_at IS NULL AND published_at <= NOW() AND language = ? AND ' . \Talea\Core\Members::notGated('news', 'news_id') . ' ORDER BY published_at DESC LIMIT 1', [$language]);
 
         return 'news' . ($slug !== null ? '/' . $slug : ($draft ? '/' . self::SAMPLE_SLUG : ''));
     }

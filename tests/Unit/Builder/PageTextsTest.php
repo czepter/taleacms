@@ -69,6 +69,16 @@ final class PageTextsTest extends TestCase
         $this->assertSame('First & best in' . self::NBSP . "Prague.\n\nLine one\nline two", $fields['texta.html']['value'], 'paragraphs and line breaks as typed text');
     }
 
+    public function testATextWithAttributesTheSmallEditorDropsIsLeftToTheBuilder(): void
+    {
+        foreach (['<h2 id="prices">Prices</h2>', '<p class="lead">Hello <strong>you</strong></p>', '<ol start="3"><li>three</li></ol>', '<p lang="en">Hi <em>there</em></p>',
+            '<p><a href="/x" title="a > b" id="y">x</a></p>', '<p><a href="/x" rel="me">x</a></p>'] as $stored) {
+            $this->assertSame('locked', PageTexts::toForm('html', $stored)[0], $stored);
+        }
+        $link = '<p>See <a href="https://example.com/" title="a > b" target="_blank" rel="noopener nofollow">this</a></p>';
+        $this->assertSame(['rich', $link], PageTexts::toForm('html', $link), 'a link keeps its own attributes');
+    }
+
     public function testEveryTextWrittenBackAsShownGivesTheSameBuild(): void
     {
         $build = self::build();

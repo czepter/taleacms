@@ -12,6 +12,7 @@
  * @var list<array<string, mixed>> $staff
  * @var array{lead: int, horizon: int, cancel: int, reminder: int, hold: int} $settings
  * @var int $waiting requests waiting for the provider's answer
+ * @var int $passed requests whose time has passed and nobody answered yet
  * @var list<array<string, mixed>> $requests the next requests to confirm (beside the agenda, #113)
  * @var int $months
  * @var string $expiry
@@ -56,6 +57,9 @@ $kinds = ['confirmed' => 'live', 'pending' => 'hidden', 'done' => 'draft', 'decl
 <?php if (($services === [] || $staff === []) && !$all): ?>
 <?= $app->view->render('admin/empty', ['icon' => 'booking', 'heading' => t('Set up the booking first.'), 'text' => t('Add a service (what and how long) and a person who offers it. Then put the Booking element on a page – visitors pick a service, a person, a day and a free time.'), 'action' => $isAdmin ? [$module->url('services', ['new' => 1]), t('Add a service')] : null]) ?>
 <?php else: ?>
+<?php if ($passed > 0): ?>
+<p class="notice notice-warning" role="status"><a href="<?= e($module->url('', ['status' => 'pending', 'view' => 'all'])) ?>"><?= e(t('Requests whose time has passed, still unanswered: %d', $passed)) ?></a> <?= e(t('Propose other times or decline them; a day after their time they are closed.')) ?></p>
+<?php endif ?>
 <div class="bookings-grid">
 <?php if ($requests !== []): ?>
 <section class="bookings-requests" aria-labelledby="bookings-requests-heading">

@@ -375,7 +375,7 @@ final class PageFrame
                 $take($db->all('SELECT language, slug, noindex, password_hash, ' . $gated('page', 'page_id') . ' FROM {pages} WHERE (page_id = ? OR translation_of = ?) AND visible = TRUE AND deleted_at IS NULL', [$original, $original]), $path);
             } else {
                 // an empty category is noindex when the site hides empty terms (Front\NewsPages::category)
-                $empty = $siteSettings->bool('seo_hide_empty_terms') ? 'CASE WHEN EXISTS (SELECT 1 FROM {news} n WHERE n.category_id = t.category_id AND n.visible = TRUE AND n.deleted_at IS NULL AND n.published_at <= NOW()) THEN 0 ELSE 1 END AS noindex' : '0 AS noindex';
+                $empty = $siteSettings->bool('seo_hide_empty_terms') ? 'CASE WHEN EXISTS (SELECT 1 FROM {news} n WHERE n.category_id = t.category_id AND n.visible = TRUE AND n.deleted_at IS NULL AND n.published_at <= NOW() AND ' . \Talea\Core\Members::notGated('news', 'n.news_id') . ') THEN 0 ELSE 1 END AS noindex' : '0 AS noindex';
                 $take($db->all("SELECT t.language, t.slug, {$empty} FROM {{$table}} t WHERE (t.{$key} = ? OR t.translation_of = ?)", [$original, $original]), $path);
             }
         } elseif ($this->isNewsList && !$this->isHome) {

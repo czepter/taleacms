@@ -22,6 +22,15 @@ final class BookingRequests
         return (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE ' . self::WAITING);
     }
 
+    /**
+     * Requests whose time has started and are not closed yet: the day closeExpired() leaves the staff to propose other times or
+     * to decline. They are not in WAITING, so the Bookings screen names them on their own.
+     */
+    public static function passedCount(Db $db): int
+    {
+        return (int) $db->value("SELECT COUNT(*) FROM {bookings} WHERE status = 'pending' AND starts_at <= NOW()");
+    }
+
     /** The requests that wait for an answer (WAITING), the nearest appointment first. @return list<array<string, mixed>> */
     public static function waiting(Db $db, int $limit): array
     {

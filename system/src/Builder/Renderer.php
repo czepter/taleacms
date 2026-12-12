@@ -152,10 +152,9 @@ final class Renderer
         if ($k->item !== null || $k->newsItem !== null) {
             // a list keeps the filter as it was written: whether it asked the item for a value (and got none) is told by the {{field}} in it
             $filterWritten = (string) ($p['content']['filter_value'] ?? '');
-            $p['content'] = $k->item !== null
-                ? self::fillItem($className::properties(), $p['content'] ?? [], $k->item)
-                // in the wrapper of a news item only its own keys are filled, every other {{token}} stays for whoever fills it
-                : NewsWrapper::fillCover($p, self::fillItem($className::properties(), $p['content'] ?? [], $k->newsItem, true), $k->newsItem);
+            // in the wrapper of a news item only its own keys are filled, every other {{token}} stays for whoever fills it
+            $filled = self::fillItem($className::properties(), $p['content'] ?? [], $k->item ?? $k->newsItem, $k->item === null);
+            $p['content'] = $k->item !== null ? $filled : NewsWrapper::fillCover($p, $filled, $k->newsItem);
             if ($className === Elements\CollectionList::class) {
                 $p['filter_written'] = $filterWritten;
             }

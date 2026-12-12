@@ -68,6 +68,7 @@ final class Bookings extends Module
         return $this->view('list', 'Bookings', ['byDay' => $byDay, 'shown' => $view, 'filter' => $filter, 'services' => Booking::services($this->db, false), 'staff' => Booking::staff($this->db, false),
             'settings' => ['lead' => $s->int('booking_lead_hours'), 'horizon' => $s->int('booking_horizon_days'), 'cancel' => $s->int('booking_cancel_hours'), 'reminder' => $s->int('booking_reminder_hours'), 'hold' => $s->int('booking_hold_hours')],
             'waiting' => BookingRequests::waitingCount($this->db),
+            'passed' => BookingRequests::passedCount($this->db),
             // the requests to confirm beside the agenda: the next ones that still lie ahead
             'requests' => BookingRequests::waiting($this->db, 8),
             'sites' => array_column($sites, null, 'site_id'), 'sitesFilter' => Sites::inboxFilter($this->app, $sites !== []),
