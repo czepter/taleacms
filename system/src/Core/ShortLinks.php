@@ -10,6 +10,7 @@ use Talea\Front\Kernel;
  * Short links (docs/superpowers/specs/2026-10-31-short-links-design.md): a short address for print (`/flyer`, or `/s/k7f2qm`) that
  * leads to a page, news item, collection item or any address, with campaign parameters (UTM) that stay off the paper. The target
  * is looked up when the link is followed, so a short link follows a renamed page and can be pointed at new content any time.
+ * A link may have an end (expires_at), and the site may have a second host for its short links (setting short_link_domain).
  *
  * The answering routes live in Front\Kernel; the writes of the admin module and of MCP go through save() and delete(), which
  * leave the change log to their callers. Refusals are English texts: callers wrap them in t().
@@ -28,6 +29,101 @@ final class ShortLinks
 
     /** A named short part: one lower-case segment. */
     private const string NAME = '/^[a-z0-9][a-z0-9-]{1,59}$/D';
+
+    /** The refusal of a short-link domain that is not a host name, with or without a port. */
+    public const string DOMAIN_FORMAT = 'Enter a host name such as go.example.com – no http://, no path.';
+
+    /**
+     * The setting short_link_domain in one shape: lower case, no trailing dot of the host, no port that is the default of the site
+     * address's scheme. Anything that is not host[:port] stays as it is, so that domainFormatError() refuses it.
+     */
+    public static function normalizeDomain(string $value, string $siteUrl): string
+    {
+        $value = strtolower(trim($value));
+        if (preg_match('/^([^:\/?#@]*?)\.?(?::(\d+))?$/D', $value, $m) !== 1) {
+            return $value;
+        }
+        $default = str_starts_with(strtolower($siteUrl), 'http://') ? '80' : '443';
+
+        return $m[1] . (isset($m[2]) && $m[2] !== $default ? ':' . $m[2] : '');
+    }
+
+    /** Why a normalised value cannot be the short-link domain of a site at $siteUrl (the English text); null = fine, '' is off. */
+    public static function domainFormatError(string $domain, string $siteUrl): ?string
+    {
+        if ($domain === '') {
+            return null;
+        }
+        if (preg_match('/^([^:]+)(?::([1-9]\d{0,4}))?$/D', $domain, $m) !== 1 || (int) ($m[2] ?? 0) > 65535 || Sites::normalizeHost($m[1]) !== $m[1]) {
+            return self::DOMAIN_FORMAT;
+        }
+        $site = rtrim(strtolower((string) parse_url($siteUrl, PHP_URL_HOST)), '.');
+        if ($site === '') {
+            return 'Set the site address first.';
+        }
+
+        return $m[1] === $site ? 'The short-link domain must differ from the site address.' : null;
+    }
+
+    /**
+     * Why a normalised value is refused, or why a stored one is not in use: the format, the site's own host, and with several
+     * websites a host that this site does not answer on by itself (a verified host name of this site, not the primary one).
+     */
+    public static function domainError(App $app, string $domain): ?string
+    {
+        $error = self::domainFormatError($domain, $app->settings()->get('site_url'));
+        if ($error !== null || $domain === '' || !Sites::enabled()) {
+            return $error;
+        }
+        $db = $app->db();
+        $host = (string) preg_replace('/:\d+$/', '', $domain);
+        $row = $db->one("SELECT verified_at FROM {site_domains} WHERE site_id = ? AND host = ? AND kind = 'domain' AND is_primary = FALSE AND redirect_to_primary = FALSE", [Sites::currentId($db), $host]);
+        $verified = $row !== null && ($row['verified_at'] !== null || ($db->ownerPrefix === $db->installPrefix && Domains::envVerified($host)));
+
+        return $verified ? null : 'Add this host under Host names, verify it and let it answer on its own, then enter it here.';
+    }
+
+    /** The short-link domain in use (host, maybe with a port), '' = none or the stored one is not valid (any more). */
+    public static function domain(App $app): string
+    {
+        $domain = self::normalizeDomain($app->settings()->get('short_link_domain'), $app->settings()->get('site_url'));
+
+        return $domain !== '' && self::domainError($app, $domain) === null ? $domain : '';
+    }
+
+    /** Did the request come to the short-link domain? The Host header only chooses the mode, no address is ever built from it. */
+    public static function onDomain(App $app): bool
+    {
+        $domain = self::normalizeDomain($app->settings()->get('short_link_domain'), $app->settings()->get('site_url'));
+        if ($domain === '') {
+            return false;
+        }
+        $host = (string) preg_replace('/:(80|443)$/D', '', strtolower((string) ($app->request->serverValues()['HTTP_HOST'] ?? '')));
+
+        // the host is compared first: the database is asked (several websites) only on the short host itself
+        return preg_replace('/\.(?=$|:\d+$)/D', '', $host) === $domain && self::domain($app) !== '';
+    }
+
+    /** Has the link ended? From expires_at on, in the site's time zone (the one dates are written and NOW() is in). @param array<string, mixed> $row */
+    public static function isExpired(array $row, ?string $now = null): bool
+    {
+        return ($row['expires_at'] ?? null) !== null && substr((string) $row['expires_at'], 0, 19) <= ($now ?? date('Y-m-d H:i:s'));
+    }
+
+    /** "2027-03-31", "2027-03-31 18:00[:00]" or the form with a T as the stored value; a date alone = 23:59 of that day; null = not a date and time. */
+    public static function expiry(string $value): ?string
+    {
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/D', $value, $m) !== 1 || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            return null;
+        }
+        $hour = isset($m[4]) ? (int) $m[4] : 23;
+        $minute = isset($m[5]) ? (int) $m[5] : 59;
+        if ($hour > 23 || $minute > 59 || (int) ($m[6] ?? 0) > 59) {
+            return null;
+        }
+
+        return sprintf('%s-%s-%s %02d:%02d:00', $m[1], $m[2], $m[3], $hour, $minute);
+    }
 
     /** `s/` and six characters of ALPHABET (31^6, about 887 million). */
     public static function randomCode(): string
@@ -108,9 +204,9 @@ final class ShortLinks
     }
 
     /**
-     * The validated columns of a short link (target, campaign fields, label), or the English refusal. The one rule set of the admin, MCP and the import.
+     * The validated columns of a short link (target, campaign fields, label, expiry), or the English refusal. The one rule set of the admin, MCP and the import.
      *
-     * @param array<string, mixed> $input target_type, target_id (the row id), target_url, the UTM keys, label
+     * @param array<string, mixed> $input target_type, target_id (the row id), target_url, the UTM keys, label, expires_at
      * @param bool $keepMissing the import: a content target that cannot be mapped is kept as NULL (the link then leads home and is flagged) instead of refused
      * @return array<string, mixed>|string
      */
@@ -138,6 +234,12 @@ final class ShortLinks
             $data[$key] = mb_substr((string) preg_replace('/[\x00-\x1f\x7f]/u', '', trim((string) ($input[$key] ?? ''))), 0, self::UTM_LENGTH);
         }
         $data['label'] = mb_substr((string) preg_replace('/[\x00-\x1f\x7f]/u', '', trim((string) ($input['label'] ?? ''))), 0, 120);
+        $expires = $input['expires_at'] ?? '';
+        $expires = is_string($expires) ? trim($expires) : null;
+        $data['expires_at'] = $expires === null || $expires === '' ? null : self::expiry($expires);
+        if ($expires === null || ($expires !== '' && $data['expires_at'] === null)) {
+            return 'Enter the expiry as a date and time, such as 2027-03-31 18:00, or leave it empty.';
+        }
 
         return $data;
     }
@@ -149,10 +251,10 @@ final class ShortLinks
     }
 
     /**
-     * Validates and stores a short link. Create when $id is 0 (a name is optional: none = a random code), else update (target, campaign fields
-     * and label; the short part never changes). Returns the stored row or the English refusal. target_id is the internal row id.
+     * Validates and stores a short link. Create when $id is 0 (a name is optional: none = a random code), else update (target, campaign fields,
+     * label and expiry; the short part never changes). Returns the stored row or the English refusal. target_id is the internal row id.
      *
-     * @param array<string, mixed> $input name, target_type, target_id, target_url, the UTM keys, label
+     * @param array<string, mixed> $input name, target_type, target_id, target_url, the UTM keys, label, expires_at
      * @return array<string, mixed>|string
      */
     public static function save(App $app, array $input, int $id = 0): array|string
@@ -186,10 +288,24 @@ final class ShortLinks
         $app->db()->delete('short_links', ['short_link_id' => $id]);
     }
 
-    /** The printed address with the site's origin (what the copy button hands over and the QR code holds); the plain path, so a trailing-slash setting never changes it. */
+    /**
+     * The printed address (what the copy button hands over and the QR code holds), on the short-link domain when one is in use, else
+     * on the site's origin; the plain path, so a trailing-slash setting never changes it.
+     */
     public static function address(App $app, string $path): string
     {
-        return $app->request->origin() . $app->request->basePath() . '/' . $path;
+        $domain = self::domain($app);
+        $origin = $domain === '' ? $app->request->origin() : strtolower((string) parse_url($app->settings()->get('site_url'), PHP_URL_SCHEME)) . '://' . $domain;
+
+        return $origin . $app->request->basePath() . '/' . $path;
+    }
+
+    /** The short address as the admin shows it: "go.example.com/flyer" with a short-link domain, else "/flyer". */
+    public static function shown(App $app, string $path): string
+    {
+        $domain = self::domain($app);
+
+        return ($domain === '' ? '' : $domain . $app->request->basePath()) . '/' . $path;
     }
 
     /** The QR code of the printed address. */

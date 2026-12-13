@@ -58,6 +58,9 @@ trait ShortLinkTools
         if (isset($a['label'])) {
             $input['label'] = (string) $a['label'];
         }
+        if (isset($a['expires_at'])) {
+            $input['expires_at'] = $a['expires_at']; // "" = never; clean() refuses anything that is not a date and time
+        }
         if ($old === null && isset($a['name'])) {
             $input['name'] = (string) $a['name'];
         }
@@ -114,6 +117,8 @@ trait ShortLinkTools
             'hits' => (int) $row['hits'],
             'last_hit_at' => $row['last_hit_at'],
             'target_public' => ShortLinks::targetUrl($this->app, $row) !== null,
+            'expires_at' => $row['expires_at'] !== null ? substr((string) $row['expires_at'], 0, 19) : null,
+            'expired' => ShortLinks::isExpired($row),
         ];
     }
 }

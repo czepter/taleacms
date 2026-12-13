@@ -14,6 +14,7 @@ final class Settings
         'site_name' => 'My website',
         'site_url' => '',          // https://www.example.cz - links in e-mails, feeds and notifications are built from it (not from the Host header); TALEA_SITE_URL wins (Core\SiteUrl)
         'redirect_to_site_url' => '0', // a GET on another host (www, an old domain) gets a 301 to the same path on site_url (Front\Kernel::hostRedirect)
+        'short_link_domain' => '', // a second host (go.example.com) on which short links also answer and are printed (Core\ShortLinks::domain)
         'site_description' => '',
         'keywords' => '',
         'site_email' => '',

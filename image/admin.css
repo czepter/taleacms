@@ -914,6 +914,25 @@ table.listing .cell-title {
 table.listing a.cell-title:hover { text-decoration: underline; }
 table.listing .cell-title.cell-code { font-size: 14px; font-weight: 400; }
 .cell-sub { color: var(--text-weak); font-size: 13px; }
+/* a long target address is cut here instead of widening the table and, with it, the page */
+.cell-cut > .cell-sub { max-width: 40ch; }
+/* a short address is shown in full at every width, its end tells the links apart; the button drops below a long one */
+table.listing .cell-wrap { white-space: normal; overflow-wrap: anywhere; }
+.cell-row:has(> .cell-wrap) { flex-wrap: wrap; }
+.tab-wrap:has(.cell-wrap) { position: relative; } /* what is hidden in a scrolled-away column must not widen the page */
+/* in a table the first column keeps room for an address of up to 32 characters: an invisible, capped copy of it holds that width, so
+   the address itself follows the cell (a longer one stays on one line where the cell allows it); the target gives way first, and
+   below 1366px its mark goes under it */
+@media (min-width: 641px) {
+	table.listing td.cell-main:has(.cell-wrap) { max-width: none; }
+	table.listing td.cell-main[data-address]::after { content: attr(data-address); display: block; max-width: 32ch; height: 0; overflow: hidden; visibility: hidden; white-space: nowrap; font: 14px ui-monospace, monospace; }
+	.cell-label { contain: inline-size; } /* a long label is cut, it does not widen the column */
+	.cell-cut > .cell-sub { max-width: clamp(12ch, 40vw - 270px, 40ch); }
+}
+@media (min-width: 641px) and (max-width: 1365px) {
+	.cell-cut { display: grid; grid-template-columns: auto max-content; justify-content: start; justify-items: start; }
+	.cell-cut > .tag { grid-column: 2; }
+}
 table.listing a.cell-sub { font-weight: 400; color: var(--text-weak); text-decoration: none; }
 table.listing a.cell-sub:hover { color: var(--text); }
 .cell-sub .icon { width: 12px; height: 12px; vertical-align: -1px; }
@@ -1274,6 +1293,9 @@ form.center.small-text .btn {
 .form .row.span-all > label {
 	padding-top: 0;
 }
+/* a long address (a short link on a long domain) wraps instead of widening the page */
+.form .row code,
+.notice { overflow-wrap: anywhere; }
 .form .help {
 	display: block;
 	margin-top: 4px;

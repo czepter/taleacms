@@ -47,6 +47,7 @@ final class ShortLinksExportAuditTest extends \Talea\Tests\Site\Support\SiteTest
         $this->assertStringContainsString('"id"', $site->mcpText('create_page', ['title' => 'Oldpage', 'slug' => 'oldpage', 'visible' => true]));
         $old = (int) $site->value("SELECT page_id FROM tl_pages WHERE slug = 'oldpage'");
         self::$ids['old'] = $this->link('old', 'page', $old);
+        $site->exec("UPDATE tl_short_links SET expires_at = '2099-03-31 18:00:00' WHERE path = 'flyer'");
         $site->exec('UPDATE tl_pages SET deleted_at = NOW() WHERE page_id = ?', [$old]);
 
         $site->admin()->post('/admin.php?module=transfer&action=export', ['_csrf' => $site->csrf()]);
@@ -65,6 +66,7 @@ final class ShortLinksExportAuditTest extends \Talea\Tests\Site\Support\SiteTest
         $this->assertSame(self::$ids['flyer'], $rows['flyer']['public_id'] ?? null);
         $this->assertSame('https://example.org/x', $rows['s/k7f2qm']['target_url'] ?? null);
         $this->assertArrayNotHasKey('short_link_id', $rows['flyer']);
+        $this->assertSame(['2099-03-31 18:00:00', null], [substr((string) $rows['flyer']['expires_at'], 0, 19), $rows['gone']['expires_at']]);
         $this->assertArrayNotHasKey('hits', $rows['flyer'], 'the counter is only this site statistics');
 
         return $zipFile;
@@ -96,6 +98,8 @@ final class ShortLinksExportAuditTest extends \Talea\Tests\Site\Support\SiteTest
             (string) $new->value("SELECT target_id FROM tl_short_links WHERE path = 'flyer'"),
             'the content target points at the new page row',
         );
+        $this->assertSame('2099-03-31 18:00:00', substr((string) $new->value("SELECT expires_at FROM tl_short_links WHERE path = 'flyer'"), 0, 19), 'the expiry travels');
+        $this->assertNull($new->value("SELECT expires_at FROM tl_short_links WHERE path = 'gone'"));
         $r = $new->client()->get('/flyer');
         $this->assertSame([302, $new->base . '/aboutus?utm_source=flyer'], [$r->status, $r->redirect], 'the imported short link works');
         foreach (['gone', 'old'] as $path) {
@@ -117,5 +121,13 @@ final class ShortLinksExportAuditTest extends \Talea\Tests\Site\Support\SiteTest
         $this->assertSame(['short_link' => self::$ids['flyer']], $found[0]['target']);
         $this->assertMatchesRegularExpression('#short_links.*' . self::$ids['flyer'] . '#', $found[0]['edit'], 'the finding links to the edit form');
         $site->exec("UPDATE tl_pages SET deleted_at = NULL WHERE slug = 'aboutus'");
+
+        $site->exec("UPDATE tl_short_links SET expires_at = '2020-01-01 00:00:00' WHERE path = 'flyer'");
+        $expired = array_values(array_filter(json_decode($site->mcpText('site_audit'), true)['findings'], fn (array $f): bool => $f['kind'] === 'short_link'));
+        $this->assertCount(1, $expired, 'one finding per link');
+        $this->assertStringContainsString('The short link has expired', $expired[0]['message']);
+        $this->assertSame(['short_link' => self::$ids['flyer']], $expired[0]['target']);
+        $this->assertPage('/admin.php?module=audit', 200, 'The short link has expired');
+        $site->exec("UPDATE tl_short_links SET expires_at = NULL WHERE path = 'flyer'");
     }
 }

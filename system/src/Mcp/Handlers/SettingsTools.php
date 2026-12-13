@@ -125,6 +125,22 @@ trait SettingsTools
                 $stored[$key] = $url;
                 continue;
             }
+            if ($key === 'short_link_domain') {
+                // printed addresses and QR codes are built from it: like the site address, a connection with full access only
+                $domain = is_string($value) ? \Talea\Core\ShortLinks::normalizeDomain($value, $siteSettings->get('site_url')) : null;
+                $refusal = match (true) {
+                    ($auth->connection()['access'] ?? 'full') !== 'full' => 'The short-link domain can be changed only by a connection with full access.',
+                    $domain === null => \Talea\Core\ShortLinks::DOMAIN_FORMAT,
+                    default => \Talea\Core\ShortLinks::domainError($this->app, $domain),
+                };
+                if ($refusal !== null) {
+                    $errors[$key] = $refusal;
+                    continue;
+                }
+                $siteSettings->set($key, (string) $domain);
+                $stored[$key] = $domain;
+                continue;
+            }
             if ($key === 'stats' && is_scalar($value)) {
                 // 3.2: the Statistics feature is the only switch – the old setting keeps working and switches the feature
                 $word = \Talea\Admin\SettingValues::flag(is_bool($value) ? ($value ? '1' : '0') : (string) $value);
@@ -196,7 +212,7 @@ trait SettingsTools
             \Talea\Front\Screen::ensureSecret($siteSettings); // the address exists as soon as the mode is on – the administrator finds it in Settings → General
         }
         $current = [];
-        foreach (['site_name', 'site_url', 'redirect_to_site_url', 'site_description', 'footer_text', 'logo', 'favicon', 'home_page', 'news_slug', 'social_facebook', 'social_instagram', 'social_x', 'social_youtube', 'social_linkedin', 'news_per_page',
+        foreach (['site_name', 'site_url', 'redirect_to_site_url', 'short_link_domain', 'site_description', 'footer_text', 'logo', 'favicon', 'home_page', 'news_slug', 'social_facebook', 'social_instagram', 'social_x', 'social_youtube', 'social_linkedin', 'news_per_page',
             'share_image', 'company_name', 'company_type', 'company_id', 'company_vat_id', 'company_register', 'company_representative', 'company_street', 'company_city', 'company_postcode', 'company_country', 'company_phone', 'company_email', 'company_hours', 'company_map', 'company_gps', 'dark_mode', 'theme_switcher',
             'indexing', 'schema_org', 'llms_txt', 'markdown_versions', 'indexnow', 'ai_crawlers', 'cookies_mode', 'cookies_log', 'stats', 'security_contact'] as $key) {
             $current[$key] = $siteSettings->get($key);

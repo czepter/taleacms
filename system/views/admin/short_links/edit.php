@@ -21,7 +21,10 @@ $more = $field('utm_term') !== '' || $field('utm_content') !== '';
 <?= $csrf ?><input type="hidden" name="short_link_id" value="<?= e($u['public_id'] ?? '') ?>">
 <fieldset><legend><?= e(t($u !== null ? 'Edit short link' : 'New short link')) ?></legend>
 <?php if ($u !== null): ?>
-<div class="row"><span class="caption"><?= e(t('Short address')) ?></span><div><code>/<?= e($u['path']) ?></code><span class="help"><?= e(t('The short address cannot change, it may be printed already. Delete the short link and create a new one to use another address.')) ?></span></div></div>
+<?php if (Talea\Core\ShortLinks::isExpired($u)): ?>
+<p class="notice notice-warning"><?= e(t('This short link has expired: visitors land on the home page. Set a new date or clear it to revive the link.')) ?></p>
+<?php endif ?>
+<div class="row"><span class="caption"><?= e(t('Short address')) ?></span><div><code><?= e(Talea\Core\ShortLinks::shown($app, $u['path'])) ?></code><span class="help"><?= e(t('The short address cannot change, it may be printed already. Delete the short link and create a new one to use another address.')) ?></span></div></div>
 <?php else: ?>
 <div class="row"><span class="caption"><?= e(t('Short address')) ?></span><div>
 	<label><input type="radio" name="kind" value="random"<?= $kind !== 'name' ? ' checked' : '' ?>> <?= e(t('A random code, such as /s/k7f2qm')) ?></label><br>
@@ -43,6 +46,7 @@ $more = $field('utm_term') !== '' || $field('utm_content') !== '';
 </select></div></div>
 <div class="row"><label for="target_url"><?= e(t('Address')) ?></label><div><input class="textfield wide" type="text" id="target_url" name="target_url" value="<?= e($field('target_url')) ?>" maxlength="2000" placeholder="<?= e(t('/offer or https://…')) ?>"><span class="help"><?= e(t('Only used when "Another address" is chosen above.')) ?></span></div></div>
 <div class="row"><label for="label"><?= e(t('Label')) ?></label><div><input class="textfield wide" type="text" id="label" name="label" value="<?= e($field('label')) ?>" maxlength="120"><span class="help"><?= e(t('For you only, to recognise the link in the list.')) ?></span></div></div>
+<div class="row"><label for="expires_at"><?= e(t('Expires')) ?></label><div><input class="textfield" type="datetime-local" id="expires_at" name="expires_at" value="<?= e(str_replace(' ', 'T', substr($field('expires_at'), 0, 16))) ?>"><span class="help"><?= e(t('From this moment the link leads to the home page. Empty = never.')) ?></span></div></div>
 </fieldset>
 <fieldset><legend><?= e(t('Campaign parameters')) ?></legend>
 <p class="help"><?= e(t('Added to the address when the short link is followed, so analytics can tell where a visit came from. They never appear on the paper.')) ?></p>

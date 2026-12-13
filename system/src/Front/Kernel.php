@@ -204,6 +204,7 @@ final class Kernel
 
         return $this->previewPolicy($this->early // an add-on's early request hook refused the request
             ?? $this->siteLifecycle()
+            ?? (new ShortLinkHost($this->app, $this->endpoints))->handle(fn (): ?Response => $this->importGuard() ?? $this->maintenanceGuard())
             ?? $this->hostRedirect()
             ?? $this->redirect
             ?? $this->demoGuard()

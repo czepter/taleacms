@@ -89,6 +89,25 @@ final class ShortLinksMcpTest extends \Talea\Tests\Site\Support\SiteTestCase
         $this->assertSame(0, $this->rowCount());
     }
 
+    public function testExpiry(): void
+    {
+        $site = $this->site();
+        $made = $site->mcpResult('save_short_link', ['name' => 'ends', 'target' => ['type' => 'url', 'url' => 'https://example.org'], 'expires_at' => '2099-03-31']);
+        $this->assertSame(['2099-03-31 23:59:00', false], [$made['expires_at'], $made['expired']]);
+        $changed = $site->mcpResult('save_short_link', ['id' => $made['id'], 'label' => 'kept']);
+        $this->assertSame('2099-03-31 23:59:00', $changed['expires_at'], 'omitted = unchanged');
+        $past = $site->mcpResult('save_short_link', ['id' => $made['id'], 'expires_at' => '2020-01-01 08:00']);
+        $this->assertSame(['2020-01-01 08:00:00', true], [$past['expires_at'], $past['expired']]);
+        $this->assertSame($site->base . '/', $site->client('visitor')->get('/ends')->redirect);
+        $listed = $site->mcpResult('list_short_links')['short_links'][0];
+        $this->assertSame(['2020-01-01 08:00:00', true, true], [$listed['expires_at'], $listed['expired'], $listed['target_public']]);
+
+        $r = $site->mcp('save_short_link', ['id' => $made['id'], 'expires_at' => 'next week']);
+        $this->assertTrue($r['result']['isError'] ?? false);
+        $never = $site->mcpResult('save_short_link', ['id' => $made['id'], 'expires_at' => '']);
+        $this->assertSame([null, false], [$never['expires_at'], $never['expired']]);
+    }
+
     public function testDraftsOnlyCannotChange(): void
     {
         $site = $this->site();

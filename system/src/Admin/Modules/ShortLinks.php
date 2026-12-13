@@ -25,7 +25,7 @@ final class ShortLinks extends Module
     public const string EXTENSION = 'short_links';
 
     /** The form fields (besides the ids): they travel back to the form after a refusal. */
-    private const array FIELDS = ['kind', 'name', 'target', 'target_url', 'label', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
+    private const array FIELDS = ['kind', 'name', 'target', 'target_url', 'label', 'expires_at', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
 
     /** content type => its table; the picker value is "<type>:<public id>" */
     private const array TABLES = ['page' => 'pages', 'news' => 'news', 'item' => 'collection_items'];
@@ -89,10 +89,13 @@ final class ShortLinks extends Module
         $links = array_map(fn (array $row): array => $row + [
             'label_target' => $this->targetLabel($row),
             'is_public' => \Talea\Core\ShortLinks::targetUrl($app, $row) !== null,
+            'is_expired' => \Talea\Core\ShortLinks::isExpired($row),
             'address' => \Talea\Core\ShortLinks::address($app, $row['path']),
+            'shown' => \Talea\Core\ShortLinks::shown($app, $row['path']),
         ], $rows);
 
-        return $this->view('list', 'Short links', ['links' => $links, 'filtered' => $target !== null]);
+        return $this->view('list', 'Short links', ['links' => $links, 'filtered' => $target !== null,
+            'domain' => \Talea\Core\ShortLinks::domain($app), 'canChangeDomain' => $app->auth()->isAdmin()]);
     }
 
     /** The content the picker offers: pages, news and the items of collections with item pages, not trashed, by title. @return array<string, list<array{0: string, 1: string}>> group => [value, label] */

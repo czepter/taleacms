@@ -144,6 +144,17 @@ final class FreshProofCoverageTest extends SiteTestCase
         $this->assertSame('1', $site->settingValue('redirect_to_site_url'), 'with the password it is saved');
         $site->setting('redirect_to_site_url', '0');
 
+        // printed short addresses and QR codes are built from the short-link domain: setting and clearing it need a proof
+        $site->setting('extensions', $site->settingValue('extensions') . ',short_links'); // the field is shown only with the feature on
+        $this->saveSettings($stale, 'address', ['short_link_domain' => 'go.attacker.example']);
+        $this->assertSame('', $site->settingValue('short_link_domain'), 'the short-link domain is not set without proof');
+        $this->assertStringContainsString('go.attacker.example', $stale->get('/admin.php?module=settings&tab=address')->body, 'the typed domain stays in the form');
+        $this->saveSettings($stale, 'address', ['short_link_domain' => 'go.example.com', 'current_password' => $site->password]);
+        $this->assertSame('go.example.com', $site->settingValue('short_link_domain'), 'with the password it is saved');
+        $this->saveSettings($this->stale(), 'address', ['short_link_domain' => '']);
+        $this->assertSame('go.example.com', $site->settingValue('short_link_domain'), 'clearing it is a change too');
+        $site->setting('short_link_domain', '');
+
         $stale->get('/admin.php?module=settings&tab=general'); // the messages of the attempts so far are read
         $this->saveSettings($stale, 'general', ['site_url' => $address]);
         $this->assertStringNotContainsString('(the site address)', $stale->get('/admin.php?module=settings&tab=general')->body, 'the same address needs no proof');

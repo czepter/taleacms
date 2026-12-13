@@ -32,7 +32,7 @@ final class SensitiveSettingsTest extends TestCase
     public function testTheSiteAddressAndTheCaptchaFallbackAreWatched(): void
     {
         // reset and invitation links are built from the site address, and the fail-open switch decides whether the CAPTCHA can be passed by an outage
-        $this->assertSame(['site_url', 'redirect_to_site_url', 'captcha_fail_open'], SensitiveSettings::among(['site_name', 'site_url', 'redirect_to_site_url', 'captcha_fail_open']));
+        $this->assertSame(['site_url', 'redirect_to_site_url', 'short_link_domain', 'captcha_fail_open'], SensitiveSettings::among(['site_name', 'site_url', 'redirect_to_site_url', 'short_link_domain', 'captcha_fail_open']));
     }
 
     public function testEveryCodeAndSecretFieldNeedsAProof(): void

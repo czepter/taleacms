@@ -82,6 +82,33 @@ final class ShortLinksAdminTest extends \Talea\Tests\Site\Support\SiteTestCase
         $this->assertSame(0, (int) $site->value("SELECT COUNT(*) FROM tl_short_links WHERE path = 'poster'"));
     }
 
+    public function testExpiry(): void
+    {
+        $site = $this->site();
+        $form = $this->assertPage(self::MODULE . '&new=1', 200, ['type="datetime-local"', 'name="expires_at"']);
+        $this->assertStringContainsString('From this moment the link leads to the home page. Empty = never.', $form->body);
+        $link = ['kind' => 'name', 'name' => 'summer', 'target' => 'url', 'target_url' => '/offers'];
+
+        $this->adminPost(self::MODULE . '&action=save', $link + ['expires_at' => '2099-06-30T18:00'], self::MODULE . '&new=1');
+        $this->assertSame('2099-06-30 18:00:00', substr((string) $site->value("SELECT expires_at FROM tl_short_links WHERE path = 'summer'"), 0, 19));
+        $id = (string) $site->value("SELECT public_id FROM tl_short_links WHERE path = 'summer'");
+        $list = $this->assertPage(self::MODULE, 200, 'Expires ');
+        $this->assertStringNotContainsString('>Expired<', $list->body);
+        $this->assertPage(self::MODULE . '&edit=' . $id, 200, 'value="2099-06-30T18:00"');
+
+        $r = $this->adminPost(self::MODULE . '&action=save', $link + ['expires_at' => '2099-07-01T09:30'], self::MODULE . '&new=1');
+        $this->assertStringContainsString('value="2099-07-01T09:30"', $site->admin()->get((string) $r->redirect)->body, 'a refused save keeps the typed date');
+
+        $edit = ['short_link_id' => $id, 'target' => 'url', 'target_url' => '/offers'];
+        $this->adminPost(self::MODULE . '&action=save', $edit + ['expires_at' => '2020-01-01T10:00'], self::MODULE . '&edit=' . $id);
+        $this->assertPage(self::MODULE, 200, '>Expired<');
+        $this->assertPage(self::MODULE . '&edit=' . $id, 200, 'This short link has expired');
+
+        $this->adminPost(self::MODULE . '&action=save', $edit + ['expires_at' => ''], self::MODULE . '&edit=' . $id);
+        $this->assertNull($site->value('SELECT expires_at FROM tl_short_links WHERE public_id = ?', [$id]), 'an empty date = never');
+        $this->assertStringNotContainsString('>Expired<', $site->admin()->get(self::MODULE)->body);
+    }
+
     public function testEntryLinksOnEditScreens(): void
     {
         $offer = $this->page('deal');
