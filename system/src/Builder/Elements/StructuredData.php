@@ -33,8 +33,8 @@ final class StructuredData extends Element
     {
         $node = $p['content']['data'] ?? null;
         [$clean] = Vocabulary::sanitize($node);
-        if ($clean !== null && $clean['fields'] !== []) {
-            $k->structured[] = $clean;
+        if ($clean !== null && $clean['fields'] !== [] && ($publish = Vocabulary::withoutPlaceholders($clean)) !== null) {
+            $k->structured[] = $publish; // a value with an unresolved {{placeholder}} never reaches the JSON-LD
         }
         if ($k->editor) {
             $missing = $clean !== null ? Vocabulary::missing($clean)['required'] : [];

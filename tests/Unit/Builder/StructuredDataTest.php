@@ -125,4 +125,27 @@ final class StructuredDataTest extends TestCase
         $this->assertLessThan(60000, strlen((string) json_encode($editor)), 'small enough for the builder page');
         $this->assertTrue($editor['Product']['properties']['name']['required']);
     }
+
+    public function testAnUnresolvedPlaceholderNeverReachesTheMarkup(): void
+    {
+        [$clean] = StructuredData::sanitize(['type' => 'Product', 'fields' => ['name' => 'Chair', 'sku' => 'S-{{ code }}', 'url' => 'https://x.test/{{slug}}',
+            'offers' => [['type' => 'Offer', 'fields' => ['price' => '5', 'priceCurrency' => 'EUR']]]]]);
+        $guarded = StructuredData::withoutPlaceholders($clean);
+
+        $this->assertSame('Chair', $guarded['fields']['name']);
+        $this->assertArrayNotHasKey('sku', $guarded['fields'], 'a value with a token is dropped');
+        $this->assertArrayHasKey('offers', $guarded['fields']);
+        $this->assertStringNotContainsString('{{', json_encode(StructuredData::render($guarded, $this->origin())));
+        $this->assertSame($clean['fields']['offers'], $guarded['fields']['offers'], 'what has no token stays');
+    }
+
+    public function testANodeThatLosesARequiredPropertyIsLeftOut(): void
+    {
+        [$article] = StructuredData::sanitize(['type' => 'Article', 'fields' => ['headline' => '{{name}}', 'description' => 'Fine']]);
+        $this->assertNull(StructuredData::withoutPlaceholders($article));
+        [$nested] = StructuredData::sanitize(['type' => 'Product', 'fields' => ['name' => 'Chair', 'offers' => [['type' => 'Offer', 'fields' => ['price' => '5', 'priceCurrency' => '{{cur}}']]]]]);
+        $this->assertArrayNotHasKey('offers', StructuredData::withoutPlaceholders($nested)['fields'], 'a nested thing that loses a required property goes');
+        [$plain] = StructuredData::sanitize(['type' => 'Product', 'fields' => ['sku' => 'S-1']]);
+        $this->assertSame($plain, StructuredData::withoutPlaceholders($plain), 'a node that lost nothing is untouched');
+    }
 }

@@ -6,7 +6,8 @@ namespace Talea\Builder;
 
 /**
  * Structured data of collection item pages (1.9): a collection says which schema.org type its items are – a service,
- * a person, a product, an event, a question with an answer or a local business (a branch, 2.11) – and which of its fields
+ * a person, a product, an event, a question with an answer, a local business (a branch, 2.11), a job opening or an
+ * article / blog post – and which of its fields
  * fill which properties. Item pages then carry that JSON-LD next to the site and company data (Front\Seo). Nothing is
  * guessed: a property without a field is left out, and an offer needs both a price and a currency.
  *
@@ -27,6 +28,9 @@ final class CollectionSchema
             'streetAddress' => 'Street address', 'postalCode' => 'Postal code', 'jobLocationType' => 'Workplace (on site, hybrid or remote)']],
         // a branch or store: the geo comes from a location field, the hours from a text written like the company hours
         'LocalBusiness' => ['Local business (branch, store)', ['address' => 'Address', 'telephone' => 'Phone', 'email' => 'Email', 'geo' => 'Location (latitude, longitude)', 'openingHours' => 'Opening hours']],
+        // an item page that is an article: the headline, url, description and image come from the item, the author and publisher are the site owner
+        'Article' => ['Article', ['datePublished' => 'Date published', 'articleSection' => 'Section']],
+        'BlogPosting' => ['Blog post', ['datePublished' => 'Date published', 'articleSection' => 'Section']],
     ];
 
     /** schema.org employment types by words in the text of the field (Czech, Slovak, German, Polish, French, Spanish, Italian, English), checked in this order. */
@@ -117,6 +121,23 @@ final class CollectionSchema
             return $answer === '' ? null : ['@type' => 'FAQPage', 'url' => $url, 'mainEntity' => [
                 ['@type' => 'Question', 'name' => $name, 'acceptedAnswer' => ['@type' => 'Answer', 'text' => $answer]],
             ]];
+        }
+        if ($schema['type'] === 'Article' || $schema['type'] === 'BlogPosting') {
+            // the owner of the site is author and publisher (an organisation and a person are both linked by @id); no date is invented
+            return array_filter([
+                '@type' => $schema['type'],
+                'headline' => mb_substr($name, 0, 110),
+                'url' => $url,
+                'mainEntityOfPage' => $url,
+                'description' => $description,
+                'image' => $image,
+                'datePublished' => self::date($value('datePublished')),
+                'dateModified' => self::date((string) ($item['updated_at'] ?? '')),
+                'articleSection' => $value('articleSection'),
+                'author' => ['@id' => $issuerId],
+                'publisher' => ['@id' => $issuerId],
+                'inLanguage' => \Talea\Core\Language::tag((string) ($item['language'] ?? '') ?: \Talea\Core\Language::code()),
+            ], fn (mixed $v): bool => $v !== '' && $v !== null);
         }
         if ($schema['type'] === 'Event' && self::date($value('startDate')) === '') {
             return null; // an event without a start is not an event for search engines

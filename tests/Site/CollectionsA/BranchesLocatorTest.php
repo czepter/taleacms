@@ -77,6 +77,33 @@ final class BranchesLocatorTest extends SiteTestCase
         $this->assertStringContainsString('"latitude":50.0813', $praha, '... the geo stays');
     }
 
+    public function testAnItemPageCanCarryArticleData(): void
+    {
+        $this->mcpText('create_collection', ['name' => 'Guides', 'item_pages' => true,
+            'fields' => [['label' => 'Written', 'type' => 'date'], ['label' => 'Topic', 'type' => 'text']],
+            'structured_data' => ['type' => 'BlogPosting', 'fields' => ['datePublished' => 'written', 'articleSection' => 'topic']]]);
+        $this->assertSame('BlogPosting', $this->sq("SELECT JSON_UNQUOTE(JSON_EXTRACT(schema_org, '\$.type')) FROM tl_collections WHERE slug = 'guides'"));
+        $this->mcpText('save_collection_item', ['collection' => 'guides', 'name' => 'Choosing a ladder', 'slug' => 'ladder', 'values' => ['written' => '2015-07-11', 'topic' => 'Tools'], 'visible' => true]);
+
+        $page = $this->visitor()->get('/guides/ladder');
+        $article = null;
+        preg_match('#<script type="application/ld\+json">(.*?)</script>#s', $page->body, $m);
+        foreach (json_decode($m[1] ?? '{}', true)['@graph'] ?? [] as $node) {
+            if (($node['@type'] ?? '') === 'BlogPosting') {
+                $article = $node;
+            }
+        }
+        $this->assertIsArray($article, 'the item page carries a BlogPosting node');
+        $this->assertSame('Choosing a ladder', $article['headline']);
+        $this->assertSame('2015-07-11', $article['datePublished']);
+        $this->assertSame('Tools', $article['articleSection']);
+        $this->assertStringEndsWith('/guides/ladder', $article['url']);
+        $this->assertSame($article['url'], $article['mainEntityOfPage']);
+        $this->assertArrayHasKey('@id', $article['author'], 'the site owner is the author');
+        $this->assertSame($article['author'], $article['publisher']);
+        $this->assertStringNotContainsString('{{', $m[1], 'no unresolved placeholder in the JSON-LD');
+    }
+
     public function testSchemaFormAndATeamLinkedToTheBranches(): void
     {
         $form = $this->assertPage('/admin.php?module=collections&action=edit&id=' . $this->sq("SELECT public_id FROM tl_collections WHERE slug = 'branches'"), 200, 'value="LocalBusiness"', message: 'the collection form offers the LocalBusiness type with its properties');

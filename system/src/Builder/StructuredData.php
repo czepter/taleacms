@@ -17,6 +17,8 @@ final class StructuredData
     public const int MAX_LIST = 50;
     public const int MAX_TEXT = 500;
     public const int MAX_LONG_TEXT = 5000;
+    /** an unresolved template token such as {{name}} */
+    private const string PLACEHOLDER = '/\{\{\s*[\w.-]+\s*\}\}/';
 
     /** @var array<string, mixed>|null */
     private static ?array $vocabulary = null;
@@ -223,6 +225,48 @@ final class StructuredData
         }
 
         return $out;
+    }
+
+    /**
+     * Guard before a node is published: a text that still holds a template placeholder ("{{name}}", an item field the page never
+     * filled) would reach the JSON-LD literally, so such a value is dropped, in nested things and lists too. A node (or nested thing)
+     * that loses a property the vocabulary marks required by it is left out whole; one that lost nothing is returned as it was.
+     *
+     * @param array{type: string, fields: array<string, mixed>} $node a cleaned node
+     * @return array{type: string, fields: array<string, mixed>}|null null = leave the node out
+     */
+    public static function withoutPlaceholders(array $node): ?array
+    {
+        $definition = self::vocabulary()[$node['type']]['properties'] ?? [];
+        $fields = [];
+        foreach ($node['fields'] as $name => $value) {
+            $multiple = !empty($definition[$name]['multiple']);
+            $kept = [];
+            foreach ($multiple ? (array) $value : [$value] as $v) {
+                if (is_array($v)) {
+                    $v = self::withoutPlaceholders($v);
+                } elseif (is_string($v) && preg_match(self::PLACEHOLDER, $v) === 1) {
+                    $v = null;
+                }
+                if ($v !== null) {
+                    $kept[] = $v;
+                }
+            }
+            if ($kept !== []) {
+                $fields[$name] = $multiple ? $kept : $kept[0];
+            }
+        }
+        if ($fields === $node['fields']) {
+            return $node;
+        }
+        $clean = ['type' => $node['type'], 'fields' => $fields];
+        foreach (self::missing($clean)['required'] as $name) {
+            if (isset($node['fields'][$name])) {
+                return null; // it had the property and lost it
+            }
+        }
+
+        return $fields === [] ? null : $clean;
     }
 
     /**
