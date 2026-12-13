@@ -35,16 +35,17 @@ final class Components
 
     /**
      * The builds of all components as the site shows them (published, otherwise the draft – as Elements\Component renders them), by id.
+     * Each carries its property definitions under "properties", so that Check::outline can fill a use's values.
      *
      * @return array<int, array<string, mixed>>
      */
     public static function builds(Db $db): array
     {
         $builds = [];
-        foreach ($db->all('SELECT component_id, build, build_draft FROM {components} WHERE ' . Sites::visible($db)) as $r) {
+        foreach ($db->all('SELECT component_id, properties, build, build_draft FROM {components} WHERE ' . Sites::visible($db)) as $r) {
             $build = Build::fromJson($r['build'] ?? $r['build_draft']);
             if ($build !== null) {
-                $builds[(int) $r['component_id']] = $build;
+                $builds[(int) $r['component_id']] = $build + ['properties' => json_decode((string) $r['properties'], true) ?: []];
             }
         }
 

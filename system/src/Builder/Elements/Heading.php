@@ -26,6 +26,11 @@ final class Heading extends Element
         return ':where(.build) mark { background: none; color: var(--tl-color-secondary); }';
     }
 
+    public static function isBlank(array $p): bool
+    {
+        return self::hasNoText((string) ($p['content']['text'] ?? ''));
+    }
+
     public static function render(array $p, string $a, string $children, Context $k): string
     {
         return '<' . $p['tag'] . $a . '>' . $p['content']['text'] . '</' . $p['tag'] . '>';

@@ -64,6 +64,17 @@ final class BuildCheckTest extends TestCase
         $this->assertSame([], \Talea\Builder\Check::outline($self, [8 => $self]), 'A component inside itself ends');
     }
 
+    public function testABlankHeadingIsNotInTheOutline(): void
+    {
+        $hero = ['v' => 1, 'children' => [['id' => 'h', 'type' => 'heading', 'tag' => 'h2', 'content' => ['text' => '{{title}}']]],
+            'properties' => [['key' => 'title', 'label' => 'Title', 'type' => 'text', 'default' => '']]];
+        $use = static fn (array $values): array => ['v' => 1, 'children' => [['id' => 'use', 'type' => 'component', 'content' => ['component' => 7, 'values' => $values]]]];
+        $this->assertSame([], \Talea\Builder\Check::outline($use([]), [7 => $hero]), 'A use without the value prints no heading');
+        $this->assertSame([['use', 2, 'Hi']], \Talea\Builder\Check::outline($use(['title' => 'Hi']), [7 => $hero]), 'With the value it counts');
+        $direct = ['v' => 1, 'children' => [['id' => 'a', 'type' => 'heading', 'tag' => 'h2', 'content' => ['text' => '&nbsp;']]]];
+        $this->assertSame([], \Talea\Builder\Check::outline($direct, []), 'A directly placed blank heading is left out');
+    }
+
     public function testAFilledConditionWithoutAnItemOrWithAnUnknownFieldIsReported(): void
     {
         $filled = static fn (string $id, array $keys, array $children = [], string $type = 'text'): array => ['id' => $id, 'type' => $type, 'conditions' => ['filled' => $keys], 'content' => ['collection' => 'team'], 'children' => $children];

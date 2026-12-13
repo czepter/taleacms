@@ -207,16 +207,18 @@ final class Check
 
     /**
      * Headings of a build in page order as [element id, level, text]. A component use adds the headings of its component under
-     * its own id (a hero component usually carries the page's h1); a heading with the p tag (big number, label) is not in the outline.
+     * its own id (a hero component usually carries the page's h1); a heading with the p tag (big number, label) is not in the outline,
+     * nor is one that is blank (the site prints nothing for it): inside a component use the use's values are filled in first.
      *
-     * @param array<int, array<string, mixed>> $components published builds of the components by id
+     * @param array<int, array<string, mixed>> $components published builds of the components by id, with their "properties" (Components::builds)
      * @param list<int> $nesting components already being walked (a component inside itself)
+     * @param array<string, array{0: string, 1: string}>|null $values the values of the component use being walked (Components::values)
      * @return list<array{0: ?string, 1: int, 2: string}>
      */
-    public static function outline(array $build, array $components, ?string $use = null, array $nesting = []): array
+    public static function outline(array $build, array $components, ?string $use = null, array $nesting = [], ?array $values = null): array
     {
         $outline = [];
-        $walk = static function (array $children) use (&$walk, &$outline, $components, $use, $nesting): void {
+        $walk = static function (array $children) use (&$walk, &$outline, $components, $use, $nesting, $values): void {
             foreach ($children as $p) {
                 if (!is_array($p)) {
                     continue;
@@ -224,11 +226,21 @@ final class Check
                 $id = $use ?? (isset($p['id']) ? (string) $p['id'] : null);
                 $type = $p['type'] ?? '';
                 if ($type === 'heading' && preg_match('/^h([1-6])$/', (string) ($p['tag'] ?? 'h2'), $m)) {
-                    $outline[] = [$id, (int) $m[1], self::text($p['content']['text'] ?? '')];
+                    $text = (string) ($p['content']['text'] ?? '');
+                    $text = $values === null ? $text : Collections::fill($text, 'inline_text', $values);
+                    if (!Elements\Heading::isBlank(['content' => ['text' => $text]])) {
+                        $outline[] = [$id, (int) $m[1], self::text($text)];
+                    }
                 }
                 $c = $type === 'component' ? (int) ($p['content']['component'] ?? 0) : 0;
                 if (isset($components[$c]) && !in_array($c, $nesting, true) && count($nesting) < Components::MAX_NESTING) {
-                    array_push($outline, ...self::outline($components[$c], $components, $id, [...$nesting, $c]));
+                    // the use's own values may name the values of the component around it ({{title}}): fill them first, as rendering does
+                    $given = is_array($p['content']['values'] ?? null) ? $p['content']['values'] : [];
+                    if ($values !== null) {
+                        $given = array_map(static fn (mixed $v): mixed => is_string($v) ? Collections::fill($v, 'html', $values) : $v, $given);
+                    }
+                    $inner = is_array($components[$c]['properties'] ?? null) ? Components::values($components[$c], $given) : null;
+                    array_push($outline, ...self::outline($components[$c], $components, $id, [...$nesting, $c], $inner));
                 }
                 if (is_array($p['children'] ?? null)) {
                     $walk($p['children']);
