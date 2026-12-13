@@ -137,7 +137,7 @@ final class CollectionSchema
                 'author' => ['@id' => $issuerId],
                 'publisher' => ['@id' => $issuerId],
                 'inLanguage' => \Talea\Core\Language::tag((string) ($item['language'] ?? '') ?: \Talea\Core\Language::code()),
-            ], fn (mixed $v): bool => $v !== '' && $v !== null);
+            ], fn (mixed $v): bool => $v !== ''); // every value is a string or an @id link: only empty strings go
         }
         if ($schema['type'] === 'Event' && self::date($value('startDate')) === '') {
             return null; // an event without a start is not an event for search engines
