@@ -148,7 +148,6 @@ final class Renderer
         }
         // a build saved by an older version may lack properties the element got later – they are filled with the default value
         $p['content'] = (is_array($p['content'] ?? null) ? $p['content'] : []) + array_map(fn (array $field): mixed => $field['default'] ?? '', $className::properties());
-        $k->types[$className::TYPE] = true;
         if ($k->item !== null || $k->newsItem !== null) {
             // a list keeps the filter as it was written: whether it asked the item for a value (and got none) is told by the {{field}} in it
             $filterWritten = (string) ($p['content']['filter_value'] ?? '');
@@ -159,6 +158,10 @@ final class Renderer
                 $p['filter_written'] = $filterWritten;
             }
         }
+        if (!$k->editor && $className::isBlank($p)) {
+            return ''; // a heading or text that is empty once filled (a component without its value): nothing, no style, no class
+        }
+        $k->types[$className::TYPE] = true;
         $children = match (true) {
             $className === Elements\CollectionList::class => Elements\CollectionList::repeat($p, $k, fn (): string => self::renderChildren($p['children'] ?? [], $k)),
             $className === Elements\Component::class => Elements\Component::inner($p, $k, fn (array $build): string => self::renderChildren($build['children'] ?? [], $k)),

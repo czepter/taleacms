@@ -99,10 +99,23 @@ function check() {
 			const sample = placeholder(o);
 			if (sample) { findings.push([p.id, T('Sample content “%s” – replace it with your own or delete it.').replace('%s', sample[0])]); }
 			const level = p.type === 'heading' && /^h([1-6])$/.exec(p.tag || 'h2'); // a heading with the p tag (big number, label) is not in the outline
-			if (level) { headings.push([p.id, Number(level[1]), text(o.text)]); }
-			// a component use brings the headings of its component (a hero component usually carries the page's h1) – Builder\Check::outline
+			// a blank heading is not printed on the site, so it is not in the outline either – Element::hasNoText
+			const blank = (t) => !t.replace(/[\s ​-‍⁠﻿]/g, '');
+			if (level && !blank(text(o.text))) { headings.push([p.id, Number(level[1]), text(o.text)]); }
+			// a component use brings the headings of its component (a hero component usually carries the page's h1), filled with the
+			// use's values or the property's default; one that is blank for this use is left out – Builder\Check::outline
 			const component = p.type === 'component' && (D.components || []).find((k) => String(k.id) === String(o.component));
-			if (component) { (component.outline || []).forEach(([n, t]) => headings.push([p.id, n, t])); }
+			if (component) {
+				const value = (key) => {
+					const given = (o.values || {})[key];
+					const property = (component.properties || []).find((v) => v.key === key);
+					return text(given !== undefined && given !== '' ? String(given) : String(property ? property.default ?? '' : ''));
+				};
+				(component.outline || []).forEach(([n, t]) => {
+					const filled = t.replace(/\{\{([a-z][a-z0-9_]{0,30})\}\}/g, (m, key) => value(key));
+					if (!blank(filled)) { headings.push([p.id, n, filled]); }
+				});
+			}
 			if (p.children) { walk(p.children, item || p.type === 'collection_list', p.type === 'collection_list' ? null : keys); }
 		});
 	})(state.build.children, !!D.detail_collection, itemKeys);

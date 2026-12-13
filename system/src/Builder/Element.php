@@ -95,6 +95,24 @@ abstract class Element
     }
 
     /**
+     * Whether the element has nothing to show (its filled content is blank): the site prints nothing for it, the editor still does.
+     *
+     * @param array<string, mixed> $p sanitized element with its content filled
+     */
+    public static function isBlank(array $p): bool
+    {
+        return false;
+    }
+
+    /** Whether the HTML has no visible text: no text left after tags, entities, whitespace, non-breaking spaces and zero-width characters. */
+    protected static function hasNoText(string $html): bool
+    {
+        $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5);
+
+        return preg_replace('/[\s\x{00A0}\x{200B}-\x{200D}\x{2060}\x{FEFF}]+/u', '', $text) === '';
+    }
+
+    /**
      * @param array<string, mixed> $p       sanitized element (type, tag, content, …)
      * @param string               $a       finished attributes (id, class, data-tl-id) starting with a space
      * @param string               $children    rendered nested elements

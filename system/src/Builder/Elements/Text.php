@@ -40,6 +40,26 @@ final class Text extends Element
 :where(.tl-text--links-text a) { color: inherit; }';
     }
 
+    /** Tags a text without visible text may hold and still be blank; anything else (image, table, rule, embed …) is content. */
+    private const string TEXT_TAGS = 'p|br|span|strong|b|em|i|u|s|mark|sub|sup|small|a|div|h[1-6]|ul|ol|li|blockquote|code|bdi';
+
+    /** No visible text, only text tags and no jump target (an empty tag with an id). */
+    public static function isBlank(array $p): bool
+    {
+        $html = (string) ($p['content']['html'] ?? '');
+        if (!self::hasNoText($html)) {
+            return false;
+        }
+        preg_match_all('/<\/?([a-z][a-z0-9]*)\b([^>]*)>/i', $html, $tags, PREG_SET_ORDER);
+        foreach ($tags as [, $name, $attributes]) {
+            if (!preg_match('/^(?:' . self::TEXT_TAGS . ')$/i', $name) || preg_match('/\sid\s*=/i', $attributes)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public static function render(array $p, string $a, string $children, Context $k): string
     {
         $html = $k->inLoop === 0 ? self::anchors($p['content']['html'], $k) : $p['content']['html'];
