@@ -867,11 +867,19 @@ table.listing td a {
 	gap: 8px;
 	margin: 0;
 }
+/* the filters and the search stay in one row (the select gives way first); only a phone stacks them */
+.list-filters label:has(select) { min-width: 0; }
+.list-filters select { min-width: 0; max-width: 100%; }
+@media (min-width: 601px) {
+	.list-filters { flex-wrap: nowrap; }
+}
 .list-search {
 	position: relative;
 	display: flex;
 	align-items: center;
-	width: min(280px, 100%);
+	flex: 1 1 140px;
+	min-width: 0;
+	max-width: 280px;
 }
 .list-search .icon {
 	position: absolute;
@@ -1003,6 +1011,10 @@ table.listing td.cell-actions { width: 1%; white-space: nowrap; }
 	text-decoration: none;
 }
 table.listing a.status-note { font-weight: 400; }
+/* in the first cell of a list the status, the tags and the notes follow the title and the address in their line; the title and the address give way first */
+.cell-text > .cell-row > :is(.tag, .status, .status-note) { flex: none; }
+.cell-text > .cell-row > .status-note { display: inline; margin: 0; padding: 0; }
+.cell-text > .cell-row > .status { font-size: 13px; color: var(--text-weak); }
 .status-note-warning { color: var(--warning-text); }
 
 /* Pages list with the Page check columns and "Edit titles in the list" */
@@ -1949,6 +1961,12 @@ body.login {
 /* the page beside the tree (website.php): the stage with the bar, the frame and the status line, the settings sidebar (settings.php) */
 .content:has(.website) { max-width: none; }
 .website { display: flex; gap: 16px; height: calc(100vh - 56px); margin: -8px 0 0; }
+/* the editor fills the window and only the frame and the sidebars scroll: the footer line stays under it instead of making the page taller than the window, which let the whole editor scroll away with the frame */
+@media (min-width: 1101px) {
+	.content:has(.website) { display: flex; flex-direction: column; height: 100vh; padding-bottom: 12px; }
+	.content:has(.website) .website { flex: 1 1 0; min-height: 0; height: auto; }
+	.content:has(.website) .version { flex: none; margin-top: 8px; }
+}
 .website-stage { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .website-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .website-bar-title { flex: 1 1 260px; min-width: 0; display: grid; gap: 2px; }

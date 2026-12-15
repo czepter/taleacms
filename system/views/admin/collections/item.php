@@ -12,7 +12,7 @@
  * @var array<string, mixed> $p
  * @var string $submittedForm  the name of the form a visitor sent the item through, or empty
  * @var ?array<string, mixed> $seoCheck  the SEO score panel of a saved item (Core\SeoScore::panel)
- * @var array{serpTitle: string, serpDescription: string, serpAddress: string, dir: string} $serp  the search result preview
+ * @var array{serpTitle: string, serpDescription: string, serpAddress: string, dir: string, titleExtra: int, siteName: string} $serp  the search result preview
  * @var ?array{course: array<string, mixed>, taken: int, requested: int, waitlisted: int} $seats  the seats of a course with registration (Core\Registrations), null for any other item
  * @var string $host  the site's host, for the sharing preview
  * @var string $address  the item's address on the site, '' for a collection without item pages
@@ -36,10 +36,11 @@ $tabs = array_filter([
 $score = $seoCheck['analysis']['score'] ?? null;
 $band = Talea\Core\ContentCheck::band($score);
 // characters against what search results show in full; admin.js keeps the bar current while typing
-$meter = function (string $value, int $max): string {
-    $length = mb_strlen($value);
+$meter = function (string $value, int $max, int $extra = 0, string $site = ''): string {
+    // a search title is counted as the site composes it: what its template adds around an own title counts too (nothing when the title names the site)
+    $length = mb_strlen($value) + ($value !== '' && ($site === '' || !str_contains(mb_strtolower($value), mb_strtolower($site))) ? $extra : 0);
 
-    return '<span class="seo-meter' . ($length > $max ? ' warning' : '') . '" data-meter="' . $max . '"><i style="--fill: ' . min(100, (int) round($length / $max * 100)) . '%"></i><span>' . $length . ' / ' . $max . '</span></span>';
+    return '<span class="seo-meter' . ($length > $max ? ' warning' : '') . '" data-meter="' . $max . '"' . ($extra > 0 ? ' data-meter-extra="' . $extra . '" data-meter-site="' . e(mb_strtolower($site)) . '"' : '') . '><i style="--fill: ' . min(100, (int) round($length / $max * 100)) . '%"></i><span>' . $length . ' / ' . $max . '</span></span>';
 };
 $shareImage = (string) $p['image'];
 $shareTitle = (string) ($p['share_title'] ?? '') !== '' ? (string) $p['share_title'] : ($p['seo_title'] !== '' ? (string) $p['seo_title'] : (string) $p['name']);
@@ -140,7 +141,7 @@ if ($actions !== '') {
 			<section class="website-settings-section" aria-labelledby="item-serp-heading">
 				<h3 class="seo-heading" id="item-serp-heading"><span><?= e(t('Search result')) ?></span></h3>
 <?= $app->view->render('admin/seo/serp', $serp) ?>
-				<div class="website-field"><label for="seo_title"><?= e(t('Search engine title')) ?></label><input class="textfield" type="text" id="seo_title" name="seo_title" value="<?= e($p['seo_title']) ?>" maxlength="200" placeholder="<?= e(t('empty = the item name')) ?>"<?= $contentDir ?>><?= $meter((string) $p['seo_title'], 60) ?></div>
+				<div class="website-field"><label for="seo_title"><?= e(t('Search engine title')) ?></label><input class="textfield" type="text" id="seo_title" name="seo_title" value="<?= e($p['seo_title']) ?>" maxlength="200" placeholder="<?= e(t('empty = the item name')) ?>"<?= $contentDir ?>><?= $meter((string) $p['seo_title'], 60, $serp['titleExtra'], $serp['siteName']) ?></div>
 				<div class="website-field"><label for="description"><?= e(t('Search engine description')) ?></label><textarea class="textbox" id="description" name="description" rows="3" maxlength="300"<?= $contentDir ?>><?= e($p['description']) ?></textarea><?= $meter((string) $p['description'], 160) ?><span class="help"><?= e(t('One or two sentences for search results (up to 160 characters). Empty = the beginning of the first longer text field.')) ?></span></div>
 			</section>
 			<section class="website-settings-section" aria-label="<?= e(t('Focus keywords')) ?>">

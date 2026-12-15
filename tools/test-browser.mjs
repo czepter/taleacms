@@ -308,7 +308,7 @@ await step('builder: dialogs, classes, library and clipboard', async () => {
   await visit(`/admin.php?module=pages&action=builder&id=${PAGE}`);
   await page.waitForTimeout(1500);
   for (const title of ['Help and keyboard shortcuts (?)', 'Published versions', 'Share a link to the draft preview']) {
-    const button = page.locator(`[title="${title}"]`).first();
+    const button = page.locator(`[data-tip="${title}"]`).first();
     if (!(await button.count())) { throw new Error(`no "${title}" button`); }
     await button.click();
     await page.waitForTimeout(500);
@@ -346,7 +346,7 @@ await step('builder dialogs: readable buttons when the admin theme differs from 
     for (const [system, admin] of [['dark', 'light'], ['light', 'dark']]) {
       await page.emulateMedia({ colorScheme: system });
       await page.evaluate((theme) => document.documentElement.setAttribute('data-theme', theme), admin);
-      await page.locator('[title="Published versions"]').first().click();
+      await page.locator('[data-tip="Published versions"]').first().click();
       await page.locator('dialog.bd-dialog[open]').waitFor();
       const seen = await page.evaluate(() => {
         const font = getComputedStyle(document.body).fontFamily;

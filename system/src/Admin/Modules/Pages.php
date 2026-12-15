@@ -339,7 +339,7 @@ final class Pages extends Module
             // the title and description exactly as Front\Kernel hands them to the page head
             'serpTitle' => \Talea\Core\SeoTitle::compose($settings, $home ? 'home' : 'page', (string) $page['seo_title'] !== '' ? (string) $page['seo_title'] : ($home ? '' : (string) $page['title']),
                 (string) $page['seo_title'] !== '', ['excerpt' => mb_substr($description, 0, 160)]),
-            'serpDescription' => $description,
+            'serpDescription' => $description, 'titleExtra' => \Talea\Core\SeoTitle::extra($settings, $home ? 'home' : 'page'), 'siteName' => $settings->get('site_name'),
             'dir' => \Talea\Core\Language::dirAttribute(\Talea\Core\Language::ofContent($settings, (string) $page['language'])),
             'serpAddress' => ($site['host'] ?? '') . preg_replace('#^' . preg_quote($this->app->request->basePath(), '#') . '#', '', self::address($this->app, $page)),
         ];

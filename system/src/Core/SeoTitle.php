@@ -29,21 +29,35 @@ final class SeoTitle
     }
 
     /**
-     * The text of <title>. A row's own SEO title (or a page of kind 'other') is shown as written, with the site name added
-     * unless it is in it; every other kind uses its template (setting seo_title_<kind>). Never empty: the site name is the fallback.
+     * The text of <title>. A page of kind 'other' (no template) shows its title with the site name added after " – " unless it is in
+     * it; every other kind uses its template (setting seo_title_<kind>) – a row's own SEO title too: it takes the place of the title
+     * in the template, as written (no variables, no capital letters added), and stays alone when it already names the site; with a
+     * template that has no %title% (the home page's) it is followed by the separator and the site name. Never empty: the site name is the fallback.
      *
      * @param array<string, string> $vars extra template variables of the page (category, excerpt, page)
      */
     public static function compose(Settings $s, string $kind, string $title, bool $ownTitle, array $vars = []): string
     {
         $siteName = $s->get('site_name');
-        if ($kind === 'other' || $ownTitle) {
+        if ($kind === 'other') {
             $text = $title === '' ? $siteName : (str_contains(mb_strtolower($title), mb_strtolower($siteName)) ? $title : $title . ' – ' . $siteName);
+        } elseif ($ownTitle && $title !== '' && $siteName !== '' && str_contains(mb_strtolower($title), mb_strtolower($siteName))) {
+            $text = $title;
+        } elseif ($ownTitle && $title !== '' && !str_contains($s->get('seo_title_' . $kind), '%title%')) {
+            // a template that has no place for the title (the home page's) cannot show an own one: it is followed by the site name and the separator
+            $text = $siteName === '' ? $title : $title . ' ' . (trim($s->get('seo_separator')) ?: '–') . ' ' . $siteName;
         } else {
             $tagline = trim((string) preg_replace('/\s+/u', ' ', $s->get('site_description')));
-            $text = self::render($s->get('seo_title_' . $kind), $vars + ['title' => $title, 'sep' => $s->get('seo_separator'), 'sitename' => $siteName, 'tagline' => $tagline, 'year' => date('Y')], $s->bool('seo_capitalize'));
+            $text = self::render($s->get('seo_title_' . $kind), $vars + ['title' => $title, 'sep' => $s->get('seo_separator'), 'sitename' => $siteName, 'tagline' => $tagline, 'year' => date('Y')], !$ownTitle && $s->bool('seo_capitalize'));
         }
 
         return $text !== '' ? $text : $siteName;
+    }
+
+    /** How many characters the template of $kind adds around an own SEO title (the length meter counts the whole title; 0 when the title names the site itself). */
+    public static function extra(Settings $s, string $kind): int
+    {
+        // a private-use character stands for the title: it is never in a site name
+        return mb_strlen(self::compose($s, $kind, "\u{E000}", true)) - 1;
     }
 }

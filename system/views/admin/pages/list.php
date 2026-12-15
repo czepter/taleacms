@@ -50,7 +50,7 @@ echo $app->view->render('admin/list/head', [
     'hidden' => ['module' => 'pages'] + ($status !== '' ? ['status' => $status] : []) + ($seoEdit ? ['seo_edit' => '1'] : []),
     'filters' => $trash ? '' : $app->view->render('admin/language_filter', ['siteLanguages' => $siteLanguages, 'language' => $language, 'submitOnChange' => true])
         . ($scored ? '<label><span class="visually-hidden">' . e(t('Search score')) . '</span><select name="score" data-submit-on-change>' . implode('', array_map(fn (string $value, string $label): string => '<option value="' . $value . '"' . ($score === $value ? ' selected' : '') . '>' . e(t($label)) . '</option>',
-            ['', 'good', 'mid', 'low', 'none', 'hidden'], ['Every score', 'Good (80+)', 'Needs work (50–79)', 'Poor (under 50)', 'No focus keyword', 'Hidden from search'])) . '</select></label>' : ''),
+            ['', 'good', 'mid', 'low', 'none', 'hidden'], ['SEO score', 'Good (80+)', 'Needs work (50–79)', 'Poor (under 50)', 'No focus keyword', 'Hidden from search'])) . '</select></label>' : ''),
     'search' => $trash ? null : ['name' => 'search', 'value' => $search, 'placeholder' => t('Name or address'), 'label' => t('Search pages')],
 ]) ?>
 <?php endif ?>
@@ -80,7 +80,7 @@ echo $app->view->render('admin/list/head', [
 </tbody>
 </table>
 </div>
-<?php else: $columns = ($scored ? 9 : 6) + ($inSearch !== null ? 1 : 0); ?>
+<?php else: $columns = ($scored ? 7 : 4) + ($inSearch !== null ? 1 : 0); ?>
 <?php if ($seoEdit): $editFilters = array_filter(['status' => $status, 'search' => $search]) + $keep; ?>
 <form class="seo-bulk" id="seo-bulk" method="post" action="<?= e($module->url('seo_bulk_save')) ?>"><?= $csrf ?>
 <?php foreach ($editFilters + ['page' => (string) $pageNumber] as $name => $value): // the save returns to this page of the list ?>
@@ -93,7 +93,7 @@ echo $app->view->render('admin/list/head', [
 <?php endif ?>
 <div class="tab-wrap">
 <table class="listing">
-<thead><tr><th scope="col" class="cell-select"><input type="checkbox" data-select-all="bulk" form="bulk" aria-label="<?= e(t('Select all')) ?>"></th><th scope="col"><?= e(t('Page')) ?></th><th scope="col"><?= e(t('Status')) ?></th><?php if ($scored): ?><th scope="col"><?= e(t('Search score')) ?></th><th scope="col"><?= e(t('Focus keyword')) ?></th><th scope="col" title="<?= e(t('Links from your pages · links out')) ?>"><?= e(t('Links in · out')) ?></th><?php endif ?><?php if ($inSearch !== null): ?><th scope="col" title="<?= e(t('Clicks from search and the average place, last 28 days')) ?>"><?= e(t('Clicks · place')) ?></th><?php endif ?><th scope="col"><?= e(t('In navigation')) ?></th><th scope="col"><?= e(t('Changed')) ?></th><th scope="col"><span class="visually-hidden"><?= e(t('Actions')) ?></span></th></tr></thead>
+<thead><tr><th scope="col" class="cell-select"><input type="checkbox" data-select-all="bulk" form="bulk" aria-label="<?= e(t('Select all')) ?>"></th><th scope="col"><?= e(t('Page')) ?></th><?php if ($scored): ?><th scope="col"><?= e(t('Search score')) ?></th><th scope="col"><?= e(t('Focus keyword')) ?></th><th scope="col" title="<?= e(t('Links from your pages · links out')) ?>"><?= e(t('Links in · out')) ?></th><?php endif ?><?php if ($inSearch !== null): ?><th scope="col" title="<?= e(t('Clicks from search and the average place, last 28 days')) ?>"><?= e(t('Clicks · place')) ?></th><?php endif ?><th scope="col"><?= e(t('Changed')) ?></th><th scope="col"><span class="visually-hidden"><?= e(t('Actions')) ?></span></th></tr></thead>
 <tbody>
 <?php foreach ($pages as $s):
     $isHome = (int) $s['page_id'] === $home;
@@ -137,12 +137,11 @@ echo $app->view->render('admin/list/head', [
 		<?php if (!empty($s['level'])): ?><span class="cell-tree"><?= $icon('subpage') ?></span><?php endif ?>
 		<?php if ($isHome): ?><span class="cell-icon" title="<?= e(t('home')) ?>"><?= $icon('home') ?><span class="visually-hidden"><?= e(t('home')) ?></span></span><?php endif ?>
 		<div class="cell-text">
-			<span class="cell-row"><a class="cell-title" href="<?= e($open) ?>" title="<?= e($s['title']) ?>"><?= bdi($s['title']) ?></a><?= $hasBuild ? '' : ' <span class="tag" title="' . e(t('A text page without the builder.')) . '">' . e(t('Text')) . '</span>' ?><?= $s['noindex'] && !$scored ? ' <span class="tag">noindex</span>' : '' ?></span>
-			<a class="cell-sub" href="<?= e($address) ?>" target="_blank" rel="noopener"<?= $s['visible'] ? '' : ' title="' . e(t('Preview hidden page')) . '"' ?>>/<?= e($url($s)) ?> <?= $icon('out') ?></a>
+			<span class="cell-row"><a class="cell-title" href="<?= e($open) ?>" title="<?= e($s['title']) ?>"><?= bdi($s['title']) ?></a><?= $hasBuild ? '' : ' <span class="tag" title="' . e(t('A text page without the builder.')) . '">' . e(t('Text')) . '</span>' ?><?= $s['noindex'] && !$scored ? ' <span class="tag">noindex</span>' : '' ?>
+				<span class="status status-<?= $s['visible'] ? 'live' : ($scheduled ? 'planned' : 'hidden') ?>"><?= e($s['visible'] ? t('Published') : ($scheduled ? t('from %s', format_date($s['publish_at'], true)) : t('Hidden'))) ?></span><?= $s['in_menu'] ? ' <span class="tag">' . e(t('In navigation')) . '</span>' : '' ?></span>
+			<span class="cell-row"><a class="cell-sub" href="<?= e($address) ?>" target="_blank" rel="noopener"<?= $s['visible'] ? '' : ' title="' . e(t('Preview hidden page')) . '"' ?>>/<?= e($url($s)) ?> <?= $icon('out') ?></a><?php foreach ($notes as $n): ?><?php if (!empty($n['url'])): ?><a class="status-note status-note-warning" href="<?= e($n['url']) ?>"><?= e($n['text']) ?></a><?php else: ?><span class="status-note status-note-warning"><?= e($n['text']) ?></span><?php endif ?><?php endforeach ?></span>
 		</div>
 	</div></td>
-	<td><?= $app->view->render('admin/list/status', ['kind' => $s['visible'] ? 'live' : ($scheduled ? 'planned' : 'hidden'),
-        'label' => $s['visible'] ? t('Published') : ($scheduled ? t('from %s', format_date($s['publish_at'], true)) : t('Hidden')), 'notes' => $notes]) ?></td>
 <?php if ($scored): $keyword = Talea\Core\SeoFields::keywords((string) $s['focus_keywords'])[0] ?? ''; $count = $links[(int) $s['page_id']] ?? ['in' => 0, 'out' => 0]; ?>
 	<td><?php if ($s['noindex']): ?><span class="tag"><?= e(t('Hidden from search')) ?></span><?php elseif ($keyword === ''): ?><span class="website-score"><?= e(t('No keyword')) ?></span><?php elseif ($s['seo_score'] !== null): ?><span class="website-score website-score-<?= Talea\Core\ContentCheck::band((int) $s['seo_score']) ?>"><?= (int) $s['seo_score'] ?></span><?php else: ?><span class="cell-weak">–</span><?php endif ?></td>
 	<td<?= $keyword === '' ? ' class="cell-weak"' : '' ?>><?= $keyword === '' ? '—' : bdi($keyword) ?></td>
@@ -151,7 +150,6 @@ echo $app->view->render('admin/list/head', [
 <?php if ($inSearch !== null): $found = $inSearch[(int) $s['page_id']] ?? null; ?>
 	<td class="cell-links"><?php if (is_array($found)): ?><?= format_count($found['clicks']) ?> · <?= $found['position'] !== null ? format_count($found['position'], 1) : '—' ?><?php elseif ($found === false): ?><span class="status-note status-note-warning"><?= e(t('Not in search yet')) ?></span><?php else: ?><span class="cell-weak">—</span><?php endif ?></td>
 <?php endif ?>
-	<td><?php if ($s['in_menu']): ?><span title="<?= e(t('In navigation')) ?>"><?= $icon('check') ?><span class="visually-hidden"><?= e(t('Yes')) ?></span></span><?php else: ?><span class="visually-hidden"><?= e(t('No')) ?></span><?php endif ?></td>
 	<td class="cell-weak"><?= e(format_ago($s['updated_at'] ?? null)) ?></td>
 	<td class="cell-actions"><?= $app->view->render('admin/list/actions', ['id' => $s['public_id'], 'name' => $s['title'], 'edit' => $open, 'menu' => $menu, 'csrf' => $csrf]) ?></td>
 </tr>

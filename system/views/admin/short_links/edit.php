@@ -8,7 +8,7 @@
  * @var ?array<string, mixed> $edit  the short link (null = a new one)
  * @var array<string, string> $typed  what a refused save sent, shown as typed
  * @var string $preset  "page:<public id>" from the entry link of an edit screen
- * @var array<string, list<array{0: string, 1: string}>> $options  picker groups => [value, label]
+ * @var array<string, list<array{0: string, 1: string, 2: string}>> $options  picker groups => [value, label, address]
  */
 $u = $edit;
 $field = fn (string $key): string => (string) ($typed[$key] ?? ($u[$key] ?? ''));
@@ -34,17 +34,17 @@ $more = $field('utm_term') !== '' || $field('utm_content') !== '';
 <?php endif ?>
 <div class="row"><label for="target"><?= e(t('Leads to')) ?></label><div>
 <p hidden><label class="visually-hidden" for="target-search"><?= e(t('Search pages, news and items')) ?></label><input class="textfield wide" type="search" id="target-search" placeholder="<?= e(t('Search pages, news and items')) ?>" data-filter-options="#target"></p>
-<select id="target" name="target">
+<select id="target" name="target" data-address-field="#target_url">
 	<option value="url"<?= $target === 'url' ? ' selected' : '' ?>><?= e(t('Another address (below)')) ?></option>
 <?php foreach ($options as $group => $items): ?>
 	<optgroup label="<?= e($group) ?>">
-<?php foreach ($items as [$value, $label]): ?>
-		<option value="<?= e($value) ?>"<?= $target === $value ? ' selected' : '' ?>><?= e($label) ?></option>
+<?php foreach ($items as [$value, $label, $address]): ?>
+		<option value="<?= e($value) ?>" data-address="<?= e($address) ?>"<?= $target === $value ? ' selected' : '' ?>><?= e($label) ?></option>
 <?php endforeach ?>
 	</optgroup>
 <?php endforeach ?>
 </select></div></div>
-<div class="row"><label for="target_url"><?= e(t('Address')) ?></label><div><input class="textfield wide" type="text" id="target_url" name="target_url" value="<?= e($field('target_url')) ?>" maxlength="2000" placeholder="<?= e(t('/offer or https://…')) ?>"><span class="help"><?= e(t('Only used when "Another address" is chosen above.')) ?></span></div></div>
+<div class="row"><label for="target_url"><?= e(t('Address')) ?></label><div><input class="textfield wide" type="text" id="target_url" name="target_url" value="<?= e($field('target_url')) ?>" maxlength="2000" placeholder="<?= e(t('/offer or https://…')) ?>"><span class="help"><?= e(t('Shows where the chosen page leads. Type an address here only when "Another address" is chosen above.')) ?></span></div></div>
 <div class="row"><label for="label"><?= e(t('Label')) ?></label><div><input class="textfield wide" type="text" id="label" name="label" value="<?= e($field('label')) ?>" maxlength="120"><span class="help"><?= e(t('For you only, to recognise the link in the list.')) ?></span></div></div>
 <div class="row"><label for="expires_at"><?= e(t('Expires')) ?></label><div><input class="textfield" type="datetime-local" id="expires_at" name="expires_at" value="<?= e(str_replace(' ', 'T', substr($field('expires_at'), 0, 16))) ?>"><span class="help"><?= e(t('From this moment the link leads to the home page. Empty = never.')) ?></span></div></div>
 </fieldset>

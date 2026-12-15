@@ -21,13 +21,13 @@ export function redrawBar() {
 	if (look === barLook && tabList.childElementCount) { return; }
 	barLook = look;
 	const bpTl = Object.entries({ base: 'desktop', tablet: 'tablet', mobile: 'mobile' }).map(([bp, ik]) =>
-		el('button', { type: 'button', title: BP[bp], 'aria-label': BP[bp], 'aria-pressed': String(state.bp === bp), onclick: () => { state.bp = bp; previewSize(dom.preview); redrawBar(); redrawPanels(); } }, icon(ik)));
+		el('button', { type: 'button', 'data-tip': BP[bp], 'aria-label': BP[bp], 'aria-pressed': String(state.bp === bp), onclick: () => { state.bp = bp; previewSize(dom.preview); redrawBar(); redrawPanels(); } }, icon(ik)));
 	// less frequent things of the page sit in the "…" menu, so the bar stays short (focus mode, #115)
 	const pageMore = el('div', { id: 'bd-page-more', class: 'bd-more', popover: 'auto' },
 		el('label', { class: 'bd-more-field' }, el('span', {}, T('Preview size')), el('select', { class: 'bd-magnifier', onchange: (e) => { state.zoom = e.target.value; previewSize(dom.preview); } },
 			[['', T('Fit')], ['1920', T('Wide monitor (1920 px)')], ['100', '100 %'], ['75', '75 %'], ['50', '50 %']].map(([k, n]) => el('option', { value: k, selected: state.zoom === k }, n)))),
 		D.page.published && state.changed ? el('button', { type: 'button', onclick: () => { pageMore.hidePopover(); discard(); } }, icon('undo'), el('span', {}, T('Discard changes'))) : null);
-	const pageMoreButton = el('button', { type: 'button', class: 'bd-btn bd-icon-btn', title: T('More'), 'aria-label': T('More'), popovertarget: 'bd-page-more' }, icon('more'));
+	const pageMoreButton = el('button', { type: 'button', class: 'bd-btn bd-icon-btn', 'data-tip': T('More'), 'aria-label': T('More'), popovertarget: 'bd-page-more' }, icon('more'));
 	pageMore.addEventListener('toggle', (e) => {
 		if (e.newState !== 'open') { return; }
 		const r = pageMoreButton.getBoundingClientRect();
@@ -44,15 +44,15 @@ export function redrawBar() {
 			el('small', {}, state.changed ? T('draft in progress – visitors see the published version') : T('no changes against the live site')), dom.stateText),
 		el('div', { class: 'bd-bar-end' },
 			el('div', { class: 'bd-group', role: 'group', 'aria-label': T("Device") }, bpTl),
-			el('button', { type: 'button', class: 'bd-btn bd-icon-btn', title: T('Published versions'), 'aria-label': T('Versions'), onclick: versionsDialog }, icon('version')),
-			D.urls.share ? el('button', { type: 'button', class: 'bd-btn bd-icon-btn', title: T('Share a link to the draft preview'), 'aria-label': T('Share'), onclick: shareDialog }, icon('share')) : null,
-			D.comments ? el('button', { type: 'button', class: 'bd-btn bd-icon-btn', title: T('Comments from people with a preview link'), 'aria-label': T('Comments'), onclick: commentsDialog }, icon('comment'),
+			el('button', { type: 'button', class: 'bd-btn bd-icon-btn', 'data-tip': T('Published versions'), 'aria-label': T('Versions'), onclick: versionsDialog }, icon('version')),
+			D.urls.share ? el('button', { type: 'button', class: 'bd-btn bd-icon-btn', 'data-tip': T('Share a link to the draft preview'), 'aria-label': T('Share'), onclick: shareDialog }, icon('share')) : null,
+			D.comments ? el('button', { type: 'button', class: 'bd-btn bd-icon-btn', 'data-tip': T('Comments from people with a preview link'), 'aria-label': T('Comments'), onclick: commentsDialog }, icon('comment'),
 				openComments().length ? el('span', { class: 'bd-count' }, String(openComments().length)) : null) : null,
-			el('a', { class: 'bd-btn bd-icon-btn', href: D.page.url, target: '_blank', rel: 'noopener', title: T('Open the published page'), 'aria-label': T('Open the published page') }, icon('eye')),
-			el('button', { type: 'button', class: 'bd-btn bd-icon-btn', title: T('Help and keyboard shortcuts (?)'), 'aria-label': T('Help'), onclick: hint }, icon('placeholder')),
+			el('a', { class: 'bd-btn bd-icon-btn', href: D.page.url, target: '_blank', rel: 'noopener', 'data-tip': T('Open the published page'), 'aria-label': T('Open the published page') }, icon('out')),
+			el('button', { type: 'button', class: 'bd-btn bd-icon-btn', 'data-tip': T('Help and keyboard shortcuts (?)'), 'aria-label': T('Help'), onclick: hint }, icon('placeholder')),
 			pageMoreButton, pageMore,
 			el('button', { type: 'button', class: 'bd-btn bd-btn-main', disabled: (!state.changed && D.page.published) || D.page.can_publish === false,
-				title: D.page.can_publish === false ? T('Only an editor or administrator can publish. Your changes stay saved as a draft.') : null, onclick: publishAfterCheck }, T('Publish'))),
+				'data-tip': D.page.can_publish === false ? T('Only an editor or administrator can publish. Your changes stay saved as a draft.') : null, onclick: publishAfterCheck }, T('Publish'))),
 	].filter(Boolean));
 }
 

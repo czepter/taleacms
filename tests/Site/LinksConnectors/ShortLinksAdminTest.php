@@ -38,8 +38,8 @@ final class ShortLinksAdminTest extends \Talea\Tests\Site\Support\SiteTestCase
         $site->exec("INSERT INTO tl_pages (public_id, slug, title, text, visible, language, updated_at) VALUES (?, 'ueber', 'Ueber uns', '', TRUE, 'de', NOW())", [\Talea\Core\Uuid::v4()]);
 
         $form = $this->assertPage(self::MODULE . '&new=1', 200, ['data-filter-options="#target"', 'id="target"']);
-        $this->assertMatchesRegularExpression('~<option value="page:[^"]+">About</option>~', $form->body, 'the default language keeps its plain label');
-        $this->assertMatchesRegularExpression('~<option value="page:[^"]+">Ueber uns \(de\)</option>~', $form->body, 'another language version carries its code');
+        $this->assertMatchesRegularExpression('~<option value="page:[^"]+" data-address="/about">About</option>~', $form->body, 'the default language keeps its plain label and shows its address');
+        $this->assertMatchesRegularExpression('~<option value="page:[^"]+" data-address="/de/ueber">Ueber uns \(de\)</option>~', $form->body, 'another language version carries its code and its prefixed address');
     }
 
     public function testAdminScreen(): void
@@ -116,7 +116,7 @@ final class ShortLinksAdminTest extends \Talea\Tests\Site\Support\SiteTestCase
 
         $this->adminPost(self::MODULE . '&action=save', ['kind' => 'name', 'name' => 'flyer', 'target' => 'page:' . $offer], self::MODULE . '&new=1');
         $this->assertPage('/admin.php?module=pages&action=edit&id=' . $offer, 200, 'short_links?target=page%3A' . $offer);
-        $this->assertPage(self::MODULE . '&new=1&target=page:' . $offer, 200, 'value="page:' . $offer . '" selected');
+        $this->assertPage(self::MODULE . '&new=1&target=page:' . $offer, 200, 'value="page:' . $offer . '" data-address="/deal" selected');
     }
 
     public function testNewsAndItemEditScreensOfferTheLink(): void
@@ -131,6 +131,6 @@ final class ShortLinksAdminTest extends \Talea\Tests\Site\Support\SiteTestCase
         $item = $site->publicId('collection_items', (int) $site->value("SELECT item_id FROM tl_collection_items WHERE slug = 'jane'"));
         $collection = $site->publicId('collections', (int) $site->value("SELECT collection_id FROM tl_collections WHERE slug = 'crew'"));
         $this->assertPage('/admin.php?module=collections&action=item&id=' . $collection . '&item=' . $item, 200, 'short_links?new=1&amp;target=item%3A' . $item);
-        $this->assertPage(self::MODULE . '&new=1', 200, ['<optgroup label="News">', 'Spring sale', '<optgroup label="Crew">', 'Jane Doe']);
+        $this->assertPage(self::MODULE . '&new=1', 200, ['<optgroup label="News">', 'Spring sale', '<optgroup label="Crew">', 'Jane Doe', 'data-address="/news/spring-sale"', 'data-address="/crew/jane"']);
     }
 }

@@ -343,7 +343,7 @@ final class ShortLinks
     }
 
     /** The path in a language version of the site ('' = the default language). */
-    private static function inLanguage(string $language, string $path): string
+    public static function inLanguage(string $language, string $path): string
     {
         return $language === '' ? $path : trim($language . '/' . $path, '/');
     }
