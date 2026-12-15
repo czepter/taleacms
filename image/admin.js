@@ -78,6 +78,27 @@
 		if (words.length) { select.size = Math.min(10, Math.max(2, select.querySelectorAll('option, optgroup').length)); } else { select.removeAttribute('size'); }
 	});
 
+	// Target address of a short link: select[data-address-field="#input"] shows the address of the chosen page, news item or item
+	// (option[data-address]) in that input, read-only; with "Another address" the input is the person's own again, with what they typed.
+	document.querySelectorAll('select[data-address-field]').forEach(function (select) {
+		var input = document.querySelector(select.getAttribute('data-address-field'));
+		if (!input) { return; }
+		var typed = input.value;
+		var show = function () {
+			var option = select.selectedOptions[0], address = option ? option.getAttribute('data-address') : null;
+			if (address === null) {
+				if (input.readOnly) { input.value = typed; }
+				input.readOnly = false;
+				return;
+			}
+			if (!input.readOnly) { typed = input.value; }
+			input.readOnly = true;
+			input.value = address;
+		};
+		select.addEventListener('change', show);
+		show();
+	});
+
 	// Variable buttons (Titles and descriptions): data-insert="%title%" data-insert-into="field id" puts the variable at
 	// the cursor of that field; their group is rendered hidden and appears only with this script.
 	document.querySelectorAll('[data-insert]').forEach(function (b) { b.parentNode.hidden = false; });

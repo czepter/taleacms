@@ -98,15 +98,18 @@ final class ShortLinks extends Module
             'domain' => \Talea\Core\ShortLinks::domain($app), 'canChangeDomain' => $app->auth()->isAdmin()]);
     }
 
-    /** The content the picker offers: pages, news and the items of collections with item pages, not trashed, by title. @return array<string, list<array{0: string, 1: string}>> group => [value, label] */
+    /** The content the picker offers: pages, news and the items of collections with item pages, not trashed, by title. The third entry is the address the short link leads to (shown in the address field). @return array<string, list<array{0: string, 1: string, 2: string}>> group => [value, label, address] */
     private function options(): array
     {
+        $home = $this->app->settings()->int('home_page');
+        $language = fn (array $row): string => $row['language'] !== '' ? ' (' . $row['language'] . ')' : '';
+        $address = fn (string $lang, string $path): string => '/' . \Talea\Core\ShortLinks::inLanguage($lang, $path);
         $groups = [
-            t('Pages') => array_map(fn (array $p): array => ['page:' . $p['public_id'], (string) $p['title'] . ($p['language'] !== '' ? ' (' . $p['language'] . ')' : '')], $this->db->all('SELECT public_id, title, language FROM {pages} WHERE deleted_at IS NULL ORDER BY title')),
-            t('News') => array_map(fn (array $n): array => ['news:' . $n['public_id'], (string) $n['title'] . ($n['language'] !== '' ? ' (' . $n['language'] . ')' : '')], $this->db->all('SELECT public_id, title, language FROM {news} WHERE deleted_at IS NULL ORDER BY title')),
+            t('Pages') => array_map(fn (array $p): array => ['page:' . $p['public_id'], (string) $p['title'] . $language($p), $address((string) $p['language'], $home > 0 && ((int) $p['page_id'] === $home || (int) $p['translation_of'] === $home) ? '' : (string) $p['slug'])], $this->db->all('SELECT page_id, public_id, title, slug, language, translation_of FROM {pages} WHERE deleted_at IS NULL ORDER BY title')),
+            t('News') => array_map(fn (array $n): array => ['news:' . $n['public_id'], (string) $n['title'] . $language($n), $address((string) $n['language'], \Talea\Core\Routes::publicPath('news/' . $n['slug'], $this->db))], $this->db->all('SELECT public_id, title, slug, language FROM {news} WHERE deleted_at IS NULL ORDER BY title')),
         ];
-        foreach ($this->db->all('SELECT c.name AS collection, i.public_id, i.name FROM {collection_items} i JOIN {collections} c ON c.collection_id = i.collection_id WHERE c.detail = TRUE AND i.deleted_at IS NULL ORDER BY c.name, i.name') as $i) {
-            $groups[$i['collection']][] = ['item:' . $i['public_id'], (string) $i['name']];
+        foreach ($this->db->all('SELECT c.name AS collection, c.slug AS collection_slug, i.public_id, i.name, i.slug, i.language FROM {collection_items} i JOIN {collections} c ON c.collection_id = i.collection_id WHERE c.detail = TRUE AND i.deleted_at IS NULL ORDER BY c.name, i.name') as $i) {
+            $groups[$i['collection']][] = ['item:' . $i['public_id'], (string) $i['name'], $address((string) $i['language'], $i['collection_slug'] . '/' . $i['slug'])];
         }
 
         return array_filter($groups);

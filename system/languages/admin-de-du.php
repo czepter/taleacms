@@ -658,6 +658,7 @@ return [
     'Show your work' => 'Deine Arbeiten zeigen',
     'Shown as a short profile under your news items. What you do in the company and your background.' => 'Wird als kurzes Profil unter deinen News-Beiträgen angezeigt. Was du im Unternehmen tust und welchen Hintergrund du hast.',
     'Shown in lists and at the start of the news item – do not repeat it in the text.' => 'Wird in Listen und am Anfang des News-Beitrags angezeigt – wiederhole es nicht im Text.',
+    'Shows where the chosen page leads. Type an address here only when "Another address" is chosen above.' => 'Zeigt, wohin die gewählte Seite führt. Gib hier nur dann eine Adresse ein, wenn oben „Andere Adresse“ gewählt ist.',
     'Sites report every hour; the console checks every 5 minutes that each home page answers. Problems reach you by the alert e-mail (System status → Alerts).' => 'Websites melden sich stündlich; die Konsole prüft alle 5 Minuten, ob jede Startseite antwortet. Probleme erreichen dich per Warn-E-Mail (Systemstatus → Warnungen).',
     'Slider: highest value' => 'Schieberegler: höchster Wert',
     'Slider: lowest value' => 'Schieberegler: niedrigster Wert',
