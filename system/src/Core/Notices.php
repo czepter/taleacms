@@ -29,6 +29,9 @@ final class Notices
 {
     public const string PRESET = 'notices';
 
+    /** The placeholders of a notice board (placeholders()): Collections::knownKeys, guarded by a unit test. */
+    public const array KEYS = ['notice_status'];
+
     public const array ACTIONS = ['created', 'changed', 'posted', 'taken_down'];
 
     /** The refusals: English for MCP, t() in the admin (the texts are in the admin dictionaries). */

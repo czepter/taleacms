@@ -185,7 +185,7 @@ final class Components extends Module
             'back' => $back ?? ['url' => $this->url(), 'text' => t('Components')], 'settings' => $this->url('edit', ['id' => $k['public_id']]),
             'context' => $back === null ? null : ['page' => $here ? (string) $page['title'] : null, 'places' => $this->usages((int) $k['component_id'])],
             // hint of the {{properties}} in the editor (the same as for a collection, only without built-in values)
-            'collection' => ['slug' => '', 'name' => $k['name'], 'fields' => $k['properties'], 'detail' => false, 'builtin' => false],
+            'collection' => ['slug' => '', 'name' => $k['name'], 'fields' => $k['properties'], 'detail' => false, 'builtin' => false, 'keys' => \Talea\Builder\Check::itemKeys($k['properties'], false)],
         ];
     }
 

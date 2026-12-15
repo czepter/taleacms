@@ -83,9 +83,17 @@ final class BrowserWalkTest extends TestCase
                 $composeIds[$kind] = (string) $site->value('SELECT public_id FROM tl_pages WHERE slug = ?', ["compose-$kind"]);
             }
 
+            // an item template with one element, for the display condition on the value of a choice field (the jobs preset has the choice "remote")
+            $site->mcpResult('create_collection', ['name' => 'Job openings', 'preset' => 'jobs']);
+            $saved = $site->mcpResult('save_build', ['collection' => 'job-openings', 'build' => ['v' => 1, 'children' => [['id' => 'cs1', 'type' => 'section', 'children' => [
+                ['id' => 'cond1', 'type' => 'text', 'content' => ['html' => '<p>Only some jobs</p>']],
+            ]]]]]);
+            $this->assertEmpty($saved['errors'] ?? null, json_encode($saved['errors'] ?? null));
+            $choiceCollection = (string) $site->value('SELECT public_id FROM tl_collections WHERE slug = ?', ['job-openings']);
+
             $project = dirname(__DIR__, 2);
             $process = proc_open(['node', $project . '/tools/test-browser.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
-                array_merge(getenv(), ['BASE' => $site->base, 'PASSWORD' => $site->password, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'COMPOSE_PAGES' => json_encode($composeIds)]));
+                array_merge(getenv(), ['BASE' => $site->base, 'PASSWORD' => $site->password, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'COMPOSE_PAGES' => json_encode($composeIds), 'CHOICE_COLLECTION' => $choiceCollection]));
             $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
             $exit = proc_close($process);
 

@@ -72,7 +72,7 @@ final class Renderer
     /**
      * Whether an element with the (sanitized) display conditions is shown to this visitor: every condition must hold.
      *
-     * @param array{signed_in?: string, from?: string, to?: string, languages?: list<string>, url_parameter?: array{name: string, value?: string}, filled?: list<string>} $conditions
+     * @param array{signed_in?: string, from?: string, to?: string, languages?: list<string>, url_parameter?: array{name: string, value?: string}, filled?: list<string>, equals?: array<string, list<string>>, not_equals?: array<string, list<string>>} $conditions
      */
     public static function meetsConditions(array $conditions, Context $k): bool
     {
@@ -88,6 +88,15 @@ final class Renderer
         // outside both nothing is filled
         if (isset($conditions['filled']) && !self::anyFilled($conditions['filled'], $k->item ?? $k->newsItem)) {
             return false;
+        }
+        // the stored option of choice fields of the item (collection item or component; no item, no choice field: hidden, whatever the operator)
+        foreach (['equals', 'not_equals'] as $operator) {
+            foreach ($conditions[$operator] ?? [] as $key => $values) {
+                $option = $k->item['_choice_' . $key][0] ?? null;
+                if ($option === null || in_array($option, $values, true) !== ($operator === 'equals')) {
+                    return false;
+                }
+            }
         }
         if (isset($conditions['url_parameter']['name'])) {
             $r = $k->app->request;
@@ -149,13 +158,17 @@ final class Renderer
         // a build saved by an older version may lack properties the element got later – they are filled with the default value
         $p['content'] = (is_array($p['content'] ?? null) ? $p['content'] : []) + array_map(fn (array $field): mixed => $field['default'] ?? '', $className::properties());
         if ($k->item !== null || $k->newsItem !== null) {
-            // a list keeps the filter as it was written: whether it asked the item for a value (and got none) is told by the {{field}} in it
+            // both are kept as written: a choice field's placeholder is filled again with the stored option (Collections::fillChoice: CollectionList::repeat, Component::inner),
+            // and a list also needs to know whether it asked the item for a value
             $filterWritten = (string) ($p['content']['filter_value'] ?? '');
+            $valuesWritten = $p['content']['values'] ?? null;
             // in the wrapper of a news item only its own keys are filled, every other {{token}} stays for whoever fills it
             $filled = self::fillItem($className::properties(), $p['content'] ?? [], $k->item ?? $k->newsItem, $k->item === null);
             $p['content'] = $k->item !== null ? $filled : NewsWrapper::fillCover($p, $filled, $k->newsItem);
             if ($className === Elements\CollectionList::class) {
                 $p['filter_written'] = $filterWritten;
+            } elseif ($className === Elements\Component::class && $k->item !== null && is_array($valuesWritten)) {
+                $p['values_written'] = $valuesWritten;
             }
         }
         if (!$k->editor && $className::isBlank($p)) {

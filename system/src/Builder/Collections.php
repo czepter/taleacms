@@ -543,6 +543,7 @@ final class Collections
             }
             if ($p['type'] === 'radio') {
                 $h[$p['key']] = [$value !== '' ? t($value) : '', 'text']; // a preset's options are English keys with site translations
+                $h['_choice_' . $p['key']] = [$value, 'text']; // the stored option (like _registration, no {{tag}} can name it): fillChoice()
                 continue;
             }
             $h[$p['key']] = [$value, $p['type']];
@@ -551,7 +552,7 @@ final class Collections
             $calendar = \Talea\Core\Calendar::values($db, $collection, $item, $url, date('Y-m-d H:i')); // an event's when, where, status, iCal (2.11)
             $h += $calendar;
             if (isset($calendar['waiting_list'])) {
-                $h['waiting_list'] = $calendar['waiting_list']; // the placeholder says whether the list is open, not the field's on/off
+                $h['waiting_list'] = $calendar['waiting_list']; // the placeholder says whether the list is open; _choice_waiting_list keeps the field's on/off for conditions
             }
             $h += Products::values($collection, $item); // a product for the enquiry basket and comparison (2.11)
         }
@@ -560,6 +561,43 @@ final class Collections
         }
 
         return $h;
+    }
+
+    /**
+     * Every key an item of the collection has for {{tags}} and "filled" conditions: its fields, the built-in values and what
+     * values() and Documents::values() add for this kind of collection (events, notice board, document library).
+     *
+     * @param array<string, mixed> $collection
+     * @return list<string>
+     */
+    public static function knownKeys(array $collection): array
+    {
+        return array_values(array_unique([
+            ...Check::itemKeys((array) $collection['fields'], true),
+            ...(\Talea\Core\Calendar::fields($collection) !== null ? \Talea\Core\Calendar::KEYS : []),
+            ...(\Talea\Core\Notices::isBoard($collection) ? \Talea\Core\Notices::KEYS : []),
+            ...(\Talea\Core\Documents::fileField($collection) !== null && !empty($collection['detail']) ? \Talea\Core\Documents::KEYS : []),
+        ]));
+    }
+
+    /**
+     * A written text with {{tags}} as the option of a choice field: the text filled with the stored options when that is one of
+     * the options (a preset's options are English keys, the shown text is translated), otherwise filled with the shown values as before.
+     *
+     * @param list<string> $options
+     * @param array<string, array{0: string, 1: string}> $values
+     */
+    public static function fillChoice(string $written, array $options, array $values): string
+    {
+        $stored = [];
+        foreach ($values as $key => $value) {
+            // the stored option wherever there is one (not {{waiting_list}} of an event: Core\Calendar shows its own text there)
+            $option = $values['_choice_' . $key][0] ?? '';
+            $stored[$key] = $option !== '' && !($key === 'waiting_list' && isset($values['_registration'])) ? $values['_choice_' . $key] : $value;
+        }
+        $text = trim(self::fill($written, 'text', $stored));
+
+        return in_array($text, $options, true) ? $text : self::fill($written, 'text', $values);
     }
 
     /**
@@ -604,6 +642,9 @@ final class Collections
     {
         $h = ['name' => ['[' . t('Name') . ']', 'text'], 'url' => ['#', 'link'], 'date' => [format_date(date('Y-m-d H:i:s')), 'text'], 'seo' => ['', 'text']];
         foreach ($collection['fields'] as $p) {
+            if ($p['type'] === 'radio') {
+                $h['_choice_' . $p['key']] = ['', 'text']; // no item, no stored option
+            }
             $h[$p['key']] = [in_array($p['type'], ['image', 'link', 'file', 'gallery'], true) ? '' : '[' . $p['label'] . ']', $p['type'] === 'file' ? 'link' : (in_array($p['type'], ['datetime', 'radio', 'location', 'parameters', 'variants'], true) ? 'text' : $p['type'])];
         }
         if (\Talea\Core\Notices::isBoard($collection)) {

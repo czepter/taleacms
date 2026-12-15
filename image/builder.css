@@ -77,7 +77,7 @@ body.builder-body { display: block; margin: 0; padding: 0; max-width: none; over
 .bd-tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--text); }
 .bd-panel { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
 .bd-panel h3 { margin: 16px 0 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-weak); }
-.bd-panel h3:first-child { margin-top: 0; }
+.bd-panel h3:first-child, .bd-messages:empty + h3 { margin-top: 0; }
 .bd-empty { padding: 24px 8px; color: var(--text-weak); text-align: center; }
 
 /* Add */
@@ -134,6 +134,8 @@ body.builder-body { display: block; margin: 0; padding: 0; max-width: none; over
 .bd-field-row { display: flex; gap: 6px; align-items: center; }
 .bd-field-row > input { flex: 1; }
 .bd-tick { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.bd-choice-condition { padding-inline-start: 8px; border-inline-start: 2px solid var(--line-field); }
+.bd-choice-condition > label:first-child { display: grid; gap: 4px; font-size: 12px; }
 .bd-item { margin-bottom: 10px; padding: 10px; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--base); }
 .bd-item-actions { display: flex; justify-content: flex-end; gap: 4px; }
 /* a form field as one row that opens into its settings; options, estimate and condition in groups */

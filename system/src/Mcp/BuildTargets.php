@@ -253,12 +253,20 @@ trait BuildTargets
         $keys = match (true) {
             $news => \Talea\Builder\NewsWrapper::KEYS,
             default => match ($target['kind']) {
-            'collection' => \Talea\Builder\Check::itemKeys((array) ($target['row']['fields'] ?? []), true),
+            'collection' => \Talea\Builder\Collections::knownKeys($target['row']),
             'component' => \Talea\Builder\Check::itemKeys((array) ($target['row']['properties'] ?? []), false),
             default => null,
             },
         };
-        $findings = [...($news ? \Talea\Builder\Check::newsWrapper($build) : []), ...\Talea\Builder\Check::builds($build, $page, components: $components, item: $keys !== null, itemKeys: $keys, siteEmail: $this->app->settings()->get('site_email')), ...\Talea\Builder\SampleContent::findings($build)];
+        // conditions on a field's value that cannot work come first, so the limit of the other findings never cuts them
+        $itemFields = match (true) {
+            $news => [],
+            $target['kind'] === 'collection' => (array) ($target['row']['fields'] ?? []),
+            $target['kind'] === 'component' => (array) ($target['row']['properties'] ?? []),
+            default => null,
+        };
+        $conditions = array_map(static fn (array $f): array => ['id' => $f['id'], 'message' => $f['message']], \Talea\Builder\Check::choiceConditions($build, $itemFields, fn (): array => \Talea\Builder\Check::collectionFields($this->app->db())));
+        $findings = [...$conditions, ...($news ? \Talea\Builder\Check::newsWrapper($build) : []), ...\Talea\Builder\Check::builds($build, $page, components: $components, item: $keys !== null, itemKeys: $keys, siteEmail: $this->app->settings()->get('site_email')), ...\Talea\Builder\SampleContent::findings($build)];
         // a form that adds to a collection: a mapping a visitor cannot fill loses the answer (Core\CollectionSubmission::mappingProblems)
         foreach (Build::elementsOfType($build, static fn (string $class): bool => $class === \Talea\Builder\Elements\Form::class) as $id => $form) {
             foreach (\Talea\Core\CollectionSubmission::mappingProblems($this->app->db(), (array) ($form['content'] ?? [])) as $message) {

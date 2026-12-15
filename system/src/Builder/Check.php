@@ -19,7 +19,7 @@ final class Check
      * @param int $max at most this many findings (the site audit wants them all)
      * @param array<int, array<string, mixed>> $components published builds of the components by id (Components::builds), for their headings
      * @param bool $item the build is shown for an item: the template of a collection's items or a component (its {{fields}} have values)
-     * @param list<string>|null $itemKeys the keys that item has (itemKeys()): a "filled" display condition naming another key is reported; null = not known
+     * @param list<string>|null $itemKeys the keys that item has (Collections::knownKeys() for a collection, itemKeys() for a component): a "filled" display condition naming another key is reported; null = not known
      * @param string|null $siteEmail the site's e-mail: forms whose notification does not arrive are reported first (formRecipients); null = not checked
      * @return list<array{id: ?string, message: string}>
      */
@@ -118,6 +118,95 @@ final class Check
     }
 
     /**
+     * Display conditions on the value of a choice field ("equals", "not_equals") that cannot do what they say: no item around the
+     * element, a field that is no choice field of the item, a value that is not one of its options. Nothing is dropped from the build:
+     * the element never appears for the first two (Renderer::meetsConditions), and an unknown option never matches ("equals" hides the
+     * element, "not_equals" shows it where it was meant to hide). Paths are those of Build::sanitize (children[0].children[2]).
+     *
+     * @param array<string, mixed> $build sanitized build
+     * @param list<array<string, mixed>>|null $fields the fields of the item around the build (collection fields or component properties): null = there is no item, [] = an item without choice fields (a news item wrapper)
+     * @param callable(): array<string, list<array<string, mixed>>> $collections slug => fields of every collection; called at most once, and only when the build has such a condition
+     * @return list<array{id: ?string, path: string, message: string}>
+     */
+    public static function choiceConditions(array $build, ?array $fields, callable $collections): array
+    {
+        $findings = [];
+        $all = null;
+        $quote = static fn (array $names): string => implode(', ', array_map(static fn (mixed $n): string => '“' . $n . '”', $names));
+        // whether an element (and, with $deep, anything below it) has a condition on a field's value
+        $has = static function (array $elements, bool $deep) use (&$has): bool {
+            foreach ($elements as $p) {
+                if (is_array($p) && (!empty($p['conditions']['equals']) || !empty($p['conditions']['not_equals']) || $deep && is_array($p['children'] ?? null) && $has($p['children'], true))) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+        $walk = static function (array $children, string $path, ?array $fields) use (&$walk, &$findings, &$all, $collections, $quote, $has): void {
+            foreach (array_values($children) as $i => $p) {
+                if (!is_array($p)) {
+                    continue;
+                }
+                $at = $path . '[' . $i . ']';
+                $id = isset($p['id']) ? (string) $p['id'] : null;
+                if ($has([$p], false)) {
+                    $missing = [];
+                    foreach (['equals', 'not_equals'] as $operator) {
+                        foreach (is_array($p['conditions'][$operator] ?? null) ? $p['conditions'][$operator] : [] as $key => $values) {
+                            $field = null;
+                            foreach ($fields ?? [] as $f) {
+                                if (is_array($f) && ($f['key'] ?? null) === $key) {
+                                    $field = $f;
+                                    break;
+                                }
+                            }
+                            if ($fields !== null && ($field === null || ($field['type'] ?? '') !== 'radio')) {
+                                $missing[$key] = true;
+                            } elseif ($field !== null && ($unknown = array_values(array_diff((array) $values, (array) ($field['options'] ?? [])))) !== []) {
+                                $findings[] = ['id' => $id, 'path' => $at . '.conditions', 'message' => t('The display condition looks for %s in the field “%s”, which is not one of its options. Options: %s.', $quote($unknown), self::fieldName((string) $key, (string) ($field['label'] ?? '')), $quote((array) ($field['options'] ?? [])))];
+                            }
+                        }
+                    }
+                    if ($fields === null) {
+                        $findings[] = ['id' => $id, 'path' => $at . '.conditions', 'message' => t('The display condition on a field’s value needs an item (a collection item template, a Collection list or a component) – there is none here, so this element never appears.')];
+                    } elseif ($missing !== []) {
+                        $findings[] = ['id' => $id, 'path' => $at . '.conditions', 'message' => t('The display condition on a field’s value names %s, which is not a choice field of this item – this element never appears.', $quote(array_keys($missing)))];
+                    }
+                }
+                if (is_array($p['children'] ?? null) && $has($p['children'], true)) {
+                    $inside = $fields;
+                    if (($p['type'] ?? '') === 'collection_list') {
+                        // inside a list the item is one of its collection's (the list's own condition above reads the item around it)
+                        $slug = (string) ($p['content']['collection'] ?? '');
+                        $all ??= $collections();
+                        if ($slug === '' || !isset($all[$slug])) {
+                            continue;
+                        }
+                        $inside = $all[$slug];
+                    }
+                    $walk($p['children'], $at . '.children', $inside);
+                }
+            }
+        };
+        $walk(is_array($build['children'] ?? null) ? $build['children'] : [], 'children', $fields);
+
+        return $findings;
+    }
+
+    /** A field as the person knows it: "Label (key)", the key alone when both are the same or there is no label. */
+    private static function fieldName(string $key, string $label): string
+    {
+        return $label === '' || $label === $key ? $key : $label . ' (' . $key . ')';
+    }
+
+    /** slug => fields of every collection (for choiceConditions). @return array<string, list<array<string, mixed>>> */
+    public static function collectionFields(\Talea\Core\Db $db): array
+    {
+        return array_column(Collections::all($db), 'fields', 'slug');
+    }
+
+    /**
      * The wrapper of a news item (NewsWrapper): the page of a news item has its title as the only main heading. With the news
      * item's header the wrapper must not print another one, without it the wrapper has to print the title. The same in panels.js.
      *
@@ -190,6 +279,7 @@ final class Check
 
     /**
      * The keys an item's {{tags}} and "filled" conditions can name: its field keys and, for a collection, the built-in values.
+     * For a collection Collections::knownKeys() is the full list (it adds what Talea computes for events, notice boards and document libraries).
      *
      * @param list<mixed> $fields the collection's fields (arrays) or the component's properties
      * @return list<string>

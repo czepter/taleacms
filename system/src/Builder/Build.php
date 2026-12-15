@@ -249,12 +249,14 @@ final class Build
                     $clean['attributes'] = $attributes;
                 }
             }
-            // display conditions: signed-in / signed-out visitors, from and to a date (inclusive), language versions, a URL parameter, filled item fields
+            // display conditions: signed-in / signed-out visitors, from and to a date (inclusive), language versions, a URL parameter, filled item fields, the option of a choice field
             if (is_array($p['conditions'] ?? null)) {
                 $conditions = self::sanitizeConditions($p['conditions'], $place . '.conditions', $errors);
                 if ($conditions !== []) {
                     $clean['conditions'] = $conditions;
                 }
+            } elseif (($p['conditions'] ?? null) !== null && $p['conditions'] !== '' && $p['conditions'] !== false) {
+                $errors[$place . '.conditions'] = 'The display conditions must be an object – left out, so the element shows without restrictions.';
             }
             if (($p['locked'] ?? false) === true) {
                 $clean['locked'] = true; // in the editor it cannot be selected or dragged on the canvas
@@ -278,19 +280,27 @@ final class Build
     /** Name of a URL parameter a display condition may look at (short, letters, digits, _ and -). */
     public const string PARAMETER_NAME_PATTERN = '/^[a-z][a-z0-9_-]{0,39}$/i';
 
-    /** A field key the display condition "filled" may look at (the same as a collection field or a component property key). */
+    /** A field key the display conditions "filled", "equals" and "not_equals" may look at (the same as a collection field or a component property key). */
     public const string FILLED_KEY_PATTERN = '/^[a-z][a-z0-9_]{0,30}$/';
 
-    /** At most this many fields in one "filled" condition. */
+    /** At most this many fields in one "filled", "equals" or "not_equals" condition. */
     public const int FILLED_MAX = 10;
+
+    /** At most this many values per field in an "equals" or "not_equals" condition (as many as a choice field has options). */
+    public const int VALUES_MAX = 30;
+
+    /** The names of the display conditions; any other name is reported. */
+    public const array CONDITIONS = ['signed_in', 'from', 'to', 'languages', 'url_parameter', 'filled', 'equals', 'not_equals'];
 
     /** Its expected value: short and without characters that would need escaping anywhere. */
     public const string PARAMETER_VALUE_PATTERN = '/^[a-z0-9_.-]{1,80}$/i';
 
     /**
      * Display conditions of an element: signed_in (yes|no), from/to (YYYY-MM-DD, inclusive), languages (language versions, '' = the
-     * default language), url_parameter {name, value?} (the page address has a query parameter, optionally with an exact value)
-     * and filled [field, …] (the element of a collection item or component shows only when at least one of these fields has a value).
+     * default language), url_parameter {name, value?}, filled [field, …] (the element of a collection item or component shows only when
+     * at least one of these fields has a value) and equals / not_equals {field: value | [value, …]} (it shows only when the stored
+     * option of every named choice field is / is not one of the values; stored as lists). A condition that is left out is reported:
+     * the element then shows without that restriction.
      *
      * @param array<string, mixed> $input
      * @param array<string, string> $errors
@@ -299,73 +309,190 @@ final class Build
     public static function sanitizeConditions(array $input, string $place, array &$errors): array
     {
         $conditions = [];
+        $empty = static fn (mixed $v): bool => $v === '' || $v === null || $v === false || $v === [];
+        $shape = static fn (string $name, string $expects): string => 'The display condition “' . $name . '” must be ' . $expects . self::leftOut(true);
+        foreach (array_keys($input) as $name) {
+            if (!in_array($name, self::CONDITIONS, true)) {
+                self::note($errors, $place, 'The display condition “' . mb_substr((string) $name, 0, 40) . '” is not known' . self::leftOut(true) . ' Known: ' . implode(', ', self::CONDITIONS) . '.');
+            }
+        }
         if (in_array($input['signed_in'] ?? '', ['yes', 'no'], true)) {
             $conditions['signed_in'] = $input['signed_in'];
+        } elseif (($input['signed_in'] ?? null) !== '' && ($input['signed_in'] ?? null) !== null && $input['signed_in'] !== []) {
+            self::note($errors, $place, $shape('signed_in', '"yes" or "no"'));
         }
         foreach (['from', 'to'] as $bound) {
+            if (!is_scalar($input[$bound] ?? null) && !$empty($input[$bound] ?? null)) {
+                self::note($errors, $place, $shape($bound, 'a date in the form YYYY-MM-DD'));
+                continue;
+            }
             $date = (string) ($input[$bound] ?? '');
             if ($date !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) && strtotime($date) !== false) {
                 $conditions[$bound] = $date;
             } elseif ($date !== '') {
-                $errors[$place] = 'The date of the display condition must be in the form YYYY-MM-DD.';
+                self::note($errors, $place, 'The date of the display condition must be in the form YYYY-MM-DD' . self::leftOut(true));
             }
         }
         if (is_array($input['languages'] ?? null)) {
             $languages = [];
+            $unknown = false;
             foreach ($input['languages'] as $code) {
                 if (is_string($code) && ($code === '' || isset(\Talea\Core\Language::AVAILABLE[$code]))) {
                     $languages[$code] = true;
                 } else {
-                    $errors[$place] = 'The language of the display condition must be a language version code of the site ("" = the default language).';
+                    $unknown = true;
                 }
+            }
+            if ($unknown) {
+                self::note($errors, $place, 'The language of the display condition must be a language version code of the site ("" = the default language)' . self::leftOut($languages === []));
             }
             if ($languages !== []) {
                 $conditions['languages'] = array_keys($languages);
             }
+        } elseif (!$empty($input['languages'] ?? null)) {
+            self::note($errors, $place, $shape('languages', 'a list of language version codes'));
         }
         if (is_array($input['filled'] ?? null) || is_string($input['filled'] ?? null)) {
             // a bare string is one field (shorthand for [field]); the keys are those of collection fields and component properties
             $filled = [];
+            $invalid = false;
             foreach (is_array($input['filled']) ? $input['filled'] : [$input['filled']] as $key) {
                 if (is_string($key) && preg_match(self::FILLED_KEY_PATTERN, $key) === 1) {
                     $filled[$key] = true;
                 } elseif ($key !== '' && $key !== null) {
-                    $errors[$place] = 'A field of the display condition “filled” must be a field key (lowercase letters, digits and _).';
+                    $invalid = true;
                 }
+            }
+            if ($invalid) {
+                self::note($errors, $place, 'A field of the display condition “filled” must be a field key (lowercase letters, digits and _)' . self::leftOut($filled === []));
             }
             if ($filled !== []) {
                 $conditions['filled'] = array_slice(array_keys($filled), 0, self::FILLED_MAX);
+            }
+        } elseif (!$empty($input['filled'] ?? null)) {
+            self::note($errors, $place, $shape('filled', 'a field key or a list of field keys'));
+        }
+        foreach (['equals', 'not_equals'] as $name) {
+            if (is_array($input[$name] ?? null) && ($input[$name] === [] || !array_is_list($input[$name]))) {
+                $values = self::sanitizeValueCondition($name, $input[$name], $place, $errors);
+                if ($values !== []) {
+                    $conditions[$name] = $values;
+                }
+            } elseif (!$empty($input[$name] ?? null)) {
+                self::note($errors, $place, $shape($name, 'an object of field keys with a value or a list of values'));
             }
         }
         if (is_array($input['url_parameter'] ?? null) || is_string($input['url_parameter'] ?? null)) {
             // a bare string is the parameter name (shorthand for {name})
             $parameter = is_array($input['url_parameter']) ? $input['url_parameter'] : ['name' => $input['url_parameter']];
-            $name = is_string($parameter['name'] ?? null) ? trim($parameter['name']) : '';
+            if ($parameter !== [] && (!is_scalar($parameter['name'] ?? null) || (!is_scalar($parameter['value'] ?? null) && ($parameter['value'] ?? null) !== null))) {
+                self::note($errors, $place, $shape('url_parameter', 'a parameter name or an object with name and value'));
+
+                return $conditions;
+            }
+            if (array_diff(array_keys($parameter), ['name', 'value']) !== []) {
+                self::note($errors, $place, 'The display condition “url_parameter” takes only a name and a value – the other keys are left out.');
+            }
+            $name = trim((string) ($parameter['name'] ?? ''));
             $value = is_scalar($parameter['value'] ?? null) ? trim((string) $parameter['value']) : '';
             if ($name === '' || !preg_match(self::PARAMETER_NAME_PATTERN, $name)) {
                 if ($name !== '' || $value !== '') {
-                    $errors[$place] = 'URL parameter name: 1–40 characters, letters without diacritics, digits, _ and -.';
+                    self::note($errors, $place, 'URL parameter name: 1–40 characters, letters without diacritics, digits, _ and -' . self::leftOut(true));
                 }
             } elseif ($value !== '' && !preg_match(self::PARAMETER_VALUE_PATTERN, $value)) {
-                $errors[$place] = 'URL parameter value: 1–80 characters, letters without diacritics, digits, _ . and -.';
+                self::note($errors, $place, 'URL parameter value: 1–80 characters, letters without diacritics, digits, _ . and -' . self::leftOut(true));
             } else {
                 $conditions['url_parameter'] = ['name' => $name] + ($value !== '' ? ['value' => $value] : []);
             }
+        } elseif (!$empty($input['url_parameter'] ?? null)) {
+            self::note($errors, $place, $shape('url_parameter', 'a parameter name or an object with name and value'));
         }
 
         return $conditions;
     }
 
     /**
+     * The fields of an "equals" / "not_equals" condition: field key => list of values (strings; numbers are written as text, the
+     * values are cleaned like the options of a choice field). What is no field key or no value is reported and left out; a field
+     * that keeps no value is dropped, and the message then says that the element shows without that restriction.
+     *
+     * @param array<mixed> $input
+     * @param array<string, string> $errors
+     * @return array<string, list<string>>
+     */
+    private static function sanitizeValueCondition(string $name, array $input, string $place, array &$errors): array
+    {
+        $out = [];
+        foreach ($input as $key => $given) {
+            if (!is_string($key) || preg_match(self::FILLED_KEY_PATTERN, $key) !== 1) {
+                self::note($errors, $place, 'A field of the display condition “' . $name . '” must be a field key (lowercase letters, digits and _)' . self::leftOut(true));
+                continue;
+            }
+            if (count($out) >= self::FILLED_MAX) {
+                self::note($errors, $place, 'The display condition “' . $name . '” names at most ' . self::FILLED_MAX . ' fields – the rest is left out, so the element shows without this restriction.');
+                break;
+            }
+            $values = [];
+            $problems = [];
+            foreach (is_array($given) ? $given : [$given] as $value) {
+                if (is_string($value) || is_int($value) || is_float($value)) {
+                    $clean = Collections::cleanOptions([(string) $value])[0] ?? '';
+                    if ($clean !== '') {
+                        $values[] = $clean;
+                    } elseif (trim((string) $value) !== '') {
+                        $problems[] = 'A value of the display condition “' . $name . '” is empty once its tags are removed';
+                    }
+                } elseif ($value !== null && $value !== false) {
+                    $problems[] = 'A value of the display condition “' . $name . '” must be text or a number';
+                }
+            }
+            $values = array_values(array_unique($values));
+            if (count($values) > self::VALUES_MAX) {
+                $problems[] = 'The display condition “' . $name . '” names at most ' . self::VALUES_MAX . ' values for one field';
+                $values = array_slice($values, 0, self::VALUES_MAX);
+            }
+            foreach (array_unique($problems) as $problem) {
+                self::note($errors, $place, $problem . self::leftOut($values === []));
+            }
+            if ($values !== []) {
+                $out[$key] = $values;
+            }
+        }
+
+        return $out;
+    }
+
+    /** The end of a message about something that was left out: "so the element shows without this restriction" belongs there only when nothing of the condition remains. */
+    private static function leftOut(bool $all): string
+    {
+        return ' – left out' . ($all ? ', so the element shows without this restriction' : '') . '.';
+    }
+
+    /**
+     * One message per element: different messages are joined with a space, the same one is kept once.
+     *
+     * @param array<string, string> $errors
+     */
+    private static function note(array &$errors, string $place, string $message): void
+    {
+        $known = $errors[$place] ?? '';
+        if ($known === '') {
+            $errors[$place] = $message;
+        } elseif (!str_contains($known, $message)) {
+            $errors[$place] = $known . ' ' . $message;
+        }
+    }
+
+    /**
      * Whether a page with these conditions must be assembled anew for every visit: a language version has its own address
-     * (and its own entry in the page cache) and "filled" depends on the item the page shows (an edit of the item clears the
-     * cache), everything else (date, sign-in, URL parameter) can differ between two visits of the same address.
+     * (and its own entry in the page cache) and "filled", "equals" and "not_equals" depend on the item the page shows (an edit of
+     * the item clears the cache), everything else (date, sign-in, URL parameter) can differ between two visits of the same address.
      *
      * @param array<string, mixed> $conditions
      */
     public static function conditionsBypassCache(array $conditions): bool
     {
-        return array_diff(array_keys($conditions), ['languages', 'filled']) !== [];
+        return array_diff(array_keys($conditions), ['languages', 'filled', 'equals', 'not_equals']) !== [];
     }
 
     /**

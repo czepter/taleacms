@@ -32,6 +32,9 @@ final class Calendar
         'yearly' => ['P1Y', 'FREQ=YEARLY'],
     ];
 
+    /** The placeholders values() adds (not the internal _registration): Collections::knownKeys, guarded by a unit test. */
+    public const array KEYS = ['when', 'where', 'event_status', 'ical', 'places_left_line', 'places_left', 'course_status', 'waiting_list'];
+
     /** Roles of calendar fields; the preset maps each to a field key and the field must still have one of the types. */
     private const array ROLES = [
         'start' => ['datetime', 'date'], 'end' => ['datetime', 'date'], 'place' => ['text'], 'address' => ['text'], 'summary' => ['lines', 'text'],

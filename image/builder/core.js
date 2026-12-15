@@ -83,10 +83,12 @@ const ICONS = {
 	clipboard: '<rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5a3 3 0 0 1 6 0"/><path d="M9 12h6M9 16h4"/>',
 };
 
+/** The messages of the server as an object: PHP writes an empty one as [], and a missing one is none. */
+export const errorMap = (e) => (e && typeof e === 'object' && !Array.isArray(e) ? e : {});
 export const state = {
 	build: D.build && Array.isArray(D.build.children) ? D.build : { v: 1, children: [] },
 	selected: null, bp: 'base', elementState: '', leftTab: 'add', leftOpen: false, rightTab: 'content', undo: [], redo: [], lastKey: null, lastTime: 0,
-	changed: !!D.changed, saving: false, hidden: {}, timer: null, version: D.version || '', saved: '', retries: 0, signed_in: false, conflict: false, cleaned: null, errors: {}, collapsed: {}, openItems: {}, editedClass: null, draggedNode: null, dragging: null, editingCanvas: false, placing: null, zoom: '', pasteTimer: null, multi: [], gesture: false, keepEditing: false, refreshAfterGesture: false,
+	changed: !!D.changed, saving: false, hidden: {}, timer: null, version: D.version || '', saved: '', retries: 0, signed_in: false, conflict: false, cleaned: null, errors: errorMap(D.errors), choiceOps: {}, collapsed: {}, openItems: {}, editedClass: null, draggedNode: null, dragging: null, editingCanvas: false, placing: null, zoom: '', pasteTimer: null, multi: [], gesture: false, keepEditing: false, refreshAfterGesture: false,
 };
 
 /*
@@ -274,6 +276,9 @@ export function save() {
 	queue = pending;
 	return pending;
 }
+/** Equal content regardless of the key order of objects (the order of arrays counts). */
+const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+const sameContent = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 function saveNow() {
 	if (state.conflict) { return Promise.resolve(false); }
 	const sent = JSON.stringify(state.build);
@@ -290,10 +295,12 @@ function saveNow() {
 		state.signed_in = false;
 		state.saved = sent;
 		state.version = j.version || state.version;
-		state.errors = j.errors || {};
+		state.errors = errorMap(j.errors);
 		// the server cleaned the tree (dropped invalid values) – it is taken over only when nothing changed meanwhile and the user is not typing
-		state.cleaned = JSON.stringify(j.build) !== sent ? { sent, build: j.build } : null;
+		// (the key order of objects does not count: the server writes `conditions` before `children`, the editor after)
+		state.cleaned = sameContent(JSON.parse(sent), j.build) ? null : { sent, build: j.build };
 		adoptSanitized();
+		ui.updateMessages(); // only the messages of the panel, in place
 		state.changed = j.changed;
 		const count = Object.keys(state.errors).length;
 		if (!rejectInvalid()) { setState(count ? T('Saved, but with warnings: ') + count : T('Draft saved'), count > 0); }
@@ -334,7 +341,7 @@ export function conflictDialog(j) {
 			el('button', { type: 'button', class: 'bd-btn', onclick: () => {
 				d.close();
 				state.undo.push(JSON.stringify(state.build));
-				state.build = j.build; state.saved = JSON.stringify(j.build); state.version = j.version; state.conflict = false; state.selected = null; state.changed = true;
+				state.build = j.build; state.errors = errorMap(j.errors); state.saved = JSON.stringify(j.build); state.version = j.version; state.conflict = false; state.selected = null; state.changed = true;
 				setState(T('Newer version loaded')); redraw(); ui.refreshPreview();
 			} }, T('Load newer')),
 			el('button', { type: 'button', class: 'bd-btn bd-btn-main', onclick: () => {
@@ -575,7 +582,10 @@ export function keys(e) {
 	const typing = v.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(v.tagName);
 	const mod = e.ctrlKey || e.metaKey;
 	if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
-	if (typing || document.querySelector('dialog[open], .bd-more:popover-open')) { return; } // in an open dialog or menu the keys (Esc) belong to them
+	if (document.querySelector('dialog[open], .bd-more:popover-open')) { return; } // in an open dialog or menu the keys (Esc) belong to them
+	// undo and redo also work with a checkbox, radio or select in focus (they have no text to undo); text fields keep the browser's own
+	const choice = v.tagName === 'SELECT' || (v.tagName === 'INPUT' && /^(checkbox|radio)$/.test(v.type));
+	if (typing && !(choice && mod && /^[zy]$/i.test(e.key))) { return; }
 	// selected text is copied as text, not as an element
 	const marked = String(window.getSelection() || '') || (dom.preview && dom.preview.contentWindow ? String(dom.preview.contentWindow.getSelection() || '') : '');
 	if (mod && e.key.toLowerCase() === 'c' && marked) { return; }

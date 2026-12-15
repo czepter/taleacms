@@ -31,6 +31,9 @@ final class Documents
     /** How long a gated download link works. */
     public const int TOKEN_DAYS = 7;
 
+    /** The placeholders of a document library with item pages (values()): Collections::knownKeys. */
+    public const array KEYS = ['latest', 'versions'];
+
     /** The site audit warns this many days before a document expires. */
     public const int EXPIRY_WARNING_DAYS = 30;
 

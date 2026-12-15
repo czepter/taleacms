@@ -64,6 +64,9 @@ final class Audit
     /** @var list<array<string, mixed>> */
     private array $findings = [];
 
+    /** @var array<string, list<array<string, mixed>>>|null slug => fields of every collection, loaded once per run (the display conditions on a field's value) */
+    private ?array $collectionFields = null;
+
     public function __construct(private readonly App $app)
     {
     }
@@ -74,6 +77,7 @@ final class Audit
     public function run(): array
     {
         $this->findings = [];
+        $this->collectionFields = null;
         $this->pages();
         $this->parts();
         $this->forms();
@@ -182,7 +186,7 @@ final class Audit
                 $this->add('sample', $where, t('The page text still has placeholders in square brackets (%s) – fill them in or delete them.', implode(', ', array_slice($found, 0, 3))), $edit, $url, $target);
             }
             if ($build !== null) {
-                foreach (Check::builds($build, true, 50, $components, siteEmail: $this->app->settings()->get('site_email')) as $c) {
+                foreach ([...Check::builds($build, true, 50, $components, siteEmail: $this->app->settings()->get('site_email')), ...Check::choiceConditions($build, null, $this->collectionFields(...))] as $c) {
                     $this->add('build', $where, $c['message'], 'admin.php?module=pages&action=builder&id=' . $this->app->db()->publicId('pages', (int) $p['page_id']), $url, $target, $c['id']);
                 }
             }
@@ -243,24 +247,37 @@ final class Audit
             $this->links((string) $c['build'], $where, $edit, null, ['part' => (string) $c['type']]);
             $partBuild = (array) Build::fromJson((string) $c['build']);
             $news = $c['type'] === 'news_item';
-            foreach ([...($news ? Check::newsWrapper($partBuild) : []), ...Check::builds($partBuild, false, 50, item: $news, itemKeys: $news ? \Talea\Builder\NewsWrapper::KEYS : null, siteEmail: $this->app->settings()->get('site_email'))] as $f) {
+            foreach ([...($news ? Check::newsWrapper($partBuild) : []), ...Check::builds($partBuild, false, 50, item: $news, itemKeys: $news ? \Talea\Builder\NewsWrapper::KEYS : null, siteEmail: $this->app->settings()->get('site_email')), ...Check::choiceConditions($partBuild, $news ? [] : null, $this->collectionFields(...))] as $f) {
                 $this->add('build', $where, $f['message'], $edit, null, ['part' => (string) $c['type']], $f['id']);
             }
         }
-        foreach ($db->all('SELECT component_id, name, build FROM {components} WHERE build IS NOT NULL AND ' . Sites::visible($db)) as $c) {
-            $this->links((string) $c['build'], t('Component “%s”', $c['name']), 'admin.php?module=components&action=builder&id=' . $this->app->db()->publicId('components', (int) $c['component_id']), null, ['component' => (int) $c['component_id']]);
+        foreach ($db->all('SELECT component_id, name, build, properties FROM {components} WHERE build IS NOT NULL AND ' . Sites::visible($db)) as $c) {
+            $edit = 'admin.php?module=components&action=builder&id=' . $this->app->db()->publicId('components', (int) $c['component_id']);
+            $this->links((string) $c['build'], t('Component “%s”', $c['name']), $edit, null, ['component' => (int) $c['component_id']]);
+            $this->choiceConditions((string) $c['build'], json_decode((string) $c['properties'], true) ?: [], t('Component “%s”', $c['name']), $edit, ['component' => (int) $c['component_id']]);
         }
         foreach ($db->all('SELECT popup_id, name, build FROM {popups} WHERE build IS NOT NULL AND active = TRUE') as $c) {
-            $this->links((string) $c['build'], t('Pop-up “%s”', $c['name']), 'admin.php?module=popups&action=builder&id=' . $this->app->db()->publicId('popups', (int) $c['popup_id']), null, ['popup' => (int) $c['popup_id']]);
+            $edit = 'admin.php?module=popups&action=builder&id=' . $this->app->db()->publicId('popups', (int) $c['popup_id']);
+            $this->links((string) $c['build'], t('Pop-up “%s”', $c['name']), $edit, null, ['popup' => (int) $c['popup_id']]);
+            $this->choiceConditions((string) $c['build'], null, t('Pop-up “%s”', $c['name']), $edit, ['popup' => (int) $c['popup_id']]);
         }
     }
 
     private function collections(): void
     {
         $db = $this->app->db();
-        foreach ($db->all('SELECT collection_id, name, slug, detail, build FROM {collections}') as $k) {
+        foreach ($db->all('SELECT collection_id, name, slug, detail, build, fields FROM {collections}') as $k) {
             if ($k['detail'] && $k['build'] !== null) {
-                $this->links((string) $k['build'], t('Item template of “%s”', $k['name']), 'admin.php?module=collections&action=builder&id=' . $this->app->db()->publicId('collections', (int) $k['collection_id']), null, ['collection' => (string) $k['slug']]);
+                $edit = 'admin.php?module=collections&action=builder&id=' . $this->app->db()->publicId('collections', (int) $k['collection_id']);
+                $this->links((string) $k['build'], t('Item template of “%s”', $k['name']), $edit, null, ['collection' => (string) $k['slug']]);
+                $this->choiceConditions((string) $k['build'], json_decode((string) $k['fields'], true) ?: [], t('Item template of “%s”', $k['name']), $edit, ['collection' => (string) $k['slug']]);
+            }
+            if ($k['detail']) {
+                // the templates of the language versions (the default language has its own in collections)
+                foreach ($db->all('SELECT language, build FROM {collection_templates} WHERE collection_id = ? AND build IS NOT NULL ORDER BY language', [(int) $k['collection_id']]) as $t) {
+                    $this->choiceConditions((string) $t['build'], json_decode((string) $k['fields'], true) ?: [], t('Item template of “%s”', $k['name']) . ' (' . $t['language'] . ')',
+                        'admin.php?module=collections&action=builder&id=' . $this->app->db()->publicId('collections', (int) $k['collection_id']) . '&language=' . rawurlencode((string) $t['language']), ['collection' => (string) $k['slug']]);
+                }
             }
         }
         foreach ($db->all('SELECT p.item_id, p.collection_id, p.name, p.data, k.slug AS collection, k.name AS collection_name FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.visible = TRUE AND p.deleted_at IS NULL') as $p) {
@@ -761,6 +778,27 @@ final class Audit
     private function relative(string $url): string
     {
         return ltrim(substr($url, strlen($this->app->request->basePath())), '/');
+    }
+
+    /** slug => fields of every collection, loaded once per run. @return array<string, list<array<string, mixed>>> */
+    private function collectionFields(): array
+    {
+        return $this->collectionFields ??= Check::collectionFields($this->app->db());
+    }
+
+    /**
+     * Display conditions on a field's value that cannot work in a published build (Check::choiceConditions): a renamed or removed
+     * option leaves them behind, and the element then never appears ("equals") or no longer hides ("not_equals").
+     *
+     * @param list<array<string, mixed>>|null $fields the fields of the item around the build; null = none
+     * @param array<string, int|string> $target
+     */
+    private function choiceConditions(string $json, ?array $fields, string $where, string $edit, array $target): void
+    {
+        $build = Build::fromJson($json);
+        foreach ($build === null ? [] : Check::choiceConditions($build, $fields, $this->collectionFields(...)) as $c) {
+            $this->add('build', $where, $c['message'], $edit, null, $target, $c['id']);
+        }
     }
 
     /**

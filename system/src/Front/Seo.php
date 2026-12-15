@@ -351,7 +351,11 @@ final class Seo
             } elseif ($field['type'] === 'gallery') {
                 $body[] = '## ' . $label . "\n\n" . implode("\n", array_map(fn (array $photo): string => '![' . str_replace(['[', ']'], '', $photo['alt']) . '](' . $this->absoluteUrl($photo['src']) . ')', \Talea\Builder\Collections::galleryPhotos($value)));
             } else {
-                $head[] = '- ' . $label . ': ' . ($field['type'] === 'file' ? $this->absoluteUrl($value) : str_replace("\n", ' ', $value));
+                $head[] = '- ' . $label . ': ' . (match ($field['type']) {
+                    'file' => $this->absoluteUrl($value),
+                    'radio' => t($value), // a preset's options are English keys with site translations
+                    default => str_replace("\n", ' ', $value),
+                });
             }
         }
 
