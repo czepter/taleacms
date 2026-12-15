@@ -1949,6 +1949,12 @@ body.login {
 /* the page beside the tree (website.php): the stage with the bar, the frame and the status line, the settings sidebar (settings.php) */
 .content:has(.website) { max-width: none; }
 .website { display: flex; gap: 16px; height: calc(100vh - 56px); margin: -8px 0 0; }
+/* the editor fills the window and only the frame and the sidebars scroll: the footer line stays under it instead of making the page taller than the window, which let the whole editor scroll away with the frame */
+@media (min-width: 1101px) {
+	.content:has(.website) { display: flex; flex-direction: column; height: 100vh; padding-bottom: 12px; }
+	.content:has(.website) .website { flex: 1 1 0; min-height: 0; height: auto; }
+	.content:has(.website) .version { flex: none; margin-top: 8px; }
+}
 .website-stage { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .website-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .website-bar-title { flex: 1 1 260px; min-width: 0; display: grid; gap: 2px; }
