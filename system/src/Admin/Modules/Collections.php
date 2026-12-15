@@ -867,7 +867,7 @@ final class Collections extends Module
         return [
             'url' => $url, 'preview' => $url . '?build=draft&editor=1', 'visible' => (bool) $k['detail'], 'parts' => false,
             'back' => ['url' => $this->url('items', ['id' => $k['public_id']]), 'text' => $k['name']], 'settings' => $this->url('edit', ['id' => $k['public_id']]), 'settings_text' => t('Collection fields and settings'),
-            'collection' => ['slug' => $k['slug'], 'name' => $k['name'], 'fields' => $k['fields'], 'detail' => (bool) $k['detail']],
+            'collection' => ['slug' => $k['slug'], 'name' => $k['name'], 'fields' => $k['fields'], 'detail' => (bool) $k['detail'], 'keys' => \Talea\Builder\Collections::knownKeys($k)],
             'signature' => KolekceObsahu::templateKey($k),
         ];
     }

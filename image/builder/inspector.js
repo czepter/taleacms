@@ -7,6 +7,7 @@ import { refreshPreview, startPlacing, endPlacing, copyDialog, pasteDialog } fro
 import { redrawLeft } from './panels.js';
 import { structuredField } from './structured.js';
 import { formLogicField } from './form-logic.js';
+import { choiceConditionField } from './conditions.js';
 
 /* ---------- right panel: properties of the selected element, or class editing ---------- */
 
@@ -22,15 +23,10 @@ export function redrawRight() {
 	const s = TYPY[p.type];
 	const tabItem = (key, name) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(state.rightTab === key), onclick: () => { state.rightTab = key; redrawRight(); } }, name);
 	const panel = el('div', { class: 'bd-panel' });
-	// errors from the server: at the selected element (at the specific field too), for the others only a count with a link
-	const path = state.selectedPath = elementPath(p.id);
-	const all = Object.entries(state.errors);
-	const custom = all.filter(([k]) => k === path || k.startsWith(path + '.content') || k.startsWith(path + '.style'));
-	const elsewhere = all.filter(([k]) => !custom.some(([v]) => v === k));
-	if (custom.length || elsewhere.length) {
-		panel.append(el('ul', { class: 'bd-errors' }, custom.slice(0, 6).map(([, t]) => el('li', {}, t)),
-			elsewhere.length ? el('li', {}, T('Warnings on other elements: ') + elsewhere.length + ' ', el('button', { type: 'button', class: 'bd-link', onclick: () => { const x = elementByPath(elsewhere[0][0]); if (x) { selection(x.id); } } }, T("show"))) : null));
-	}
+	// errors from the server: at the selected element (at the specific field too), for the others only a count with a link; filled in place after a save
+	state.selectedPath = elementPath(p.id);
+	const messages = el('div', { class: 'bd-messages', id: 'bd-panel-messages' });
+	panel.append(messages);
 	// less frequent actions are in the "More actions" menu (with a description), so the bar fits the panel even on a laptop
 	const more = [
 		p.locked ? null : [icon('move'), state.placing ? T('Cancel move by tapping') : T('Move by tapping the target (works on touch screens too)'), () => (state.placing ? endPlacing() : startPlacing(p.id))],
@@ -64,6 +60,32 @@ export function redrawRight() {
 		panel,
 	);
 	if (state.rightTab === 'content') { contentPanel(panel, p, s); } else if (state.rightTab === 'style') { stylePanel(panel, p, 'element:' + p.id); } else { advancedPanel(panel, p, s); }
+	fillMessages();
+}
+
+/**
+ * The server's messages that are not a field of their own: the list at the top of the panel (the selected element's, a count for the others)
+ * and the text under "Display conditions". The containers always exist, so a save fills them in place (updateMessages) and never redraws the panel.
+ */
+function fillMessages() {
+	const top = dom.right.querySelector('#bd-panel-messages');
+	const path = state.selectedPath;
+	if (!top || !path) { return; }
+	const all = Object.entries(state.errors);
+	const custom = all.filter(([k]) => k === path || k.startsWith(path + '.content') || k.startsWith(path + '.style') || k === path + '.conditions');
+	const elsewhere = all.filter(([k]) => !custom.some(([v]) => v === k));
+	top.replaceChildren(...(custom.length || elsewhere.length ? [el('ul', { class: 'bd-errors' }, custom.slice(0, 6).map(([, t]) => el('li', {}, t)),
+		elsewhere.length ? el('li', {}, T('Warnings on other elements: ') + elsewhere.length + ' ', el('button', { type: 'button', class: 'bd-link', onclick: () => { const x = elementByPath(elsewhere[0][0]); if (x) { selection(x.id); } } }, T("show"))) : null)] : []));
+	const conditions = dom.right.querySelector('#bd-conditions-message');
+	if (conditions) { conditions.replaceChildren(...(state.errors[path + '.conditions'] ? [el('small', { class: 'bd-error-field' }, state.errors[path + '.conditions'])] : [])); }
+}
+/** After a save: the messages change, nothing else (a redraw would close dialogs and menus and swallow a click). */
+export function updateMessages() {
+	if (state.editedClass !== null || !state.selected) { return; }
+	const path = state.selected && elementPath(state.selected);
+	if (!path) { return; }
+	state.selectedPath = path;
+	fillMessages();
 }
 
 /** AI: rewriting an element's text (shorter, longer…) – the result is a normal change, Undo reverts it. */
@@ -750,6 +772,7 @@ function advancedPanel(panel, p, s) {
 				setCondition('filled', list.length ? list : null);
 			} }), label))));
 	}
+	panel.append(...choiceConditionField(p, itemCollection));
 	// a query parameter of the page address: a campaign link (?utm_campaign=jaro) or a variant (?variant=b)
 	const parameter = cond.url_parameter || {};
 	const setParameter = (name, value) => setCondition('url_parameter', name ? Object.assign({ name: name }, value ? { value: value } : {}) : null);
@@ -758,7 +781,7 @@ function advancedPanel(panel, p, s) {
 				el('input', { type: 'text', value: parameter.name || '', placeholder: 'utm_campaign', maxlength: 40, onchange: (e) => setParameter(e.target.value.trim(), parameter.value || '') })),
 			el('label', { class: 'bd-field' }, el('span', {}, T('…with the value (empty = any)')),
 				el('input', { type: 'text', value: parameter.value || '', placeholder: 'jaro', maxlength: 80, disabled: !parameter.name, onchange: (e) => setParameter(parameter.name || '', e.target.value.trim()) }))),
-		el('div', {}, state.errors[state.selectedPath + '.conditions'] ? el('small', { class: 'bd-error-field' }, state.errors[state.selectedPath + '.conditions']) : null, // el() skips null – append() would write "null"
+		el('div', {}, el('div', { class: 'bd-messages', id: 'bd-conditions-message' }),
 			el('small', { style: 'color:var(--text-weak)' }, T('On the canvas the element is always visible. On the website it appears only when the conditions are met – for example a promotional banner for a week.') + ' '
 				+ T('A page with a date, sign-in or URL parameter condition is assembled for every visit (it is not cached).'))));
 	panel.append(el('h3', {}, T('Visibility')),

@@ -127,6 +127,9 @@ final class Components
         $h = [];
         foreach ($component['properties'] as $v) {
             $h[$v['key']] = [($clean[$v['key']] ?? '') !== '' ? $clean[$v['key']] : (string) $v['default'], $v['type']];
+            if ($v['type'] === 'radio') {
+                $h['_choice_' . $v['key']] = [$h[$v['key']][0], 'text']; // the stored option; Component::inner shows a placeholder's text under the key itself
+            }
         }
 
         return $h;

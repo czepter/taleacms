@@ -18,7 +18,7 @@ import { D, T, TYPY, state, root, dom, ui, csrf, el, icon, on, find, contains, n
 import { previewSize, refreshPreview, markInPreview, showSpot, canvasSpot, dropAt, startPlacing, endPlacing, editOnCanvas, copy, pasteFromClipboard, onPaste,
 	previewDoc, previewScale, endGesture } from './canvas.js';
 import { createBar, redrawBar, redrawLeft, redrawTree, hint, tour, openAdd } from './panels.js';
-import { redrawRight, datalists } from './inspector.js';
+import { redrawRight, updateMessages, datalists } from './inspector.js';
 import './overlay.js';
 import './handles.js';
 import './keys.js';
@@ -26,7 +26,7 @@ import './compose.js';
 import './media.js';
 import './background.js';
 
-Object.assign(ui, { redrawBar, redrawLeft, redrawTree, hint, redrawRight, refreshPreview, markInPreview, showSpot, endPlacing, copy, pasteFromClipboard });
+Object.assign(ui, { redrawBar, redrawLeft, redrawTree, hint, redrawRight, updateMessages, refreshPreview, markInPreview, showSpot, endPlacing, copy, pasteFromClipboard });
 
 /** A handle for the browser test (tools/test-browser.mjs) only: no module of the editor reads it, they import what they need. */
 window.taleaBuilder = {

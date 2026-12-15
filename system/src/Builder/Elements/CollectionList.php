@@ -84,12 +84,20 @@ final class CollectionList extends Element
         // a field linking to another collection (2.10) stores addresses – the buttons show the names of the linked items
         $linkField = array_values(array_filter($collection['fields'], fn (array $f): bool => $f['key'] === $filterField && $f['type'] === 'item'))[0] ?? null;
         $labels = $linkField !== null ? array_map(fn (array $l): string => $l[0], Collections::linked($db, (string) ($linkField['collection'] ?? ''))) : [];
+        // a choice field stores English option keys: the buttons say them translated, the address keeps the stored option
+        $choiceField = array_values(array_filter($collection['fields'], fn (array $f): bool => $f['key'] === $filterField && $f['type'] === 'radio'))[0] ?? null;
+        foreach ($choiceField !== null ? $filterValues : [] as $option) {
+            $labels[$option] = t($option);
+        }
         $selected = in_array($r->get($filterParam), $filterValues, true) ? $r->get($filterParam) : '';
         // related content: the filter value from the displayed item ({{skupina}} on the item page); elsewhere nothing is filtered
         $custom = $k->item;
         $filterValue = (string) $o['filter_value'];
         if (str_contains($filterValue, '{{')) {
             $filterValue = $custom !== null ? Collections::fill($filterValue, 'text', $custom) : '';
+        } elseif ($custom !== null && $choiceField !== null && str_contains((string) ($p['filter_written'] ?? ''), '{{')) {
+            // already filled with the shown (translated) text by the renderer: the stored option, when the field has it
+            $filterValue = Collections::fillChoice((string) $p['filter_written'], (array) ($choiceField['options'] ?? []), $custom);
         }
         $filter = $filterField === '' ? null : [$filterField, $selected !== '' ? $selected : $filterValue];
         $pageNumber = $o['pagination'] ? max(1, $r->getInt($pageParam, 1)) : 1;

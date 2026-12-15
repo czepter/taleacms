@@ -80,6 +80,17 @@ trait BuilderActions
         $app = $this->app;
         $e = $this->describeTarget($target);
         $collections = array_map(fn (array $k): array => ['id' => (string) $k['public_id'], 'slug' => $k['slug'], 'name' => $k['name'], 'fields' => $k['fields'], 'detail' => (bool) $k['detail']], Collections::all($this->db));
+        // the options of choice fields are stored as defined; a condition shows their translation (only where it differs)
+        $optionLabels = [];
+        foreach ([...array_column($collections, 'fields'), (array) ($e['collection']['fields'] ?? [])] as $fields) {
+            foreach ($fields as $f) {
+                foreach (($f['type'] ?? '') === 'radio' ? (array) ($f['options'] ?? []) : [] as $option) {
+                    if (is_string($option) && t($option) !== $option) {
+                        $optionLabels[$option] = t($option);
+                    }
+                }
+            }
+        }
         $extensions = \Talea\Core\Extensions::enabled($app->settings());
         $schema = ElementSchema::schema($app->auth()->canWriteCode(), $target['language'], $e['parts'], $extensions);
         $components = \Talea\Admin\Modules\Components::listForEditor($this->db);
@@ -118,7 +129,8 @@ trait BuilderActions
                 'headings' => (bool) ($e['headings'] ?? false), 'description' => (string) ($e['description'] ?? ''), 'image' => (string) ($e['image'] ?? ''), // check before publishing: the page should have one h1 and not skip levels
                 'news_wrapper' => $newsWrapper, // check before publishing: the news item's title is the one main heading
                 'form' => (bool) ($e['form'] ?? false)], // the form builder (Modules\Forms): the build is the form's fields alone
-            'build' => Build::fromJson($target['draft'] ?? $target['build']),
+            'build' => $loadedBuild = Build::fromJson($target['draft'] ?? $target['build']),
+            'errors' => $this->buildErrors($target, $loadedBuild), // the findings of the display conditions, the editor shows them at the elements
             // a form with no notification address of its own falls back on the site e-mail – the pre-publish check needs to know there is one
             'site_email' => \Talea\Core\Mail::addresses($app->settings()->get('site_email')) !== [],
             'changed' => $target['draft'] !== null && $target['draft'] !== $target['build'],
@@ -133,6 +145,7 @@ trait BuilderActions
             'ai' => (new \Talea\Core\Assistant($app->settings()))->isReady(),
             'ai_provider' => \Talea\Core\Assistant::PROVIDERS[$app->settings()->get('ai_provider')][0] ?? \Talea\Core\Assistant::PROVIDERS['anthropic'][0], // named in the Ask box's notice about what is sent
             'detail_collection' => $e['collection'] ?? null,
+            'option_labels' => (object) $optionLabels, // {stored option: translated text} for the display condition on a field's value
             'library' => Library::listAll($extensions),
             'library_categories' => array_map(fn (string $k): string => t($k), Library::CATEGORIES),
             // language versions of the site for the display condition ('' = the default language, as the "language" column has it)
@@ -163,6 +176,27 @@ trait BuilderActions
         return Response::html($app->view->render('admin/pages/builder', ['app' => $app, 'data' => $data, 'title' => $target['title'], 'texts' => $e['texts'] ?? null])); // texts: the form for a phone (pages only)
     }
 
+    /**
+     * The messages of a build's display conditions that cannot work (Check::choiceConditions) added to the sanitizer's errors, as
+     * the editor reads them: path => message, a message already at that path gets the new one after it. Always an object in JSON.
+     *
+     * @param array<string, mixed>|null $build
+     * @param array<string, string> $errors
+     */
+    private function buildErrors(array $target, ?array $build, array $errors = []): array|\stdClass
+    {
+        // a display condition on a field's value that cannot work (no item, no choice field, no such option): the message sits at the element's conditions
+        $json = $build === null ? '' : (string) json_encode($build);
+        if (str_contains($json, '"equals"') || str_contains($json, '"not_equals"')) {
+            $fields = $this->describeTarget($target)['collection']['fields'] ?? null;
+            foreach (\Talea\Builder\Check::choiceConditions((array) $build, is_array($fields) ? $fields : null, fn (): array => \Talea\Builder\Check::collectionFields($this->db)) as $finding) {
+                $errors[$finding['path']] = isset($errors[$finding['path']]) ? $errors[$finding['path']] . ' ' . $finding['message'] : $finding['message'];
+            }
+        }
+
+        return $errors === [] ? new \stdClass() : $errors;
+    }
+
     /** Autosaving the draft from the editor (JSON). Returns the sanitized build and the errors the editor shows. */
     protected function actionBuildSave(): Response
     {
@@ -185,7 +219,7 @@ trait BuilderActions
         }
         $this->saveDraft($target, $json);
 
-        return Response::json(['ok' => true, 'build' => $build, 'errors' => $errors, 'changed' => $json !== $target['build'], 'version' => self::computeBuildVersion($json)]);
+        return Response::json(['ok' => true, 'build' => $build, 'errors' => $this->buildErrors($target, $build, $errors), 'changed' => $json !== $target['build'], 'version' => self::computeBuildVersion($json)]);
     }
 
     /** Publishing: the draft becomes the build; the previous published version goes to the history. */
@@ -362,7 +396,9 @@ trait BuilderActions
         }
         $this->saveDraft($target, null);
 
-        return Response::json(['ok' => true, 'build' => Build::fromJson($target['build']), 'version' => self::computeBuildVersion($target['build'])]);
+        $build = Build::fromJson($target['build']);
+
+        return Response::json(['ok' => true, 'build' => $build, 'errors' => $this->buildErrors($target, $build), 'version' => self::computeBuildVersion($target['build'])]);
     }
 
     /** A section from the library as new elements (JSON) in the target's language; missing classes it uses are created. */
@@ -576,7 +612,9 @@ trait BuilderActions
         }
         $this->saveDraft($target, $build);
 
-        return Response::json(['ok' => true, 'build' => Build::fromJson($build), 'version' => self::computeBuildVersion($build)]);
+        $loaded = Build::fromJson($build);
+
+        return Response::json(['ok' => true, 'build' => $loaded, 'errors' => $this->buildErrors($target, $loaded), 'version' => self::computeBuildVersion($build)]);
     }
 
     /** Hash of the content the editor last saw on the server (the draft, otherwise the published build). */
@@ -598,7 +636,9 @@ trait BuilderActions
             return null;
         }
 
-        return Response::json(['ok' => false, 'conflict' => true, 'version' => $current, 'build' => Build::fromJson($target['draft'] ?? $target['build']),
+        $newer = Build::fromJson($target['draft'] ?? $target['build']);
+
+        return Response::json(['ok' => false, 'conflict' => true, 'version' => $current, 'build' => $newer, 'errors' => $this->buildErrors($target, $newer),
             'error' => t('Someone else has edited this page in the meantime (or you opened it in another window).')], 409);
     }
 
@@ -693,9 +733,11 @@ trait BuilderActions
             $session = $this->db->journal?->session;
             $this->db->journal = null;
         }
+        // only messages at an element's path go to the editor; skipped operations (keys `op`, `op[1]`) have no element to point at
+        $pathErrors = array_filter($result['errors'], fn (string $key): bool => str_starts_with($key, 'children['), ARRAY_FILTER_USE_KEY);
         ChangeLog::write($this->app, 'assistant', 'ask', mb_substr($target['title'], 0, 120) . ': ' . $result['summary'], $request);
 
-        return Response::json(['ok' => true, 'build' => $result['build'], 'summary' => $result['summary'], 'errors' => $result['errors'], 'version' => self::computeBuildVersion($json), 'session' => $session ?? 0]);
+        return Response::json(['ok' => true, 'build' => $result['build'], 'summary' => $result['summary'], 'errors' => $this->buildErrors($target, $result['build'], $pathErrors), 'version' => self::computeBuildVersion($json), 'session' => $session ?? 0]);
     }
 
     /** AI assistant: rewrite of an element's text (shorter, longer, more formal…). Saves nothing – the editor inserts the text as a regular change. */

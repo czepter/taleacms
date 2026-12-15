@@ -203,7 +203,7 @@ final class SiteParts extends Module
         return [
             'url' => $url, 'preview' => $canvas . '?part=' . $type . '&build=draft&editor=1' . ($target['row']['variant'] !== '' ? '&variant=' . rawurlencode($target['row']['variant']) : ''),
             'visible' => true, 'parts' => true,
-            'collection' => $type !== 'news_item' ? null : ['slug' => '', 'name' => t(BuilderSiteParts::TYPES[$type][0]), 'fields' => \Talea\Builder\NewsWrapper::builderFields(), 'detail' => false, 'builtin' => false,
+            'collection' => $type !== 'news_item' ? null : ['slug' => '', 'name' => t(BuilderSiteParts::TYPES[$type][0]), 'fields' => \Talea\Builder\NewsWrapper::builderFields(), 'detail' => false, 'builtin' => false, 'keys' => \Talea\Builder\NewsWrapper::KEYS,
                 'hint' => t('The news item – insert into text, image or link:')],
             'back' => $this->backToBuilder() ?? ['url' => $this->url(), 'text' => t('Site parts')], 'settings' => null, 'signature' => 'part:' . $type . ':' . $language . ($target['row']['variant'] !== '' ? ':' . $target['row']['variant'] : ''),
         ];

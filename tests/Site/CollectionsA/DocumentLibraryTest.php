@@ -56,6 +56,17 @@ final class DocumentLibraryTest extends SiteTestCase
         $this->assertStringContainsString('Previous versions', $page->body);
     }
 
+    /** every key Documents::values() computes is in Documents::KEYS (so the builder and the check know it) – the real function on a real document, versions included */
+    public function testComputedKeysAreListed(): void
+    {
+        $code = '$app = Talea\\Core\\App::boot(); $collection = Talea\\Builder\\Collections::bySlug($app->db(), ' . var_export(self::$docs, true) . ');'
+            . '$item = $app->db()->one("SELECT item_id, slug FROM {collection_items} WHERE item_id = ?", [' . (int) self::$doc . ']);'
+            . 'echo json_encode(array_keys(Talea\\Core\\Documents::values($app, $collection, $item, true)));';
+        $keys = json_decode(trim($this->site()->php($code)), true);
+        $this->assertIsArray($keys, 'the real function ran');
+        $this->assertSame(\Talea\Core\Documents::KEYS, $keys, 'Documents::values() writes exactly the keys of Documents::KEYS');
+    }
+
     public function testLatestRedirectAndDownloadCounts(): void
     {
         $docs = self::$docs;

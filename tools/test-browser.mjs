@@ -1350,6 +1350,50 @@ await step('builder (editing): Ctrl+D duplicates, Delete removes, Ctrl+Z and Ctr
   expect(find(build.children, 'col2').children.map((c) => c.id).join() === 'txt2', 'the saved draft does not match the last redo');
 });
 
+// the display condition on the value of a choice field (an item template): choosing "is one of" and ticking an option is one step each,
+// the panel stays where it is and keeps the focus, and the saved draft has the condition
+await step('builder (item template): a display condition by the value of a choice field', async () => {
+  const CHOICE = process.env.CHOICE_COLLECTION;
+  const open = async () => {
+    await page.goto(`${BASE}/admin.php?module=collections&action=builder&id=${CHOICE}`, { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => window.taleaBuilder && window.taleaBuilder.find('cs1'));
+    await idle(page);
+  };
+  await open();
+  await page.evaluate(() => { window.taleaBuilder.state.rightTab = 'advanced'; window.taleaBuilder.selection('cs1'); });
+  const group = page.locator('.bd-choice-condition').first();
+  await group.waitFor({ timeout: 5000 });
+  const panel = page.locator('.bd-right .bd-panel');
+  await group.evaluate((e) => e.scrollIntoView({ block: 'start' })); // the options open below it and stay in view, so only the editor can move the panel
+  const before = await panel.evaluate((e) => e.scrollTop);
+  const undo = await undoDepth(page);
+  await group.locator('select').selectOption('equals');
+  expect(await group.locator('input[type="checkbox"]').count() >= 2, 'choosing "Is one of" does not open the options');
+  expect(await undoDepth(page) === undo, 'choosing the operator alone made an undo step');
+  await group.locator('input[type="checkbox"]').first().check();
+  expect(await undoDepth(page) === undo + 1, 'ticking an option is not one undo step');
+  const picked = await page.evaluate(() => window.taleaBuilder.find('cs1').p.conditions);
+  expect(picked?.equals && Object.values(picked.equals)[0]?.length === 1, 'the condition is not stored with the first tick: ' + JSON.stringify(picked));
+  await idle(page);
+  const after = await panel.evaluate((e) => [e.scrollTop, e.scrollHeight, e.clientHeight]);
+  expect(after[0] === before, `the panel jumped: ${before} -> ${after}`);
+  expect(await page.evaluate(() => document.activeElement?.dataset?.choiceOption !== undefined), 'the tick lost the focus');
+  // the server answers a section with another key order (conditions before children): that is no cleaning, so the first click on a tab counts
+  await page.locator('.bd-right [role="tab"]', { hasText: 'Style' }).click({ delay: 100 }); // pressed for a moment, as a hand does
+  expect(await page.evaluate(() => window.taleaBuilder.state.rightTab) === 'style', 'the first click on a tab after the tick was lost');
+  await page.locator('.bd-right [role="tab"]', { hasText: 'Advanced' }).click();
+  // Ctrl+Z works while the tick has the focus
+  const options = page.locator('.bd-choice-condition input[type="checkbox"]');
+  await options.nth(1).check();
+  expect(await undoDepth(page) === undo + 2, 'the second tick is not an undo step');
+  await page.keyboard.press('Control+z');
+  expect(await undoDepth(page) === undo + 1, 'Ctrl+Z with the tick focused did not undo');
+  await idle(page);
+  await open();
+  const saved = await page.evaluate(() => JSON.parse(document.getElementById('builder-data').textContent).build);
+  expect(JSON.stringify(find(saved.children, 'cs1').conditions) === JSON.stringify(picked), 'the saved draft lacks the condition: ' + JSON.stringify(find(saved.children, 'cs1').conditions));
+});
+
 await step('forms: a new form opens in the form builder, a page places it and gives its fields a width', async () => {
   await visit('/admin.php?module=forms&action=new');
   await page.fill('input[name="name"]', 'Browser form');

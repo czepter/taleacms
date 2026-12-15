@@ -46,7 +46,7 @@ final class BuildTest extends TestCase
         $this->assertSame([
             ['signed_in' => 'no', 'languages' => ['', 'de'], 'url_parameter' => ['name' => 'utm_campaign', 'value' => 'jaro']],
             ['url_parameter' => ['name' => 'variant']], [], [], [], [],
-            ['p', 'p2', 'p3'],
+            ['p', 'p2', 'p3', 'p5'],
         ], [
             \Talea\Builder\Build::sanitizeConditions(['signed_in' => 'no', 'languages' => ['', 'de', 'de', 'xx', 7], 'url_parameter' => ['name' => 'utm_campaign', 'value' => 'jaro']], 'p', $conditionErrors),
             \Talea\Builder\Build::sanitizeConditions(['url_parameter' => 'variant'], 'p', $conditionErrors),
@@ -55,7 +55,7 @@ final class BuildTest extends TestCase
             \Talea\Builder\Build::sanitizeConditions(['url_parameter' => ['name' => '', 'value' => '']], 'p4', $conditionErrors),
             \Talea\Builder\Build::sanitizeConditions(['jazyky' => 'de'], 'p5', $conditionErrors),
             array_keys($conditionErrors),
-        ], '2.7: conditions – languages and a URL parameter are kept, unknown and unsafe values dropped with a message');
+        ], '2.7: conditions – languages and a URL parameter are kept, unknown and unsafe values dropped with a message, an unknown condition name too');
         $this->assertSame(['signed_in' => 'yes', 'from' => '2026-01-01'], \Talea\Builder\Build::sanitize(['children' => [['type' => 'heading', 'id' => 'c1', 'conditions' => ['signed_in' => 'yes', 'from' => '2026-01-01']]]])[0]['children'][0]['conditions'], '2.7: old builds without the new conditions sanitize as before');
         $conditionApp = new \Talea\Core\App([], new \Talea\Core\Request(['utm_campaign' => 'jaro', 'variant' => ''], [], []));
         $conditionContext = new \Talea\Builder\Context($conditionApp);

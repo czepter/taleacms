@@ -99,4 +99,16 @@ final class BuildCheckTest extends TestCase
         $this->assertStringContainsString('phnoe', $found[0]['message']);
         $this->assertStringNotContainsString('phone,', $found[0]['message'], 'only the unknown keys are named');
     }
+
+    /** keys the site computes for an events collection, a notice board or a document library are known; a typo is still reported */
+    public function testComputedKeysAreKnown(): void
+    {
+        $collection = ['slug' => 'events', 'detail' => true, 'preset' => 'events', 'fields' => array_map(fn (array $f): array => ['key' => $f[0], 'label' => $f[1], 'type' => $f[2]] + ($f[2] === 'radio' ? ['options' => (array) ($f[3]['options'] ?? [])] : []), \Talea\Builder\Presets::get('events')['fields'])];
+        $template = fn (array $keys): array => ['v' => 1, 'children' => [['id' => 'a', 'type' => 'text', 'conditions' => ['filled' => $keys], 'content' => []]]];
+        $keys = \Talea\Builder\Collections::knownKeys($collection);
+        $this->assertSame([], \Talea\Builder\Check::builds($template(['places_left', 'event_status', 'ical', 'when', 'where', 'course_status', 'places_left_line', 'waiting_list', 'start_iso']), false, item: true, itemKeys: $keys), 'what the site computes for events is known');
+        $found = \Talea\Builder\Check::builds($template(['places_lef', 'notice_status']), false, item: true, itemKeys: $keys);
+        $this->assertStringContainsString('places_lef', $found[0]['message'] ?? '', 'a typo is reported');
+        $this->assertStringContainsString('notice_status', $found[0]['message'] ?? '', 'a key of another kind of collection is not known here');
+    }
 }

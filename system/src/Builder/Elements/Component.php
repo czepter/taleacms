@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Talea\Builder\Elements;
 
+use Talea\Builder\Collections;
 use Talea\Builder\Components;
 use Talea\Builder\Context;
 use Talea\Builder\Element;
@@ -55,7 +56,24 @@ final class Component extends Element
         // a component can be on a page several times, hence the style through a class as in a collection list
         [$item, $editor, $loop] = [$k->item, $k->editor, $k->inLoop];
         $k->nesting[] = $id;
-        $k->item = Components::values($component, is_array($p['content']['values'] ?? null) ? $p['content']['values'] : []);
+        $given = is_array($p['content']['values'] ?? null) ? $p['content']['values'] : [];
+        // a choice property fed by {{field}} of a choice field takes the stored option, not the translated text;
+        // inside, the text shows as the placeholder shows it outside (Components::values keeps the option under _choice_<key>)
+        $shown = [];
+        foreach ($component['properties'] as $def) {
+            $written = $p['values_written'][$def['key']] ?? null;
+            if ($def['type'] === 'radio' && $item !== null && is_string($written) && str_contains($written, '{{')) {
+                $option = Collections::fillChoice($written, (array) ($def['options'] ?? []), $item);
+                if (in_array($option, (array) ($def['options'] ?? []), true)) {
+                    $given[$def['key']] = $option;
+                    $shown[$def['key']] = trim(Collections::fill($written, 'text', $item)); // what the placeholder shows outside
+                }
+            }
+        }
+        $k->item = Components::values($component, $given);
+        foreach ($shown as $key => $text) {
+            $k->item[$key] = [$text, 'text'];
+        }
         $k->editor = $focused;
         $k->inLoop++;
         try {

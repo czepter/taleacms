@@ -110,4 +110,90 @@ final class CollectionsTest extends TestCase
         $this->assertSame(['Place'], \Talea\Builder\Collections::missingRequired($fields, ['place' => '', 'cover' => '']), 'Collections::missingRequired: an empty required field');
         $this->assertSame([], \Talea\Builder\Collections::missingRequired($fields, ['place' => '0']), 'Collections::missingRequired: 0 is a value');
     }
+
+    /** a choice field: {{field}} shows the option translated, the stored option stays under an internal key */
+    public function testChoiceValuesAndFillChoice(): void
+    {
+        $options = ['on site', 'hybrid', 'remote'];
+        $collection = ['slug' => 'jobs', 'detail' => true, 'preset' => '', 'fields' => [['key' => 'remote', 'label' => 'Workplace', 'type' => 'radio', 'options' => $options]]];
+        $values = fn (string $value, string $language): array => \Talea\Core\Language::runWith($language, fn (): array => \Talea\Builder\Collections::values($collection,
+            ['name' => 'Joiner', 'slug' => 'joiner', 'created_at' => '2026-10-02 10:00:00', 'data' => ['remote' => $value]], fn (string $p): string => '/' . $p));
+        $this->assertSame([['on site', 'text'], ['on site', 'text']], [$values('on site', 'en')['remote'], $values('on site', 'en')['_choice_remote']], 'English: shown and stored option are the same');
+        $this->assertSame([['Vor Ort', 'text'], ['on site', 'text']], [$values('on site', 'de')['remote'], $values('on site', 'de')['_choice_remote']], 'German: the translated text is shown, the stored option is kept');
+        $this->assertSame([['', 'text'], ['', 'text']], [$values('', 'de')['remote'], $values('', 'de')['_choice_remote']], 'no value, nothing');
+
+        $de = $values('on site', 'de');
+        $fill = fn (string $language, array $options, array $v, string $written = '{{remote}}'): string => \Talea\Core\Language::runWith($language, fn (): string => \Talea\Builder\Collections::fillChoice($written, $options, $v));
+        $this->assertSame(['on site', 'on site', 'Vor Ort', 'Vor Ort', 'Vor Ort'], [
+            $fill('de', $options, $de),
+            $fill('en', $options, $values('on site', 'en')),
+            $fill('de', ['Vor Ort', 'Remote'], $de),
+            $fill('de', [], $de),
+            $fill('de', ['hybrid'], $de),
+        ], 'fillChoice: the stored option when the options have it, otherwise the shown text as before');
+        $this->assertSame(['Joiner', ''], [$fill('de', $options, $de, '{{name}}'), $fill('de', $options, $values('', 'de'))], 'another key is filled as always, an empty value stays empty');
+    }
+
+    /** the placeholder {{waiting_list}} of an event is the computed text; the field's on/off is the stored option for conditions only, a placeholder never takes it */
+    public function testWaitingListKeepsItsStoredOptionForConditions(): void
+    {
+        $collection = self::presetCollection('courses');
+        $db = (new \ReflectionClass(\Talea\Core\Db::class))->newInstanceWithoutConstructor();
+        $values = \Talea\Builder\Collections::values($collection, ['name' => 'X', 'slug' => 'x', 'created_at' => '2026-10-02 10:00:00', 'data' => ['waiting_list' => 'on']], fn (string $p): string => '/' . $p, $db);
+        $this->assertArrayHasKey('waiting_list', $values);
+        $this->assertSame(['on', 'text'], $values['_choice_waiting_list'], 'the stored option can be compared');
+        $this->assertNotSame('on', $values['waiting_list'][0], 'the placeholder shows the calendar text');
+        $this->assertSame($values['waiting_list'][0], \Talea\Builder\Collections::fillChoice('{{waiting_list}}', ['off', 'on'], $values), 'a placeholder fed into a component still gets the calendar text');
+    }
+
+    /** an item without values has an empty stored option for every choice field */
+    public function testSampleHasEmptyChoice(): void
+    {
+        $sample = \Talea\Builder\Collections::sample(['fields' => [['key' => 'remote', 'label' => 'Workplace', 'type' => 'radio', 'options' => ['a']], ['key' => 'note', 'label' => 'Note', 'type' => 'text']]]);
+        $this->assertSame(['', 'text'], $sample['_choice_remote']);
+        $this->assertArrayNotHasKey('_choice_note', $sample);
+    }
+
+    /** the keys an item has: fields, built-in values and what the site computes for this kind of collection */
+    public function testKnownKeys(): void
+    {
+        $fromPreset = fn (string $preset): array => self::presetCollection($preset);
+        $plain = ['slug' => 'team', 'detail' => true, 'preset' => '', 'fields' => [['key' => 'phone', 'label' => 'Phone', 'type' => 'text']]];
+        $this->assertSame(['name', 'url', 'date', 'seo', 'phone'], \Talea\Builder\Collections::knownKeys($plain), 'an ordinary collection: built-in values and its fields');
+        $computed = ['events' => \Talea\Core\Calendar::KEYS, 'notices' => \Talea\Core\Notices::KEYS, 'documents' => \Talea\Core\Documents::KEYS];
+        foreach ($computed as $preset => $own) {
+            $known = \Talea\Builder\Collections::knownKeys($fromPreset($preset));
+            $this->assertEqualsCanonicalizing($own, array_values(array_intersect($known, array_merge(...array_values($computed)))), $preset . ': its own computed keys and no other kind\'s');
+        }
+        $this->assertNotContains('latest', \Talea\Builder\Collections::knownKeys(['detail' => false] + $fromPreset('documents')), 'a library without item pages has no {{latest}}');
+        $this->assertNotContains('start', \Talea\Builder\Collections::knownKeys($plain), 'no key of another kind');
+    }
+
+    /** every key the site computes for a kind of collection is in the constant of its class (so the builder and the check know it) */
+    public function testComputedKeysAreListed(): void
+    {
+        $collection = fn (string $preset): array => self::presetCollection($preset);
+        $item = ['name' => 'X', 'slug' => 'x', 'created_at' => '2026-10-02 10:00:00', 'data' => []];
+        $db = (new \ReflectionClass(\Talea\Core\Db::class))->newInstanceWithoutConstructor(); // an item without an id asks the database for nothing
+        $public = fn (array $values): array => array_values(array_filter(array_keys($values), fn (string $k): bool => !str_starts_with($k, '_')));
+        $calendar = $public(\Talea\Core\Calendar::values($db, $collection('events'), $item, fn (string $p): string => '/' . $p, '2026-10-02 10:00'));
+        $notices = $public(\Talea\Core\Notices::placeholders($collection('notices'), $item));
+        $app = new \Talea\Core\App([], new \Talea\Core\Request([], [], []));
+        $documents = $public(\Talea\Core\Documents::values($app, $collection('documents'), $item + ['item_id' => 1], false));
+        $sorted = function (array $l): array {
+            sort($l);
+
+            return $l;
+        };
+        $this->assertSame([$sorted(\Talea\Core\Calendar::KEYS), $sorted(\Talea\Core\Notices::KEYS), ['latest']], [$sorted($calendar), $sorted($notices), $documents], 'Calendar::KEYS and Notices::KEYS are what values() returns; Documents::KEYS adds {{versions}} on the item page');
+        // {{versions}} needs the database: the real function is compared with Documents::KEYS in Site\CollectionsA\DocumentLibraryTest::testComputedKeysAreListed
+    }
+
+    /** The collection array of a preset, as the collections table holds it. */
+    private static function presetCollection(string $preset): array
+    {
+        $fields = array_map(fn (array $f): array => ['key' => $f[0], 'label' => $f[1], 'type' => $f[2]] + ($f[2] === 'radio' ? ['options' => (array) ($f[3]['options'] ?? [])] : []), \Talea\Builder\Presets::get($preset)['fields']);
+
+        return ['slug' => $preset, 'detail' => true, 'preset' => $preset, 'fields' => $fields];
+    }
 }

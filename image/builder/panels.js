@@ -1,6 +1,6 @@
 /* Talea – page builder, the panels around the canvas: the top bar (history, devices, versions, sharing, comments, help with the
  * tour, publishing with the pre-publish check) and the left panel (Add: elements, my and ready-made sections, the AI; Structure: the tree). */
-import { T, D, TYPY, BP, state, root, dom, el, icon, text, query, confirmAction, find, contains, withNewIds, newElement, labelText, applyChange, back, forward,
+import { T, D, TYPY, BP, state, root, dom, el, icon, text, query, confirmAction, find, contains, withNewIds, newElement, labelText, applyChange, back, forward, elementByPath, errorMap,
 	save, stopSaving, rejectInvalid, conflictDialog, selection, insert, move, redraw, redrawPanels, setState, recipientProblems } from './core.js';
 import { previewSize, refreshPreview, hiddenOnCanvas, showSpot, dropAt, endPlacing } from './canvas.js';
 
@@ -74,8 +74,8 @@ function check() {
 	const findings = [];
 	const headings = [];
 	const tags = (x) => typeof x === 'string' && x.includes('{{');
-	// the keys the item of this template has: its fields and, for a collection, the built-in values – Builder\Check::itemKeys
-	const itemKeys = D.detail_collection ? [...(D.detail_collection.builtin === false ? [] : ['name', 'url', 'date', 'seo']), ...(D.detail_collection.fields || []).map((f) => f.key)] : null;
+	// the list comes from PHP: Collections::knownKeys, Check::itemKeys, NewsWrapper::KEYS
+	const itemKeys = D.detail_collection ? D.detail_collection.keys : null;
 	const knownKey = (k) => { const m = /^(.+)_(?:url|seo|iso|name|raw|line|count)$/.exec(k); return itemKeys.includes(k) || (!!m && itemKeys.includes(m[1])); };
 	(function walk(children, item, keys) {
 		children.forEach((p) => {
@@ -235,17 +235,27 @@ export function tour(step) {
 }
 
 /** Before publishing shows the check findings; publishing is possible anyway (warnings only). */
+let checking = false; // a second click on Publish while the first one still saves opens no second dialog
 function publishAfterCheck() {
-	const findings = check();
-	if (!findings.length) { publish(); return; }
-	const d = el('dialog', { class: 'bd-dialog' },
-		el('div', {}, el('h2', {}, T('Pre-publish check')), el('p', {}, T('We found a few things on the page worth fixing:')),
-			el('ul', { class: 'bd-check' }, findings.slice(0, 12).map(([id, message]) => el('li', {}, id ? el('button', { type: 'button', class: 'bd-link', onclick: () => { d.close(); selection(id); } }, message) : message)))),
-		el('footer', {}, el('button', { type: 'button', class: 'bd-btn', onclick: () => d.close() }, T('Back to editing')),
-			el('button', { type: 'button', class: 'bd-btn bd-btn-main', onclick: () => { d.close(); publish(); } }, T('Publish anyway'))));
-	d.addEventListener('close', () => d.remove());
-	document.body.append(d);
-	d.showModal();
+	if (checking) { return; }
+	checking = true;
+	// saved first, so the messages of the last save are the ones of what gets published; a failed save has shown its own message
+	save().then((ok) => {
+		checking = false;
+		if (!ok) { return; }
+		// the display-condition messages of that save come first, so the limit of 12 does not hide them (the server judges, no rules here)
+		const conditions = Object.entries(state.errors).filter(([k]) => k.endsWith('.conditions')).map(([k, message]) => { const x = elementByPath(k); return [x ? x.id : null, message]; });
+		const findings = conditions.concat(check());
+		if (!findings.length) { publish(); return; }
+		const d = el('dialog', { class: 'bd-dialog' },
+			el('div', {}, el('h2', {}, T('Pre-publish check')), el('p', {}, T('We found a few things on the page worth fixing:')),
+				el('ul', { class: 'bd-check' }, findings.slice(0, 12).map(([id, message]) => el('li', {}, id ? el('button', { type: 'button', class: 'bd-link', onclick: () => { d.close(); selection(id); } }, message) : message)))),
+			el('footer', {}, el('button', { type: 'button', class: 'bd-btn', onclick: () => d.close() }, T('Back to editing')),
+				el('button', { type: 'button', class: 'bd-btn bd-btn-main', onclick: () => { d.close(); publish(); } }, T('Publish anyway'))));
+		d.addEventListener('close', () => d.remove());
+		document.body.append(d);
+		d.showModal();
+	});
 }
 function publish() {
 	save().then((ok) => {
@@ -267,7 +277,7 @@ function discard() {
 		// a scheduled save would recreate the draft after discarding; a running one is left to finish
 		stopSaving().then(() => query(D.urls.discard, { ok: 1 })).then((j) => {
 			if (!j.ok) { setState(j.error, true); return; }
-			state.build = j.build; state.saved = JSON.stringify(j.build); state.version = j.version; state.conflict = false;
+			state.build = j.build; state.errors = errorMap(j.errors); state.saved = JSON.stringify(j.build); state.version = j.version; state.conflict = false;
 			state.undo = []; state.redo = []; state.changed = false; state.selected = null;
 			setState(T('Changes discarded')); redraw(); refreshPreview();
 		});
@@ -291,7 +301,7 @@ function versionsDialog() {
 			el('button', { type: 'button', class: 'bd-btn', onclick: () => compare(r) }, T('what changed')),
 			el('button', { type: 'button', class: 'bd-btn', onclick: () => { d.close(); stopSaving().then(() => query(D.urls.restore, { revision_id: r.revision_id })).then((o) => {
 				if (!o.ok) { setState(o.error, true); return; }
-				state.undo.push(JSON.stringify(state.build)); state.build = o.build; state.saved = JSON.stringify(o.build); state.version = o.version; state.conflict = false;
+				state.undo.push(JSON.stringify(state.build)); state.build = o.build; state.errors = errorMap(o.errors); state.saved = JSON.stringify(o.build); state.version = o.version; state.conflict = false;
 				state.changed = true; state.selected = null;
 				setState(T('The older version is in the draft – publish it when ready')); redraw(); refreshPreview();
 			}); } }, T('Load into draft')))));
@@ -430,6 +440,7 @@ function aiAsk() {
 			save().then((ok) => (ok ? query(D.urls.ask, { request: request, selected: state.selected || '', version: state.version }) : null)).then((j) => {
 				if (!j) { return; }
 				if (!j.ok) { setState(j.error || T('The assistant did not respond.'), true); return; }
+				state.errors = errorMap(j.errors);
 				applyChange(() => { state.build = j.build; });
 				state.saved = JSON.stringify(j.build);
 				state.version = j.version || state.version;

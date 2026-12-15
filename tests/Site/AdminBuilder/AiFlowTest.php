@@ -134,6 +134,9 @@ final class AiFlowTest extends SiteTestCase
         $this->assertNotNull(\json_decode($draft, true), 'hostile reply: the draft is valid JSON');
         $this->assertNotSame($draft, $site->value('SELECT build FROM tl_pages WHERE page_id = ?', [$this->pageId()]), 'hostile reply: not published');
         $this->assertContains($hostile->status, [200, 422], 'hostile reply: handled');
+        foreach (array_keys((array) ($hostile->json()['errors'] ?? [])) as $key) {
+            $this->assertStringStartsWith('children[', (string) $key, 'hostile reply: only messages at an element reach the editor, never the skipped operations');
+        }
     }
 
     public function testAskKeepsToTheGuardrails(): void

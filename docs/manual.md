@@ -139,6 +139,16 @@ components, collection lists, tables and the layout are changed in the builder o
   Outside an item (an ordinary page, a header or footer) nothing is ever filled, so the element never appears: the check before publishing
   says so, and names a field the item does not have (a typo).
   The item template Talea generates for a collection without its own template uses it for every field line.
+  Below it, every **choice field** of the item (a choice from options, also a component's choice property) has a selector: **always**, **is one of** or **is not**,
+  with the options to tick. "Is one of" shows the element only for the ticked options, "is not" hides it for them – a "Sold out" badge,
+  a "Book now" button only for an open course. An item with no choice made counts as none of the options: "is one of" hides the element,
+  "is not" shows it; an item that has no such choice field hides it for both. The condition compares the option as it is stored
+  in the collection, never its translation, so it works the same in every language version. **Renaming or removing an option
+  does not follow into the templates or the items:** an item keeps the old option until it is next saved, and saving it without choosing an option leaves it with none
+  ("is one of" hides, "is not" shows) – so choose the new option in every item. A template keeps
+  looking for the old one. Once an item has the new option, "is one of" the old option no longer shows the element for it and "is not" the old option
+  no longer hides it. Update the templates and the items; the site audit (kind "Buttons, images and headings") names the templates that still use
+  the old option, and the builder shows it next to the element when the template is opened or saved and in the check before publishing.
 - **Saving and publishing:** changes save continuously as a **draft** – visitors see the published version until you
   press **Publish**. **Discard changes** restores the published version; **Versions** lists the last 20 publications.
   **Share** creates a link to the draft for a colleague or client: it opens without signing in, is valid for 1–7 days and is not indexed by search engines.
