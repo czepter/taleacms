@@ -37,14 +37,19 @@ final class SeoHeadTest extends \Talea\Tests\Site\Support\SiteTestCase
         $this->assertStringNotContainsString('/about</loc>', $site->client('visitor')->get('/sitemap.xml')->body);
     }
 
-    public function testAnOwnTitleIsUsedAsBefore(): void
+    public function testAnOwnTitleFollowsTheTitleTemplate(): void
     {
         $site = $this->site();
         $site->setting('site_name', 'My website');
         $site->mcp('create_page', ['title' => 'Prices', 'slug' => 'prices', 'visible' => true, 'in_menu' => false, 'content' => '<p>Prices.</p>']);
         $site->exec("UPDATE tl_pages SET seo_title = 'Our prices' WHERE slug = 'prices'");
         $site->clearPageCache();
-        $this->assertStringContainsString('<title>Our prices – My website</title>', $site->client('visitor')->get('/prices')->body);
+        $this->assertStringContainsString('<title>Our prices | My website</title>', $site->client('visitor')->get('/prices')->body, 'the template and its separator apply to an own title too');
+        $site->setting('seo_title_page', '%sitename% · %title%');
+        $site->clearPageCache();
+        $this->assertStringContainsString('<title>My website · Our prices</title>', $site->client('visitor')->get('/prices')->body, 'the order of the template');
+        $site->setting('seo_title_page', '%title% %sep% %sitename%');
+        $site->clearPageCache();
     }
 
     public function testAnOwnTitleIsLiteral(): void
@@ -55,7 +60,7 @@ final class SeoHeadTest extends \Talea\Tests\Site\Support\SiteTestCase
         $site->exec("UPDATE tl_pages SET seo_title = 'Offer %sitename% %year%', share_title = '' WHERE slug = 'offer'");
         $site->clearPageCache();
         $body = $site->client('visitor')->get('/offer')->body;
-        $this->assertStringContainsString('<title>Offer %sitename% %year% – My website</title>', $body, 'no variables in an own title');
+        $this->assertStringContainsString('<title>Offer %sitename% %year% | My website</title>', $body, 'no variables in an own title');
         $this->assertMatchesRegularExpression('/<meta property="og:title" content="Offer %sitename% %year%[^"]*">/', $body);
     }
 

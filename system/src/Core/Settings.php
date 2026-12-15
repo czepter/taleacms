@@ -97,7 +97,7 @@ final class Settings
         'verification_bing' => '',
         'robots_extra' => '',
         'seo_separator' => '–',                          // %sep% in the title templates
-        'seo_title_home' => '%sitename% %sep% %tagline%', // title templates (Core\SeoTitle); a page's own SEO title is used as written
+        'seo_title_home' => '%sitename% %sep% %tagline%', // title templates (Core\SeoTitle); a page's own SEO title takes the place of %title%
         'seo_title_page' => '%title% %sep% %sitename%',
         'seo_title_news' => '%title% %sep% %sitename%',
         'seo_title_item' => '%title% %sep% %sitename%',
