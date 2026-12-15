@@ -427,7 +427,7 @@ final class Collections extends Module
         return $this->view('item', $p['name'] !== '' ? $p['name'] : t('New item'), ['k' => $k, 'p' => $p, 'submittedForm' => $submittedForm, 'host' => $host, 'address' => $address,
             // the search result preview: the title and description as Front\CollectionPages hands them to the item page's head
             'serp' => ['serpTitle' => \Talea\Core\SeoTitle::compose($settings, 'item', $p['seo_title'] !== '' ? (string) $p['seo_title'] : (string) $p['name'], $p['seo_title'] !== '', ['category' => (string) $k['name']]),
-                'serpDescription' => (string) $p['description'], 'serpAddress' => $host . '/' . $address,
+                'serpDescription' => (string) $p['description'], 'serpAddress' => $host . '/' . $address, 'titleExtra' => \Talea\Core\SeoTitle::extra($settings, 'item'), 'siteName' => $settings->get('site_name'),
                 'dir' => Language::dirAttribute(Language::ofContent($settings, (string) $p['language']))],
             'seoCheck' => $k['detail'] && $p['item_id'] > 0 && \Talea\Core\ContentCheck::enabled($this->app->settings()) ? \Talea\Core\SeoScore::panel($this->app, 'item', $this->db->one('SELECT * FROM {collection_items} WHERE item_id = ?', [(int) $p['item_id']])) : null,
             'seats' => $p['item_id'] > 0 && ($course = Registrations::course($k, $p)) !== null ? ['course' => $course] + Registrations::counts($this->db, (int) $p['item_id']) : null,
