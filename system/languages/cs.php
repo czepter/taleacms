@@ -1419,7 +1419,6 @@ Odkaz platí %d dní.
     'Next' => 'Další',
     'Next month' => 'Další měsíc',
     'Next photo' => 'Další fotka',
-    'No' => 'Ne',
     'No access' => 'Přístup odepřen',
     'No branch matches your search.' => 'Hledání neodpovídá žádná pobočka.',
     'No broken links found.' => 'Žádný nefunkční odkaz nebyl nalezen.',

@@ -867,11 +867,19 @@ table.listing td a {
 	gap: 8px;
 	margin: 0;
 }
+/* the filters and the search stay in one row (the select gives way first); only a phone stacks them */
+.list-filters label:has(select) { min-width: 0; }
+.list-filters select { min-width: 0; max-width: 100%; }
+@media (min-width: 601px) {
+	.list-filters { flex-wrap: nowrap; }
+}
 .list-search {
 	position: relative;
 	display: flex;
 	align-items: center;
-	width: min(280px, 100%);
+	flex: 1 1 140px;
+	min-width: 0;
+	max-width: 280px;
 }
 .list-search .icon {
 	position: absolute;
@@ -1003,6 +1011,10 @@ table.listing td.cell-actions { width: 1%; white-space: nowrap; }
 	text-decoration: none;
 }
 table.listing a.status-note { font-weight: 400; }
+/* in the first cell of a list the status, the tags and the notes follow the title and the address in their line; the title and the address give way first */
+.cell-text > .cell-row > :is(.tag, .status, .status-note) { flex: none; }
+.cell-text > .cell-row > .status-note { display: inline; margin: 0; padding: 0; }
+.cell-text > .cell-row > .status { font-size: 13px; color: var(--text-weak); }
 .status-note-warning { color: var(--warning-text); }
 
 /* Pages list with the Page check columns and "Edit titles in the list" */
