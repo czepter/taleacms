@@ -24,7 +24,7 @@ $field('site_email', 'Site email', 'email', 'System notifications are sent to it
 	</select><span class="help"><?= e(t('Anyone who must have it and has not turned it on yet can only reach My account after signing in until they set it up.')) ?></span></div>
 </div>
 <?php $field('passkey_only', 'Passkey-only sign-in', 'flag', 'Every account that has a passkey for this site signs in only with it, or with the password and a backup code. It applies to an account only once it has a passkey for this site, so nobody is locked out.'); ?>
-<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'weaken-confirm', 'help' => t('Needed to change the site address or to make two-factor or passkey-only sign-in weaker – unless you signed in less than 10 minutes ago.')]) ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'weaken-confirm', 'watch' => ['site_url', 'redirect_to_site_url', 'require_2fa', 'passkey_only'], 'title' => t('Confirm these settings'), 'text' => t('These settings decide what runs on your site, where data and mail go, where the backups are kept or how people sign in. Confirm with your current password to save them.')]) ?>
 <?php $autoSuspend = explode(',', $values['auto_suspend'] ?? ''); ?>
 <div class="row">
 	<span class="caption"><?= e(t('Suspend automatically')) ?></span>

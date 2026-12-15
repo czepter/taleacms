@@ -46,59 +46,6 @@
 		if (empty) { empty.hidden = any; }
 	});
 
-	// Search in a select (short link targets): input[data-filter-options="#select"] keeps the options whose label contains every word
-	// typed, with their optgroups; the "url" option and the chosen one stay. Options are rebuilt from a copy taken on first use (hiding
-	// <option> is not reliable); while a filter is typed the select shows up to 10 matches as a list. Rendered hidden, shown here.
-	document.querySelectorAll('[data-filter-options]').forEach(function (i) { i.parentNode.hidden = false; });
-	var optionCopies = new WeakMap();
-	document.addEventListener('input', function (e) {
-		var input = e.target;
-		if (!input.hasAttribute || !input.hasAttribute('data-filter-options')) { return; }
-		var select = document.querySelector(input.getAttribute('data-filter-options'));
-		if (!select) { return; }
-		if (!optionCopies.has(select)) {
-			optionCopies.set(select, Array.prototype.map.call(select.children, function (n) {
-				return n.tagName === 'OPTGROUP' ? { group: n, options: Array.prototype.slice.call(n.children) } : { option: n };
-			}));
-		}
-		var words = input.value.toLocaleLowerCase().split(/\s+/).filter(Boolean), chosen = select.value;
-		var keep = function (o) {
-			return o.value === 'url' || o.value === chosen || words.every(function (w) { return o.textContent.toLocaleLowerCase().indexOf(w) !== -1; });
-		};
-		select.textContent = '';
-		optionCopies.get(select).forEach(function (entry) {
-			if (entry.option) { if (keep(entry.option)) { select.appendChild(entry.option); } return; }
-			var options = entry.options.filter(keep);
-			if (!options.length) { return; }
-			entry.group.textContent = '';
-			options.forEach(function (o) { entry.group.appendChild(o); });
-			select.appendChild(entry.group);
-		});
-		select.value = chosen;
-		if (words.length) { select.size = Math.min(10, Math.max(2, select.querySelectorAll('option, optgroup').length)); } else { select.removeAttribute('size'); }
-	});
-
-	// Target address of a short link: select[data-address-field="#input"] shows the address of the chosen page, news item or item
-	// (option[data-address]) in that input, read-only; with "Another address" the input is the person's own again, with what they typed.
-	document.querySelectorAll('select[data-address-field]').forEach(function (select) {
-		var input = document.querySelector(select.getAttribute('data-address-field'));
-		if (!input) { return; }
-		var typed = input.value;
-		var show = function () {
-			var option = select.selectedOptions[0], address = option ? option.getAttribute('data-address') : null;
-			if (address === null) {
-				if (input.readOnly) { input.value = typed; }
-				input.readOnly = false;
-				return;
-			}
-			if (!input.readOnly) { typed = input.value; }
-			input.readOnly = true;
-			input.value = address;
-		};
-		select.addEventListener('change', show);
-		show();
-	});
-
 	// Variable buttons (Titles and descriptions): data-insert="%title%" data-insert-into="field id" puts the variable at
 	// the cursor of that field; their group is rendered hidden and appears only with this script.
 	document.querySelectorAll('[data-insert]').forEach(function (b) { b.parentNode.hidden = false; });
@@ -157,22 +104,6 @@
 		}
 		confirmDialog.showModal();
 		confirmDialog.querySelector('[data-no]').focus();
-	});
-
-	// An action that needs the current password: the password field waits in <dialog data-reauth="<field>"> inside the form, which opens
-	// when that field was changed (the e-mail in My account) and the password is still empty; data-reauth="" opens it whenever the password
-	// is empty (a new token, turning on two-factor sign-in); [data-reauth-value] shows the new value
-	document.addEventListener('submit', function (e) {
-		var dialog = e.target.querySelector('dialog[data-reauth]');
-		var name = dialog && dialog.getAttribute('data-reauth'), field = name && e.target.elements[name], password = dialog && dialog.querySelector('[data-reauth-input]');
-		// confirmed with a passkey already (image/passkeys.js): nothing to type
-		if (e.target.elements.passkey_confirmed) { return; }
-		if (!password || password.value !== '' || (name !== '' && (!field || field.value === field.defaultValue))) { return; }
-		e.preventDefault();
-		var value = dialog.querySelector('[data-reauth-value]');
-		if (value && field) { value.textContent = field.value; }
-		if (!dialog.open) { dialog.showModal(); }
-		password.focus();
 	});
 
 	// Light / dark mode (the default follows the system, the choice is remembered in the browser; theme.js sets it before rendering)
@@ -710,7 +641,9 @@
 	document.addEventListener('input', function (e) {
 		var meter = e.target.parentNode && e.target.parentNode.querySelector(':scope > [data-meter]');
 		if (meter) {
-			var max = +meter.getAttribute('data-meter'), length = e.target.value.length;
+			var max = +meter.getAttribute('data-meter'), length = e.target.value.length, site = meter.getAttribute('data-meter-site');
+			// a search title counts with what the title template adds around it (data-meter-extra), unless the title names the site itself
+			if (length > 0 && meter.hasAttribute('data-meter-extra') && !(site && e.target.value.toLowerCase().indexOf(site) !== -1)) { length += +meter.getAttribute('data-meter-extra'); }
 			meter.classList.toggle('warning', length > max);
 			meter.querySelector('i').style.setProperty('--fill', Math.min(100, Math.round(length / max * 100)) + '%');
 			meter.lastChild.textContent = length + ' / ' + max;

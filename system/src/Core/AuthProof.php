@@ -71,6 +71,18 @@ trait AuthProof
         $this->session->set('proof', ['at' => time(), 'kind' => $kind, 'user' => $idu]);
     }
 
+    /**
+     * How many seconds the proof of this session still counts for Auth::requireFresh (0 = none: the next sensitive change asks). The forms
+     * that ask in a dialog (views/admin/reauth_dialog) read it, so a person who signed in a minute ago is not asked at all.
+     */
+    public function freshSeconds(): int
+    {
+        $user = $this->user();
+        $kinds = $user !== null && $this->passkeyOnly($user) ? ['passkey', 'backup', 'handoff'] : self::PROOF_KINDS;
+
+        return $this->hasFreshProof($kinds) ? max(0, self::FRESH_SECONDS - (time() - (int) $this->session->get('proof')['at'])) : 0;
+    }
+
     /** The signed-in person has a proof of one of $kinds younger than FRESH_SECONDS. @param list<string> $kinds */
     private function hasFreshProof(array $kinds): bool
     {
