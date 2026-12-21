@@ -38,7 +38,11 @@ final class ReservationMails
     /** The page the guest reserved on, else the home page: where "choose another time" leads. @param array<string, mixed> $r */
     public static function bookingLink(App $app, array $r): string
     {
-        return self::absolute($app, ltrim((string) ($r['page_path'] ?? ''), '/'));
+        $site = $app->settings();
+
+        // page_path is stored without the language prefix (Kernel strips it): the link goes back into the reservation's own version
+        return rtrim($site->get('site_url') !== '' ? $site->get('site_url') : $app->request->origin(), '/')
+            . $app->urlIn(ltrim((string) ($r['page_path'] ?? ''), '/'), (string) ($r['language'] ?? ''));
     }
 
     /** Runs a callback with the site texts in the guest's language. @template T @param callable(): T $fn @return T */

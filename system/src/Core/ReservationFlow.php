@@ -85,9 +85,12 @@ final class ReservationFlow
         return true;
     }
 
-    /** The team cancels a table or a request; the guest gets the cancellation. */
+    /** The team cancels a table (the guest gets the cancellation); an open request is declined instead. */
     public static function cancel(App $app, int $id, string $by = 'admin'): bool
     {
+        if ((string) (Reservations::find($app->db(), $id)['status'] ?? '') === 'pending') {
+            return self::decline($app, $id, $by); // never confirmed: the guest is told that nothing is reserved, not that a table was cancelled
+        }
         if (!Reservations::cancel($app, $id, $by)) {
             return false;
         }
@@ -233,9 +236,7 @@ final class ReservationFlow
     /** The job (Core\Scheduler): requests that ran out. */
     public static function run(App $app): string
     {
-        if (!Reservations::isOn($app->settings())) {
-            return 'off';
-        }
+        // no flag check: a request that ran out expires (and its guest is told) even while the feature is off; the guest links work then too
         $r = self::closeExpired($app);
 
         return 'closed ' . $r['closed'] . ', mailed ' . $r['mailed'];

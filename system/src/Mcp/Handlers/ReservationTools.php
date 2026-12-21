@@ -230,8 +230,8 @@ trait ReservationTools
         if (!in_array($action, ['auto', 'cancel', 'decline'], true)) {
             throw new \InvalidArgumentException('action is auto (default), cancel or decline.');
         }
-        // an open request is declined (the guest hears that nothing is reserved), a table is cancelled
-        $decline = $action === 'decline' || ($action === 'auto' && $r['status'] === 'pending');
+        // an open request is declined whatever the action says (the guest hears that nothing is reserved), a table is cancelled
+        $decline = $action === 'decline' || $r['status'] === 'pending';
         if ($decline && $r['status'] !== 'pending') {
             throw new \DomainException('The reservation is ' . $r['status'] . ' – only an open request can be declined.');
         }

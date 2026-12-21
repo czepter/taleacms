@@ -153,6 +153,12 @@ final class ReservationMcpTest extends SiteTestCase
         $this->assertSame(['ok', $request], [$d['result'], $d['declined']], 'an open request is declined');
         $this->assertSame('declined', $this->q("SELECT status FROM tl_reservations WHERE name = 'Second Party'"));
         $this->assertSame('2', $this->q("SELECT COUNT(*) FROM tl_mail WHERE recipient = 'second@example.cz'"), 'the guest got "request received" and then the answer');
+        $this->reserve(['party_size' => '7', 'time' => '20:30', 'day' => $this->day(13), 'name' => 'Third Party', 'email' => 'third@example.cz']);
+        $third = (string) $site->value("SELECT public_id FROM tl_reservations WHERE name = 'Third Party'");
+        $c = $site->mcpConfirmedResult('cancel_reservation', ['id' => $third, 'action' => 'cancel', 'confirm' => true]);
+        $this->assertSame(['ok', $third], [$c['result'], $c['declined'] ?? null], 'action=cancel on an open request declines it too');
+        $this->assertSame('declined', $this->q("SELECT status FROM tl_reservations WHERE name = 'Third Party'"));
+        $this->assertSame('0', $this->q("SELECT COUNT(*) FROM tl_mail WHERE recipient = 'third@example.cz' AND subject LIKE '%cancelled%'"), 'no "was cancelled" mail for a request that was never confirmed');
         $this->assertStringContainsString('only an open request can be declined', $site->mcpConfirmedText('cancel_reservation', ['id' => (string) $site->value("SELECT public_id FROM tl_reservations WHERE name = 'Walk-in Table'"), 'action' => 'decline', 'confirm' => true]));
     }
 

@@ -196,6 +196,33 @@ final class ReservationGuestFlowTest extends SiteTestCase
         $this->assertSame(404, $this->site()->client()->get('/_reservation/ics/' . $token)->status, 'a cancelled table has no calendar file');
     }
 
+    public function testTheNextFreeDayButtonWithoutAScriptReservesNothing(): void
+    {
+        $this->reservationFixture();
+        $this->forgetLimits();
+        $before = $this->q('SELECT COUNT(*) FROM tl_reservations');
+        $answer = $this->reserve(['next_day' => $this->day(12), 'email' => 'nextday@example.cz'], false);
+        $this->assertSame(200, $answer->status, 'the form is shown again, not refused');
+        $this->assertStringContainsString($this->day(12), $answer->body);
+        $this->assertSame($before, $this->q('SELECT COUNT(*) FROM tl_reservations'));
+    }
+
+    public function testChooseAnotherTimeLeadsBackIntoTheLanguageVersionOfTheReservation(): void
+    {
+        $this->reservationFixture();
+        $this->forgetLimits();
+        $extensions = $this->site()->settingValue('extensions');
+        $this->site()->setting('additional_languages', 'de');
+        $this->site()->setting('extensions', $extensions . ',languages');
+        $this->reserve(['email' => 'german@example.cz', 'time' => '12:00']);
+        $token = $this->tokenOf('german@example.cz');
+        $this->site()->exec("UPDATE tl_reservations SET language = 'de', page_path = '/reserve' WHERE email = 'german@example.cz'");
+        $answer = $this->site()->client('visitor')->post('/_reservation/cancel/' . $token, ['action' => 'cancel'] + $this->guestFields($token));
+        $this->assertMatchesRegularExpression('~<a class="tl-button" href="[^"]*/de/reserve/?">~', $answer->body);
+        $this->site()->setting('additional_languages', '');
+        $this->site()->setting('extensions', $extensions);
+    }
+
     public function testAfterTheDeadlineTheGuestIsToldToCall(): void
     {
         $this->reservationFixture();

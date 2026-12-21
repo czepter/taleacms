@@ -369,12 +369,45 @@ final class ReservationFlowTest extends DatabaseTestCase
         $this->assertNotNull(Reservations::find($this->db(), $none)['expired_notified_at']);
     }
 
-    public function testTheJobDoesNothingWithTheFeatureOff(): void
+    public function testTheJobSweepsRequestsEvenWithTheFeatureOff(): void
     {
-        $this->area();
+        $area = $this->area();
+        $id = (int) $this->book($area, '2030-01-10 19:00', 8)['reservation']['id'];
+        $this->clearMails();
         $this->assertSame('closed 0, mailed 0', ReservationFlow::run($this->app()));
         (new Settings($this->db()))->set('extensions', '');
-        $this->assertSame('off', ReservationFlow::run($this->app()));
+        $this->db()->run("UPDATE {reservations} SET hold_until = '2020-01-01 00:00:00' WHERE id = ?", [$id]);
+        $this->assertSame('closed 1, mailed 1', ReservationFlow::run($this->app()), 'the hold ran out: the request expires and the guest hears of it now, not after a switch-on');
+        $this->assertSame('expired', Reservations::find($this->db(), $id)['status']);
+    }
+
+    public function testCancellingAnOpenRequestDeclinesItWithoutTheWordCancelled(): void
+    {
+        $area = $this->area();
+        $id = (int) $this->book($area, '2030-01-10 19:00', 8)['reservation']['id'];
+        $this->clearMails();
+        $this->assertTrue(ReservationFlow::cancel($this->app(), $id, 'admin'));
+        $this->assertSame('declined', Reservations::find($this->db(), $id)['status']);
+        $mails = $this->mails();
+        $this->assertCount(1, $mails);
+        $this->assertSame('Your request at Trattoria on 10 Jan 2030: unfortunately not possible', $mails[0]['subject']);
+        $this->assertStringContainsString('Nothing is reserved.', $mails[0]['text']);
+    }
+
+    public function testTheLinksOfAMailLeadBackIntoTheLanguageVersionOfTheReservation(): void
+    {
+        $area = $this->area();
+        (new Settings($this->db()))->set('additional_languages', 'de');
+        (new Settings($this->db()))->set('extensions', 'reservations,languages');
+        $id = (int) $this->book($area, '2030-01-10 19:00', 8, ['language' => 'de'])['reservation']['id'];
+        $plain = (int) $this->book($area, '2030-01-10 21:00', 8)['reservation']['id'];
+        $this->clearMails();
+        ReservationFlow::decline($this->app(), $id, 'admin');
+        ReservationFlow::decline($this->app(), $plain, 'admin');
+        $mails = $this->mails();
+        $this->assertStringContainsString('https://trattoria.test/de/reservation', $mails[0]['text'], 'a mail sent by the team keeps the prefix of the guest');
+        $this->assertStringNotContainsString('/de/', $mails[1]['text'], 'the default language has none');
+        $this->assertStringContainsString('https://trattoria.test/reservation', $mails[1]['text']);
     }
 
     public function testAPageTextIsFilledWithTheReservation(): void

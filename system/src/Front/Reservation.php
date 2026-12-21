@@ -136,7 +136,7 @@ final class Reservation
         if (Antispam::tally($this->visitor(), 'reservation-try', 600) > self::TRIES) {
             return $answer(['field' => 'form', 'message' => Element::problem(['field' => 'form', 'reason' => 'limit'], $area, $contact)['message'], 'reason' => 'limit'], 429);
         }
-        if (!$json && $r->post('step') === 'times') { // "Show free times" without the script: ask again, reserve nothing
+        if (!$json && ($r->post('step') === 'times' || $r->post('next_day') !== '')) { // "Show free times" / "Show next free day" without the script: ask again, reserve nothing
             return $this->formPage($element, $posted, $input, $area, null, 200);
         }
         $antispam = new Antispam($db, $this->app->settings());
@@ -313,7 +313,7 @@ final class Reservation
         $row = $s['reservation'] + ['area' => (string) ($s['reservation']['area'] ?? '')];
         $text = fn (string $id): string => e(ReservationMails::pageText($this->app, $id, $row));
         $page = $this->app->url(ReservationMails::CANCEL_PATH . $token);
-        $again = '<p><a class="tl-button" href="' . e($this->app->url(ltrim((string) ($row['page_path'] ?? ''), '/'))) . '">' . e(t('Choose another time')) . '</a></p>';
+        $again = '<p><a class="tl-button" href="' . e($this->app->urlIn(ltrim((string) ($row['page_path'] ?? ''), '/'), (string) ($row['language'] ?? ''))) . '">' . e(t('Choose another time')) . '</a></p>';
         $box = fn (string $title, string $body): string => $notice . '<div class="tl-reservation-done"><h2>' . $title . '</h2>' . $body . '</div>';
         $form = fn (string $action, string $label): string => '<form method="post" action="' . e($page) . '"><input type="hidden" name="action" value="' . $action . '">'
             . (new Antispam($this->app->db(), $this->app->settings()))->fields('reservation-guest|' . $token)
