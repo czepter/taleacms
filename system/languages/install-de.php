@@ -132,6 +132,8 @@ return [
     'Step %d of %d' => 'Schritt %d von %d',
     'Suits your business' => 'Passt zu Ihrem Unternehmen',
     'Table prefix' => 'Tabellenpräfix',
+    'Table reservations' => 'Tischreservierung',
+    'Table reservations for restaurants and bars: guests reserve seats in an area (dining room, terrace, bar) for a day and time, and the capacity of the area is never overbooked.' => 'Tischreservierung für Restaurants und Bars: Gäste reservieren Plätze in einem Bereich (Gastraum, Terrasse, Bar) für einen Tag und eine Uhrzeit, und die Kapazität des Bereichs wird nie überbucht.',
     'Tables with this prefix already exist in the database. Choose another prefix or remove them first.' => 'In der Datenbank existieren bereits Tabellen mit diesem Präfix. Wählen Sie ein anderes Präfix oder entfernen Sie die Tabellen zuerst.',
     'Takes a few seconds.' => 'Dauert nur wenige Sekunden.',
     'Talea installation' => 'Talea-Installation',

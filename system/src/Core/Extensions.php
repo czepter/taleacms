@@ -23,6 +23,7 @@ final class Extensions
         'enquiries' => ['Forms and enquiries', 'The Form element in the builder and the Enquiries inbox: submitted enquiries are stored, arrive by e-mail and can be passed to a colleague or a CRM.', true],
         'newsletter_signup' => ['Newsletter', 'The Newsletter sign-up element in the builder: visitors enter an e-mail and confirm it by a link (double opt-in). Send them your latest news in an e-mail styled by the design system (through an SMTP server, while cron runs), pass confirmed subscribers to your mailing service (Brevo, MailerLite, Mailchimp, Ecomail, SmartEmailing, webhook), or export them to CSV.', false],
         'bookings' => ['Bookings', 'Online booking of appointments: the Booking element in the builder, services and people with their hours, reminders by e-mail and the Bookings list in the administration.', false],
+        'reservations' => ['Table reservations', 'Table reservations for restaurants and bars: guests reserve seats in an area (dining room, terrace, bar) for a day and time, and the capacity of the area is never overbooked.', false],
         'stats' => ['Statistics', 'Your own cookie-free traffic analytics.', true],
         'redirects' => ['Redirects', '301 redirects from old addresses – essential after moving from another site.', true],
         'short_links' => ['Short links', 'Short addresses and QR codes for print, with campaign parameters that stay off the paper. A short link can be pointed at new content any time.', true],
