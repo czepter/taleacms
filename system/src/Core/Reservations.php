@@ -420,7 +420,8 @@ final class Reservations
     /**
      * Runs a write that occupies seats under the lock of the area: lock, transaction, commit, unlock. A lock that cannot be had in
      * time is an error ('lock'), a failing write too ('save'); nothing is thrown. In a transaction that is already open (the tests') the
-     * function joins it.
+     * function joins it – so a caller must never hold a transaction of its own around create(), confirm() or change(): the lock would be
+     * released before that transaction commits, and a second request could read the seats before the write is visible.
      *
      * @param callable(Db): array<string, mixed> $fn
      * @return array<string, mixed>
