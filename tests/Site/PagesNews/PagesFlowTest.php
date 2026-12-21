@@ -356,6 +356,32 @@ final class PagesFlowTest extends SiteTestCase
         $this->assertSame('1', (string) $site->value('SELECT build LIKE \'%"panel-services"%\' AND build NOT LIKE \'%"panel"%\' FROM tl_pages WHERE page_id = ?', [$idv]), 'the renamed class in the builds');
     }
 
+    // ---- renaming a class rewrites every header and footer by its own row (TALEA-53: type, language and variant are the key)
+
+    public function testRenamingAClassKeepsEveryHeaderAndFooterVariant(): void
+    {
+        $site = $this->site();
+        $idv = $this->idOf('our-services');
+        $this->pageAction('build_class', $idv, ['name' => 'band', 'style' => '{"base":{"padding_y":"s"}}']);
+        $part = fn (string $text): string => '{"v":1,"children":[{"id":"p1","type":"section","classes":["band"],"children":[{"id":"p2","type":"heading","content":{"text":"' . $text . '"}}]}]}';
+        $rows = [['header', '', ''], ['header', 'de', ''], ['header', '', '[' . $idv . ']'], ['footer', '', ''], ['footer', 'de', '']];
+        foreach ($rows as [$type, $language, $variant]) {
+            $site->exec('DELETE FROM tl_site_parts WHERE type = ? AND language = ? AND variant = ?', [$type, $language, $variant]);
+            $text = $type . ' ' . ($language ?: 'default') . ' ' . ($variant ?: 'all pages');
+            $site->exec('INSERT INTO tl_site_parts (type, language, variant, name, build, build_draft) VALUES (?, ?, ?, ?, ?, ?)', [$type, $language, $variant, '', $part($text), $part($text . ' draft')]);
+        }
+
+        $answer = $this->pageAction('build_class', $idv, ['name' => 'band', 'new_name' => 'band-wide']);
+        $this->assertSame(200, $answer->status, 'class rename');
+        foreach ($rows as [$type, $language, $variant]) {
+            $text = $type . ' ' . ($language ?: 'default') . ' ' . ($variant ?: 'all pages');
+            $row = $site->rows('SELECT build, build_draft FROM tl_site_parts WHERE type = ? AND language = ? AND variant = ?', [$type, $language, $variant])[0];
+            $this->assertSame($part($text), str_replace('"band-wide"', '"band"', (string) $row['build']), $text . ': its own published build, only the class renamed');
+            $this->assertSame($part($text . ' draft'), str_replace('"band-wide"', '"band"', (string) $row['build_draft']), $text . ': its own draft, only the class renamed');
+            $this->assertStringContainsString('"band-wide"', (string) $row['build'], $text . ': the class is renamed');
+        }
+    }
+
     // ---- the page cache warms itself after a change and empties on a new day (Front\Cache::maintain)
 
     public function testPageCacheIsWarmedAfterAChangeAndEmptiedOnANewDay(): void

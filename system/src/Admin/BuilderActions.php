@@ -485,7 +485,8 @@ trait BuilderActions
             \Talea\Core\Look::renameClass($this->app->settings(), $name, $new);
             // components are shared by the sites of an owner: only this site's own are rewritten
             foreach (self::BUILD_SOURCES as $table => [$key, $columns]) {
-                foreach ($this->db->all('SELECT ' . $key . ', ' . implode(', ', $columns) . ' FROM {' . $table . '} WHERE (' . implode(' OR ', array_map(fn (string $s): string => $s . ' LIKE ?', $columns)) . ')'
+                $keys = (array) $key; // site_parts: one row per type, language and variant – never write by the type alone
+                foreach ($this->db->all('SELECT ' . implode(', ', $keys) . ', ' . implode(', ', $columns) . ' FROM {' . $table . '} WHERE (' . implode(' OR ', array_map(fn (string $s): string => $s . ' LIKE ?', $columns)) . ')'
                     . ($table === 'components' ? ' AND site_id = ' . \Talea\Core\Sites::currentId($this->db) : ''), array_fill(0, count($columns), '%"' . $name . '"%')) as $r) {
                     $change = [];
                     foreach ($columns as $s) {
@@ -493,7 +494,9 @@ trait BuilderActions
                             $change[$s] = self::renameClass((string) $r[$s], $name, $new);
                         }
                     }
-                    $this->db->update($table, $change, [$key => $r[$key]]);
+                    if ($change !== []) {
+                        $this->db->update($table, $change, array_intersect_key($r, array_flip($keys)));
+                    }
                 }
             }
             \Talea\Front\Cache::clear();
@@ -517,9 +520,9 @@ trait BuilderActions
         return Response::json(['ok' => true, 'draft' => true, 'classes' => $this->loadBuilderClasses()]);
     }
 
-    /** Tables with builds: table => [key, columns with the build JSON]. */
+    /** Tables with builds: table => [key (a column or the columns of a composite key), columns with the build JSON]. */
     private const array BUILD_SOURCES = [
-        'pages' => ['page_id', ['build', 'build_draft']], 'site_parts' => ['type', ['build', 'build_draft']], 'collections' => ['collection_id', ['build', 'build_draft']],
+        'pages' => ['page_id', ['build', 'build_draft']], 'site_parts' => [['type', 'language', 'variant'], ['build', 'build_draft']], 'collections' => ['collection_id', ['build', 'build_draft']],
         'components' => ['component_id', ['build', 'build_draft']], 'sections' => ['section_id', ['element']],
     ];
 
