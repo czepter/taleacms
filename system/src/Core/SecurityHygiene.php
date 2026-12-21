@@ -77,6 +77,8 @@ final class SecurityHygiene
             $accounts = self::accounts($db);
             foreach (self::blockable(self::unusedAccounts($accounts, $now), $accounts, $app->auth()->id()) as $a) {
                 $db->update('users', ['blocked' => 1, 'auto_blocked_at' => $now->format('Y-m-d H:i:s')], ['user_id' => (int) $a['user_id']]);
+                Auth::endEverySignIn($db, (int) $a['user_id']);
+                \Talea\Admin\PasswordReset::clearLink($db, (int) $a['user_id']);
                 ChangeLog::write($app, 'users', 'auto_block', sprintf('%s – not used for %d days (last activity %s)', self::displayName($a), self::ACCOUNT_DAYS, (string) $a['last']));
                 Events::record($db, 'security.account_suspended', 'warning', t('An account not used for %d days was suspended (%s).', self::ACCOUNT_DAYS, self::displayName($a)), ['username' => self::displayName($a)]);
                 $done['blocked'][] = self::displayName($a);

@@ -56,6 +56,20 @@ final class SessionHygieneTest extends SiteTestCase
         return $client;
     }
 
+    private function rememberedSignIn(string $name, string $user): Http
+    {
+        $client = $this->site()->client($name);
+        $this->site()->exec("DELETE FROM tl_ip_checks WHERE type = 'login'");
+        $client->post('/admin.php', ['_csrf' => $client->get('/admin.php')->csrf(), 'username' => $user, 'password' => self::PASSWORD, 'remember' => '1']);
+
+        return $client;
+    }
+
+    private function rememberTokens(string $user): int
+    {
+        return (int) $this->site()->value('SELECT COUNT(*) FROM tl_user_remember_tokens t JOIN tl_users u ON u.user_id = t.user_id WHERE u.username = ?', [$user]);
+    }
+
     private function tokenOf(string $user): string
     {
         return (string) $this->site()->value('SELECT reset_token_hash FROM tl_users WHERE username = ?', [$user]);
@@ -169,6 +183,47 @@ final class SessionHygieneTest extends SiteTestCase
 
         $this->assertFalse($this->signedIn($phone), 'ending the other devices ends their live sessions and their remembered sign-in');
         $this->assertTrue($this->signedIn($laptop), 'this browser stays');
+    }
+
+    public function testBlockingAndUnblockingEndsEveryEarlierSignIn(): void
+    {
+        $site = $this->site();
+        $id = $this->createUser('blockme');
+        $live = $this->login('blockme-live', 'blockme');
+        $phone = $this->rememberedSignIn('blockme-phone', 'blockme');
+        $this->assertTrue($this->signedIn($live), 'the account is signed in');
+        $this->assertSame(1, $this->rememberTokens('blockme'), 'and remembered in another browser');
+        $save = ['_csrf' => $site->csrf(), 'user_id' => $id, 'username' => 'blockme', 'admin' => '2', 'current_password' => $site->password];
+
+        $site->admin()->post('/admin.php?module=users&action=save', $save + ['blocked' => '1']);
+        $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tl_users WHERE username = 'blockme' AND blocked = TRUE"), 'the account is blocked');
+        $this->assertFalse($this->signedIn($live), 'a blocked account is signed out');
+        // the remembered browser stays quiet while blocked: a request from it would drop its cookie by itself and prove nothing
+        $this->assertSame(0, $this->rememberTokens('blockme'), 'blocking drops the remembered sign-in');
+
+        $site->admin()->post('/admin.php?module=users&action=save', $save);
+        $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tl_users WHERE username = 'blockme' AND blocked = FALSE"), 'the account is unblocked');
+        $this->assertFalse($this->signedIn($live), 'the earlier session does not come back');
+        $this->assertFalse($this->signedIn($phone), 'neither does the remembered sign-in');
+        $this->assertTrue($this->signedIn($this->login('blockme-again', 'blockme')), 'the password signs in again');
+    }
+
+    public function testReactivatingASuspendedAccountEndsItsEarlierSignIns(): void
+    {
+        $site = $this->site();
+        $id = $this->createUser('suspended');
+        $live = $this->login('suspended-live', 'suspended');
+        $phone = $this->rememberedSignIn('suspended-phone', 'suspended');
+        $this->assertTrue($this->signedIn($live), 'the account is signed in');
+        // an account blocked without its sign-ins being ended, as before this rule existed
+        $site->exec("UPDATE tl_users SET blocked = TRUE, auto_blocked_at = NOW() WHERE username = 'suspended'");
+
+        $site->admin()->post('/admin.php?module=users&action=reactivate', ['_csrf' => $site->csrf(), 'user_id' => $id]);
+        $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tl_users WHERE username = 'suspended' AND blocked = FALSE"), 'the account is reactivated');
+        $this->assertSame(0, $this->rememberTokens('suspended'), 'the remembered sign-in is gone');
+        $this->assertFalse($this->signedIn($live), 'the earlier session does not come back');
+        $this->assertFalse($this->signedIn($phone), 'neither does the remembered sign-in');
+        $this->assertTrue($this->signedIn($this->login('suspended-again', 'suspended')), 'the password signs in again');
     }
 
     public function testAFailedSignInLogsNoTypedValueAndAWrongCodeIsLogged(): void

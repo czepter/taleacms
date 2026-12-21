@@ -341,6 +341,17 @@ final class Auth
         Owners::revokeOperator($this->db, $idu); // an operator's rows in the clients go too (their sessions in the clients with them); made again at the next handoff
     }
 
+    /**
+     * Every live session, remembered sign-in and known browser of the account ends (used when an account is blocked or unblocked,
+     * so that unblocking never brings an earlier sign-in back).
+     */
+    public static function endEverySignIn(Db $db, int $idu): void
+    {
+        $db->run('UPDATE {users} SET session_epoch = session_epoch + 1 WHERE user_id = ?', [$idu]);
+        $db->delete('user_remember_tokens', ['user_id' => $idu]);
+        $db->delete('user_devices', ['user_id' => $idu]);
+    }
+
     /** Ends the "stay signed in" token of this browser and drops its cookie. */
     private function forget(): void
     {
