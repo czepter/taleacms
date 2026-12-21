@@ -18,8 +18,10 @@ $app = new App(['db' => $job['db']], Request::fromGlobals());
 $app->db()->value('SELECT 1'); // connect before the barrier
 $app->settings()->get('site_name');
 $holdUs = (int) $job['hold_us'];
-Reservations::$afterCheck = static function () use ($holdUs): void {
-    usleep($holdUs); // both processes would now be inside the critical section if nothing serialised them
+Reservations::$probe = static function (string $stage) use ($holdUs): void {
+    if ($stage === 'write') {
+        usleep($holdUs); // both processes would now be inside the critical section if nothing serialised them
+    }
 };
 while (microtime(true) < (float) $job['start']) {
     usleep(200);

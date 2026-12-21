@@ -13,10 +13,11 @@ use Talea\Admin\ChangeLog;
  *
  *  - The rule is pure (fits(), freeSeats(), slots()) and unit tested without a database. Times are the site's wall-clock
  *    times; they are compared on the real timeline, so a day with a clock change counts true durations.
- *  - Every write that occupies seats (create, confirm, change) takes one named lock per area (Db::lock) BEFORE its transaction,
- *    reads the reservations again inside it, checks and writes, commits, and only then releases the lock. No FOR UPDATE: the
- *    lock is the same on MySQL, PostgreSQL and SQLite, so two guests asking for the last seats are served one after the other
- *    and the second learns the area is full. A lock that times out is an error, never "full".
+ *  - Every write that occupies seats (create, confirm, change) takes one named lock per area (Db::lock), reads the reservations
+ *    again under it, checks, writes ONE statement (autocommit, so it is visible when the lock is released) and releases the lock.
+ *    No FOR UPDATE and no transaction: the lock is the same on MySQL, PostgreSQL and SQLite, so two guests asking for the last
+ *    seats are served one after the other and the second learns the area is full. A lock that times out is an error, never "full".
+ *    The slow part of "full" (the alternative times) is computed after the lock is released.
  *  - A pending reservation (a big party that needs the restaurant's answer) holds its seats until hold_until, at most until
  *    it starts; then the seats are free again and closeExpired() marks it expired.
  *  - A reservation is personal data: it follows the enquiry retention (purge()), Core\PersonalData finds and erases it.
@@ -49,10 +50,10 @@ final class Reservations
     public const string SLOT_PATTERN = '/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/';
 
     /**
-     * Tests only: called after the capacity was read and checked and before the write, to widen the race window
-     * (two processes are then both inside the critical section if the lock does not serialise them). Production never sets it.
+     * Tests only: called with a stage name – 'write' after the capacity was read and checked and before the write (inside the lock;
+     * widens the race window), 'alternatives' when the alternative times are computed (after the lock). Production never sets it.
      */
-    public static ?\Closure $afterCheck = null;
+    public static ?\Closure $probe = null;
 
     /* ---------- the rule (pure) ---------- */
 
@@ -418,10 +419,11 @@ final class Reservations
     /* ---------- the lock ---------- */
 
     /**
-     * Runs a write that occupies seats under the lock of the area: lock, transaction, commit, unlock. A lock that cannot be had in
-     * time is an error ('lock'), a failing write too ('save'); nothing is thrown. In a transaction that is already open (the tests') the
-     * function joins it – so a caller must never hold a transaction of its own around create(), confirm() or change(): the lock would be
-     * released before that transaction commits, and a second request could read the seats before the write is visible.
+     * Runs a write that occupies seats under the lock of the area: lock, the function, unlock. The function writes one statement, so it
+     * needs no transaction (and on SQLite a transaction that has read cannot become a writer once another connection committed). A lock
+     * that cannot be had in time is an error ('lock'), a failing write too ('save'); nothing is thrown. A caller must never hold a
+     * transaction of its own around create(), confirm() or change(): the lock would be released before that transaction commits, and a
+     * second request could read the seats before the write is visible.
      *
      * @param callable(Db): array<string, mixed> $fn
      * @return array<string, mixed>
@@ -437,7 +439,7 @@ final class Reservations
             return ['result' => 'error', 'reason' => 'lock'];
         }
         try {
-            return $db->pdo()->inTransaction() ? $fn($db) : $db->transaction($fn);
+            return $fn($db);
         } catch (\Throwable) {
             return ['result' => 'error', 'reason' => 'save'];
         } finally {
@@ -509,15 +511,15 @@ final class Reservations
         }
         $token = bin2hex(random_bytes(16));
         $duration = (int) $area['duration_min'];
-        $result = self::locked($db, (int) $area['id'], function (Db $db) use ($app, $area, $start, $party, $duration, $now, $operator, $force, $pending, $hold, $token, $name, $email, $phone, $input): array {
+        $result = self::locked($db, (int) $area['id'], function (Db $db) use ($area, $start, $party, $duration, $now, $force, $pending, $hold, $token, $name, $email, $phone, $input): array {
             // read again under the lock: what another request wrote a moment ago counts now
             $from = $start->modify('-1 day')->format('Y-m-d 00:00:00');
             $existing = self::existing($db, (int) $area['id'], $from, $start->modify('+2 days')->format('Y-m-d 00:00:00'));
             if (!$force && !self::fits($existing, $start, $duration, $party, (int) $area['capacity'], $area['max_per_slot'], $now)) {
-                return self::full($app, $area, $start, $party, $now, $operator);
+                return ['result' => 'full'];
             }
-            if (self::$afterCheck !== null) {
-                (self::$afterCheck)();
+            if (self::$probe !== null) {
+                (self::$probe)('write');
             }
             $id = $db->insert('reservations', ['area_id' => (int) $area['id'], 'starts_at' => $start->format('Y-m-d H:i:s'), 'ends_at' => $start->modify('+' . $duration . ' minutes')->format('Y-m-d H:i:s'),
                 'party_size' => $party, 'name' => $name, 'email' => $email, 'phone' => mb_substr($phone, 0, 40), 'note' => mb_substr(trim(strip_tags((string) ($input['note'] ?? ''))), 0, 1000),
@@ -527,6 +529,9 @@ final class Reservations
 
             return ['result' => 'ok', 'id' => $id];
         });
+        if (($result['result'] ?? '') === 'full') {
+            return self::full($app, $area, $start, $party, $now, $operator);
+        }
         if (($result['result'] ?? '') !== 'ok') {
             return $result;
         }
@@ -554,6 +559,9 @@ final class Reservations
      */
     private static function full(App $app, array $area, \DateTimeImmutable $start, int $party, \DateTimeImmutable $now, bool $operator, int $exclude = 0): array
     {
+        if (self::$probe !== null) {
+            (self::$probe)('alternatives');
+        }
         $day = $start->format('Y-m-d');
         $days = max(0, min(366, (int) $area['horizon_days']));
         $cal = self::calendar($app, $area, $day, (new \DateTimeImmutable($day))->modify('+' . $days . ' days')->format('Y-m-d'), $exclude);
@@ -575,7 +583,7 @@ final class Reservations
 
     /**
      * The team accepts a pending request: under the area lock the seats are checked again (the hold may have run out and the
-     * seats been taken); force skips the capacity. Result: ok | full | invalid (field 'status', reason 'state') | error.
+     * seats been taken; the row is read again under the lock); force skips the capacity. Result: ok | full | invalid (field 'status', reason 'state') | error.
      *
      * @return array<string, mixed>
      */
@@ -583,23 +591,27 @@ final class Reservations
     {
         $db = $app->db();
         $now ??= new \DateTimeImmutable();
-        $r = self::find($db, $id);
+        $r = self::find($db, $id); // only to find the area: the row is read again under the lock
         $area = $r === null ? null : self::area($db, (int) $r['area_id']);
-        if ($r !== null && self::isExpired($r, $now)) {
-            return self::invalid('status', 'expired');
-        }
-        if ($r === null || $area === null || $r['status'] !== 'pending') {
+        if ($r === null || $area === null) {
             return self::invalid('status', 'state');
         }
-        $result = self::locked($db, (int) $area['id'], function (Db $db) use ($app, $r, $area, $id, $force, $now): array {
+        $result = self::locked($db, (int) $area['id'], function (Db $db) use ($area, $id, $force, $now): array {
+            $r = self::find($db, $id);
+            if ($r === null || ($r['status'] !== 'pending' && $r['status'] !== 'expired')) {
+                return self::invalid('status', 'state');
+            }
+            if (self::isExpired($r, $now)) {
+                return self::invalid('status', 'expired');
+            }
             $start = new \DateTimeImmutable((string) $r['starts_at'], $now->getTimezone());
             $duration = (int) (((new \DateTimeImmutable((string) $r['ends_at'], $now->getTimezone()))->getTimestamp() - $start->getTimestamp()) / 60);
             $existing = self::existing($db, (int) $area['id'], $start->modify('-1 day')->format('Y-m-d 00:00:00'), $start->modify('+2 days')->format('Y-m-d 00:00:00'), $id);
             if (!$force && !self::fits($existing, $start, $duration, (int) $r['party_size'], (int) $area['capacity'], $area['max_per_slot'], $now)) {
-                return self::full($app, $area, $start, (int) $r['party_size'], $now, true, $id);
+                return ['result' => 'full', 'start' => $start, 'party' => (int) $r['party_size']];
             }
-            if (self::$afterCheck !== null) {
-                (self::$afterCheck)();
+            if (self::$probe !== null) {
+                (self::$probe)('write');
             }
             if ($db->run("UPDATE {reservations} SET status = 'confirmed', hold_until = NULL WHERE id = ? AND status = 'pending' AND hold_until > ?", [$id, $now->format('Y-m-d H:i:s')])->rowCount() === 0) {
                 return self::invalid('status', 'expired');
@@ -607,17 +619,24 @@ final class Reservations
 
             return ['result' => 'ok'];
         });
+        if (($result['result'] ?? '') === 'full') {
+            return self::full($app, $area, $result['start'], $result['party'], $now, true, $id);
+        }
         if (($result['result'] ?? '') !== 'ok') {
             return $result;
         }
-        ChangeLog::write($app, $by === 'claude' ? 'claude' : 'reservations', 'confirm', self::label($area, (string) $r['starts_at']));
+        $reservation = self::find($db, $id) ?? [];
+        ChangeLog::write($app, $by === 'claude' ? 'claude' : 'reservations', 'confirm', self::label($area, (string) ($reservation['starts_at'] ?? $r['starts_at'])));
 
-        return ['result' => 'ok', 'reservation' => self::find($db, $id) ?? []];
+        return ['result' => 'ok', 'reservation' => $reservation];
     }
 
     /**
      * The team moves a pending or confirmed reservation to another time or party size: the validations of an entry by hand (hours and
-     * days off apply, lead time, horizon and grid do not), under the area lock, the seats of the reservation itself not counted twice.
+     * days off apply, lead time, horizon and grid do not), under the area lock (the row is read again there), the seats of the
+     * reservation itself not counted twice. A pending request keeps its hold, but at most until HOLD_BEFORE_START_HOURS before the new
+     * start; a request whose hold has run out is expired (invalid, field status), one left with less than MIN_ANSWER_HOURS of answer
+     * time cannot be moved there (invalid, field slot, reason too_soon_for_request).
      *
      * @return array<string, mixed> as create()
      */
@@ -625,7 +644,7 @@ final class Reservations
     {
         $db = $app->db();
         $now ??= new \DateTimeImmutable();
-        $r = self::find($db, $id);
+        $r = self::find($db, $id); // only to find the area: the row is read again under the lock
         $area = $r === null ? null : self::area($db, (int) $r['area_id']);
         if ($r === null || $area === null || !in_array($r['status'], ['pending', 'confirmed'], true)) {
             return self::invalid('status', 'state');
@@ -642,15 +661,29 @@ final class Reservations
             return self::invalid('slot', $reason);
         }
         $duration = (int) $area['duration_min'];
-        $result = self::locked($db, (int) $area['id'], function (Db $db) use ($app, $r, $area, $id, $start, $party, $duration, $force, $now): array {
+        $result = self::locked($db, (int) $area['id'], function (Db $db) use ($area, $id, $start, $party, $duration, $force, $now): array {
+            $r = self::find($db, $id);
+            if ($r === null || !in_array($r['status'], ['pending', 'confirmed'], true)) {
+                return self::invalid('status', 'state');
+            }
+            if (self::isExpired($r, $now)) {
+                return self::invalid('status', 'expired');
+            }
+            $hold = null;
+            if ($r['status'] === 'pending' && $r['hold_until'] !== null) {
+                $limit = $start->modify('-' . self::HOLD_BEFORE_START_HOURS . ' hours')->format('Y-m-d H:i:s');
+                $hold = min((string) $r['hold_until'], $limit);
+                if ((new \DateTimeImmutable($hold, $now->getTimezone()))->getTimestamp() - $now->getTimestamp() < self::MIN_ANSWER_HOURS * 3600) {
+                    return self::invalid('slot', 'too_soon_for_request');
+                }
+            }
             $existing = self::existing($db, (int) $area['id'], $start->modify('-1 day')->format('Y-m-d 00:00:00'), $start->modify('+2 days')->format('Y-m-d 00:00:00'), $id);
             if (!$force && !self::fits($existing, $start, $duration, $party, (int) $area['capacity'], $area['max_per_slot'], $now)) {
-                return self::full($app, $area, $start, $party, $now, true, $id);
+                return ['result' => 'full'];
             }
-            if (self::$afterCheck !== null) {
-                (self::$afterCheck)();
+            if (self::$probe !== null) {
+                (self::$probe)('write');
             }
-            $hold = $r['status'] === 'pending' && $r['hold_until'] !== null ? min((string) $r['hold_until'], $start->format('Y-m-d H:i:s')) : null;
             if ($db->run("UPDATE {reservations} SET starts_at = ?, ends_at = ?, party_size = ?, hold_until = ? WHERE id = ? AND status IN ('pending', 'confirmed')",
                 [$start->format('Y-m-d H:i:s'), $start->modify('+' . $duration . ' minutes')->format('Y-m-d H:i:s'), $party, $hold, $id])->rowCount() === 0) {
                 return self::invalid('status', 'state');
@@ -658,6 +691,9 @@ final class Reservations
 
             return ['result' => 'ok'];
         });
+        if (($result['result'] ?? '') === 'full') {
+            return self::full($app, $area, $start, $party, $now, true, $id);
+        }
         if (($result['result'] ?? '') !== 'ok') {
             return $result;
         }
