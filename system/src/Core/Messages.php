@@ -7,7 +7,7 @@ namespace Talea\Core;
 use Talea\Front\FormMail;
 
 /**
- * Every text a visitor or customer reads from courses and bookings is a message with a template the owner may change
+ * Every text a visitor or customer reads from courses, bookings and table reservations is a message with a template the owner may change
  * (docs/superpowers/specs/2026-10-30-course-registration-design.md, "Customisable messages").
  *
  * - The template is built from t() in the language of the message, so a translation (and, for bookings, today's sentences)
@@ -50,6 +50,23 @@ final class Messages
         'booking_thanks' => ['group' => 'bookings', 'kind' => 'page', 'placeholders' => [], 'links' => []],
         'booking_pending_thanks' => ['group' => 'bookings', 'kind' => 'page', 'placeholders' => [], 'links' => []],
         'booking_cancel_page' => ['group' => 'bookings', 'kind' => 'page', 'placeholders' => [], 'links' => []],
+        // table reservations (Core\ReservationMails): {people} = "4 people", {phone} = the phone of the business, else the site e-mail, {deadline} = when an open request is answered at the latest
+        'reservation_confirmation' => ['group' => 'reservations', 'kind' => 'mail', 'placeholders' => ['name', 'weekday', 'date', 'time', 'people', 'area', 'phone', 'site name'], 'links' => ['cancel link', 'calendar link']],
+        'reservation_request' => ['group' => 'reservations', 'kind' => 'mail', 'placeholders' => ['name', 'weekday', 'date', 'time', 'people', 'area', 'deadline', 'phone', 'site name'], 'links' => ['withdraw link']],
+        'reservation_accepted' => ['group' => 'reservations', 'kind' => 'mail', 'placeholders' => ['name', 'weekday', 'date', 'time', 'people', 'area', 'phone', 'site name'], 'links' => ['cancel link', 'calendar link']],
+        'reservation_declined' => ['group' => 'reservations', 'kind' => 'mail', 'placeholders' => ['name', 'weekday', 'date', 'time', 'people', 'area', 'phone', 'site name'], 'links' => ['booking link']],
+        'reservation_expired' => ['group' => 'reservations', 'kind' => 'mail', 'placeholders' => ['name', 'weekday', 'date', 'time', 'people', 'area', 'phone', 'site name'], 'links' => ['booking link']],
+        'reservation_cancelled' => ['group' => 'reservations', 'kind' => 'mail', 'placeholders' => ['name', 'weekday', 'date', 'time', 'people', 'area', 'phone', 'site name'], 'links' => ['booking link']],
+        'reservation_thanks' => ['group' => 'reservations', 'kind' => 'page', 'placeholders' => [], 'links' => []],
+        'reservation_thanks_details' => ['group' => 'reservations', 'kind' => 'page', 'placeholders' => ['weekday', 'date', 'time', 'people', 'area', 'email', 'phone', 'site name'], 'links' => []],
+        'reservation_request_thanks' => ['group' => 'reservations', 'kind' => 'page', 'placeholders' => [], 'links' => []],
+        'reservation_request_details' => ['group' => 'reservations', 'kind' => 'page', 'placeholders' => ['weekday', 'date', 'time', 'people', 'area', 'deadline', 'email', 'phone', 'site name'], 'links' => []],
+        'reservation_accepted_page' => ['group' => 'reservations', 'kind' => 'page', 'placeholders' => [], 'links' => []],
+        'reservation_declined_page' => ['group' => 'reservations', 'kind' => 'page', 'placeholders' => [], 'links' => []],
+        'reservation_expired_page' => ['group' => 'reservations', 'kind' => 'page', 'placeholders' => [], 'links' => []],
+        'reservation_withdrawn_page' => ['group' => 'reservations', 'kind' => 'page', 'placeholders' => [], 'links' => []],
+        'reservation_cancel_page' => ['group' => 'reservations', 'kind' => 'page', 'placeholders' => [], 'links' => []],
+        'reservation_cancel_late' => ['group' => 'reservations', 'kind' => 'page', 'placeholders' => ['phone', 'site name'], 'links' => []],
     ];
 
     /** The built-in text of a part ('subject' | 'body') in the current language; '' for the subject of a page text. */
@@ -72,6 +89,12 @@ final class Messages
             'booking_proposal' => t('Other times for your request – %s', '{site name}'),
             'booking_cancelled' => t('Your appointment on %s was cancelled – %s', '{date}', '{site name}'),
             'booking_reminder' => t('Reminder: your appointment on %s – %s', '{date}', '{site name}'),
+            'reservation_confirmation' => t('Your reservation at %s on %s, %s', '{site name}', '{date}', '{time}'),
+            'reservation_request' => t('Your request at %s: %s, %s (not yet confirmed)', '{site name}', '{date}', '{time}'),
+            'reservation_accepted' => t('Confirmed: your table at %s on %s, %s', '{site name}', '{date}', '{time}'),
+            'reservation_declined' => t('Your request at %s on %s: unfortunately not possible', '{site name}', '{date}'),
+            'reservation_expired' => t('Your request at %s on %s was not confirmed', '{site name}', '{date}'),
+            'reservation_cancelled' => t('Your reservation at %s on %s was cancelled', '{site name}', '{date}'),
             default => '',
         };
         if ($part === 'subject') {
@@ -108,6 +131,31 @@ final class Messages
             'booking_thanks' => t('Thank you, your appointment is booked. A confirmation with the details and a cancel link is on its way to your e-mail.'),
             'booking_pending_thanks' => t('Thank you, we have received your request and will get back to you soon. A note is on its way to your e-mail.'),
             'booking_cancel_page' => t('Your appointment is cancelled. You are welcome to book another time.'),
+            // table reservations: the sentences of Ida's guest flow
+            'reservation_confirmation' => $hello . t('your table for {people} is reserved: {weekday}, {date} at {time}.') . "\n\n"
+                . t('If anything changes, please cancel here: %s. This helps us give the table to other guests. See you soon!', '{cancel link}')
+                . "\n\n" . t('Add it to your calendar: %s', '{calendar link}'),
+            'reservation_request' => $hello . t('we have received your request for {people} on {weekday}, {date} at {time}. It is not confirmed yet. You will hear from us by {deadline}.') . "\n\n"
+                . t('No need any more? Withdraw it here: %s', '{withdraw link}'),
+            'reservation_accepted' => $hello . t('it works: your table for {people} on {weekday}, {date} at {time} is reserved.') . "\n\n"
+                . t('If anything changes, please cancel here: %s. See you soon!', '{cancel link}')
+                . "\n\n" . t('Add it to your calendar: %s', '{calendar link}'),
+            'reservation_declined' => $hello . t('unfortunately we cannot offer you a table for {people} on {weekday}, {date} at {time}. Nothing is reserved.') . "\n\n"
+                . t('Feel free to pick another date: %s. Or call us: {phone}.', '{booking link}'),
+            'reservation_expired' => $hello . t('we did not manage to answer your request for {date}, {time} in time. Nothing is reserved.') . "\n\n"
+                . t('Call us ({phone}) or choose a new date: %s. We are sorry.', '{booking link}'),
+            'reservation_cancelled' => $hello . t('we are sorry, we had to cancel your reservation for {people} on {weekday}, {date} at {time}.') . "\n\n"
+                . t('Please book another time on our site: %s, or call us: {phone}.', '{booking link}'),
+            'reservation_thanks' => t('Your table is reserved.'),
+            'reservation_thanks_details' => t('{weekday}, {date} at {time} for {people}. We have sent you a confirmation to {email}.'),
+            'reservation_request_thanks' => t('Your request has reached us.'),
+            'reservation_request_details' => t('{weekday}, {date} at {time} for {people}. The table is not confirmed yet. You will get an answer by {deadline} at {email}.'),
+            'reservation_accepted_page' => t('Your table is confirmed.'),
+            'reservation_declined_page' => t('This request was not accepted. Nothing is reserved.'),
+            'reservation_expired_page' => t('This request has expired. Nothing is reserved.'),
+            'reservation_withdrawn_page' => t('Your request is withdrawn. Nothing is reserved.'),
+            'reservation_cancel_page' => t('Your reservation is cancelled. We hope to see you again soon.'),
+            'reservation_cancel_late' => t('Online cancelling is no longer possible. Please call us: {phone}.'),
             default => '',
         };
     }
@@ -124,6 +172,12 @@ final class Messages
             'booking_confirmation' => t('Appointment confirmed'), 'booking_pending' => t('Request received'), 'booking_declined' => t('Request declined'),
             'booking_proposal' => t('Other times proposed'), 'booking_cancelled' => t('Appointment cancelled by us'), 'booking_reminder' => t('Reminder'),
             'booking_thanks' => t('Thank you: booked'), 'booking_pending_thanks' => t('Thank you: request'), 'booking_cancel_page' => t('Appointment cancelled on the cancel page'),
+            'reservation_confirmation' => t('Table reserved'), 'reservation_request' => t('Request received'), 'reservation_accepted' => t('Request accepted'),
+            'reservation_declined' => t('Request declined'), 'reservation_expired' => t('Request ran out without an answer'), 'reservation_cancelled' => t('Reservation cancelled by us'),
+            'reservation_thanks' => t('Thank you: reserved'), 'reservation_thanks_details' => t('Thank you: reserved, the details'), 'reservation_request_thanks' => t('Thank you: request'),
+            'reservation_request_details' => t('Thank you: request, the details'), 'reservation_accepted_page' => t('Request accepted, on the guest page'), 'reservation_declined_page' => t('Request declined, on the guest page'),
+            'reservation_expired_page' => t('Request ran out, on the guest page'), 'reservation_withdrawn_page' => t('Request withdrawn'), 'reservation_cancel_page' => t('Reservation cancelled on the cancel page'),
+            'reservation_cancel_late' => t('Too late to cancel online'),
             default => $id,
         };
     }
@@ -170,6 +224,9 @@ final class Messages
         }
         if (Extensions::isEnabled($s, 'bookings')) {
             $groups[] = 'bookings';
+        }
+        if (Extensions::isEnabled($s, 'reservations')) {
+            $groups[] = 'reservations';
         }
 
         return $groups;
