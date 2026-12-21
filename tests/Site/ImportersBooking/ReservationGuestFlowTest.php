@@ -29,8 +29,10 @@ final class ReservationGuestFlowTest extends SiteTestCase
         $this->assertStringNotContainsString('name="consent"', $page->body, 'the consent is a hint, not a ticked box');
         $this->assertArrayNotHasKey('set-cookie', $page->headers, 'no cookie for an anonymous visitor');
         $this->assertStringNotContainsString('image/forms.js', $page->body, 'only its own script');
-        $this->assertMatchesRegularExpression('~name="time" value="1[289]:\d\d"~', $page->body, 'the times of the first open day are chips of the page');
-        $this->assertStringContainsString('<small>' . 'closed' . '</small>', $this->closedPage(), 'a closed day is disabled and says so');
+        $closed = $this->closedPage();
+        $this->assertStringContainsString('<small>' . 'closed' . '</small>', $closed, 'a closed day is disabled and says so');
+        // today is closed there, so the first open day is tomorrow with all its times, whatever the clock says now
+        $this->assertMatchesRegularExpression('~name="time" value="12:00"~', $closed, 'the times of the first open day are chips of the page');
     }
 
     /** The page while the first day of the chips is closed by a day off: the chip is disabled and carries the word "closed". */
