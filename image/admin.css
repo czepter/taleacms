@@ -2989,3 +2989,37 @@ form:not(:has(input[name=from][value=""]:checked)) .site-design { display: none;
 .page-texts-save button { min-height: 44px; }
 .page-texts-save .help { flex-basis: 100%; margin: 0; }
 html:has(.page-texts-save) { scroll-padding-block: 80px 120px; } /* a focused field never ends up under the header or the save bar */
+
+/* ---------- Table reservations (views/admin/reservations/): the day list as cards, one slot after the other ---------- */
+.res-days { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+.res-date { flex: 1 1 100%; margin: 4px 0 0; font-size: 20px; }
+.res-btn { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
+.res-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.res-check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.res-summary { display: grid; gap: 4px; margin: 0 0 16px; padding: 0; list-style: none; font-weight: 600; }
+.res-undo { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.res-undo[hidden] { display: none; }
+.res-overbook form { display: flex; flex-wrap: wrap; gap: 8px; }
+.res-overbook p { margin: 0 0 12px; }
+.res-heading { margin: 32px 0 12px; font-size: 18px; }
+.res-slot { margin: 0 0 20px; }
+.res-slot > h3 { margin: 0 0 8px; font-size: 16px; font-variant-numeric: tabular-nums; }
+.res-list { display: grid; gap: 10px; margin: 0 0 16px; padding: 0; list-style: none; }
+.res-row { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--surface); }
+.res-row.res-cancelled, .res-row.res-declined, .res-row.res-expired, .res-row.res-withdrawn, .res-row.res-off { opacity: 0.65; }
+.res-main { display: grid; gap: 4px; min-width: 0; }
+.res-main p { margin: 0; overflow-wrap: anywhere; }
+.res-who strong { font-size: 16px; }
+.res-party, .res-when, .res-deadline { color: var(--text-weak); }
+.res-phone { display: inline-flex; align-items: center; min-height: 44px; }
+.res-allergy svg { width: 14px; height: 14px; vertical-align: -2px; margin-inline-end: 4px; }
+.res-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.res-actions form { margin: 0; }
+.res-btn.res-primary { background: var(--accent); color: var(--on-accent); }
+.res-preview { margin: 0 0 16px; font-weight: 600; }
+@media (min-width: 720px) {
+	.res-days { flex-wrap: nowrap; }
+	.res-date { flex: 0 1 auto; margin: 0 0 0 8px; }
+	.res-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+	.res-actions { justify-content: flex-end; }
+}
