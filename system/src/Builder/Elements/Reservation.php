@@ -154,7 +154,7 @@ final class Reservation extends Element
             'form/captcha' => t('Please confirm that you are not a robot and send the form again.'),
             'form/limit' => t('Too many reservations have come from your address in a short time. Please try again later.'),
             'form/verification' => t('The form could not be verified. Reload the page and try again.'),
-            default => t('That did not work. Your entries are still here. Please try again.'),
+            default => t('That did not work. Your entries are still there. Please try again.'),
         };
 
         return ['field' => in_array($field, ['slot', 'party_size', 'name', 'email', 'phone', 'form'], true) ? $field : 'form', 'message' => $message];

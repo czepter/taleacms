@@ -947,7 +947,7 @@ A link %d napig érvényes.
     'Thank you, your appointment is booked. A confirmation with the details and a cancel link is on its way to your e-mail.' => 'Köszönjük, időpontját lefoglaltuk. A részleteket és a lemondási linket tartalmazó visszaigazolást elküldtük e-mail-címére.',
     'Thank you, your appointment is confirmed. A confirmation is on its way to your e-mail.' => 'Köszönjük, időpontját visszaigazoltuk. A visszaigazolást elküldtük e-mail-címére.',
     'Thank you, your comment was sent to the people who edit this page.' => 'Köszönjük, megjegyzését elküldtük az oldal szerkesztőinek.',
-    'That did not work. Your entries are still here. Please try again.' => 'Ez nem sikerült. Az adatai megmaradtak. Kérjük, próbálja újra.',
+    'That did not work. Your entries are still there. Please try again.' => 'Ez nem sikerült. Az adatai megmaradtak. Kérjük, próbálja újra.',
     'That does not look like an e-mail address. Please check it again.' => 'Ez nem tűnik e-mail-címnek. Kérjük, ellenőrizze újra.',
     'That is a lot of comments in a short time – please try again in a few minutes.' => 'Rövid idő alatt sok megjegyzés érkezett – kérjük, próbálja újra néhány perc múlva.',
     'That was too fast. Please try again in a few seconds.' => 'Ez túl gyors volt. Kérjük, próbálja újra néhány másodperc múlva.',

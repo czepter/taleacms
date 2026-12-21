@@ -947,7 +947,7 @@ The link works for %d days.
     'Thank you, your appointment is booked. A confirmation with the details and a cancel link is on its way to your e-mail.' => '谢谢，您的预约已成功。包含详细信息和取消链接的确认邮件正在发往您的邮箱。',
     'Thank you, your appointment is confirmed. A confirmation is on its way to your e-mail.' => '谢谢，您的预约已确认。确认邮件正在发往您的邮箱。',
     'Thank you, your comment was sent to the people who edit this page.' => '谢谢，您的评论已发送给编辑此页面的人员。',
-    'That did not work. Your entries are still here. Please try again.' => '操作失败，您填写的内容仍在，请重试。',
+    'That did not work. Your entries are still there. Please try again.' => '操作失败，您填写的内容仍在，请重试。',
     'That does not look like an e-mail address. Please check it again.' => '这看起来不像电子邮件地址，请再检查一下。',
     'That is a lot of comments in a short time – please try again in a few minutes.' => '短时间内评论过多——请几分钟后再试。',
     'That was too fast. Please try again in a few seconds.' => '操作太快了。请几秒钟后再试。',

@@ -947,7 +947,7 @@ The link works for %d days.
     'Thank you, your appointment is booked. A confirmation with the details and a cancel link is on its way to your e-mail.' => '謝謝您，您的預約已完成。附有詳細資訊和取消連結的確認信已寄往您的電子郵件信箱。',
     'Thank you, your appointment is confirmed. A confirmation is on its way to your e-mail.' => '謝謝您，您的預約已確認。確認信已寄往您的電子郵件信箱。',
     'Thank you, your comment was sent to the people who edit this page.' => '謝謝您，您的留言已送給編輯此頁面的人員。',
-    'That did not work. Your entries are still here. Please try again.' => '操作失敗，您填寫的內容仍在，請重試。',
+    'That did not work. Your entries are still there. Please try again.' => '操作失敗，您填寫的內容仍在，請重試。',
     'That does not look like an e-mail address. Please check it again.' => '這看起來不像電子郵件地址，請再檢查一下。',
     'That is a lot of comments in a short time – please try again in a few minutes.' => '短時間內的留言太多了 – 請過幾分鐘再試一次。',
     'That was too fast. Please try again in a few seconds.' => '速度太快了。請過幾秒再試一次。',

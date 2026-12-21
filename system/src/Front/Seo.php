@@ -499,7 +499,7 @@ final class Seo
     /** Texts that image/reservation.js shows to the visitor (what the server knows is sent with its answers). */
     public const array RESERVATION_SCRIPT_TEXTS = ['1 person', '%d people', 'Loading the free times…', 'Please choose the time again.', 'Please choose a time.', 'The free times could not be loaded.', 'Try again',
         'You are offline. As soon as you are connected again, you can reserve.', 'Show next free day', 'full', 'Please enter your name.', 'That does not look like an e-mail address. Please check it again.',
-        'Please enter a phone number.', 'Phone number, for example +44 20 7946 0958.', 'That did not work. Your entries are still here. Please try again.'];
+        'Please enter a phone number.', 'Phone number, for example +44 20 7946 0958.', 'That did not work. Your entries are still there. Please try again.'];
 
     /** Texts that image/forms.js shows to the visitor. */
     public const array FORM_SCRIPT_TEXTS = ['Back', 'Next', 'Step', 'about %s', 'from %s'];

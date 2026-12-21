@@ -947,7 +947,7 @@ The link works for %d days.
     'Thank you, your appointment is booked. A confirmation with the details and a cancel link is on its way to your e-mail.' => 'شكرًا لك، تم حجز موعدك. يصلك تأكيد يتضمن التفاصيل ورابط الإلغاء على بريدك الإلكتروني.',
     'Thank you, your appointment is confirmed. A confirmation is on its way to your e-mail.' => 'شكرًا لك، تم تأكيد موعدك. يصلك تأكيد على بريدك الإلكتروني.',
     'Thank you, your comment was sent to the people who edit this page.' => 'شكرًا لك، تم إرسال تعليقك إلى القائمين على تحرير هذه الصفحة.',
-    'That did not work. Your entries are still here. Please try again.' => 'لم تنجح العملية. بياناتك ما زالت موجودة. يُرجى المحاولة مرة أخرى.',
+    'That did not work. Your entries are still there. Please try again.' => 'لم تنجح العملية. بياناتك ما زالت موجودة. يُرجى المحاولة مرة أخرى.',
     'That does not look like an e-mail address. Please check it again.' => 'لا يبدو هذا عنوان بريد إلكتروني. يُرجى التحقق منه مرة أخرى.',
     'That is a lot of comments in a short time – please try again in a few minutes.' => 'عدد التعليقات كبير في وقت قصير – يُرجى المحاولة مجددًا بعد بضع دقائق.',
     'That was too fast. Please try again in a few seconds.' => 'كان ذلك سريعًا جدًا. يُرجى المحاولة مرة أخرى بعد بضع ثوانٍ.',

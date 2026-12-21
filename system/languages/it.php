@@ -904,7 +904,7 @@ Il link è valido %d giorni.
     'Thank you, your appointment is booked. A confirmation with the details and a cancel link is on its way to your e-mail.' => 'Grazie, il suo appuntamento è prenotato. Una conferma con i dettagli e un link per annullare è in arrivo nella sua e-mail.',
     'Thank you, your appointment is confirmed. A confirmation is on its way to your e-mail.' => 'Grazie, il suo appuntamento è confermato. Una conferma è in arrivo al suo indirizzo e-mail.',
     'Thank you, your comment was sent to the people who edit this page.' => 'Grazie, il suo commento è arrivato alle persone che modificano questa pagina.',
-    'That did not work. Your entries are still here. Please try again.' => 'Non ha funzionato. I suoi dati sono ancora qui. Riprovi, per favore.',
+    'That did not work. Your entries are still there. Please try again.' => 'Non ha funzionato. I suoi dati sono ancora qui. Riprovi, per favore.',
     'That does not look like an e-mail address. Please check it again.' => 'Non sembra un indirizzo e-mail. Lo controlli ancora, per favore.',
     'That is a lot of comments in a short time – please try again in a few minutes.' => 'Sono molti commenti in poco tempo – riprovi tra qualche minuto.',
     'That was too fast. Please try again in a few seconds.' => 'Troppo veloce. Riprovi tra qualche secondo.',

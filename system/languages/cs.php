@@ -2204,7 +2204,7 @@ Odkaz platí %d dní.
     'Thank you, your appointment is confirmed. A confirmation is on its way to your e-mail.' => 'Děkujeme, váš termín je potvrzený. Potvrzení vám jde na e-mail.',
     'Thank you, your comment was sent to the people who edit this page.' => 'Děkujeme, váš komentář dostali lidé, kteří stránku upravují.',
     'Thank-you message' => 'Poděkování po odeslání',
-    'That did not work. Your entries are still here. Please try again.' => 'Nepovedlo se. Vaše údaje zůstaly zachovány. Zkuste to prosím znovu.',
+    'That did not work. Your entries are still there. Please try again.' => 'Nepovedlo se. Vaše údaje zůstaly zachovány. Zkuste to prosím znovu.',
     'That does not look like an e-mail address. Please check it again.' => 'To nevypadá jako e-mailová adresa. Zkontrolujte ji prosím znovu.',
     'That is a lot of comments in a short time – please try again in a few minutes.' => 'To je hodně komentářů za krátkou chvíli – zkuste to prosím za pár minut.',
     'That was too fast. Please try again in a few seconds.' => 'To bylo příliš rychlé. Zkuste to prosím znovu za pár vteřin.',

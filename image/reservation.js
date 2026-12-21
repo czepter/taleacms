@@ -85,6 +85,16 @@
 			box.textContent = text;
 		}
 
+		function saveError() { // the send failed (network, 500): the entries stay, the button sends them again
+			formError(T('That did not work. Your entries are still there. Please try again.'));
+			var box = form.querySelector(':scope > .tl-reservation-error');
+			var retry = el('button', 'tl-button', T('Try again'));
+			retry.type = 'button';
+			retry.addEventListener('click', function () { form.requestSubmit(); });
+			box.appendChild(document.createTextNode(' '));
+			box.appendChild(retry);
+		}
+
 		/* ---------- the days: closed ones are disabled and say so ---------- */
 		function loadDays() {
 			getJson(form.getAttribute('data-days-url'), { area: area(), party: partySize() }).then(function (data) {
@@ -242,7 +252,8 @@
 			box.focus();
 		}
 		function problem(data, status) {
-			var field = data && data.field, text = (data && data.message) || T('That did not work. Your entries are still here. Please try again.');
+			if (!data || status >= 500) { saveError(); return; }
+			var field = data.field, text = data.message || T('That did not work. Your entries are still there. Please try again.');
 			if (status === 409) {
 				suggested = (data.times || []).map(function (t) { return String(t).slice(11, 16); });
 				fieldError('slot', text);
@@ -266,7 +277,7 @@
 				if (answer.status === 201 && answer.data && answer.data.result === 'ok' && answer.data.title) { done(answer.data); } else { problem(answer.data, answer.status); }
 			}).catch(function () {
 				busy = false; submit.disabled = !navigator.onLine;
-				formError(T('That did not work. Your entries are still here. Please try again.'));
+				saveError();
 			});
 		});
 
