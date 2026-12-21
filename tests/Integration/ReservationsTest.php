@@ -14,6 +14,12 @@ final class ReservationsTest extends DatabaseTestCase
 {
     private \DateTimeImmutable $now;
 
+    protected function tearDown(): void
+    {
+        Reservations::$probe = null;
+        parent::tearDown();
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -221,6 +227,36 @@ final class ReservationsTest extends DatabaseTestCase
         $this->assertSame('too_large', Reservations::change($this->app(), $a, '2030-01-10 19:00', 501, false, $this->now)['reason']);
         Reservations::cancel($this->app(), $a, 'admin');
         $this->assertSame('state', Reservations::change($this->app(), $a, '2030-01-10 19:00', 2, false, $this->now)['reason']);
+    }
+
+    public function testChangeOfAnExpiredRequestIsRefused(): void
+    {
+        $area = $this->area(['confirm_from_party' => 6]);
+        $id = (int) $this->book($area, '2030-01-10 19:00', 6)['reservation']['id'];
+        $later = new \DateTimeImmutable('2030-01-03 10:00:00');
+        $this->assertSame(['result' => 'invalid', 'field' => 'status', 'reason' => 'expired'], Reservations::change($this->app(), $id, '2030-01-11 19:00', 6, false, $later), 'not swept yet');
+        $row = Reservations::find($this->db(), $id);
+        $this->assertSame('2030-01-10 19:00:00', $row['starts_at'], 'nothing was moved');
+    }
+
+    public function testChangeOfAPendingRequestKeepsTheHoldBeforeTheNewStart(): void
+    {
+        $area = $this->area(['confirm_from_party' => 6]);
+        $id = (int) $this->book($area, '2030-01-10 19:00', 6)['reservation']['id']; // held until 2030-01-03 10:00
+        $moved = Reservations::change($this->app(), $id, '2030-01-02 17:30', 6, false, $this->now);
+        $this->assertSame('ok', $moved['result']);
+        $this->assertSame('2030-01-02 15:30:00', $moved['reservation']['hold_until'], 'two hours before the new start, not at the start');
+        $this->assertSame('pending', $moved['reservation']['status']);
+    }
+
+    public function testChangeOfAPendingRequestWithTooLittleTimeToAnswer(): void
+    {
+        $area = $this->area(['confirm_from_party' => 6]);
+        $id = (int) $this->book($area, '2030-01-10 19:00', 6)['reservation']['id'];
+        $soon = new \DateTimeImmutable('2030-01-02 15:00:00'); // the hold would end at 15:30
+        $this->assertSame(['result' => 'invalid', 'field' => 'slot', 'reason' => 'too_soon_for_request'], Reservations::change($this->app(), $id, '2030-01-02 17:30', 6, false, $soon));
+        $this->assertSame('2030-01-10 19:00:00', Reservations::find($this->db(), $id)['starts_at']);
+        $this->assertSame('ok', Reservations::change($this->app(), $id, '2030-01-02 19:30', 6, false, $soon)['result'], 'with an hour and a half left it works');
     }
 
     public function testMaxPerSlot(): void
