@@ -88,7 +88,7 @@ trait ReservationTools
 
         return $out + ['area' => $area['public_id'], 'date' => $day, 'party' => $party,
             'day' => ReservationPublic::days($this->app, $area, $day, $day, $party)[$day] ?? 'closed',
-            'times' => $times, 'free_times' => array_values(array_column(array_filter($times, fn (array $t): bool => $t['state'] === 'free'), 'time')),
+            'times' => $times, 'free_times' => array_column(array_filter($times, fn (array $t): bool => $t['state'] === 'free'), 'time'),
             'next_free_day' => ReservationPublic::nextOpenDay($this->app, $area, $day, $party),
             'note' => 'day: open (a time is free) | full (times exist, none has seats) | soon (only times inside the lead time are left) | closed. A time is free, full or soon (inside the lead time – the team may still enter it by hand with create_reservation).'];
     }
