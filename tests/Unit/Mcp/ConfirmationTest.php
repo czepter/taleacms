@@ -23,6 +23,13 @@ final class ConfirmationTest extends TestCase
         $this->assertFalse(Confirmation::needed('send_newsletter', ['audience' => 'all', 'recipients' => 12, 'unschedule' => true]));
         $this->assertTrue(Confirmation::needed('create_form_link', ['send' => true]));
         $this->assertFalse(Confirmation::needed('create_form_link', []));
+        $this->assertTrue(Confirmation::needed('create_reservation', ['confirm' => true, 'email' => 'guest@example.com']), 'a reservation that e-mails the guest');
+        $this->assertFalse(Confirmation::needed('create_reservation', ['confirm' => true, 'name' => 'Walk-in']), 'no address, no mail');
+        $this->assertFalse(Confirmation::needed('create_reservation', ['confirm' => true, 'email' => 'guest@example.com', 'notify_guest' => false]), 'the mail switched off');
+        $this->assertFalse(Confirmation::needed('create_reservation', ['email' => 'guest@example.com']), 'without confirm the tool refuses it');
+        $this->assertTrue(Confirmation::needed('confirm_reservation', ['confirm' => true]));
+        $this->assertTrue(Confirmation::needed('cancel_reservation', ['confirm' => true]));
+        $this->assertFalse(Confirmation::needed('cancel_reservation', []));
         $this->assertTrue(Confirmation::needed('delete_media', []));
         $this->assertFalse(Confirmation::needed('save_build', ['confirm' => true]));
     }

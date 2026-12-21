@@ -86,6 +86,41 @@ final class ReservationDay
     }
 
     /**
+     * Reservations over a range of days (for Claude): $from and $to are days ('Y-m-d', both included), $status is 'active' (open requests, confirmed and done),
+     * 'all' or one status of Reservations::STATUSES; $search is a part of the name, e-mail address or phone number. The nearest first.
+     *
+     * @return list<array<string, mixed>> as forDay(), with the integer 'id' too
+     */
+    public static function between(Db $db, string $from, string $to, ?string $areaPublicId = null, string $status = 'active', string $search = '', int $limit = 100, ?\DateTimeImmutable $now = null): array
+    {
+        $now ??= new \DateTimeImmutable();
+        $where = ['r.starts_at >= ?', 'r.starts_at < ?'];
+        $params = [$from . ' 00:00:00', (new \DateTimeImmutable($to))->modify('+1 day')->format('Y-m-d 00:00:00')];
+        if ($areaPublicId !== null) {
+            $where[] = 'a.public_id = ?';
+            $params[] = $areaPublicId;
+        }
+        if ($status === 'active') {
+            $where[] = "r.status IN ('pending', 'confirmed', 'done')";
+        } elseif ($status !== 'all') {
+            $where[] = 'r.status = ?';
+            $params[] = $status;
+        }
+        if (trim($search) !== '') {
+            $like = $db->dialect();
+            $where[] = '(' . implode(' OR ', array_map(fn (string $c): string => $like->likeInsensitive($c), ['r.name', 'r.email', 'r.phone'])) . ')';
+            array_push($params, ...array_fill(0, 3, '%' . addcslashes(trim($search), '%_\\') . '%'));
+        }
+        $out = [];
+        foreach (self::rows($db, implode(' AND ', $where), $params, max(1, min(500, $limit))) as $row) {
+            $row['expired'] = Reservations::isExpired($row, $now);
+            $out[] = $row;
+        }
+
+        return $out;
+    }
+
+    /**
      * How full a day is, per area: the reservations that hold seats (confirmed, done, a request still held), the guests in all of them,
      * and the busiest moment ("42 of 60 seats taken · 18 reservations": taken = peak, the seats at the same time).
      *

@@ -68,14 +68,13 @@ final class ParityTest extends TestCase
                 'create' => 'admin: a booking taken by phone is entered by the person who took the call – customers’ personal data never come from Claude', 'services' => $readOnly, 'service_save' => 'save_booking_service',
                 'service_delete' => 'admin: removing a service is the administrator’s decision; save_booking_service switches it off', 'staff' => $readOnly, 'staff_edit' => $readOnly, 'staff_save' => 'save_booking_staff',
                 'staff_delete' => 'admin: removing a person is the administrator’s decision; save_booking_staff switches them off', 'off_save' => 'save_booking_staff', 'off_delete' => 'save_booking_staff', 'settings' => 'update_settings'],
-            // TALEA-52: table reservations – personal data (the Reservations section), the set-up is the administrator's. Stage D adds the tools (reservation_availability,
-            // list_reservations, save_reservation_area, create_reservation, confirm_reservation, cancel_reservation); the actions that map to one of them say "admin" until then.
+            // TALEA-52: table reservations – personal data (the Reservations section), the set-up is the administrator's
             'reservations' => ['list' => $readOnly, 'requests' => $readOnly, 'new' => $readOnly, 'edit' => $readOnly, 'areas' => $readOnly, 'area_edit' => $readOnly,
-                'create' => 'admin: a reservation taken by phone is entered by the person who took the call (stage D: create_reservation)', 'update' => 'admin: moving a reservation (stage D may map it to create_reservation)',
-                'accept' => 'admin: accepting a request (stage D: confirm_reservation)', 'decline' => 'admin: declining a request (stage D: cancel_reservation)', 'cancel' => 'admin: cancelling a reservation (stage D: cancel_reservation)',
+                'create' => 'create_reservation', 'update' => 'admin: moving a reservation to another time or party – Claude cancels it and enters a new one (cancel_reservation, create_reservation), so the guest is told both',
+                'accept' => 'confirm_reservation', 'decline' => 'cancel_reservation', 'cancel' => 'cancel_reservation',
                 'arrived' => 'admin: the host marks who came at the door', 'no_show' => 'admin: the host marks who did not come', 'undo' => 'admin: takes back a mark of the host',
-                'area_save' => 'admin: the set-up of an area (stage D: save_reservation_area)', 'area_delete' => 'admin: removing an area is the administrator’s decision (stage D: save_reservation_area switches it off)',
-                'off_add' => 'admin: days off (stage D: save_reservation_area)', 'off_remove' => 'admin: days off (stage D: save_reservation_area)'],
+                'area_save' => 'save_reservation_area', 'area_delete' => 'admin: removing an area is the administrator’s decision; save_reservation_area switches it off (active false)',
+                'off_add' => 'save_reservation_area', 'off_remove' => 'save_reservation_area'],
             'subscribers' => ['list' => $readOnly, 'csv' => $readOnly, 'delete' => 'admin: subscribers’ addresses stay out of MCP', 'lift' => 'admin: lifting the suppression of an address is a person’s decision', 'sync' => 'admin: mailing service keys', 'retry' => 'admin: mailing service keys'],
             'newsletters' => ['list' => $readOnly, 'new' => $readOnly, 'edit' => $readOnly, 'preview' => $readOnly, 'save' => 'draft_newsletter', 'duplicate' => 'draft_newsletter', 'test' => 'send_test_newsletter',
                 'send' => 'send_newsletter', 'unschedule' => 'send_newsletter', 'delete' => 'delete_newsletter', 'pause' => 'pause_newsletter',
@@ -174,7 +173,7 @@ final class ParityTest extends TestCase
     /** #334: what e-mails people or erases for good takes two steps (Mcp\Confirmation), or says here why it does not */
     public function testToolsThatEmailPeopleOrEraseForGoodNeedTwoSteps(): void
     {
-        $expected = ['cancel_booking', 'cancel_course', 'confirm_booking', 'create_form_link', 'decline_booking', 'delete_collection', 'delete_enquiry', 'delete_media',
+        $expected = ['cancel_booking', 'cancel_course', 'cancel_reservation', 'confirm_booking', 'confirm_reservation', 'create_form_link', 'create_reservation', 'decline_booking', 'delete_collection', 'delete_enquiry', 'delete_media',
             'erase_personal_data', 'propose_booking_times', 'send_newsletter', 'undo_agent_session', 'update_registration'];
         $actual = array_keys(\Talea\Mcp\Confirmation::TOOLS);
         sort($actual);
