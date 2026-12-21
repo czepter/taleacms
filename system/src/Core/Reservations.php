@@ -31,7 +31,7 @@ final class Reservations
     }
 
     /** status => label (the screens translate it with t()) */
-    public const array STATUSES = ['pending' => 'waiting for confirmation', 'confirmed' => 'confirmed', 'declined' => 'declined', 'expired' => 'expired without an answer', 'cancelled' => 'cancelled', 'no_show' => 'did not come', 'done' => 'done'];
+    public const array STATUSES = ['pending' => 'waiting for confirmation', 'confirmed' => 'confirmed', 'declined' => 'declined', 'expired' => 'expired without an answer', 'cancelled' => 'cancelled', 'withdrawn' => 'withdrawn by the guest', 'no_show' => 'did not come', 'done' => 'done'];
 
     /** A pending request holds its seats for this long, but never later than HOLD_BEFORE_START_HOURS before it starts. */
     public const int HOLD_HOURS = 48;
@@ -147,6 +147,16 @@ final class Reservations
     }
 
     /**
+     * The seats taken at the busiest moment of a stay (the occupancy of "Friday 19:00: 60 seats, 14 taken").
+     *
+     * @param list<array<string, mixed>> $existing
+     */
+    public static function seatsTaken(array $existing, \DateTimeImmutable $start, int $durationMin, \DateTimeImmutable $now): int
+    {
+        return self::peak(self::blocking($existing, $start->getTimezone(), $now), $start, $start->modify('+' . $durationMin . ' minutes'));
+    }
+
+    /**
      * The seats still free for the whole stay (capacity minus the busiest moment of it); "x of y seats".
      *
      * @param list<array<string, mixed>> $existing
@@ -247,14 +257,15 @@ final class Reservations
     /* ---------- set-up ---------- */
 
     /** @return array<string, mixed> the row with its numbers as numbers */
-    private static function areaRow(array $r): array
+    public static function areaRow(array $r): array
     {
         $nullable = fn (string $k): ?int => $r[$k] === null ? null : (int) $r[$k];
 
         return ['id' => (int) $r['id'], 'public_id' => (string) $r['public_id'], 'name' => (string) $r['name'], 'active' => (int) $r['active'] === 1, 'capacity' => (int) $r['capacity'],
             'max_per_slot' => $nullable('max_per_slot'), 'slot_step_min' => (int) $r['slot_step_min'], 'duration_min' => (int) $r['duration_min'], 'min_party' => (int) $r['min_party'],
             'max_party' => (int) $r['max_party'], 'confirm_from_party' => $nullable('confirm_from_party'), 'lead_min' => (int) $r['lead_min'], 'horizon_days' => (int) $r['horizon_days'],
-            'cancel_hours' => (int) $r['cancel_hours'], 'phone_required' => (int) $r['phone_required'] === 1, 'sort_order' => (int) $r['sort_order']];
+            'cancel_hours' => (int) $r['cancel_hours'], 'phone_required' => (int) $r['phone_required'] === 1, 'sort_order' => (int) $r['sort_order'],
+            'notify_email' => ($r['notify_email'] ?? '') === '' ? null : (string) $r['notify_email'], 'notify' => (int) ($r['notify'] ?? 1) === 1];
     }
 
     /** @return array<string, mixed>|null */
@@ -312,7 +323,7 @@ final class Reservations
      *
      * @return list<array<string, mixed>>
      */
-    private static function existing(Db $db, int $areaId, string $from, string $to, int $exclude = 0): array
+    public static function existing(Db $db, int $areaId, string $from, string $to, int $exclude = 0): array
     {
         return $db->all("SELECT starts_at, ends_at, party_size, status, hold_until FROM {reservations} WHERE area_id = ? AND id <> ? AND status IN ('pending', 'confirmed', 'done') AND ends_at > ? AND starts_at < ? ORDER BY starts_at, id",
             [$areaId, $exclude, $from, $to]);
@@ -524,7 +535,7 @@ final class Reservations
             $id = $db->insert('reservations', ['area_id' => (int) $area['id'], 'starts_at' => $start->format('Y-m-d H:i:s'), 'ends_at' => $start->modify('+' . $duration . ' minutes')->format('Y-m-d H:i:s'),
                 'party_size' => $party, 'name' => $name, 'email' => $email, 'phone' => mb_substr($phone, 0, 40), 'note' => mb_substr(trim(strip_tags((string) ($input['note'] ?? ''))), 0, 1000),
                 'status' => $pending ? 'pending' : 'confirmed', 'token_hash' => hash('sha256', $token), 'hold_until' => $hold?->format('Y-m-d H:i:s'),
-                'cancelled_by' => '', 'source' => mb_substr((string) ($input['source'] ?? ''), 0, 255),
+                'cancelled_by' => '', 'source' => mb_substr((string) ($input['source'] ?? ''), 0, 255), 'page_path' => self::pagePath((string) ($input['page_path'] ?? '')),
                 'language' => preg_match('/^' . Language::TAG . '$/D', (string) ($input['language'] ?? '')) ? (string) $input['language'] : '', 'created_at' => $now->format('Y-m-d H:i:s')]);
 
             return ['result' => 'ok', 'id' => $id];
@@ -542,6 +553,12 @@ final class Reservations
         }
 
         return ['result' => 'ok', 'reservation' => $reservation];
+    }
+
+    /** The page a reservation was made on: a local path ("/reservation"), else '' (the home page). */
+    private static function pagePath(string $path): string
+    {
+        return preg_match('~^/[^\s\\<>"\'?#]*$~u', $path) === 1 && !str_starts_with($path, '//') ? mb_substr($path, 0, 255) : '';
     }
 
     /** What a reservation is called in the change log: the area and the time, never the guest. */
@@ -718,7 +735,7 @@ final class Reservations
         return self::logged($app, $id, $by, 'cancel', $done);
     }
 
-    /** Marks a confirmed reservation done or did not come. */
+    /** Marks a confirmed reservation done (arrived) or did not come. */
     public static function setStatus(App $app, int $id, string $status): bool
     {
         if (!in_array($status, ['done', 'no_show'], true)) {
@@ -727,6 +744,23 @@ final class Reservations
         $done = $app->db()->run("UPDATE {reservations} SET status = ? WHERE id = ? AND status = 'confirmed'", [$status, $id])->rowCount() > 0;
 
         return self::logged($app, $id, 'admin', $status, $done);
+    }
+
+    /**
+     * Takes back "arrived" or "did not come": the reservation is confirmed again (the toast "Undo", a slip of the finger). No capacity check: the
+     * stay is over or running and the team decides; a no-show freed the seats only for the rest of the evening.
+     */
+    public static function undoStatus(App $app, int $id): bool
+    {
+        $done = $app->db()->run("UPDATE {reservations} SET status = 'confirmed' WHERE id = ? AND status IN ('done', 'no_show')", [$id])->rowCount() > 0;
+
+        return self::logged($app, $id, 'admin', 'undo', $done);
+    }
+
+    /** The guest takes back an open request (any time): the seats it held are free at once. */
+    public static function withdraw(App $app, int $id): bool
+    {
+        return $app->db()->run("UPDATE {reservations} SET status = 'withdrawn', hold_until = NULL, cancelled_at = NOW(), cancelled_by = 'customer' WHERE id = ? AND status = 'pending'", [$id])->rowCount() > 0;
     }
 
     private static function logged(App $app, int $id, string $by, string $action, bool $done): bool
@@ -761,9 +795,22 @@ final class Reservations
         if (!preg_match('/^[a-f0-9]{32}$/', $token)) {
             return null;
         }
-        $id = $db->value('SELECT id FROM {reservations} WHERE token_hash = ?', [hash('sha256', $token)]);
+        $hash = hash('sha256', $token);
+        $id = $db->value('SELECT id FROM {reservations} WHERE token_hash = ? OR token_hash_old = ?', [$hash, $hash]);
 
         return $id === null ? null : self::find($db, (int) $id);
+    }
+
+    /**
+     * A new guest link for a reservation (the restaurant accepted a request: the mail needs the link and only a hash is stored). The previous
+     * link keeps working. Returns the plain token, which leaves here once, for the mail.
+     */
+    public static function renewToken(Db $db, int $id): string
+    {
+        $token = bin2hex(random_bytes(16));
+        $db->run('UPDATE {reservations} SET token_hash_old = token_hash, token_hash = ? WHERE id = ?', [hash('sha256', $token), $id]);
+
+        return $token;
     }
 
     /* ---------- personal data ---------- */
