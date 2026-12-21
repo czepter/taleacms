@@ -338,6 +338,38 @@
     },
     {
         "methods": [
+            "POST"
+        ],
+        "pattern": "/_reservation",
+        "when": "extension:reservations",
+        "handler": "Endpoints::reservation"
+    },
+    {
+        "methods": [
+            "ANY"
+        ],
+        "pattern": "/_reservation/{what:days|times}",
+        "when": "extension:reservations",
+        "handler": "Endpoints::reservationAvailability"
+    },
+    {
+        "methods": [
+            "ANY"
+        ],
+        "pattern": "/_reservation/cancel/{token:[a-f0-9]{32}}",
+        "when": "",
+        "handler": "Endpoints::reservationGuest"
+    },
+    {
+        "methods": [
+            "ANY"
+        ],
+        "pattern": "/_reservation/ics/{token:[a-f0-9]{32}}",
+        "when": "",
+        "handler": "Endpoints::reservationIcs"
+    },
+    {
+        "methods": [
             "ANY"
         ],
         "pattern": "/_course/{token:[a-f0-9]{64}}/{n:[1-3]}",

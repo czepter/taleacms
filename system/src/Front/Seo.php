@@ -460,6 +460,8 @@ final class Seo
         $h[] = '<script src="' . e($this->app->url('image/slider.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::SLIDER_SCRIPT_TEXTS) . '></script>';
         // forms (steps, conditions, the estimate): a script of their own, kept by Front\PageFrame only on a page with a form
         $h[] = '<script src="' . e($this->app->url('image/forms.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::FORM_SCRIPT_TEXTS) . '></script>';
+        // table reservation (times that follow the party and the day, sending without leaving the page): a script of its own, kept by Front\PageFrame only on a page with the form
+        $h[] = '<script src="' . e($this->app->url('image/reservation.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::RESERVATION_SCRIPT_TEXTS) . '></script>';
         // collection lists (filters and pages swapped without a reload): a script of their own, kept by Front\PageFrame only on a page with a list
         $h[] = '<script src="' . e($this->app->url('image/lists.js')) . '?v=' . $version . '" defer blocking="render"></script>';
         if (!empty($meta['vitals'])) {
@@ -493,6 +495,11 @@ final class Seo
 
     /** Texts that image/slider.js shows to the visitor. */
     public const array SLIDER_SCRIPT_TEXTS = ['Slide %s of %s', 'Pause slideshow', 'Resume slideshow'];
+
+    /** Texts that image/reservation.js shows to the visitor (what the server knows is sent with its answers). */
+    public const array RESERVATION_SCRIPT_TEXTS = ['1 person', '%d people', 'Loading the free times…', 'Please choose the time again.', 'Please choose a time.', 'The free times could not be loaded.', 'Try again',
+        'You are offline. As soon as you are connected again, you can reserve.', 'Show next free day', 'full', 'Please enter your name.', 'That does not look like an e-mail address. Please check it again.',
+        'Please enter a phone number.', 'Phone number, for example +44 20 7946 0958.', 'That did not work. Your entries are still here. Please try again.'];
 
     /** Texts that image/forms.js shows to the visitor. */
     public const array FORM_SCRIPT_TEXTS = ['Back', 'Next', 'Step', 'about %s', 'from %s'];

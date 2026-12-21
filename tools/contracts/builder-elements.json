@@ -224,6 +224,12 @@
         "text",
         "value"
     ],
+    "reservation": [
+        "area",
+        "button_text",
+        "choose_area",
+        "request_button_text"
+    ],
     "search": [
         "button_text",
         "placeholder"
