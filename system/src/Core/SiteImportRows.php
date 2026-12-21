@@ -154,6 +154,49 @@ trait SiteImportRows
         return ['staff_id' => ($staff = $this->ref('booking_staff', $r['staff_id'] ?? null)) > 0 ? $staff : null, 'off_from' => $range[0], 'off_to' => $range[1], 'note' => self::text(strip_tags((string) ($r['note'] ?? '')), 150)];
     }
 
+    /** @param array<string, mixed> $r */
+    private function reservationRow(string $table, array $r): ?array
+    {
+        return match ($table) {
+            'reservation_areas' => self::reservationArea($r),
+            'reservation_hours' => $this->reservationHours($r),
+            default => $this->reservationOff($r),
+        };
+    }
+
+    /** @param array<string, mixed> $r */
+    private static function reservationArea(array $r): ?array
+    {
+        $checked = ReservationAreas::normalize($r);
+
+        return isset($checked['result']) ? null : ['id' => (int) $r['_id'], 'public_id' => self::publicId($r)] + $checked['row'];
+    }
+
+    /** @param array<string, mixed> $r */
+    private function reservationHours(array $r): ?array
+    {
+        $area = $this->ref('reservation_areas', $r['area_id'] ?? null);
+        $ranges = Hours::parseRanges((string) ($r['time_from'] ?? '') . '-' . (string) ($r['time_to'] ?? ''));
+        $weekday = (int) ($r['weekday'] ?? 0);
+        if ($area <= 0 || $weekday < 1 || $weekday > 7 || $ranges === null || count($ranges) !== 1 || $ranges[0][1] <= $ranges[0][0] || $ranges[0][1] > '24:00') {
+            return null;
+        }
+
+        return ['area_id' => $area, 'weekday' => $weekday, 'time_from' => $ranges[0][0], 'time_to' => $ranges[0][1]];
+    }
+
+    /** @param array<string, mixed> $r a day off of an area that did not come along is left out, never widened to every area */
+    private function reservationOff(array $r): ?array
+    {
+        $range = Booking::offRange(substr((string) ($r['off_from'] ?? ''), 0, 16), substr((string) ($r['off_to'] ?? ''), 0, 16));
+        $area = ($r['area_id'] ?? null) === null ? null : $this->ref('reservation_areas', $r['area_id']);
+        if ($range === null || $area === 0) {
+            return null;
+        }
+
+        return ['id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'area_id' => $area, 'off_from' => $range[0], 'off_to' => $range[1], 'note' => self::text(strip_tags((string) ($r['note'] ?? '')), 150)];
+    }
+
     private static function hoursException(array $r): ?array
     {
         $from = (string) ($r['date_from'] ?? '');
