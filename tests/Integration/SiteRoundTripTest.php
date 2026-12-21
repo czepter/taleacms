@@ -34,7 +34,8 @@ final class SiteRoundTripTest extends DatabaseTestCase
     private const array NOT_EXPORTED = [
         // personal data of visitors and customers, and what belongs to them
         'enquiries' => 'personal data', 'form_steps' => 'personal data', 'form_links' => 'personal data (a link names its person)', 'bookings' => 'personal data',
-        'booking_proposals' => 'personal data', 'subscribers' => 'personal data', 'subscription_queue' => 'personal data', 'newsletters' => 'mailings to subscribers',
+        'booking_proposals' => 'personal data', 'reservations' => 'personal data',
+        'reservation_areas' => 'table reservations set-up: not part of the archive yet', 'reservation_hours' => 'as reservation_areas', 'reservation_off' => 'as reservation_areas', 'subscribers' => 'personal data', 'subscription_queue' => 'personal data', 'newsletters' => 'mailings to subscribers',
         'newsletter_queue' => 'mailings to subscribers', 'members' => 'personal data (accounts are invited again)', 'member_group_links' => 'personal data',
         'member_tokens' => 'secrets', 'member_sessions' => 'secrets', 'consents' => 'personal data', 'draft_comments' => 'comments of reviewers on drafts', 'mail' => 'the mail queue',
         'suppressions' => 'fingerprints of erased and unsubscribed people: never exported, never cloned',
