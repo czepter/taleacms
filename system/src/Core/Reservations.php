@@ -335,7 +335,7 @@ final class Reservations
      * @param array<string, mixed> $area
      * @return array{week: array<int, list<array{0: string, 1: string}>>, site: array<string, list<array{0: string, 1: string}>>, exceptions: list<array<string, mixed>>, off: list<array{0: string, 1: string}>, existing: list<array<string, mixed>>}
      */
-    private static function calendar(App $app, array $area, string $fromDay, string $toDay, int $exclude = 0): array
+    public static function calendar(App $app, array $area, string $fromDay, string $toDay, int $exclude = 0): array
     {
         $db = $app->db();
         $from = (new \DateTimeImmutable($fromDay))->modify('-1 day')->format('Y-m-d 00:00:00');
@@ -346,7 +346,7 @@ final class Reservations
     }
 
     /** @return list<array{0: string, 1: string}> */
-    private static function rangesOf(array $cal, \DateTimeImmutable $date): array
+    public static function rangesOf(array $cal, \DateTimeImmutable $date): array
     {
         return self::dayRanges($cal['week'], $cal['site'], $cal['exceptions'], $date);
     }
@@ -357,7 +357,7 @@ final class Reservations
      * @param array<string, mixed> $area
      * @return list<string> "HH:MM"
      */
-    private static function slotsFor(array $cal, array $area, string $day, int $party, \DateTimeImmutable $now, bool $operator): array
+    public static function slotsFor(array $cal, array $area, string $day, int $party, \DateTimeImmutable $now, bool $operator): array
     {
         $date = new \DateTimeImmutable($day, $now->getTimezone());
         $from = $date->modify('-1 day')->format('Y-m-d 00:00:00');
