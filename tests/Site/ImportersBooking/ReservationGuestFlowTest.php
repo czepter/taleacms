@@ -260,7 +260,8 @@ final class ReservationGuestFlowTest extends SiteTestCase
         $robot = $this->reserve(['website' => 'http://spam.example', 'email' => 'robot@example.cz']);
         $this->assertSame(201, $robot->status, 'the robot is not told');
         $this->assertSame('0', $this->q("SELECT COUNT(*) FROM tl_reservations WHERE email = 'robot@example.cz'"));
-        $fast = $this->reserve(['email' => 'fast@example.cz', 'as_time' => (string) time(), 'as_signature' => hash_hmac('sha256', 'reservation|' . $this->signed()['source'] . '|rs1|' . time(), $this->site()->settingValue('secret_key'))]);
+        $now = time() + 30; // signed for a moment ahead: the form is always younger than the minimum, however slow the request
+        $fast = $this->reserve(['email' => 'fast@example.cz', 'as_time' => (string) $now, 'as_signature' => hash_hmac('sha256', 'reservation|' . $this->signed()['source'] . '|rs1|' . $now, $this->site()->settingValue('secret_key'))]);
         $this->assertSame(422, $fast->status);
         $this->assertSame('too_fast', $fast->json()['reason']);
         $forged = $this->reserve(['email' => 'forged@example.cz', 'as_signature' => str_repeat('0', 64)]);
