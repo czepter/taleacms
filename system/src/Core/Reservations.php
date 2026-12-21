@@ -509,7 +509,7 @@ final class Reservations
         }
         $token = bin2hex(random_bytes(16));
         $duration = (int) $area['duration_min'];
-        $result = self::locked($db, (int) $area['id'], function (Db $db) use ($app, $area, $start, $party, $duration, $day, $now, $operator, $force, $pending, $hold, $token, $name, $email, $phone, $input, $by): array {
+        $result = self::locked($db, (int) $area['id'], function (Db $db) use ($app, $area, $start, $party, $duration, $now, $operator, $force, $pending, $hold, $token, $name, $email, $phone, $input): array {
             // read again under the lock: what another request wrote a moment ago counts now
             $from = $start->modify('-1 day')->format('Y-m-d 00:00:00');
             $existing = self::existing($db, (int) $area['id'], $from, $start->modify('+2 days')->format('Y-m-d 00:00:00'));
