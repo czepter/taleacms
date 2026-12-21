@@ -228,10 +228,16 @@ final class App
      */
     public function newsItemUrl(string $seo, string $language): string
     {
+        return $this->urlIn('news/' . $seo, $language);
+    }
+
+    /** An address in the given language version ('' = the default), whatever language the current request is in. */
+    public function urlIn(string $path, string $language): string
+    {
         $previous = $this->languagePrefix;
         $this->languagePrefix = in_array($language, Language::additional($this->settings()), true) ? $language : '';
         try {
-            return $this->url('news/' . $seo);
+            return $this->url($path);
         } finally {
             $this->languagePrefix = $previous;
         }

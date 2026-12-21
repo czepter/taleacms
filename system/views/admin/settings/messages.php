@@ -16,7 +16,7 @@ foreach (Language::additional($settings) as $code) {
 }
 $language = array_key_exists($app->request->get('language'), $languages) ? $app->request->get('language') : '';
 $link = fn (string $g, string $l): string => $app->url('admin.php?module=settings&tab=messages&group=' . $g . ($l !== '' ? '&language=' . $l : ''));
-$groupNames = ['courses' => t('Courses'), 'bookings' => t('Bookings')];
+$groupNames = ['courses' => t('Courses'), 'bookings' => t('Bookings'), 'reservations' => t('Table reservations')];
 ?>
 <p class="help"><?= e(t('What visitors read in e-mails and on the site. Every text starts from a template; change what you want, the rest stays as it is.')) ?></p>
 <input type="hidden" name="group" value="<?= e($group) ?>">

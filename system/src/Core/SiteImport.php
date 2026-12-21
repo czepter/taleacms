@@ -30,13 +30,13 @@ final class SiteImport
     /** Tables in the order of import (a folder before media, a collection before its items). */
     public const array TABLES = ['categories', 'tags', 'popups', 'pages', 'news', 'redirects', 'classes', 'site_parts', 'components', 'forms', 'sections', 'page_templates', 'menus',
         'collections', 'collection_templates', 'collection_items', 'short_links', 'document_versions', 'media_folders', 'media', 'facts', 'hours_exceptions', 'notice_log', 'blueprints', 'notebook',
-        'booking_services', 'booking_staff', 'booking_staff_services', 'booking_hours', 'booking_off', 'member_groups', 'content_groups'];
+        'booking_services', 'booking_staff', 'booking_staff_services', 'booking_hours', 'booking_off', 'reservation_areas', 'reservation_hours', 'reservation_off', 'member_groups', 'content_groups'];
 
     /** Content emptied before the import (including what depends on it: versions, drafts, usage and link checks). */
     private const array EMPTIED = ['news_tags', 'news_revisions', 'news_drafts', 'page_revisions', 'build_revisions', 'media_usage', 'broken_links',
         'short_links', 'collection_items', 'collection_templates', 'collections', 'news', 'categories', 'tags', 'pages', 'redirects', 'classes', 'site_parts', 'components', 'forms', 'sections', 'page_templates',
         'menus', 'popups', 'media', 'media_folders', 'import_map', 'facts', 'fact_history', 'hours_exceptions', 'document_versions', 'document_downloads', 'notice_log', 'blueprints', 'notebook', 'draft_comments',
-        'booking_staff_services', 'booking_hours', 'booking_off', 'booking_staff', 'booking_services', 'content_groups', 'member_group_links', 'member_groups']; // the bookings themselves stay: personal data of this site's customers
+        'booking_staff_services', 'booking_hours', 'booking_off', 'booking_staff', 'booking_services', 'reservation_off', 'reservation_hours', 'reservation_areas', 'content_groups', 'member_group_links', 'member_groups']; // the bookings and reservations themselves stay: personal data of this site's customers
 
     /** The rows a site import ADDS to the owner's shared tables (never empties them): ids are new, public ids that are taken get a new one. */
     private const array OWNER_ROWS = ['media_folders', 'media', 'components', 'facts'];
@@ -578,7 +578,7 @@ final class SiteImport
             'booking_staff' => self::bookingStaff($r),
             'booking_staff_services' => ($staff = $this->ref('booking_staff', $r['staff_id'] ?? null)) > 0 && ($service = $this->ref('booking_services', $r['service_id'] ?? null)) > 0 ? ['staff_id' => $staff, 'service_id' => $service] : null,
             'booking_hours' => $this->bookingHours($r),
-            'booking_off' => $this->bookingOff($r),
+            'booking_off' => $this->bookingOff($r), 'reservation_areas', 'reservation_hours', 'reservation_off' => $this->reservationRow($table, $r),
             'blueprints' => self::blueprint($r),
             'notice_log' => $this->noticeLogRow($r),
             'notebook' => self::note($r),

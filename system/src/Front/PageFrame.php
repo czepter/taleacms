@@ -165,6 +165,9 @@ final class PageFrame
         if (!str_contains($html, ' data-carousel') && !str_contains($html, ' data-slideshow')) { // image/slider.js only with a carousel or a gallery slideshow
             $html = (string) preg_replace('#<script src="[^"]*/image/slider\.js[^"]*"[^>]*></script>\n?#', '', $html);
         }
+        if (!str_contains($html, ' data-reservation="')) { // image/reservation.js only with the table reservation (Builder\Elements\Reservation)
+            $html = (string) preg_replace('#<script src="[^"]*/image/reservation\.js[^"]*"[^>]*></script>\n?#', '', $html);
+        }
         if (!str_contains($html, ' data-form="')) { // image/forms.js only with a form (Builder\Elements\Form)
             $html = (string) preg_replace('#<script src="[^"]*/image/forms\.js[^"]*"[^>]*></script>\n?#', '', $html);
         }

@@ -25,6 +25,7 @@ final class PageTexts
         'news_list' => ['heading'], 'newsletter_signup' => ['button_text', 'consent'], 'search' => ['placeholder', 'button_text'],
         'member_menu' => ['sign_in_text', 'sign_out_text'], 'enquiry_button' => ['text'], 'form_embed' => ['button_text'],
         'booking' => ['button_text', 'thank_you', 'consent'],
+        'reservation' => ['button_text', 'request_button_text'],
     ];
 
     /** Texts whose empty value is not offered: most pictures have no caption, the others have nothing or a default of their own. */

@@ -79,7 +79,7 @@ final class Kernel
     /**
      * Multisite (docs/specs/multisite.md): the state of the site this host belongs to. Paused: visitors get a 503 (signed-in people, the
      * whole-site preview, signed page links and unsubscribing pass). Archived: a 301 to the site it points at, else read-only: every request that is not
-     * GET or HEAD answers 403, except the page password, unsubscribing and cancelling a booking (reading, or withdrawing consent). No GET route writes
+     * GET or HEAD answers 403, except the page password, unsubscribing and cancelling a booking or a reservation (reading, or withdrawing consent). No GET route writes
      * (confirmations, unsubscribing and choosing a time only show a button; the POST does the work). The probe, cron, Claude (the connection and its upload links) and OAuth answer in every state; the administration has its own kernel.
      */
     private function siteLifecycle(): ?Response
@@ -104,7 +104,7 @@ final class Kernel
         return $this->statusPage(t('This site is not public yet'), 503, ['Retry-After' => '3600', 'X-Robots-Tag' => 'noindex']);
     }
 
-    /** Deny by default: a write on an archived site passes only when it unlocks a page, unsubscribes or cancels a booking. */
+    /** Deny by default: a write on an archived site passes only when it unlocks a page, unsubscribes or cancels a booking or a reservation. */
     private function archivedMayWrite(\Talea\Core\Request $r): bool
     {
         if (in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
@@ -113,7 +113,7 @@ final class Kernel
 
         return $r->isPost() && ($r->post('tl_page_password') !== ''
             || self::unsubscribing($r)
-            || preg_match('#^/_booking/cancel/[a-f0-9]{32}$#', $r->path()) === 1);
+            || preg_match('#^/_(?:booking|reservation)/cancel/[a-f0-9]{32}$#', $r->path()) === 1);
     }
 
     /**
@@ -264,6 +264,8 @@ final class Kernel
         // only while the Bookings feature is on (3.2); the cancel page and the .ics file keep working when it is switched off,
         // so people who booked can still cancel or add the appointment to their calendar (3.2.3)
         $bookingsOn = fn (App $app): bool => \Talea\Core\Booking::isOn($app->settings());
+        // table reservations (Front\Reservation): the same split as bookings – the guest's page and the .ics file of a mailed link keep working when it is off
+        $reservationsOn = fn (App $app): bool => \Talea\Core\Reservations::isOn($app->settings());
         // subscribe: sign-up from the element (only with Newsletter enabled); confirmation and unsubscribe by a link from the
         // e-mail always work – even after the extension is disabled, unsubscribing from already sent e-mails must work
         $subscribe = fn (App $app): bool => $app->request->get('confirm') !== '' || $app->request->get('unsubscribe') !== '' || Extensions::isEnabled($app->settings(), 'newsletter_signup');
@@ -314,6 +316,10 @@ final class Kernel
             ->add('ANY', '/_booking/cancel/' . $token, [Endpoints::class, 'bookingCancel'])
             ->add('ANY', '/_booking/choose/' . $token, [Endpoints::class, 'bookingChoose'])
             ->add('ANY', '/_booking/ics/' . $token, [Endpoints::class, 'bookingIcs'])
+            ->add('POST', '/_reservation', [Endpoints::class, 'reservation'], $reservationsOn, 'extension:reservations')
+            ->add('ANY', '/_reservation/{what:days|times}', [Endpoints::class, 'reservationAvailability'], $reservationsOn, 'extension:reservations')
+            ->add('ANY', '/_reservation/cancel/' . $token, [Endpoints::class, 'reservationGuest'])
+            ->add('ANY', '/_reservation/ics/' . $token, [Endpoints::class, 'reservationIcs'])
             ->add('ANY', '/_course/{token:[a-f0-9]{64}}/{n:[1-3]}', [Endpoints::class, 'courseSeat']) // a seat in another course after one was cancelled (Core\Registrations)
             ->add('ANY', '/health', [Endpoints::class, 'health'])
             ->add('ANY', '/tasks', [Endpoints::class, 'tasks'])

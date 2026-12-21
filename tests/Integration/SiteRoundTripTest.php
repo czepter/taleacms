@@ -35,7 +35,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
         // personal data of visitors and customers, and what belongs to them
         'enquiries' => 'personal data', 'form_steps' => 'personal data', 'form_links' => 'personal data (a link names its person)', 'bookings' => 'personal data',
         'booking_proposals' => 'personal data', 'reservations' => 'personal data',
-        'reservation_areas' => 'table reservations set-up: not part of the archive yet', 'reservation_hours' => 'as reservation_areas', 'reservation_off' => 'as reservation_areas', 'subscribers' => 'personal data', 'subscription_queue' => 'personal data', 'newsletters' => 'mailings to subscribers',
+        'subscribers' => 'personal data', 'subscription_queue' => 'personal data', 'newsletters' => 'mailings to subscribers',
         'newsletter_queue' => 'mailings to subscribers', 'members' => 'personal data (accounts are invited again)', 'member_group_links' => 'personal data',
         'member_tokens' => 'secrets', 'member_sessions' => 'secrets', 'consents' => 'personal data', 'draft_comments' => 'comments of reviewers on drafts', 'mail' => 'the mail queue',
         'suppressions' => 'fingerprints of erased and unsubscribed people: never exported, never cloned',
@@ -227,6 +227,17 @@ final class SiteRoundTripTest extends DatabaseTestCase
         $db->insert('booking_hours', ['staff_id' => $staff, 'service_id' => null, 'weekday' => 1, 'time_from' => '09:00', 'time_to' => '17:00']);
         $db->insert('booking_hours', ['staff_id' => $staff, 'service_id' => $service, 'weekday' => 2, 'time_from' => '10:00', 'time_to' => '12:00']);
         $db->insert('booking_off', ['staff_id' => $staff, 'off_from' => date('Y-m-d H:i:00', strtotime('+3 days')), 'off_to' => date('Y-m-d H:i:00', strtotime('+4 days')), 'note' => 'Away']);
+
+        // table reservations: the set-up goes along, the reservations themselves never do
+        $area = $db->insert('reservation_areas', ['name' => 'Terrace', 'active' => 1, 'capacity' => 24, 'max_per_slot' => 3, 'slot_step_min' => 30, 'duration_min' => 100, 'min_party' => 2, 'max_party' => 10,
+            'confirm_from_party' => 8, 'lead_min' => 90, 'horizon_days' => 45, 'cancel_hours' => 3, 'phone_required' => 1, 'sort_order' => 4, 'notify_email' => 'host@example.test', 'notify' => 0]);
+        $area2 = $db->insert('reservation_areas', ['name' => 'Bar', 'active' => 0, 'capacity' => 8, 'confirm_from_party' => null, 'sort_order' => 5]);
+        $db->insert('reservation_hours', ['area_id' => $area, 'weekday' => 5, 'time_from' => '11:30', 'time_to' => '14:30']);
+        $db->insert('reservation_hours', ['area_id' => $area, 'weekday' => 5, 'time_from' => '17:00', 'time_to' => '24:00']);
+        $db->insert('reservation_off', ['area_id' => $area, 'off_from' => date('Y-m-d H:i:00', strtotime('+5 days')), 'off_to' => date('Y-m-d H:i:00', strtotime('+6 days')), 'note' => 'Private party']);
+        $db->insert('reservation_off', ['area_id' => null, 'off_from' => date('Y-m-d H:i:00', strtotime('+9 days')), 'off_to' => date('Y-m-d H:i:00', strtotime('+10 days')), 'note' => 'Holiday']);
+        $db->insert('reservations', ['area_id' => $area2, 'starts_at' => '2030-01-01 19:00:00', 'ends_at' => '2030-01-01 20:30:00', 'party_size' => 2, 'name' => 'Eva', 'email' => 'eva@example.test', 'status' => 'confirmed',
+            'token_hash' => hash('sha256', 'rt-token'), 'created_at' => '2026-10-01 10:00:00']);
 
         // a component, a form record, a library section, a page template
         $component = $db->insert('components', ['name' => 'Hero', 'properties' => '[]', 'site_id' => 1, 'kit_key' => null, 'updated_at' => $now,

@@ -414,6 +414,19 @@ passed it can no longer be accepted; you can still propose other times or declin
 its time and every proposed one, as *expired without an answer*: the customer gets no e-mail, and the monthly report counts it on
 its own. **Book an appointment** on an enquiry opens a new booking with the sender's name, e-mail and phone filled in.
 
+**Table reservations.** The feature **Table reservations** (off by default) is for restaurants and bars. Under **Reservations → Areas**
+(administrators) you set up each room, terrace or bar: the seats at the same time, the grid (15, 30 or 60 minutes), how long a table
+is held, opening hours per weekday with several shifts, days off, the longest party that can reserve online, the lead time, the
+horizon, the cancel deadline and from which party size a reservation is a request you answer. Put the **Table reservation**
+element on a page: a guest chooses the party, the day and a time, gives name and e-mail and gets the confirmation with a
+cancel link and a calendar file; a full time stays visible and says so, and the form works without JavaScript. A request is held
+until the earlier of 48 hours and two hours before the table, then it closes as expired and the guest is told. The **day list**
+under **Reservations** shows one day with how full it is; the team marks who came or did not (with an undo), cancels, edits, accepts or
+declines requests (the open ones of all days are listed on top) and enters a reservation taken by phone or at the door, with a
+warning before a full time is overbooked. The texts are under **Settings → Messages**. With the Reservations section Claude can read
+the free times and the reservations (personal data, every read is logged), enter one, accept a request or cancel (each e-mails the
+guest, so it takes two steps) and, for administrators, set up the areas.
+
 Submitted messages are in **Enquiries → Inbox**: status (new, read, waiting for the customer, resolved), reply by email, CSV export. A deleted enquiry
 goes to the **Trash** tab of the inbox and can be restored for 30 days; then it is deleted for good with its attachments. **Enquiries → Forms**
 lists every form of the site – on which page, site part, pop-up or item template it stands, whether it is published or only in a
@@ -635,7 +648,7 @@ be changed over the connection.
 A form sent without a choice always gets drafts only. The consent screen stands on its own (no menu, no Publish bar).
 Existing connections keep the access they were given.
 
-**Two steps for e-mails and erasing.** Whatever sends an e-mail to people (booking answers, course registrations, a course
+**Two steps for e-mails and erasing.** Whatever sends an e-mail to people (booking answers, reservations, course registrations, a course
 cancellation, a newsletter, a form link sent by e-mail) or erases something for good (personal data, a file, a collection,
 an enquiry, an undone Claude session) takes two calls. The first answers with a short code and does nothing; Claude shows you
 exactly what would happen and asks. Only after your yes does it repeat the same call with the code, which works once, for ten

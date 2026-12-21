@@ -47,7 +47,7 @@ final class MessagesTest extends TestCase
 
     public function testCatalogueIsComplete(): void
     {
-        $this->assertCount(24, Messages::CATALOGUE);
+        $this->assertCount(40, Messages::CATALOGUE);
         foreach (Messages::CATALOGUE as $id => $m) {
             $this->assertNotSame('', Messages::template($id, 'body'), $id);
             $this->assertSame($m['kind'] === 'mail', Messages::template($id, 'subject') !== '', $id);

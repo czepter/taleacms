@@ -161,6 +161,22 @@
             "openWorldHint": false
         }
     },
+    "cancel_reservation": {
+        "parameters": {
+            "action": "string",
+            "confirm": "boolean",
+            "confirmation": "string",
+            "id": "string"
+        },
+        "required": [
+            "id"
+        ],
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": true,
+            "openWorldHint": false
+        }
+    },
     "check_site_domain": {
         "parameters": {
             "host": "string",
@@ -201,6 +217,22 @@
         "parameters": {
             "confirm": "boolean",
             "confirmation": "string",
+            "id": "string"
+        },
+        "required": [
+            "id"
+        ],
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
+    "confirm_reservation": {
+        "parameters": {
+            "confirm": "boolean",
+            "confirmation": "string",
+            "force": "boolean",
             "id": "string"
         },
         "required": [
@@ -367,6 +399,35 @@
         },
         "required": [
             "title"
+        ],
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
+    "create_reservation": {
+        "parameters": {
+            "area": "string",
+            "confirm": "boolean",
+            "confirmation": "string",
+            "date": "string",
+            "email": "string",
+            "force": "boolean",
+            "language": "string",
+            "name": "string",
+            "note": "string",
+            "notify_guest": "boolean",
+            "party": "integer",
+            "phone": "string",
+            "source": "string",
+            "time": "string"
+        },
+        "required": [
+            "date",
+            "time",
+            "party",
+            "name"
         ],
         "annotations": {
             "readOnlyHint": false,
@@ -1533,6 +1594,23 @@
             "openWorldHint": false
         }
     },
+    "list_reservations": {
+        "parameters": {
+            "area": "string",
+            "date": "string",
+            "from": "string",
+            "limit": "integer",
+            "search": "string",
+            "status": "string",
+            "to": "string"
+        },
+        "required": [],
+        "annotations": {
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
     "list_saved_replies": {
         "parameters": {
             "language": "string"
@@ -1845,6 +1923,19 @@
         ],
         "annotations": {
             "readOnlyHint": false,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
+    "reservation_availability": {
+        "parameters": {
+            "area": "string",
+            "date": "string",
+            "party": "integer"
+        },
+        "required": [],
+        "annotations": {
+            "readOnlyHint": true,
             "destructiveHint": false,
             "openWorldHint": false
         }
@@ -2290,6 +2381,37 @@
         "required": [
             "from"
         ],
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    },
+    "save_reservation_area": {
+        "parameters": {
+            "active": "boolean",
+            "add_days_off": "array",
+            "cancel_hours": "integer",
+            "capacity": "integer",
+            "confirm_from_party": "integer",
+            "duration_min": "integer",
+            "force": "boolean",
+            "horizon_days": "integer",
+            "hours": "object",
+            "id": "string",
+            "lead_min": "integer",
+            "max_party": "integer",
+            "max_per_slot": "integer",
+            "min_party": "integer",
+            "name": "string",
+            "notify": "boolean",
+            "notify_email": "string",
+            "phone_required": "boolean",
+            "remove_days_off": "array",
+            "slot_step_min": "integer",
+            "sort_order": "integer"
+        },
+        "required": [],
         "annotations": {
             "readOnlyHint": false,
             "destructiveHint": false,

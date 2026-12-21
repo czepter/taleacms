@@ -28,6 +28,20 @@ final class ExtensionsTest extends TestCase
             (bool) preg_match((new \ReflectionClassConstant(\Talea\Mcp\Tools::class, 'MCP_SETTINGS'))->getValue(), 'stats'), isset(\Talea\Core\Settings::DEFAULTS['stats'])], '3.2: Statistics have one switch – the feature; the old setting is not read, not saved by the Analytics tab and still accepted over MCP');
     }
 
+    /** TALEA-52: the reservation tools follow the Reservations feature – hidden from the list and refused while it is off, and every handler asks for the feature and the section. */
+    public function testReservationToolsFollowTheFeature(): void
+    {
+        $tools = ['reservation_availability', 'list_reservations', 'save_reservation_area', 'create_reservation', 'confirm_reservation', 'cancel_reservation'];
+        $this->assertSame(['reservations'], array_values(array_unique(array_map(fn (string $tool): string => \Talea\Mcp\Catalog::extension($tool), $tools))), 'every reservation tool names the extension');
+        $this->assertSame([], array_values(array_intersect($tools, \Talea\Mcp\Catalog::ESSENTIALS)), 'not part of the essentials');
+        $this->assertSame(['read', 'read', 'write', 'write', 'write', 'destructive'], array_map(fn (string $tool): string => \Talea\Mcp\Catalog::access($tool), $tools));
+        $source = (string) file_get_contents(TALEA_SYSTEM . '/src/Mcp/Handlers/ReservationTools.php');
+        $this->assertSame(5, substr_count($source, '$this->requireReservations('), 'availability, list, set-up, create and reservationToAnswer (confirm, cancel) check the feature and the section');
+        $this->assertSame(2, substr_count($source, '$this->reservationToAnswer('), 'confirm and cancel');
+        $this->assertTrue(\Talea\Core\Reservations::isOn(FakeSettings::site(['extensions' => 'news,reservations'])));
+        $this->assertFalse(\Talea\Core\Reservations::isOn(FakeSettings::site(['extensions' => 'news,claude'])));
+    }
+
     /** An imported site keeps the default of a feature its archive does not name, and the choice of one it names. */
     public function testImportedFeatures(): void
     {

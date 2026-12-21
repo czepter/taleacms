@@ -57,6 +57,7 @@ final class Scheduler
         'agent_runs' => [3600, 'any', 'Scheduled Claude runs: noticing runs nobody picked up'],
         'booking_reminders' => [3600, 'any', 'Online booking: reminders before the appointment'],
         'registration_reminders' => [3600, 'any', 'Course registration: reminder of unanswered requests'],
+        'reservation_requests' => [300, 'any', 'Table reservations: requests that ran out without an answer'],
         'import_recheck' => [0, 'any', 'Imported content checked again with today\'s sanitizers'],
         'media_staging' => [3600, 'any', 'Files waiting for approval: public with the content that uses them, deleted after 30 days'],
         'search_index' => [60, 'any', 'Site search: pages, items and news not indexed yet'],
@@ -160,6 +161,7 @@ final class Scheduler
             'agent_runs' => fn (App $app): string => 'missed ' . AgentSchedules::markMissed($app),
             'booking_reminders' => fn (App $app): string => Booking::remind($app),
             'registration_reminders' => fn (App $app): string => Registrations::remind($app),
+            'reservation_requests' => fn (App $app): string => ReservationFlow::run($app),
             'media_staging' => fn (App $app): string => MediaStaging::cleanup($app->db()),
             'search_index' => fn (App $app, string $source): string => 'indexed ' . Search::complete($app->db(), $source === 'cron' ? 300 : 50), // a slice a minute, also without cron
             'page_cache' => fn (App $app, string $source): string => \Talea\Front\Cache::maintain($app, $source === 'cron' ? 20.0 : 0.0), // a visit only checks the day

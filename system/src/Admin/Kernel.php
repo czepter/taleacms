@@ -115,6 +115,7 @@ final class Kernel
         Modules\Enquiries::class,
         Modules\Forms::class,
         Modules\Bookings::class,
+        Modules\Reservations::class,
         Modules\Members::class,
         Modules\Newsletters::class,
         Modules\Subscribers::class,
@@ -277,6 +278,7 @@ final class Kernel
         $counts = array_intersect_key([
             'enquiries' => "(SELECT COUNT(*) FROM {enquiries} WHERE status = 0 AND category <> 'spam' AND deleted_at IS NULL)",
             'bookings' => '(SELECT COUNT(*) FROM {bookings} WHERE ' . \Talea\Core\BookingRequests::WAITING . ')',
+            'reservations' => "(SELECT COUNT(*) FROM {reservations} WHERE status = 'pending' AND hold_until > NOW() AND starts_at > NOW())", // the same as ReservationDay::openRequests()
         ], $modules);
         if ($counts === []) {
             return [];

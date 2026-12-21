@@ -205,6 +205,13 @@ final class Catalog
         'confirm_booking' => ['write', ''],
         'decline_booking' => ['destructive', ''],
         'propose_booking_times' => ['write', ''],
+        // Table reservations (TALEA-52): hidden and refused while the extension is off; the section and the administrator are asked by the handler
+        'reservation_availability' => ['read', 'reservations'],
+        'list_reservations' => ['read', 'reservations'],
+        'save_reservation_area' => ['write', 'reservations'],
+        'create_reservation' => ['write', 'reservations'],
+        'confirm_reservation' => ['write', 'reservations'],
+        'cancel_reservation' => ['destructive', 'reservations'],
         'list_sites' => ['read', 'fleet'],
         'get_site' => ['read', 'fleet'],
         'fleet_calendar' => ['read', 'fleet'],
@@ -262,7 +269,7 @@ final class Catalog
      * Writes that send something to a person (an e-mail to a customer or a test newsletter): the runner treats them like a
      * destructive tool – nothing can take a sent e-mail back – although their access is "write" (update_request: draft, but status done e-mails the requester).
      */
-    public const array SENDS = ['send_test_newsletter', 'create_form_link', 'confirm_booking', 'propose_booking_times', 'update_request', 'update_registration', 'cancel_course'];
+    public const array SENDS = ['send_test_newsletter', 'create_form_link', 'confirm_booking', 'propose_booking_times', 'create_reservation', 'confirm_reservation', 'update_request', 'update_registration', 'cancel_course'];
 
     /**
      * The tools of the owner's sites: listed and callable only with TALEA_MULTISITE (Core\Sites::enabled()), like the tools of an

@@ -334,6 +334,35 @@ final class Endpoints
         return (new Booking($this->app))->ics($token) ?? $this->kernel->notFound();
     }
 
+    /** POST /_reservation: the table reservation itself */
+    public function reservation(): Response
+    {
+        return (new Reservation($this->app, $this->frame))->process();
+    }
+
+    /** /_reservation/days and /_reservation/times: the free days and times as JSON */
+    public function reservationAvailability(string $what): Response
+    {
+        return (new Reservation($this->app))->availability($what);
+    }
+
+    /** /_reservation/cancel/<token>: the guest's page (the state, the calendar file, cancelling, withdrawing a request); never cached, no referrer */
+    public function reservationGuest(string $token): Response
+    {
+        [$heading, $content, $status] = (new Reservation($this->app))->guestPage($token);
+        $this->frame->context()->types['button'] = true;
+        $this->frame->context()->types['reservation'] = true;
+        $page = $this->frame->page($heading, '<header class="listing-header"><h1>' . e($heading) . '</h1></header>' . $content . '<p><a href="' . e($this->app->url('')) . '">' . e(t('Back to the home page')) . '</a></p>', ['noindex' => true], $status);
+
+        return new Response($page->body, $page->status, $page->headers + ['Cache-Control' => 'private, no-store', 'Referrer-Policy' => 'no-referrer']);
+    }
+
+    /** /_reservation/ics/<token>: the reservation as an .ics file */
+    public function reservationIcs(string $token): Response
+    {
+        return (new Reservation($this->app))->ics($token) ?? $this->kernel->notFound();
+    }
+
     /** /health */
     public function health(): Response
     {

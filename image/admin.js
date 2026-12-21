@@ -74,6 +74,8 @@
 			confirmDialog.querySelector('[data-no]').addEventListener('click', function () { confirmDialog.close(); });
 		}
 		confirmDialog.querySelector('p').textContent = text;
+		// the button that refuses says what it does too ("Keep", "Back") when the button names it: data-confirm-no="Keep"
+		confirmDialog.querySelector('[data-no]').textContent = (button && button.getAttribute('data-confirm-no')) || T('Cancel');
 		// the confirming button says what it does ("Delete", "Disconnect") and is red for a dangerous action (3.1.1)
 		var yes = confirmDialog.querySelector('[data-yes]'), label = button && button.tagName === 'BUTTON' ? button.textContent.trim() : '';
 		yes.textContent = label !== '' && label.length <= 40 ? label : T('Yes, do it');
@@ -333,6 +335,15 @@
 		var header = table.tHead && table.tHead.rows[0];
 		if (!row || !header || row.cells.length !== header.cells.length) { return; }
 		Array.prototype.forEach.call(row.cells, function (cell, i) { if (cell.classList.contains('number')) { header.cells[i].classList.add('number'); } });
+	});
+
+	// a notice that goes away by itself (the undo of a no-show): data-autohide="milliseconds"; it stays while the focus is in it
+	document.querySelectorAll('[data-autohide]').forEach(function (notice) {
+		var hide = function () {
+			if (notice.contains(document.activeElement)) { setTimeout(hide, 2000); return; }
+			notice.hidden = true;
+		};
+		setTimeout(hide, parseInt(notice.getAttribute('data-autohide'), 10) || 8000);
 	});
 
 	document.addEventListener('change', function (e) {
