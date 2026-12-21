@@ -478,7 +478,7 @@ final class RestoreGuard
      */
     private static function addresses(Db $site): iterable
     {
-        foreach ([['enquiries', 'email'], ['subscribers', 'email'], ['form_links', 'email'], ['bookings', 'email'], ['members', 'email']] as [$table, $column]) {
+        foreach ([['enquiries', 'email'], ['subscribers', 'email'], ['form_links', 'email'], ['bookings', 'email'], ['reservations', 'email'], ['members', 'email']] as [$table, $column]) {
             if ($site->tableExists($table)) {
                 foreach ($site->run('SELECT DISTINCT ' . $column . ' FROM {' . $table . '}')->fetchAll(PDO::FETCH_COLUMN) as $address) {
                     yield (string) $address;

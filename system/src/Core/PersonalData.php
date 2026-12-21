@@ -13,7 +13,7 @@ namespace Talea\Core;
  *  - Found: enquiries with the address as the sender or as the whole value of a field (not an address that merely contains it, and not a
  *    note that mentions it), the subscription and its pending
  *    sync to the mailing service, e-mails still in the outgoing queue, testimonial requests, bookings of appointments
- *    (3.0, Core\Booking), the member account of the site's member login (Core\Members), and an account of the administration
+ *    (3.0, Core\Booking), table reservations (Core\Reservations), the member account of the site's member login (Core\Members), and an account of the administration
  *    (shown only – accounts are removed in Users, never here).
  *  - Erasing deletes the enquiries with their attachments, the subscriber with the newsletter queue rows, the pending
  *    e-mails and the testimonial requests; when a mailing service is connected, the address is also removed there
@@ -65,7 +65,7 @@ final class PersonalData
     /**
      * Everything the site keeps about the address.
      *
-     * @return array{enquiries: list<array<string, mixed>>, subscriber: ?array<string, mixed>, sync: list<array<string, mixed>>, mail: list<array<string, mixed>>, testimonials: list<array<string, mixed>>, bookings: list<array<string, mixed>>, member: ?array<string, mixed>, account: ?array<string, mixed>}
+     * @return array{enquiries: list<array<string, mixed>>, subscriber: ?array<string, mixed>, sync: list<array<string, mixed>>, mail: list<array<string, mixed>>, testimonials: list<array<string, mixed>>, bookings: list<array<string, mixed>>, reservations: list<array<string, mixed>>, member: ?array<string, mixed>, account: ?array<string, mixed>}
      */
     public static function find(Db $db, string $email): array
     {
@@ -75,6 +75,12 @@ final class PersonalData
             $bookings = $db->all('SELECT b.id, b.public_id, b.starts_at, b.ends_at, b.name, b.email, b.phone, b.note, b.status, b.created_at, s.name AS service, p.name AS staff FROM {bookings} b LEFT JOIN {booking_services} s ON s.id = b.service_id LEFT JOIN {booking_staff} p ON p.id = b.staff_id WHERE LOWER(b.email) = ? ORDER BY b.id', [$email]);
         } catch (\Throwable) {
             $bookings = []; // before the 3.0 migration
+        }
+
+        try {
+            $reservations = $db->all('SELECT r.id, r.public_id, r.starts_at, r.ends_at, r.party_size, r.name, r.email, r.phone, r.note, r.status, r.created_at, a.name AS area FROM {reservations} r LEFT JOIN {reservation_areas} a ON a.id = r.area_id WHERE LOWER(r.email) = ? ORDER BY r.id', [$email]);
+        } catch (\Throwable) {
+            $reservations = []; // before the reservations migration
         }
 
         try {
@@ -96,6 +102,7 @@ final class PersonalData
             'mail' => $db->all('SELECT mail_id, subject, created_at, sent_at FROM {mail} WHERE LOWER(recipient) = ? ORDER BY mail_id', [$email]),
             'testimonials' => $db->all('SELECT id, enquiry_id, created_at, used_at, item_id, consent FROM {form_links} WHERE LOWER(email) = ? ORDER BY id', [$email]),
             'bookings' => $bookings,
+            'reservations' => $reservations,
             'member' => $member,
             'account' => $db->one('SELECT user_id, name, email FROM {users} WHERE LOWER(email) = ?', [$email]),
         ];
@@ -111,6 +118,7 @@ final class PersonalData
             'mail' => count($found['mail']),
             'testimonials' => count($found['testimonials']),
             'bookings' => count($found['bookings']),
+            'reservations' => count($found['reservations']),
             'member' => $found['member'] !== null ? 1 : 0,
             'account' => $found['account'] !== null ? 1 : 0,
         ];
@@ -209,7 +217,7 @@ final class PersonalData
     private static function olderThan(array $found, string $at): array
     {
         $old = static fn (array $row): bool => (string) ($row['created_at'] ?? '') <= $at;
-        foreach (['enquiries', 'sync', 'mail', 'testimonials', 'bookings'] as $kind) {
+        foreach (['enquiries', 'sync', 'mail', 'testimonials', 'bookings', 'reservations'] as $kind) {
             $found[$kind] = array_values(array_filter($found[$kind], $old));
         }
         foreach (['subscriber', 'member'] as $kind) {
@@ -251,6 +259,9 @@ final class PersonalData
         }
         foreach (array_column($found['bookings'], 'id') as $id) {
             $db->delete('bookings', ['id' => (int) $id]); // upcoming ones too – the person asked to be forgotten
+        }
+        foreach (array_column($found['reservations'], 'id') as $id) {
+            $db->delete('reservations', ['id' => (int) $id]);
         }
         if ($found['member'] !== null) {
             $db->delete('members', ['member_id' => (int) $found['member']['member_id']]); // sessions, sign-in links and group memberships go with it

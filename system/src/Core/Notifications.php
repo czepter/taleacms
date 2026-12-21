@@ -57,6 +57,8 @@ final class Notifications
         Jobs::purgeApplications($app); // applications to job openings first: they usually have a shorter retention (2.11)
         \Talea\Admin\Modules\Enquiries::deleteExpired($app);
         Booking::purge($app); // bookings follow the same retention (3.0)
+        Reservations::purge($app); // so do table reservations
+        Reservations::closeExpired($app->db());
         if ($s->int('cookies_log_months') > 0) {
             // records of cookie consents should not be kept forever
             $app->db()->run('DELETE FROM {consents} WHERE created_at < NOW() - INTERVAL ? MONTH', [$s->int('cookies_log_months')]);
