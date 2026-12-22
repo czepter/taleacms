@@ -280,7 +280,7 @@ final class Endpoints
         }
         [$heading, $content] = $subscription->link();
 
-        return $this->frame->page($heading, '<header class="listing-header"><h1>' . e($heading) . '</h1></header>' . $content . '<p><a href="' . e($this->app->url('')) . '">' . e(t('Back to the home page')) . '</a></p>', ['noindex' => true]);
+        return $this->frame->page($heading, '<header class="listing-header"><h1>' . e($heading) . '</h1></header>' . $content . '<p><a href="' . e($this->app->url('')) . '">' . e(t('Back to the home page')) . '</a></p>', ['noindex' => true, 'private' => $subscriptionLink]);
     }
 
     /** POST /form (only with Enquiries on) */
@@ -307,7 +307,7 @@ final class Endpoints
         [$heading, $content, $status] = (new Booking($this->app))->cancelPage($token);
         $this->frame->context()->types['button'] = true;
 
-        return $this->frame->page($heading, '<header class="listing-header"><h1>' . e($heading) . '</h1></header>' . $content . '<p><a href="' . e($this->app->url('')) . '">' . e(t('Back to the home page')) . '</a></p>', ['noindex' => true], $status);
+        return $this->frame->page($heading, '<header class="listing-header"><h1>' . e($heading) . '</h1></header>' . $content . '<p><a href="' . e($this->app->url('')) . '">' . e(t('Back to the home page')) . '</a></p>', ['private' => true], $status);
     }
 
     /** /_course/<token>/<n>: the take-over of a seat in the n-th course offered after a course was cancelled (GET shows a button, POST registers) */
@@ -316,7 +316,7 @@ final class Endpoints
         [$heading, $content, $status] = \Talea\Core\Registrations::takeOverPage($this->app, $token, (int) $n, $this->app->request->isPost());
         $this->frame->context()->types['button'] = true;
 
-        return $this->frame->page($heading, '<header class="listing-header"><h1>' . e($heading) . '</h1></header>' . $content, ['noindex' => true], $status);
+        return $this->frame->page($heading, '<header class="listing-header"><h1>' . e($heading) . '</h1></header>' . $content, ['private' => true], $status);
     }
 
     /** /_booking/choose/<token> */
@@ -325,7 +325,7 @@ final class Endpoints
         [$heading, $content, $status] = (new Booking($this->app))->choosePage($token);
         $this->frame->context()->types['button'] = true;
 
-        return $this->frame->page($heading, '<header class="listing-header"><h1>' . e($heading) . '</h1></header>' . $content . '<p><a href="' . e($this->app->url('')) . '">' . e(t('Back to the home page')) . '</a></p>', ['noindex' => true], $status);
+        return $this->frame->page($heading, '<header class="listing-header"><h1>' . e($heading) . '</h1></header>' . $content . '<p><a href="' . e($this->app->url('')) . '">' . e(t('Back to the home page')) . '</a></p>', ['private' => true], $status);
     }
 
     /** /_booking/ics/<token>: the appointment as an .ics file */
@@ -352,9 +352,8 @@ final class Endpoints
         [$heading, $content, $status] = (new Reservation($this->app))->guestPage($token);
         $this->frame->context()->types['button'] = true;
         $this->frame->context()->types['reservation'] = true;
-        $page = $this->frame->page($heading, '<header class="listing-header"><h1>' . e($heading) . '</h1></header>' . $content . '<p><a href="' . e($this->app->url('')) . '">' . e(t('Back to the home page')) . '</a></p>', ['noindex' => true], $status);
 
-        return new Response($page->body, $page->status, $page->headers + ['Cache-Control' => 'private, no-store', 'Referrer-Policy' => 'no-referrer']);
+        return $this->frame->page($heading, '<header class="listing-header"><h1>' . e($heading) . '</h1></header>' . $content . '<p><a href="' . e($this->app->url('')) . '">' . e(t('Back to the home page')) . '</a></p>', ['private' => true], $status);
     }
 
     /** /_reservation/ics/<token>: the reservation as an .ics file */

@@ -97,7 +97,7 @@ final class ReservationGuestFlowTest extends SiteTestCase
         $this->assertStringContainsString('plain@example.cz', $page->body);
         $this->assertStringContainsString('/_reservation/ics/' . $token, $page->body);
         $this->assertStringContainsString('Cancel reservation', $page->body);
-        $this->assertSame('no-referrer', $page->headers['referrer-policy'] ?? '');
+        $this->assertSame('same-origin', $page->headers['referrer-policy'] ?? '');
         $this->assertStringContainsString('no-store', $page->headers['cache-control'] ?? '');
         $this->assertStringContainsString('noindex', $page->body);
         $this->assertSame('confirmed', $this->q("SELECT status FROM tl_reservations WHERE email = 'plain@example.cz'"), 'opening the link cancels nothing');

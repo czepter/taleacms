@@ -707,7 +707,7 @@ final class Kernel
         if (($refused = \Talea\Extension\Registry::runNotFound($this->app, $path)) !== null) {
             return $refused; // an add-on answers instead of the 404 page (the firewall: the fifth probe blocks the address)
         }
-        if ($path !== '' && $this->app->request->get('part') === '' && !\Talea\Core\NotFound::isBot($path) && mb_check_encoding($path, 'UTF-8')) {
+        if ($path !== '' && $this->app->request->get('part') === '' && !\Talea\Core\NotFound::isBot($path) && !\Talea\Core\NotFound::isPrivate($path) && mb_check_encoding($path, 'UTF-8')) {
             try {
                 if ((int) $this->app->db()->value('SELECT COUNT(*) FROM {not_found}') < 2000 || $this->app->db()->value('SELECT 1 FROM {not_found} WHERE path = ?', [$path]) !== null) {
                     $request = $this->app->request;
@@ -748,7 +748,7 @@ final class Kernel
 
     private function notFoundPage(int $status): Response
     {
-        return $this->frame->page(t('Page not found'), $this->frame->view->render('not-found', ['url' => $this->app->url(...), 'pages' => $this->frame->menuPages(), 'news' => Extensions::isEnabled($this->app->settings(), 'news')]), ['noindex' => true, 'part' => 'not_found'], $status);
+        return $this->frame->page(t('Page not found'), $this->frame->view->render('not-found', ['url' => $this->app->url(...), 'pages' => $this->frame->menuPages(), 'news' => Extensions::isEnabled($this->app->settings(), 'news')]), ['noindex' => true, 'part' => 'not_found', 'private' => \Talea\Core\NotFound::isPrivate($this->app->request->path())], $status);
     }
 
     /**
@@ -851,9 +851,9 @@ final class Kernel
     /**
      * The member pages (Front\MemberArea) in the page frame: nothing here is cached or indexed.
      *
-     * @param array{0: string, 1: string, 2: int} $answer title, HTML, status
+     * @param array{0: string, 1: string, 2: int} $answer title, HTML, status; $private: a member page itself, its address may carry a sign-in token
      */
-    private function gatedPage(array $answer): Response
+    private function gatedPage(array $answer, bool $private = false): Response
     {
         $k = $this->frame->context();
         $k->types['form'] = true; // the form styles
@@ -861,7 +861,7 @@ final class Kernel
         $k->withoutCache = true;
         $this->frame->gated = true;
 
-        return $this->frame->page($answer[0], $this->frame->view->render('page', ['page' => ['title' => ''], 'intro' => false, 'build' => $answer[1]]), ['build' => true, 'noindex' => true], $answer[2]);
+        return $this->frame->page($answer[0], $this->frame->view->render('page', ['page' => ['title' => ''], 'intro' => false, 'build' => $answer[1]]), ['build' => true, 'noindex' => true, 'private' => $private], $answer[2]);
     }
 
     /** The member login (Core\Members): sign-in link, sign-in, sign-out; $rest is the path after /member. */
@@ -872,7 +872,7 @@ final class Kernel
             return new Response($answer->body, $answer->status, $answer->headers + ['Cache-Control' => 'private, no-store']);
         }
 
-        return $answer === null ? $this->notFound() : $this->gatedPage($answer);
+        return $answer === null ? $this->notFound() : $this->gatedPage($answer, true);
     }
 
     /**

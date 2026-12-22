@@ -55,6 +55,10 @@ final class PageFrame
         $this->view = new View([TALEA_SYSTEM . '/views/front']);
     }
 
+    /**
+     * $meta['private']: the address or query carries a customer's key (booking, reservation, course, form, subscription and member
+     * links). Such a page is never indexed or cached, loads no third-party or operator code and sends its address to no other site (same-origin: the own forms still know where they were sent from).
+     */
     public function page(string $title, string $content, array $meta = [], int $status = 200): Response
     {
         if ($this->pastEnd) {
@@ -63,6 +67,10 @@ final class PageFrame
             return $this->kernel->notFound();
         }
         $siteSettings = $this->app->settings();
+        $private = !empty($meta['private']);
+        if ($private) {
+            $meta['noindex'] = true;
+        }
         if ($this->gated) {
             $meta['noindex'] = true; // restricted content and the member pages: never indexed, never cached
         }
@@ -126,11 +134,11 @@ final class PageFrame
             'meta' => $meta + ['main' => false, 'description' => '', 'keywords' => $siteSettings->get('keywords'), 'image' => '', 'type' => 'website', 'noindex' => false],
             'content' => $content,
             // add-ons (3.0) may add to <head> and the end of <body>
-            'head' => $seo->head($title, $meta + ['languages' => $languages], $newsItem) . \Talea\Extension\Registry::applyFilter('head', ''),
+            'head' => $seo->head($title, $meta + ['languages' => $languages], $newsItem) . ($private ? '' : \Talea\Extension\Registry::applyFilter('head', '')),
             // the accessibility toolbar for visitors (2.14) is off by default and tracks nothing
-            'foot' => $seo->foot() . $popups . ($siteSettings->bool('accessibility_toolbar') ? $this->view->render('accessibility') : '')
+            'foot' => $seo->foot($private) . $popups . ($siteSettings->bool('accessibility_toolbar') ? $this->view->render('accessibility') : '')
                 . ($this->editHereUrl !== '' ? '<a class="tl-edit-here" href="' . e($this->editHereUrl) . '">' . e(t('Edit here')) . '</a>' : '')
-                . $commentWidget . \Talea\Extension\Registry::applyFilter('footer', ''),
+                . $commentWidget . ($private ? '' : \Talea\Extension\Registry::applyFilter('footer', '')),
             'pages' => $this->menuPages(),
             'menu' => $this->menu('main'),
             'menu_footer' => $this->menu('footer'),
@@ -171,11 +179,18 @@ final class PageFrame
         if (!str_contains($html, ' data-form="')) { // image/forms.js only with a form (Builder\Elements\Form)
             $html = (string) preg_replace('#<script src="[^"]*/image/forms\.js[^"]*"[^>]*></script>\n?#', '', $html);
         }
-        $html = \Talea\Extension\Registry::applyFilter('page.html', $html); // add-ons (3.0), before the page is cached
+        if (!$private) {
+            $html = \Talea\Extension\Registry::applyFilter('page.html', $html); // add-ons (3.0), before the page is cached
+        }
         // elements with a display condition (date, sign-in) are assembled anew every time – the cache would show them as they
         // were at the moment of saving
         if ($status === 200 && empty($meta['noindex']) && $this->app->request->get('preview') === '' && !($this->context?->withoutCache ?? false)) {
             Cache::save($this->app, $html, $newsItem === null ? null : (int) $newsItem['news_id']);
+        }
+
+        if ($private) {
+            return new Response($html, $status, ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'private, no-store',
+                'Referrer-Policy' => 'same-origin', 'X-Robots-Tag' => 'noindex', 'Content-Security-Policy' => Kernel::PREVIEW_POLICY]);
         }
 
         return $this->gated
