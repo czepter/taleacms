@@ -372,7 +372,8 @@ final class Seo
     {
         $s = $this->app->settings();
         $h = [];
-        if ($s->get('cookies_mode') === 'external' && trim($s->get('cookies_external_code')) !== '') {
+        $private = !empty($meta['private']); // a customer's-key page: nothing third-party or written by the operator (PageFrame::page)
+        if (!$private && $s->get('cookies_mode') === 'external' && trim($s->get('cookies_external_code')) !== '') {
             $h[] = $s->get('cookies_external_code');
         }
         if (!$s->bool('indexing') || $this->isPreview()) {
@@ -469,17 +470,19 @@ final class Seo
             // without image/web.js stay without it; the beacons go to POST /vitals and POST /_view without cookies or identifiers
             $h[] = '<script src="' . e($this->app->url('image/vitals.js')) . '?v=' . $version . '" defer data-vitals="' . e($this->app->url('vitals')) . '"' . Stats::viewAttributes($this->app, (string) ($meta['count_news'] ?? '')) . '></script>';
         }
-        if (\Talea\Core\ErrorReport::browserOnSite()) {
+        if (!$private && \Talea\Core\ErrorReport::browserOnSite()) { // the report names the page's path
             // browser errors of the site's own scripts to the error tracking, only when the operator switched it on
             // (TALEA_ERROR_BROWSER=1): no cookies, no identifiers, the beacon goes to POST /js-error
             $h[] = '<script src="' . e($this->app->url('image/errors.js')) . '?v=' . $version . '" data-errors="' . e($this->app->url('js-error')) . '"></script>';
         }
-        $h[] = $this->analyticsCode();
-        if (trim($s->get('head_code')) !== '') {
-            $h[] = $s->get('head_code');
-        }
-        if (trim((string) ($meta['head_code'] ?? '')) !== '') {
-            $h[] = (string) $meta['head_code']; // this page only, after the code for the whole site (2.3)
+        if (!$private) {
+            $h[] = $this->analyticsCode();
+            if (trim($s->get('head_code')) !== '') {
+                $h[] = $s->get('head_code');
+            }
+            if (trim((string) ($meta['head_code'] ?? '')) !== '') {
+                $h[] = (string) $meta['head_code']; // this page only, after the code for the whole site (2.3)
+            }
         }
 
         return implode("\n", array_filter($h)) . "\n";
@@ -522,12 +525,12 @@ final class Seo
         return $translations === [] ? '' : ' data-texts="' . e((string) json_encode($translations, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) . '"';
     }
 
-    /** Cookie bar of the built-in solution and marketing codes; inserted before </body>. */
-    public function foot(): string
+    /** Cookie bar of the built-in solution and marketing codes; inserted before </body>. A private page gets neither. */
+    public function foot(bool $private = false): string
     {
         $s = $this->app->settings();
         $mode = $s->get('cookies_mode');
-        $marketing = trim(self::pixels($s) . $s->get('marketing_code'));
+        $marketing = $private ? '' : trim(self::pixels($s) . $s->get('marketing_code'));
         $html = $marketing === '' ? '' : self::deferUntilConsent($marketing, $mode);
         if (\Talea\Core\Demo::active()) {
             // the public demo (2.6): a badge that leads to the admin; inline styles, so no site class can hide it
@@ -536,7 +539,7 @@ final class Seo
         }
         // remembering where leads came from needs the visitor's consent to marketing (2.3)
         $hasMarketing = $marketing !== '' || $s->bool('lead_attribution') || $s->get('gtm_id') !== ''; // GTM usually also runs ad tags
-        if ($mode !== 'builtin' || (!$this->usesAnalyticsCookies() && !$hasMarketing)) {
+        if ($private || $mode !== 'builtin' || (!$this->usesAnalyticsCookies() && !$hasMarketing)) {
             return $html;
         }
         $view = new \Talea\Core\View([TALEA_SYSTEM . '/views/front']);

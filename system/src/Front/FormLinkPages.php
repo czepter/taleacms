@@ -57,11 +57,11 @@ final class FormLinkPages
             $label = (string) $link['label'];
             $html = str_replace(['{name}', '{first name}'], [e($label), e((string) strtok($label, ' '))], \Talea\Builder\Renderer::html(\Talea\Builder\Build::fromJson($page['build']), $k));
 
-            return $this->frame->page((string) $page['title'], $this->frame->view->render('page', ['page' => ['title' => ''], 'intro' => false, 'build' => $html]), ['build' => true, 'noindex' => true]);
+            return $this->frame->page((string) $page['title'], $this->frame->view->render('page', ['page' => ['title' => ''], 'intro' => false, 'build' => $html]), ['build' => true, 'private' => true]);
         }
         $html = \Talea\Builder\Renderer::html(\Talea\Builder\FormRecords::definitionBuild(\Talea\Builder\Build::fromJson($form['build'])), $k);
 
-        return $this->frame->page((string) $form['name'], $this->frame->view->render('page', ['page' => ['title' => ''], 'intro' => false, 'build' => $html]), ['build' => true, 'noindex' => true, 'part' => 'form_link']);
+        return $this->frame->page((string) $form['name'], $this->frame->view->render('page', ['page' => ['title' => ''], 'intro' => false, 'build' => $html]), ['build' => true, 'private' => true, 'part' => 'form_link']);
     }
 
     /** The page a form's links open (its address, in the language of the site the visitor is on first), published with a build; null for none. @return array<string, mixed>|null */
@@ -92,6 +92,6 @@ final class FormLinkPages
         $k->withoutCache = true;
         $html = '<div class="tl-form-done" role="status"><p>' . e($text) . '</p>' . ($contact !== '' ? '<ul>' . $contact . '</ul>' : '') . '</div>';
 
-        return $this->frame->page((string) $settings->get('site_name'), $this->frame->view->render('page', ['page' => ['title' => ''], 'intro' => false, 'build' => $html]), ['build' => true, 'noindex' => true, 'part' => 'form_link'], 410);
+        return $this->frame->page((string) $settings->get('site_name'), $this->frame->view->render('page', ['page' => ['title' => ''], 'intro' => false, 'build' => $html]), ['build' => true, 'private' => true, 'part' => 'form_link'], 410);
     }
 }

@@ -32,8 +32,17 @@ final class NotFound
     }
 
     /**
+     * An address under a prefix whose links carry a customer's key (also behind a language prefix). It is never kept among the
+     * addresses not found: a mangled link still carries a working token.
+     */
+    public static function isPrivate(string $path): bool
+    {
+        return preg_match('#^/?(?:' . Language::TAG . '/)?(?:_booking|_reservation|_course|_f|download|mcp/upload|screen|member)/#i', $path) === 1;
+    }
+
+    /**
      * Addresses that still end in 404, were hit repeatedly in the last $days days and were not ignored. On the way, rows
-     * that work again, have a redirect or are bot probes recorded by an older version are removed.
+     * that work again, have a redirect, or are bot probes or private addresses recorded by an older version are removed.
      *
      * @return list<array{path: string, count: int, last_seen_at: string, referrer: string, first_seen_at: ?string}>
      */
@@ -44,7 +53,7 @@ final class NotFound
         $out = [];
         foreach ($db->all('SELECT path, count, last_seen_at, referrer, first_seen_at FROM {not_found} WHERE ignored_at IS NULL AND last_seen_at > NOW() - INTERVAL ? DAY AND count >= ? ORDER BY count DESC, last_seen_at DESC LIMIT 500', [$days, self::HITS]) as $r) {
             $path = (string) $r['path'];
-            if (self::isBot($path) || $audit->resolves('/' . $path)) {
+            if (self::isBot($path) || self::isPrivate($path) || $audit->resolves('/' . $path)) {
                 $db->delete('not_found', ['path' => $path]); // nothing to do about it any more
 
                 continue;
@@ -81,6 +90,10 @@ final class NotFound
         $host = strtolower($parts['host']) . ($port > 0 && $port !== (strtolower($parts['scheme']) === 'https' ? 443 : 80) ? ':' . $port : '');
         $path = (string) ($parts['path'] ?? '');
         $path = $path === '/' ? '' : $path;
+
+        if ($host === strtolower($ownHost) && self::isPrivate($path)) {
+            return '';
+        }
 
         return mb_substr($host === strtolower($ownHost) ? ($path === '' ? '/' : $path) : $host . $path, 0, 255);
     }
