@@ -457,6 +457,8 @@ final class SiteImport
         if ($state['table'] >= count($tables)) {
             $this->db->syncSequences(...array_values(array_diff(self::TABLES, $this->siteMode() ? self::OWNER_ROWS : [])));
             $this->loadIds((string) $state['file']);
+            // the news came before the media they show
+            $this->db->transaction(fn () => MediaUsage::recordNews($this->db, fn (string $id): int => $this->ref('media', $id)));
             $this->applySettings((string) $state['file'], (string) ($state['header']['talea'] ?? ''));
             $state['phase'] = $state['media_total'] > 0 ? 'media' : 'done';
             if ($state['phase'] === 'done') {
@@ -626,35 +628,6 @@ final class SiteImport
         }
 
         return true;
-    }
-
-    /** The second pass over the imported folders: parent_id by the parent's public id; an unknown parent, a cycle or a skipped row leaves the folder at the top level. */
-    private function linkFolders(string $file): void
-    {
-        // streamed and resolved in memory: MediaFolders::move() aggregates every folder per call, far too slow for thousands
-        $parents = [];
-        $exists = array_flip(array_map('intval', array_column($this->db->all('SELECT folder_id FROM {media_folders}'), 'folder_id'))); // a malformed archive may name a row that was skipped: the foreign key would refuse it
-        foreach (new \SplFileObject($file) as $line) {
-            $r = json_decode((string) $line, true);
-            $id = is_array($r) ? $this->ref('media_folders', $r['public_id'] ?? null) : 0;
-            $parent = is_array($r) ? $this->ref('media_folders', $r['parent_id'] ?? null) : 0;
-            if (isset($exists[$id], $exists[$parent]) && $id !== $parent) {
-                $parents[$id] = $parent;
-            }
-        }
-        foreach (array_keys($parents) as $id) {
-            $seen = [];
-            for ($at = $parents[$id]; $at > 0 && !isset($seen[$at]); $at = $parents[$at] ?? 0) {
-                if ($at === $id) {
-                    unset($parents[$id]); // closes a cycle: this folder stays on the top level
-                    break;
-                }
-                $seen[$at] = true;
-            }
-        }
-        foreach ($parents as $id => $parent) {
-            $this->db->update('media_folders', ['parent_id' => $parent], ['folder_id' => $id]);
-        }
     }
 
     /** Remembers a person the archive names (the author of a news item, a person who takes bookings), once. */

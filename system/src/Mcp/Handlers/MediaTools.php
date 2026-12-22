@@ -343,16 +343,18 @@ trait MediaTools
 
             return ['id' => $id, 'path' => $file['image_path'], 'changed' => array_keys($changes)];
         }
-        $usedAt = array_keys(\Talea\Admin\Modules\Media::findUsagesElsewhere($db)[$id] ?? []);
-        if ($usedAt !== [] || $db->value('SELECT 1 FROM {media_usage} WHERE media_id = ? LIMIT 1', [$id]) !== null) {
-            throw new \DomainException('The file is still used on the site' . ($usedAt !== [] ? ': ' . implode(', ', array_slice($usedAt, 0, 5)) : ' (in a news item)') . ' – remove it from there first.');
+        $usedAt = \Talea\Core\MediaUsage::find($db)[$id] ?? [];
+        if ($usedAt !== []) {
+            throw new \DomainException('The file is still used on the site: ' . implode(', ', array_slice($usedAt, 0, 5)) . ' – remove it from there first.');
         }
+        $older = isset(\Talea\Core\MediaUsage::inOlderVersions($db, [$id])[$id]);
         if (!\Talea\Core\Files::remove($file['image_path'], $file['thumb_path'])) {
             throw new \DomainException('The file could not be removed from the server (check the write permissions of the media folder); its entry stays in Media.');
         }
         $db->delete('media', ['media_id' => $id]);
 
-        return ['deleted' => $id, 'path' => $file['image_path']];
+        return ['deleted' => $id, 'path' => $file['image_path']]
+            + ($older ? ['older_versions' => true, 'note' => 'An older version still uses it – without the file, restoring that version leaves an empty place.'] : []);
     }
 
     /** delete_media: the same as update_media */
@@ -371,7 +373,7 @@ trait MediaTools
         return [
             'total' => count($report['without_alt']),
             'images' => array_map(fn (array $o): array => ['id' => (int) $o['media_id'], 'path' => $o['image_path'], 'url' => $base . $this->app->url($o['image_path']),
-                'width' => (int) $o['image_width'], 'height' => (int) $o['image_height'], 'caption' => $o['description'], 'used_in' => $o['used_in'], 'used_in_news' => (int) $o['news_usage']],
+                'width' => (int) $o['image_width'], 'height' => (int) $o['image_height'], 'caption' => $o['description'], 'used_in' => $o['used_in']],
                 array_slice($report['without_alt'], 0, $limit)),
             'next' => count($report['without_alt']) === 0 ? 'Every image has a description.'
                 : 'For each image call update_media with alt: what the image shows in a few words, in the site language (never "image" or the file name). Decorative images get a short neutral description too, since the site reads alt as the image name.',

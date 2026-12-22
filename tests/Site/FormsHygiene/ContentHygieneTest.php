@@ -56,6 +56,37 @@ final class ContentHygieneTest extends SiteTestCase
         $this->assertSame('1', (string) $this->site()->value("SELECT COUNT(*) FROM tl_change_log WHERE module = 'media' AND action = 'deleted'"), 'clean-up: the change is logged');
     }
 
+    public function testTheCleanUpKeepsUsedFilesAndTellsAboutOlderVersions(): void
+    {
+        $byNews = $this->upload('news-text-f16.png');
+        $inGallery = $this->upload('gallery-f16.png');
+        $older = $this->upload('older-version-f16.png');
+        $path = fn (int $id): string => (string) $this->site()->value('SELECT image_path FROM tl_media WHERE media_id = ?', [$id]);
+        $public = fn (int $id): string => $this->site()->publicId('media', $id);
+        $folder = (string) $this->site()->mcpResult('save_media_folder', ['name' => 'Shown in a gallery'])['id'];
+        $this->mcpText('move_media', ['ids' => [$public($inGallery)], 'folder' => $folder]);
+        $page = $this->createPage(['title' => 'Uses files F16']);
+        $this->site()->exec('UPDATE tl_pages SET build = ? WHERE page_id = ?', ['{"v":1,"children":[{"type":"gallery","content":{"folder": "' . $folder . '"}}]}', $page]);
+        $this->site()->exec('INSERT INTO tl_saved_replies (public_id, name, body, language, created_at, updated_at) VALUES (?, ?, ?, ?, NOW(), NOW())', [\Talea\Core\Uuid::v4(), 'Prices', 'See /' . $path($byNews), '']);
+        $this->site()->exec('INSERT INTO tl_build_revisions (page_id, created_at, build) VALUES (?, NOW(), ?)', [$page, '{"src":"' . $path($older) . '"}']);
+
+        $checkbox = static fn (int $id): string => 'name="selected[]" value="' . $public($id) . '" form="cleanup"';
+        $screen = $this->assertPage('/admin.php?module=media&action=cleanup', 200, $checkbox($older), message: 'clean-up: a file only an older version names is offered');
+        $this->assertFalse($screen->contains($checkbox($byNews)), 'clean-up: a file a saved reply links is not offered');
+        $this->assertFalse($screen->contains($checkbox($inGallery)), 'clean-up: a photo of a gallery folder is not offered');
+        $this->assertTrue($screen->contains('data-older-version'), 'clean-up: it says an older version still uses the file');
+
+        $unused = $this->assertPage('/admin.php?module=media&unused=1', 200, pathinfo($path($older), PATHINFO_FILENAME), message: 'Media: the unused view lists the file only an older version names');
+        $this->assertFalse($unused->contains(pathinfo($path($byNews), PATHINFO_FILENAME)), 'Media: the unused view leaves out a file a saved reply links');
+        $this->assertFalse($unused->contains(pathinfo($path($inGallery), PATHINFO_FILENAME)), 'Media: the unused view leaves out a photo of a gallery folder');
+
+        $this->adminPost('/admin.php?module=media&action=bulk', ['bulk' => 'delete', 'back' => 'cleanup', 'selected' => [$public($byNews), $public($inGallery)]], formPage: '/admin.php?module=media&action=cleanup');
+        $this->assertSame('2', (string) $this->site()->value('SELECT COUNT(*) FROM tl_media WHERE media_id IN (?, ?)', [$byNews, $inGallery]), 'clean-up: a forged selection deletes no used file');
+
+        $deleted = (string) ($this->site()->mcpConfirmed('delete_media', ['id' => $public($older)])['result']['content'][0]['text'] ?? '');
+        $this->assertStringContainsString('"older_versions":true', str_replace([' ', "\n"], '', $deleted), 'MCP: delete_media says an older version used the file');
+    }
+
     public function testBulkMoveKeepsFilesAndAnUnknownActionDeletesNothing(): void
     {
         $id = $this->upload('bulk-move-f16.png');

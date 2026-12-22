@@ -297,6 +297,8 @@ final class SiteTransfer
                 $mapped[$table][$column] = ['map' => $people['map'], 'else' => $else];
             }
         }
+        // the hub card is set before the clone, so its file is copied and its path rewritten with the rest
+        $db->update('sites', ['card_image' => (string) $sourceOwnerDb->value('SELECT card_image FROM {sites} WHERE site_id = ?', [(int) $site['source_site_id']])], ['site_id' => (int) $site['site_id']]);
         OwnerClone::copy($db, $new, $source, $sourceOwnerDb, $site, (int) $site['source_site_id'], $mapped, $made);
         // the signing key (links, previews, form signatures) is made again on first use; the connections' credentials are sealed with it, so they follow
         $key = (string) $new->value("SELECT value FROM {settings} WHERE name = 'secret_key'");
@@ -327,7 +329,7 @@ final class SiteTransfer
             $publicId = (string) $old['public_id'];
             $sourceOwnerDb->update('sites', ['public_id' => Uuid::v4()], ['site_id' => (int) $old['site_id']]);
             $db->update('sites', ['public_id' => $publicId, 'status' => $old['status'] === 'trashed' ? 'paused' : (string) $old['status'], 'redirect_to_site_id' => null,
-                'card_summary' => $old['card_summary'], 'card_image' => $old['card_image'], 'show_in_hub' => (bool) $old['show_in_hub'], 'ready_at' => date('Y-m-d H:i:s'), 'transfer_by' => null], ['site_id' => (int) $site['site_id']]);
+                'card_summary' => $old['card_summary'], 'show_in_hub' => (bool) $old['show_in_hub'], 'ready_at' => date('Y-m-d H:i:s'), 'transfer_by' => null], ['site_id' => (int) $site['site_id']]);
             $sourceOwnerDb->update('sites', ['transfer_to' => null, 'name' => mb_substr((string) $old['name'] . ' (transferred to ' . Owners::nameOf($db, $db->ownerPrefix) . ')', 0, 120)], ['site_id' => (int) $old['site_id']]);
             Sites::trash($sourceOwnerDb, (int) $old['site_id']);
             $by = (string) $site['transfer_by'];
@@ -408,7 +410,7 @@ final class SiteTransfer
         $usage = [...($source->tableExists('media_usage') ? array_map('intval', array_column($source->all('SELECT DISTINCT media_id FROM {media_usage}'), 'media_id')) : []), ...OwnerClone::attachmentIds($source)];
         $files = $bytes = 0;
         foreach ($owner->all('SELECT media_id, image_path, thumb_path FROM {media} WHERE staged_at IS NULL ORDER BY media_id') as $row) {
-            if (!isset($found[$row['image_path']]) && !isset($found[$row['thumb_path']]) && !in_array((int) $row['media_id'], $usage, true)) {
+            if (!OwnerClone::isUsed($row, $found, $usage)) {
                 continue;
             }
             foreach (MediaStaging::files((string) $row['image_path'], false) as $file) {

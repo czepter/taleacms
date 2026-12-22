@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use Talea\Builder\Build;
 use Talea\Builder\Collections;
 use Talea\Core\Db;
+use Talea\Core\MediaUsage;
 use Talea\Core\Owners;
 use Talea\Core\Settings;
 use Talea\Core\SiteExport;
@@ -219,6 +220,10 @@ final class SiteRoundTripTest extends DatabaseTestCase
         $db->insert('media', ['image_path' => $photo, 'thumb_path' => '', 'name' => 'Alt text', 'description' => 'Caption', 'author' => 'Photographer', 'folder_id' => $sub,
             'image_width' => 40, 'image_height' => 30, 'image_size' => 1234, 'color' => '#336699', 'focal_point' => '30% 60%', 'created_at' => '2026-10-01 10:00:00', 'source_sha1' => sha1('rt-photo')]);
         $db->insert('media', ['image_path' => 'media/2026/11/rt-price-list.pdf', 'name' => 'Price list', 'created_at' => '2026-10-02 10:00:00']);
+        // a photo only a news text shows
+        imagejpeg($image, TALEA_ROOT . '/media/2026/11/rt-in-news.jpg');
+        self::$files[] = TALEA_ROOT . '/media/2026/11/rt-in-news.jpg';
+        $db->insert('media', ['image_path' => 'media/2026/11/rt-in-news.jpg', 'thumb_path' => '', 'name' => 'In the news', 'created_at' => '2026-10-02 11:00:00']);
 
         // booking set-up (the booking element below points at it)
         $service = $db->insert('booking_services', ['name' => 'Consultation', 'duration_min' => 45, 'buffer_min' => 15, 'price_text' => '[price]', 'description' => 'A talk', 'active' => 1, 'requires_confirmation' => 1, 'sort_order' => 2]);
@@ -270,7 +275,7 @@ final class SiteRoundTripTest extends DatabaseTestCase
         $category = $db->insert('categories', ['name' => 'Stories', 'slug' => 'stories', 'description' => 'All stories', 'weight' => 3]);
         $categoryDe = $db->insert('categories', ['name' => 'Geschichten', 'slug' => 'geschichten', 'description' => '', 'language' => 'de', 'translation_of' => $category]);
         $tag = $db->insert('tags', ['name' => 'Garden', 'slug' => 'garden', 'description' => 'About gardens', 'image' => $photo]);
-        $news = $db->insert('news', ['title' => 'First story', 'slug' => 'first-story', 'intro' => '<p>Intro</p>', 'text' => '<p>Story</p>', 'image' => $photo, 'image_caption' => 'Caption',
+        $news = $db->insert('news', ['title' => 'First story', 'slug' => 'first-story', 'intro' => '<p>Intro</p>', 'text' => '<p>Story</p><img src="/media/2026/11/rt-in-news.jpg" alt="x">', 'image' => $photo, 'image_caption' => 'Caption',
             'image_author' => 'Author', 'category_id' => $category, 'published_at' => '2026-10-06 10:00:00', 'visible' => 1, 'keywords' => 'garden', 'seo_title' => 'SEO story',
             'seo_description' => 'SEO description', 'noindex' => 1, 'faq' => '[{"q":"Why?","a":"Because."}]', 'visit' => 7, 'edited_at' => '2026-10-07 10:00:00', 'updated_at' => '2026-10-07 10:00:00',
             'valid_until' => $day, 'review_by' => $day] + $seo);
@@ -448,6 +453,17 @@ final class SiteRoundTripTest extends DatabaseTestCase
             $this->assertNotNull($target->value('SELECT 1 FROM {content_groups} WHERE content_type = ?', [$type]), "a $type restricted to a member group stays restricted");
         }
         $this->assertSame('Customers', $target->value('SELECT g.name FROM {content_groups} c JOIN {member_groups} g ON g.group_id = c.group_id WHERE c.content_type = ? AND c.content_id = ?', ['page', (int) $page['page_id']]));
+    }
+
+    public function testNoFileTheContentUsesIsUnusedAfterTheImport(): void
+    {
+        $target = self::$target ?? throw new \LogicException('No target.');
+        $used = MediaUsage::find($target);
+        foreach ($target->all('SELECT media_id, image_path FROM {media}') as $file) {
+            $this->assertArrayHasKey((int) $file['media_id'], $used, (string) $file['image_path']);
+        }
+        $rows = $target->all('SELECT m.image_path FROM {media_usage} u JOIN {media} m ON m.media_id = u.media_id JOIN {news} n ON n.news_id = u.news_id WHERE n.slug = ? ORDER BY m.image_path', ['first-story']);
+        $this->assertSame(['media/2026/11/rt-in-news.jpg', 'media/2026/11/rt-photo.jpg'], array_column($rows, 'image_path'), 'the news usage is filled by the import');
     }
 
     public function testEveryTableAndColumnIsExportedOrNamedAsLeftBehind(): void

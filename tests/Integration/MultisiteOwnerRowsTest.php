@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Talea\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\CoversClass;
-use Talea\Admin\Modules\Media;
 use Talea\Builder\Components;
 use Talea\Core\LinkHealing;
 use Talea\Core\MediaHygiene;
+use Talea\Core\MediaUsage;
 use Talea\Core\Migrator;
 use Talea\Core\Sites;
 use Talea\Tests\Support\DatabaseTestCase;
@@ -17,7 +17,7 @@ use Talea\Tests\Support\DatabaseTestCase;
  * Multisite (docs/specs/multisite.md): what lives once per owner but is used per site – media files and components – must be judged
  * over every site: a file another site uses is in use, and link healing rewrites only the current site's own components.
  */
-#[CoversClass(Media::class)]
+#[CoversClass(MediaUsage::class)]
 #[CoversClass(MediaHygiene::class)]
 #[CoversClass(LinkHealing::class)]
 #[CoversClass(Sites::class)]
@@ -82,16 +82,16 @@ final class MultisiteOwnerRowsTest extends DatabaseTestCase
         $nowhere = $this->media('nowhere');
         $db->forSite('tl2_')->insert('site_parts', ['type' => 'footer', 'build' => '{"v":1,"children":[{"type":"image","content":{"src":"media/2026/10/only-on-two.jpg"}}]}']);
 
-        $this->assertArrayNotHasKey($onTwo, Media::findUsagesElsewhere($db), 'with the flag off the install is one site');
+        $this->assertArrayNotHasKey($onTwo, MediaUsage::find($db), 'with the flag off the install is one site');
         putenv('TALEA_MULTISITE=1');
-        $used = Media::findUsagesElsewhere($db);
+        $used = MediaUsage::find($db);
         $this->assertArrayHasKey($onTwo, $used);
         $this->assertStringContainsString('(Two)', implode(' ', $used[$onTwo]), 'the place names its site');
         $this->assertArrayNotHasKey($nowhere, $used);
         $unused = array_column(MediaHygiene::report($db)['unused'], 'media_id');
         $this->assertContains($nowhere, array_map('intval', $unused));
         $this->assertNotContains($onTwo, array_map('intval', $unused), 'never listed as unused');
-        $this->assertArrayHasKey($onTwo, Media::findUsagesElsewhere($db->forSite('tl2_')), 'and in use on the site itself');
+        $this->assertArrayHasKey($onTwo, MediaUsage::find($db->forSite('tl2_')), 'and in use on the site itself');
     }
 
     public function testANewsItemOfAnotherSiteCountsToo(): void
@@ -104,7 +104,45 @@ final class MultisiteOwnerRowsTest extends DatabaseTestCase
         $two->insert('media_usage', ['media_id' => $id, 'news_id' => $news]);
 
         putenv('TALEA_MULTISITE=1');
-        $this->assertStringContainsString('Story (Two)', implode(' ', Media::findUsagesElsewhere($db)[$id] ?? []));
+        $this->assertStringContainsString('Story (Two)', implode(' ', MediaUsage::find($db)[$id] ?? []));
+    }
+
+    public function testAFormAComponentAndAFactOfAnotherSiteCountOnce(): void
+    {
+        $db = $this->db();
+        $now = date('Y-m-d H:i:s');
+        [$form, $local, $shared, $fact] = [$this->media('form-two'), $this->media('component-two'), $this->media('component-shared'), $this->media('fact-two')];
+        $two = $db->forSite('tl2_');
+        $siteId = (int) $db->value('SELECT site_id FROM {sites} WHERE prefix = ?', ['tl2_']);
+        $two->insert('forms', ['name' => 'Order', 'build' => '{"src":"media/2026/10/form-two.jpg"}', 'created_at' => $now, 'updated_at' => $now]);
+        $db->insert('components', ['name' => 'Local', 'properties' => '[]', 'build' => '{"src":"media/2026/10/component-two.jpg"}', 'site_id' => $siteId, 'updated_at' => $now]);
+        $db->insert('components', ['name' => 'Shared', 'properties' => '[]', 'build' => '{"src":"media/2026/10/component-shared.jpg"}', 'updated_at' => $now]);
+        $db->insert('facts', ['fact_key' => 'plan', 'label' => 'Plan', 'value' => '/media/2026/10/fact-two.jpg', 'site_id' => $siteId, 'updated_at' => $now]);
+
+        putenv('TALEA_MULTISITE=1');
+        $used = MediaUsage::find($db);
+        $this->assertSame([['form Order (Two)'], ['component Local (Two)'], ['component Shared'], ['fact Plan (Two)']], [$used[$form] ?? [], $used[$local] ?? [], $used[$shared] ?? [], $used[$fact] ?? []]);
+    }
+
+    public function testASiteThatIsImportingFailedOrInTheTrashKeepsItsFiles(): void
+    {
+        $db = $this->db();
+        $now = date('Y-m-d H:i:s');
+        [$used, $older] = [$this->media('later'), $this->media('later-older')];
+        $two = $db->forSite('tl2_');
+        $two->insert('site_parts', ['type' => 'footer', 'build' => '{"src":"media/2026/10/later.jpg"}']);
+        $two->insert('look_versions', ['data' => '{"src":"media/2026/10/later-older.jpg"}', 'created' => $now]);
+        // a site that is only registered so far: no tables to read, and nothing fails
+        $db->insert('sites', ['name' => 'Nine', 'slug' => 'nine', 'prefix' => 'tl9_', 'status' => 'paused', 'source_site_id' => 1, 'source_owner' => '', 'clone' => false, 'created_at' => $now]);
+
+        putenv('TALEA_MULTISITE=1');
+        $states = ['importing' => ['ready_at' => null], 'failed' => ['import_error' => 'Broken archive.'], 'paused' => ['status' => 'paused'],
+            'archived' => ['status' => 'archived'], 'trashed' => ['status' => 'trashed', 'trashed_at' => $now]];
+        foreach ($states as $state => $values) {
+            $db->update('sites', $values, ['prefix' => 'tl2_']);
+            $this->assertSame(['site part footer (Two)'], MediaUsage::find($db)[$used] ?? [], $state);
+            $this->assertSame([$older => true], MediaUsage::inOlderVersions($db, [$older]), $state);
+        }
     }
 
     public function testAFurtherSiteThatIsNotSetUpYetIsLeftOut(): void

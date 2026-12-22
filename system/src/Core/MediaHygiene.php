@@ -4,14 +4,12 @@ declare(strict_types=1);
 
 namespace Talea\Core;
 
-use Talea\Admin\Modules\Media;
-
 /**
  * Media clean-up (2.14): files nothing on the site points at, images too big for the web, the same file uploaded twice
  * and images without a description for blind visitors. The site finds them and proposes; a person (or Claude, as a
  * reviewable batch) decides – nothing is deleted or rewritten on its own.
  *
- * The pure helpers (paths, unused, duplicates, isOversized) work on arrays, so a unit test can check them
+ * The pure helpers (paths, duplicates, isOversized) work on text and arrays, so a unit test can check them
  * without a database; report() puts them together over the media table.
  */
 final class MediaHygiene
@@ -23,6 +21,9 @@ final class MediaHygiene
     /** Files over this size are not hashed for duplicates – reading them would slow the screen down for a rare case. */
     private const int MAX_HASHED_BYTES = 64 * 1024 * 1024;
 
+    /** A slash as content stores it: plain, escaped once or several times (JSON inside JSON), or encoded in another address. */
+    public const string SLASH = '(?:\\\\*/|%2[Ff])';
+
     /**
      * Media paths referenced in stored content – HTML, JSON with escaped slashes, with or without the site URL.
      * Variants made by Images (-1200, -nahled, .webp, .avif) count as references to the original file.
@@ -31,32 +32,16 @@ final class MediaHygiene
      */
     public static function paths(string $content): array
     {
-        preg_match_all('#media(?:\\\\?/)(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\\\?/))?\d{4}(?:\\\\?/)\d{2}(?:\\\\?/)[A-Za-z0-9._-]+#', $content, $m);
+        $slash = self::SLASH;
+        preg_match_all('#media' . $slash . '(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' . $slash . ')?\d{4}' . $slash . '\d{2}' . $slash . '[A-Za-z0-9._-]+#', $content, $m);
         $paths = [];
         foreach ($m[0] as $path) {
-            $path = str_replace('\\/', '/', $path);
+            $path = rtrim((string) preg_replace('#' . $slash . '#', '/', $path), '.'); // the full stop of a sentence that ends in an address
             $path = (string) preg_replace('/(\.(?:jpe?g|png|gif|webp))\.(?:webp|avif)$/i', '$1', $path);
             $paths[(string) preg_replace('/-(?:1200|nahled)(\.[A-Za-z0-9]+)$/', '$1', $path)] = true;
         }
 
         return array_keys($paths);
-    }
-
-    /**
-     * Which media rows no content refers to: neither by their path (or thumbnail path) nor through the news usage table.
-     *
-     * @param list<array<string, mixed>> $rows media rows with ido, obr_poloha, nahl_poloha
-     * @param list<string> $referencedPaths output of paths() over all stored content
-     * @param list<int> $usedIds ids used by news items (media_usage)
-     * @return list<array<string, mixed>> the unused rows, in the given order
-     */
-    public static function unused(array $rows, array $referencedPaths, array $usedIds = []): array
-    {
-        $referenced = array_fill_keys($referencedPaths, true);
-        $used = array_fill_keys($usedIds, true);
-
-        return array_values(array_filter($rows, fn (array $o): bool => !isset($used[(int) $o['media_id']])
-            && !isset($referenced[(string) $o['image_path']]) && ((string) $o['thumb_path'] === '' || !isset($referenced[(string) $o['thumb_path']]))));
     }
 
     /**
@@ -91,18 +76,17 @@ final class MediaHygiene
     }
 
     /**
-     * The whole clean-up over the media table. Where a file is used comes from Media::findUsagesElsewhere (builds, pages,
-     * items, settings, pop-ups, newsletters…) and the news usage table.
+     * The whole clean-up over the media table. Where a file is used comes from MediaUsage::find.
      *
      * @return array{unused: list<array<string, mixed>>, oversized: list<array<string, mixed>>, duplicates: list<list<array<string, mixed>>>, without_alt: list<array<string, mixed>>, total: int}
      */
     public static function report(Db $db): array
     {
-        $rows = $db->all('SELECT o.*, (SELECT COUNT(*) FROM {media_usage} p WHERE p.media_id = o.media_id) AS news_usage FROM {media} o ORDER BY o.media_id');
-        $elsewhere = Media::findUsagesElsewhere($db);
+        $rows = $db->all('SELECT * FROM {media} ORDER BY media_id');
+        $used = MediaUsage::find($db);
         foreach ($rows as &$o) {
-            $o['used_in'] = $elsewhere[(int) $o['media_id']] ?? [];
-            $o['used_at'] = (int) $o['news_usage'] + count($o['used_in']);
+            $o['used_in'] = $used[(int) $o['media_id']] ?? [];
+            $o['used_at'] = count($o['used_in']);
         }
         unset($o);
         $unused = array_values(array_filter($rows, fn (array $o): bool => $o['used_at'] === 0));

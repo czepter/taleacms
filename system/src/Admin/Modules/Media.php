@@ -6,8 +6,8 @@ namespace Talea\Admin\Modules;
 
 use Talea\Admin\Module;
 use Talea\Core\Images;
+use Talea\Core\MediaUsage;
 use Talea\Core\Response;
-use Talea\Core\Sites;
 
 /**
  * Media: uploading, also by drag and drop and directly from the editor, folders,
@@ -33,13 +33,13 @@ final class Media extends Module
     /** The type chips: key from the URL => label (translated on output). */
     public const array TYPES = ['image' => 'Images', 'document' => 'Documents', 'video' => 'Video', 'audio' => 'Audio'];
 
-    /** @var array<int, list<string>>|null the places outside the news usage table, computed once per request (it reads the whole site) */
-    private ?array $elsewhere = null;
+    /** @var array<int, list<string>>|null where the files are used, computed once per request (it reads the whole site) */
+    private ?array $usages = null;
 
     /** @return array<int, list<string>> */
-    private function elsewhere(): array
+    private function usages(): array
     {
-        return $this->elsewhere ??= self::findUsagesElsewhere($this->db);
+        return $this->usages ??= MediaUsage::find($this->db);
     }
 
     protected function actionList(): Response
@@ -90,11 +90,10 @@ final class Media extends Module
                  FROM {media} o WHERE {$where}) neighbours WHERE id = ?",
             [...$params, $id],
         );
-        $news = $this->db->all('SELECT n.title FROM {media_usage} u JOIN {news} n ON n.news_id = u.news_id WHERE u.media_id = ? ORDER BY n.title', [$id]);
 
         return [
             'prev' => $near['prev_id'] ?? null, 'next' => $near['next_id'] ?? null, 'canEdit' => $this->canEdit($id),
-            'used' => [...array_map(fn (array $n): string => t('news item') . ' ' . $n['title'], $news), ...($this->elsewhere()[$id] ?? [])],
+            'used' => $this->usages()[$id] ?? [],
         ];
     }
 
@@ -152,13 +151,12 @@ final class Media extends Module
         ];
     }
 
-    /** Not used by a news item and not by any place the usage finder knows. */
+    /** Named by no place the usage finder knows. */
     private function unusedCondition(): string
     {
-        $elsewhere = array_keys($this->elsewhere());
+        $used = array_keys($this->usages());
 
-        return 'NOT EXISTS (SELECT 1 FROM {media_usage} p WHERE p.media_id = o.media_id)'
-            . ($elsewhere === [] ? '' : ' AND o.media_id NOT IN (' . implode(',', array_map(intval(...), $elsewhere)) . ')');
+        return $used === [] ? '1 = 1' : 'o.media_id NOT IN (' . implode(',', array_map(intval(...), $used)) . ')';
     }
 
     /**
@@ -320,9 +318,8 @@ final class Media extends Module
     public static function recordUsage(\Talea\Core\Db $db, int $idc, string ...$html): void
     {
         $all = implode(' ', $html);
-        preg_match_all('/data-id="(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/', $all, $m);
         // the editor puts the public id of the image there; the number is what older texts carry
-        $ids = array_map(fn (string $id): int => ctype_digit($id) ? (int) $id : $db->internalId('media', $id), $m[1]);
+        $ids = array_map(fn (string $id): int => ctype_digit($id) ? (int) $id : $db->internalId('media', $id), MediaUsage::dataIds($all));
         preg_match_all('#media/' . \Talea\Core\MediaFolder::OWNER . '\d{4}/\d{2}/[A-Za-z0-9._-]+\.[a-z0-9]{2,5}#', $all, $paths); // images and attachments (PDF, documents…)
         foreach (array_unique($paths[0]) as $path) {
             $ido = $db->value('SELECT media_id FROM {media} WHERE image_path = ? OR thumb_path = ?', [$path, $path]);
@@ -334,73 +331,6 @@ final class Media extends Module
         foreach (array_unique($ids) as $ido) {
             $db->insertIgnoreSelect('media_usage', ['media_id', 'news_id'], 'SELECT media_id, ? FROM {media} WHERE media_id = ?', [$idc, $ido]);
         }
-    }
-
-    /** @return list<array{string, string}> kind and SQL (used_in, content) of every place outside the news usage table that can hold a media path; $news adds the news items (another site's usage table) */
-    private static function usageSources(\Talea\Core\Db $db, bool $news): array
-    {
-        $sources = [
-            [t('page'), 'SELECT title AS used_in, CONCAT_WS(\' \', text, build, build_draft, image) AS content FROM {pages}'],
-            [t('tag'), 'SELECT name AS used_in, CONCAT_WS(\' \', description, image) AS content FROM {tags}'],
-            [t('category'), 'SELECT name AS used_in, description AS content FROM {categories}'],
-            [t('my section'), 'SELECT name AS used_in, element AS content FROM {sections}'],
-            [t('username'), 'SELECT username AS used_in, photo AS content FROM {users}'],
-            [t('site part'), 'SELECT CONCAT(type, CASE WHEN name = \'\' THEN \'\' ELSE CONCAT(\' – \', name) END) AS used_in, CONCAT_WS(\' \', build, build_draft) AS content FROM {site_parts}'],
-            [t('collection'), 'SELECT name AS used_in, CONCAT_WS(\' \', build, build_draft) AS content FROM {collections}'],
-            [t('collection item'), "SELECT name AS used_in, CONCAT(data, ' ', image) AS content FROM {collection_items}"],
-            [t('component'), 'SELECT name AS used_in, CONCAT_WS(\' \', build, build_draft) AS content FROM {components} WHERE ' . Sites::visible($db)],
-            [t('class'), 'SELECT name AS used_in, CONCAT_WS(\' \', style, css) AS content FROM {classes}'],
-            [t('settings'), 'SELECT name AS used_in, value AS content FROM {settings} WHERE value LIKE \'%media%\''],
-            // 2.14: pop-up builds and newsletters (the rendered e-mail is kept from the start of sending) point at media too
-            [t('pop-up'), 'SELECT name AS used_in, CONCAT_WS(\' \', build, build_draft) AS content FROM {popups}'],
-            [t('newsletter'), 'SELECT subject AS used_in, CONCAT_WS(\' \', intro, button_url, html) AS content FROM {newsletters}'],
-            [t('menu'), 'SELECT location AS used_in, items AS content FROM {menus}'], // an SVG from Media as a menu icon
-        ];
-        if ($news) {
-            $sources[] = [t('news item'), 'SELECT n.title AS used_in, o.image_path AS content FROM {media_usage} u JOIN {news} n ON n.news_id = u.news_id JOIN {media} o ON o.media_id = u.media_id'];
-        }
-
-        return $sources;
-    }
-
-    /**
-     * Media used outside the news usage table: builds of pages, site parts, collection item templates and components (drafts
-     * too), text pages, collection items, classes (background image) and settings (logo, icon, sharing image).
-     * Computed when shown – so the overview is always up to date without tracking on every save.
-     *
-     * @return array<int, list<string>> media_id => descriptions of the places
-     */
-    public static function findUsagesElsewhere(\Talea\Core\Db $db): array
-    {
-        // the media are shared by every site of the owner: a file used on any ready site is in use (the news usage of the others too)
-        $dbs = [['', $db]];
-        foreach (\Talea\Core\Sites::otherReady($db) as ['name' => $name, 'db' => $other]) {
-            $dbs[] = [' (' . $name . ')', $other];
-        }
-        $usages = [];
-        foreach ($dbs as [$suffix, $d]) {
-            foreach (self::usageSources($d, $suffix !== '') as [$kind, $sql]) {
-                foreach ($d->all($sql) as $r) {
-                    // paths also in JSON (media\/2026\/…), with and without the site URL; a variant (-1200, .webp) counts as the original
-                    foreach (\Talea\Core\MediaHygiene::paths((string) $r['content']) as $path) {
-                        $usages[$path][$kind . ' ' . $r['used_in'] . $suffix] = true;
-                    }
-                }
-            }
-        }
-        if ($usages === []) {
-            return [];
-        }
-        $used = [];
-        foreach ($db->all('SELECT media_id, image_path, thumb_path FROM {media}') as $o) {
-            foreach ([$o['image_path'], $o['thumb_path']] as $path) {
-                if ($path !== '' && isset($usages[$path])) {
-                    $used[(int) $o['media_id']] = array_keys(($used[(int) $o['media_id']] ?? []) + $usages[$path]);
-                }
-            }
-        }
-
-        return $used;
     }
 
     /**
@@ -593,8 +523,10 @@ final class Media extends Module
     {
         $report = \Talea\Core\MediaHygiene::report($this->db);
         $canEdit = fn (array $o): bool => $this->app->auth()->isAdmin() || (int) $o['owner_id'] === $this->app->auth()->id();
+        $unused = array_filter([...$report['unused'], ...array_merge(...$report['duplicates'])], fn (array $o): bool => $o['used_at'] === 0);
 
         return $this->view('cleanup', 'Media clean-up', $report + [
+            'older' => MediaUsage::inOlderVersions($this->db, array_map(intval(...), array_column($unused, 'media_id'))),
             'withoutAlt' => array_slice(array_values(array_filter($report['without_alt'], $canEdit)), 0, self::ALT_BATCH),
             'withoutAltTotal' => count($report['without_alt']),
             'canShrink' => extension_loaded('gd'),
@@ -672,7 +604,7 @@ final class Media extends Module
         $skipped = 0;
         $stuck = 0;
         $before = [];
-        $elsewhere = $move ? [] : self::findUsagesElsewhere($this->db);
+        $used = $move ? [] : MediaUsage::find($this->db);
         foreach ($this->request->postList('selected') as $id) {
             $image = $this->db->one('SELECT * FROM {media} WHERE media_id = ?', [$this->db->internalId('media', $id)]);
             if ($image === null || !$this->canEdit((int) $image['media_id'])) {
@@ -681,7 +613,7 @@ final class Media extends Module
             if ($move) {
                 $count += $this->db->update('media', ['folder_id' => $target], ['media_id' => $image['media_id']]) >= 0 ? 1 : 0;
                 $before[(int) $image['media_id']] = $image['folder_id'] === null ? null : (int) $image['folder_id'];
-            } elseif (isset($elsewhere[(int) $image['media_id']]) || $this->db->value('SELECT 1 FROM {media_usage} WHERE media_id = ? LIMIT 1', [$image['media_id']]) !== null) {
+            } elseif (isset($used[(int) $image['media_id']])) {
                 $skipped++; // a used file would disappear from the site – it is deleted once it is not used anywhere
             } elseif (!\Talea\Core\Files::remove($image['image_path'], $image['thumb_path'])) {
                 $stuck++; // the server would not remove the file: its row stays, so it is still there to see and to try again
@@ -819,12 +751,11 @@ final class Media extends Module
     private function load(string $where, array $params, int $offset, int $count): array
     {
         $order = self::SORT_ORDERS[$this->request->get('sort')][1] ?? self::SORT_ORDERS['newest'][1];
-        $elsewhere = $this->elsewhere();
+        $usages = $this->usages();
 
-        return array_map(function (array $o) use ($elsewhere): array {
-            // where: news by the usage table + places outside news
-            $o['used_in'] = $elsewhere[(int) $o['media_id']] ?? [];
-            $o['used_at'] = (int) $o['used_at'] + count($o['used_in']);
+        return array_map(function (array $o) use ($usages): array {
+            $o['used_in'] = $usages[(int) $o['media_id']] ?? [];
+            $o['used_at'] = count($o['used_in']); // the news count of the query only orders "Least used first"
 
             return $o;
         }, $this->db->all(
