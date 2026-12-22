@@ -853,7 +853,10 @@
 	forms.forEach(function (form) {
 		var calendar = form.querySelector('[data-calendar]'), times = form.querySelector('[data-times]'), chosen = form.querySelector('[data-selected]'), plain = form.querySelector('[data-no-script]'), slot = form.querySelector('select[name="slot"]');
 		if (!calendar || !times || !chosen || !slot) { return; }
-		if (plain) { plain.hidden = true; }
+		// hidden, "Show free times" would still be the button Enter presses, and it sends by GET (name and e-mail in the address): remove it
+		if (plain) { plain.hidden = true; plain.querySelectorAll('button').forEach(function (b) { b.remove(); }); }
+		// the server sends the contact fields and the booking button disabled while no service is chosen
+		form.querySelectorAll('fieldset:disabled, button[type="submit"]:disabled').forEach(function (el) { el.disabled = false; });
 		calendar.hidden = false;
 		slot.required = false; // the script fills it in; the server checks it anyway
 		var today = new Date(); today.setHours(0, 0, 0, 0);

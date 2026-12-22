@@ -182,6 +182,38 @@ final class BrowserWalkTest extends TestCase
         }
     }
 
+    /** Enter in the public booking form (tools/test-booking-enter.mjs), with and without the script, never puts name or e-mail into an address */
+    public function testEnterInTheBookingFormNeverPutsContactDataInTheAddress(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en', 'extensions' => ['bookings'], 'enabledExtensions' => 'bookings']);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            $site->exec("INSERT INTO tl_booking_services (id, name, duration_min) VALUES (900, 'Browser consultation', 60), (901, 'Browser check-up', 30)");
+            $site->exec("INSERT INTO tl_booking_staff (id, name) VALUES (900, 'Browser Staff')");
+            $site->exec('INSERT INTO tl_booking_staff_services VALUES (900, 900), (900, 901)');
+            for ($day = 1; $day <= 7; $day++) {
+                $site->exec("INSERT INTO tl_booking_hours (staff_id, weekday, time_from, time_to) VALUES (900, ?, '09:00', '17:00')", [$day]);
+            }
+            $build = ['v' => 1, 'children' => [['id' => 's1', 'type' => 'section', 'tag' => 'section',
+                'content' => ['width' => 'content', 'background_video' => '', 'on_scroll' => '', 'text_at_top' => ''],
+                'children' => [['id' => 'bk1', 'type' => 'booking', 'tag' => 'form', 'content' => ['service' => 0, 'staff_member' => 0, 'button_text' => 'Book', 'thank_you' => 'Thank you.', 'consent' => 'I agree.']]]]]];
+            $site->exec("INSERT INTO tl_pages (slug, title, text, in_menu, build) VALUES ('booking-test', 'Booking test', '', 0, ?)", [json_encode($build)]);
+
+            $project = dirname(__DIR__, 2);
+            $process = proc_open(['node', $project . '/tools/test-booking-enter.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
+                array_merge(getenv(), ['BASE' => $site->base, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules']));
+            $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+            $this->assertSame(0, proc_close($process), $output);
+            $this->assertSame(2, (int) $site->value("SELECT COUNT(*) FROM tl_bookings WHERE email LIKE 'zed-%'"), 'both bookings sent by Enter were saved' . "\n" . $output);
+        } finally {
+            $site->close();
+        }
+    }
+
     /** the script mirrors the server: same hidden questions, same total and estimate, and the quiz flow works (tools/test-form-logic.mjs) */
     public function testFormLogicMatchesTheServer(): void
     {
