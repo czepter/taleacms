@@ -55,6 +55,16 @@ final class MediaUsersTest extends SiteTestCase
         $this->site()->admin()->upload('/admin.php?module=media&action=replace', ['_csrf' => $csrf, 'media_id' => $this->site()->publicId('media', $ido)], ['file' => $this->makeJpeg('nova.jpg', 800, 800, [20, 120, 200])]);
         $this->assertSame("$photo 800x800", $this->site()->value("SELECT CONCAT(image_path, ' ', image_width, 'x', image_height) FROM tl_media WHERE media_id = ?", [$ido]), 'replacing a file keeps the address and changes the size');
 
+        // a damaged file: the old image, its variants and its row stay, the person is told why
+        $files = fn (): array => array_map(fn (string $f): string => basename($f) . ' ' . sha1_file($f), glob($this->site()->path(substr($photo, 0, -4)) . '*') ?: []);
+        $row = fn (): array => (array) $this->site()->rows('SELECT * FROM tl_media WHERE media_id = ?', [$ido]);
+        [$filesBefore, $rowBefore] = [$files(), $row()];
+        $broken = $this->site()->workDir('files') . '/broken.jpg';
+        file_put_contents($broken, substr((string) file_get_contents($this->makeJpeg('cut.jpg', 100, 100, [1, 2, 3])), 0, 40));
+        $refused = $this->site()->admin()->upload('/admin.php?module=media&action=replace', ['_csrf' => $csrf, 'media_id' => $this->site()->publicId('media', $ido)], ['file' => $broken]);
+        $this->assertSame([$filesBefore, $rowBefore], [$files(), $row()], 'a failed replace changes neither the files nor the row');
+        $this->assertMatchesRegularExpression('/damaged|Only JPG, PNG, WebP and GIF/', $this->site()->admin()->get($refused->redirect)->body, 'a failed replace says why');
+
         $this->adminPost('/admin.php?module=media&action=save', ['media_id' => $this->site()->publicId('media', $ido), 'name' => 'Foto', 'focus_x' => 20, 'focus_y' => 80], '/admin.php?module=media');
         $this->assertSame('20% 80%', $this->site()->value('SELECT focal_point FROM tl_media WHERE media_id = ?', [$ido]), 'the crop focus point');
     }

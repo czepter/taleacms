@@ -211,6 +211,12 @@ final class McpTrashAndAdminTest extends SiteTestCase
         $new = $this->call('replace_media', ['id' => $file['id'], 'data' => $this->png(20, 10)]);
         $this->assertSame([$file['id'], $file['path'], '20×10'], [$new['id'], $new['path'], $new['size']], 'MCP: replace_media writes the new image behind the same address');
         $this->assertSame('20', $this->sql('SELECT image_width FROM tl_media WHERE media_id = ?', [$this->site()->internalId('media', $file['id'])]));
+        $stored = $this->site()->path($file['path']);
+        $before = [sha1_file($stored), $this->sql('SELECT image_width FROM tl_media WHERE media_id = ?', [$this->site()->internalId('media', $file['id'])])];
+        $damaged = base64_encode(substr((string) base64_decode($this->png(30, 30)), 0, 40));
+        $this->assertStringContainsString('damaged', $this->raw('replace_media', ['id' => $file['id'], 'data' => $damaged]), 'MCP: a damaged file is refused');
+        clearstatcache();
+        $this->assertSame($before, [sha1_file($stored), $this->sql('SELECT image_width FROM tl_media WHERE media_id = ?', [$this->site()->internalId('media', $file['id'])])], 'MCP: and the old image stays');
         $this->assertStringContainsString('Only a JPG, PNG or WebP image', $this->raw('replace_media', ['id' => $this->call('upload_file', ['filename' => 'logo.svg', 'data' => base64_encode('<svg xmlns="http://www.w3.org/2000/svg"/>')])['id'], 'data' => $this->png()]), 'an SVG is not replaced');
     }
 

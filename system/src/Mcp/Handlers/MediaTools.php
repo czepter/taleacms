@@ -296,15 +296,21 @@ trait MediaTools
         if ($file['staged_at'] !== null) {
             throw new \DomainException('The file waits for approval; upload the new one with upload_file instead.');
         }
+        $content = $this->fileContent($a);
         $temporary = tempnam(sys_get_temp_dir(), 'talea-mcp-');
-        file_put_contents($temporary, $this->fileContent($a));
-        $hash = sha1_file($temporary) ?: null; // the duplicate check of the Media upload must know the file that is in Media now
         try {
-            $new = \Talea\Core\Images::replace($file['image_path'], $temporary, (string) $file['name']);
+            // a file written only in part must not be taken for the image that was sent
+            if ($temporary === false || @file_put_contents($temporary, $content) !== strlen($content)) {
+                throw new \RuntimeException('The file could not be saved.');
+            }
+            $hash = sha1($content); // the duplicate check of the Media upload must know the file that is in Media now
+            $new = \Talea\Core\Images::replace($file['image_path'], $temporary);
         } catch (\RuntimeException $e) {
             throw new \InvalidArgumentException($e->getMessage());
         } finally {
-            @unlink($temporary);
+            if ($temporary !== false) {
+                @unlink($temporary);
+            }
         }
         $db->update('media', $new + ['color' => '', 'source_sha1' => $hash], ['media_id' => $id]);
         \Talea\Front\Cache::clear();
