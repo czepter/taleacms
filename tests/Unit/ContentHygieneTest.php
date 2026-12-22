@@ -11,18 +11,16 @@ final class ContentHygieneTest extends TestCase
     /** 2.14: content hygiene (Core\MediaHygiene, Core\ContentCheck, Core\Translations) */
     public function testHygiene(): void
     {
-        $f16Rows = [
-            ['media_id' => 1, 'image_path' => 'media/2026/01/foto-aa11bb.jpg', 'thumb_path' => 'media/2026/01/foto-aa11bb-nahled.jpg'],
-            ['media_id' => 2, 'image_path' => 'media/2026/01/logo-cc22dd.svg', 'thumb_path' => 'media/2026/01/logo-cc22dd.svg'],
-            ['media_id' => 3, 'image_path' => 'media/2026/02/cenik-ee33ff.pdf', 'thumb_path' => ''],
-            ['media_id' => 4, 'image_path' => 'media/2026/02/hala-0011aa.png', 'thumb_path' => 'media/2026/02/hala-0011aa-nahled.png'],
-            ['media_id' => 5, 'image_path' => 'media/2026/03/tym-2233bb.webp', 'thumb_path' => 'media/2026/03/tym-2233bb-nahled.webp'],
-        ];
         $f16Content = '{"src":"media\/2026\/01\/foto-aa11bb-1200.jpg"} <a href="https://example.com/media/2026/02/cenik-ee33ff.pdf">PDF</a> <img src="/media/2026/02/hala-0011aa.png.webp"> media/2026/02/hala-0011aa-nahled.png';
         $this->assertSame(['media/2026/01/foto-aa11bb.jpg', 'media/2026/02/cenik-ee33ff.pdf', 'media/2026/02/hala-0011aa.png'], \Talea\Core\MediaHygiene::paths($f16Content), '2.14 MediaHygiene::paths – JSON escapes, the site URL and the -1200, -nahled, .webp variants all point at the original file');
-        $this->assertSame([2], array_column(\Talea\Core\MediaHygiene::unused($f16Rows, \Talea\Core\MediaHygiene::paths($f16Content), [5]), 'media_id'), '2.14 MediaHygiene::unused – the referenced files and the one a news item uses stay, the rest is unused');
-        $this->assertSame([[1, 2, 3, 4], ['media/2026/03/tym-2233bb.webp']], [array_column(\Talea\Core\MediaHygiene::unused($f16Rows, ['media/2026/03/tym-2233bb-nahled.webp']), 'media_id'),
-            \Talea\Core\MediaHygiene::paths('media/2026/03/tym-2233bb.webp')], '2.14 MediaHygiene::unused – the thumbnail path counts as a reference; a .webp upload keeps its name');
+        $this->assertSame(['media/2026/02/price.pdf'], \Talea\Core\MediaHygiene::paths('The list: https://example.com/media/2026/02/price.pdf.'), 'the full stop of a sentence is not part of the file name');
+        $this->assertSame(['media/2026/03/tym-2233bb.webp'], \Talea\Core\MediaHygiene::paths('media/2026/03/tym-2233bb.webp'), '2.14 MediaHygiene::paths – a .webp upload keeps its name');
+        $item = (string) json_encode(['data' => json_encode(['photo' => 'media/2026/10/a-1b.jpg'])]); // an item version: JSON inside JSON
+        foreach (['twice' => $item, 'three times, as the undo journal keeps it' => (string) json_encode(['before_row' => $item])] as $name => $content) {
+            $this->assertSame(['media/2026/10/a-1b.jpg'], \Talea\Core\MediaHygiene::paths($content), 'MediaHygiene::paths – slashes escaped ' . $name);
+        }
+        $this->assertSame(['media/2026/10/plan.pdf', 'media/2026/10/map.png'], \Talea\Core\MediaHygiene::paths('<iframe src="https://viewer.test/?url=https%3A%2F%2Fsite.test%2Fmedia%2F2026%2F10%2Fplan.pdf&x=1"></iframe> media%2f2026%2f10%2fmap-1200.png'),
+            'MediaHygiene::paths – an address encoded in another address');
         $this->assertSame([[['media_id' => 1, 'sha1' => 'a'], ['media_id' => 3, 'sha1' => 'a'], ['media_id' => 7, 'sha1' => 'a']], [['media_id' => 5, 'sha1' => 'b'], ['media_id' => 9, 'sha1' => 'b']]], \Talea\Core\MediaHygiene::duplicates([
             ['media_id' => 9, 'sha1' => 'b'], ['media_id' => 3, 'sha1' => 'a'], ['media_id' => 7, 'sha1' => 'a'], ['media_id' => 4, 'sha1' => 'c'], ['media_id' => 5, 'sha1' => 'b'], ['media_id' => 6, 'sha1' => ''], ['media_id' => 1, 'sha1' => 'a']]), '2.14 MediaHygiene::duplicates – groups of the same hash with two or more files, oldest first, files without a hash left out');
         $this->assertSame([true, true, false, false, false], array_map([\Talea\Core\MediaHygiene::class, 'isOversized'], [

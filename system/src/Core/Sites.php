@@ -377,7 +377,7 @@ final class Sites
     /**
      * The other sites that are set up and not in the trash, keyed by prefix (empty with one site or while multisite is off). The key is the
      * prefix because it is unique and a site name is not: two sites named alike must both be counted. For what lives once per owner but
-     * is used per site: a media file is in use when any site uses it.
+     * is used per site (the media clean-up reads more sites than these: Core\MediaUsage).
      *
      * @return array<string, array{name: string, db: Db}>
      */

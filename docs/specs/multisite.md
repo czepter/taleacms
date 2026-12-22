@@ -41,9 +41,12 @@ so a migration file is written once, as before. Raw SQL in a migration that touc
   those (an older file without the line: the registry as it is now). Sites made after the backup are not in the restored registry, so their
   tables are dropped as part of the restore; a site removed since comes back (its tables are created first when missing: PostgreSQL and
   SQLite backups hold data only). The owner prefix is never dropped.
-- **Media are owner rows, their use is per site:** `Media::findUsagesElsewhere()` (the clean-up's unused list, the bulk delete, MCP
-  `delete_media`) reads the places that can hold a file on every set-up site (`Sites::otherReady()`), news usage of the others included. A file
-  any site uses is in use. `LinkHealing` and a class rename rewrite only the current site's own components; shared ones belong to every site.
+- **Media are owner rows, their use is per site:** `Core\MediaUsage::find()` (the Media library, the clean-up's unused list, the bulk delete,
+  MCP `delete_media`) reads the places that can hold a file on every site of the owner that has tables: also one still being imported or whose
+  import failed, paused, archived, or in the trash until its tables are dropped (it can be restored). A file any site uses is in use. A new
+  column that can name a file goes into `MediaUsage::sources()` (or `olderSources()`) and, for a site's content, into `OwnerClone::CONTENT` or
+  `OWNER_CONTENT`; a column that keeps no file gets a reason in `tests/Integration/MediaUsageSchemaTest.php`. `LinkHealing` and a class rename
+  rewrite only the current site's own components; shared ones belong to every site.
 
 ## Routing and signing (phase 1, stage 1)
 

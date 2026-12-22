@@ -135,7 +135,9 @@ final class SiteImportsTest extends DatabaseTestCase
         foreach (['about' => 'About us', 'contact' => 'Contact'] as $slug => $title) {
             $db->insert('pages', ['title' => $title, 'slug' => $slug, 'description' => '', 'text' => '<p>' . $title . ' <img src="/' . $main . '" alt=""></p>', 'visible' => 1, 'in_menu' => 1, 'sort_order' => 1, 'updated_at' => $now, 'build' => $build]);
         }
-        $news = $db->insert('news', ['title' => 'First story', 'slug' => 'first-story', 'text' => '<p>Story <img src="/' . $main . '" alt=""></p>', 'intro' => '', 'category_id' => $category, 'author_id' => $admin, 'published_at' => $now, 'visible' => 1]);
+        $news = $db->insert('news', ['title' => 'First story', 'slug' => 'first-story', 'intro' => '',
+            // one image by its path, one only by the public id of its file (the address is elsewhere)
+            'text' => '<p>Story <img src="/' . $main . '" alt=""><img data-id="' . $db->publicId('media', $survivorId) . '" src="https://cdn.example.test/a.jpg" alt=""></p>', 'category_id' => $category, 'author_id' => $admin, 'published_at' => $now, 'visible' => 1]);
         $db->insert('news_tags', ['news_id' => $news, 'tag_id' => $tagId]);
         $db->upsert('settings', ['name' => 'site_name', 'value' => 'Old site'], ['name']);
         $db->upsert('settings', ['name' => 'smtp_host', 'value' => 'mail.owner.test'], ['name']);
@@ -224,6 +226,17 @@ final class SiteImportsTest extends DatabaseTestCase
         $this->assertSame(str_replace(['"component":"' . self::$facts['component'] . '"', self::$facts['main']], ['"component":"' . $newComponent . '"', $newPath], (string) $old['build']), $page['build']);
         $this->assertFileExists(TALEA_ROOT . '/' . $newPath);
         $this->assertFileExists(TALEA_ROOT . '/' . preg_replace('/\.jpg$/', '-1200.jpg', $newPath), 'the variant stays beside its main file');
+    }
+
+    public function testTheNewsUsageNamesTheSitesOwnCopies(): void
+    {
+        $db = $this->db();
+        $beta = $db->forOwner(self::$facts['beta']);
+        foreach ([$db->forSite(self::$facts['one']), $beta->forSite(self::$facts['two'])] as $new) {
+            $rows = $new->all('SELECT m.name, m.image_path FROM {media_usage} u JOIN {media} m ON m.media_id = u.media_id ORDER BY m.name');
+            $this->assertSame(['Old photo', 'Survivor'], array_column($rows, 'name'));
+            $this->assertSame([], array_intersect(array_column($rows, 'image_path'), [self::$facts['main'], self::$facts['survivorPath']]), 'never the files the old ids still name');
+        }
     }
 
     public function testSharedTablesOfTheOwnerAreOnlyAddedTo(): void

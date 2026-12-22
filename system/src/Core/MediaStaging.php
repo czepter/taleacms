@@ -44,6 +44,8 @@ final class MediaStaging
         'components' => ['build', '1 = 1'],
         'collections' => ['build', '1 = 1'],
         'collection_templates' => ['build', '1 = 1'],
+        'forms' => ['build', '1 = 1'], // a drafts-only connection writes build_draft
+        'menus' => ['items', '1 = 1'], // its menus go to the look draft
         'news' => ["CONCAT_WS(' ', image, intro, text, faq)", 'visible = TRUE AND deleted_at IS NULL'],
         'collection_items' => ["CONCAT_WS(' ', data, image)", 'visible = TRUE AND deleted_at IS NULL'],
         'categories' => ['description', '1 = 1'],
@@ -54,7 +56,7 @@ final class MediaStaging
     ];
 
     /** The tables of PUBLISHED whose content is a build, where an element may use a class. */
-    private const array BUILDS = ['pages', 'site_parts', 'popups', 'components', 'collections', 'collection_templates'];
+    private const array BUILDS = ['pages', 'site_parts', 'popups', 'components', 'collections', 'collection_templates', 'forms'];
 
     /** A file under media/ as Images, Files and the SVG upload name it, or one of its variants (-1200, -nahled, .webp, .avif). */
     private const string PATH = '#^media/' . MediaFolder::OWNER . '\d{4}/\d{2}/[a-z0-9-]+\.[a-z0-9]+(?:\.(?:webp|avif))?$#D';

@@ -14,10 +14,10 @@ namespace Talea\Core;
  */
 final class OwnerClone
 {
-    /** Columns of the copied site tables, and of the target's components, that may name a media file: table => columns. */
+    /** Columns of the copied site tables, and of the target's components, that may name a media file: table => columns. A fleet kit is not rewritten: its hash is announced. */
     public const array CONTENT = [
-        'pages' => ['image', 'text', 'build', 'build_draft'],
-        'news' => ['image', 'intro', 'text', 'faq'],
+        'pages' => ['image', 'text', 'build', 'build_draft', 'head_code', 'canonical_url'],
+        'news' => ['image', 'intro', 'text', 'faq', 'canonical_url'],
         'news_revisions' => ['intro', 'text'],
         'page_revisions' => ['text'],
         'news_drafts' => ['data'],
@@ -25,17 +25,33 @@ final class OwnerClone
         'categories' => ['description'],
         'site_parts' => ['build', 'build_draft'],
         'popups' => ['build', 'build_draft'],
-        'collections' => ['build', 'build_draft'],
+        'collections' => ['build', 'build_draft', 'fields', 'hidden_redirect'],
         'collection_templates' => ['build', 'build_draft'],
-        'collection_items' => ['data', 'image'],
+        'collection_items' => ['data', 'image', 'description', 'canonical_url'],
         'build_revisions' => ['build'],
         'sections' => ['element'],
         'page_templates' => ['build'],
         'classes' => ['style', 'css'],
         'menus' => ['items'],
         'settings' => ['value'],
-        'newsletters' => ['intro', 'button_url', 'html'],
+        'newsletters' => ['intro', 'button_url', 'html', 'text', 'preheader'],
         'experiments' => ['previous_build'],
+        'look_versions' => ['data'],
+        'forms' => ['build', 'build_draft'],
+        'form_links' => ['label', 'drafts', 'fixed'],
+        'document_versions' => ['file'],
+        'social_drafts' => ['image', 'text', 'link'],
+        'short_links' => ['target_url'],
+        'redirects' => ['to_path'],
+        'booking_services' => ['description'],
+        'saved_replies' => ['body'],
+    ];
+
+    /** The same for the owner's tables whose rows belong to one site (site_id): the new site's rows are read and rewritten. */
+    public const array OWNER_CONTENT = [
+        'components' => ['build', 'build_draft', 'properties'],
+        'facts' => ['value', 'source'],
+        'sites' => ['card_image'], // the hub card, which a transfer carries over (SiteTransfer::copy)
     ];
 
     /**
@@ -78,7 +94,7 @@ final class OwnerClone
         $ownerId = Owners::publicIdOf($db, $db->ownerPrefix);
         $map = self::copyMedia($db, $new, $source, $sourceOwnerDb, $ownerId, $made);
         self::rewrite($new, $map, $ownerId, self::CONTENT);
-        self::rewrite($db, $map, $ownerId, ['components' => ['build', 'build_draft']], ' WHERE site_id = ' . (int) $site['site_id']);
+        self::rewrite($db, $map, $ownerId, self::OWNER_CONTENT, ' WHERE site_id = ' . (int) $site['site_id']);
         $name = fn (Db $d, int $id): string => (string) ($d->value('SELECT name FROM {sites} WHERE site_id = ?', [$id]) ?: 'main');
         if ($userMap !== null) {
             return;
@@ -127,7 +143,7 @@ final class OwnerClone
         $targetDir = MediaFolder::dirOf($targetOwnerId);
         foreach ($sourceOwnerDb->all('SELECT * FROM {media} WHERE staged_at IS NULL ORDER BY media_id') as $row) {
             $paths = array_values(array_filter([(string) $row['image_path'], (string) $row['thumb_path']]));
-            if (!isset($found[$row['image_path']]) && !isset($found[$row['thumb_path']]) && !in_array((int) $row['media_id'], $usage, true)) {
+            if (!self::isUsed($row, $found, $usage)) {
                 continue;
             }
             // a different file already under that name in the target's folder is never reused: the copy gets a stem of its own
@@ -171,6 +187,21 @@ final class OwnerClone
     }
 
     /**
+     * Does the site being copied or moved use this media row: a path of it is named, or its number is listed.
+     *
+     * @param array<string, mixed> $row media_id, image_path, thumb_path
+     * @param array<string, true> $found from usedPaths()
+     * @param list<int> $ids
+     */
+    public static function isUsed(array $row, array $found, array $ids): bool
+    {
+        // the thumbnail of x.gif is x-nahled.png, which a text's paths() reads as x.png
+        $names = [(string) $row['image_path'], (string) $row['thumb_path'], ...MediaHygiene::paths((string) $row['thumb_path'])];
+
+        return array_intersect_key($found, array_flip($names)) !== [] || in_array((int) $row['media_id'], $ids, true);
+    }
+
+    /**
      * The media numbers the requests of a site carry (their attachments, a JSON list).
      *
      * @return list<int>
@@ -190,25 +221,24 @@ final class OwnerClone
     }
 
     /**
-     * The media paths the content of a site names (its tables, its builds in the shared components table): path => true. Also what the report of a
+     * The media paths the content of a site names (its tables, its rows in the owner's tables): path => true. Also what the report of a
      * transfer measures on the source.
      *
      * @return array<string, true>
      */
     public static function usedPaths(Db $owner, Db $site, int $siteId): array
     {
-        $found = [];
+        $rows = [];
         foreach (self::CONTENT as $table => $columns) {
-            if (!$site->tableExists($table)) {
-                continue;
-            }
-            foreach ($site->all('SELECT ' . implode(', ', $columns) . ' FROM {' . $table . '}') as $row) {
-                foreach (MediaHygiene::paths(implode(' ', array_map('strval', $row))) as $path) {
-                    $found[$path] = true;
-                }
+            if ($site->tableExists($table)) {
+                $rows[] = $site->all('SELECT ' . implode(', ', $columns) . ' FROM {' . $table . '}');
             }
         }
-        foreach ($owner->all('SELECT build, build_draft FROM {components} WHERE site_id = ?', [$siteId]) as $row) {
+        foreach (self::OWNER_CONTENT as $table => $columns) {
+            $rows[] = $owner->all('SELECT ' . implode(', ', $columns) . ' FROM {' . $table . '} WHERE site_id = ?', [$siteId]);
+        }
+        $found = [];
+        foreach (array_merge(...$rows) as $row) {
             foreach (MediaHygiene::paths(implode(' ', array_map('strval', $row))) as $path) {
                 $found[$path] = true;
             }
@@ -271,8 +301,8 @@ final class OwnerClone
     }
 
     /**
-     * Puts the target owner's folder into every media path of the content that was copied (also in JSON with escaped slashes, as a variant,
-     * with or without the site address in front); a path that was not copied stays as it is.
+     * Puts the target owner's folder into every media path of the content that was copied (also with escaped or encoded slashes, which
+     * stay as they are written, as a variant, with or without the site address in front); a path that was not copied stays as it is.
      *
      * @param array<string, string> $map from copyMedia()
      * @param array<string, list<string>> $places table => columns
@@ -282,16 +312,17 @@ final class OwnerClone
         if ($map === []) {
             return;
         }
-        $pattern = '#media((?:\\\\)?/)(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\\\)?/)?(\d{4}(?:\\\\)?/\d{2}(?:\\\\)?/[A-Za-z0-9._-]+)#';
-        $change = function (string $text) use ($pattern, $map, $targetOwnerId): string {
-            return (string) preg_replace_callback($pattern, function (array $m) use ($map, $targetOwnerId): string {
+        $slash = MediaHygiene::SLASH;
+        $pattern = '#media(' . $slash . ')(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' . $slash . ')?(\d{4}' . $slash . '\d{2}' . $slash . '[A-Za-z0-9._-]+)#';
+        $change = function (string $text) use ($pattern, $slash, $map, $targetOwnerId): string {
+            return (string) preg_replace_callback($pattern, function (array $m) use ($slash, $map, $targetOwnerId): string {
                 $known = MediaHygiene::paths($m[0])[0] ?? '';
                 if (!isset($map[$known])) {
                     return $m[0];
                 }
                 // the copy may have a stem of its own (a different file was already there): the variant and the extension of the match stay
                 $stem = fn (string $path): string => (string) preg_replace('/\.[A-Za-z0-9]+$/', '', (string) preg_replace('#^media/' . MediaFolder::OWNER . '#', '', $path));
-                $file = str_replace('\\/', '/', $m[2]);
+                $file = (string) preg_replace('#' . $slash . '#', '/', $m[2]);
                 $old = $stem($known);
                 $file = str_starts_with($file, $old) ? $stem($map[$known]) . substr($file, strlen($old)) : $file;
 

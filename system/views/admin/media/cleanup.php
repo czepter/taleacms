@@ -13,6 +13,7 @@
  * @var list<array<string, mixed>> $withoutAlt      images without alt the signed-in user may describe (at most Media::ALT_BATCH)
  * @var int $withoutAltTotal
  * @var int $total
+ * @var array<int, true> $older         unused files an older version still names (Core\MediaUsage::inOlderVersions)
  * @var bool $canShrink
  * @var callable $canEdit  fn (array $row): bool
  */
@@ -23,7 +24,8 @@ $thumbnail = fn (array $o): string => $o['thumb_path'] === ''
     ? '<span class="gallery-file cleanup-file">' . e(strtoupper(pathinfo($o['image_path'], PATHINFO_EXTENSION))) . '</span>'
     : '<img src="' . e($app->url($o['thumb_path'])) . '" alt="" loading="lazy" width="80">';
 $file = fn (array $o): string => '<a href="' . e($app->url($o['image_path'])) . '" target="_blank" rel="noopener">' . e(basename($o['image_path'])) . '</a>'
-    . '<br><small>' . ($o['thumb_path'] === '' ? '' : (int) $o['image_width'] . '&times;' . (int) $o['image_height'] . ' &middot; ') . e(Files::size((int) $o['image_size'])) . ' &middot; ' . e(format_date($o['created_at'])) . '</small>';
+    . '<br><small>' . ($o['thumb_path'] === '' ? '' : (int) $o['image_width'] . '&times;' . (int) $o['image_height'] . ' &middot; ') . e(Files::size((int) $o['image_size'])) . ' &middot; ' . e(format_date($o['created_at'])) . '</small>'
+    . (isset($older[(int) $o['media_id']]) ? '<br><small data-older-version>' . e(t('An older version still uses it – without the file, restoring that version leaves an empty place.')) . '</small>' : '');
 $deletable = 0;
 ?>
 <p class="navigation-row"><a class="navigation" href="<?= e($module->url()) ?>"><?= e(t('Back to media')) ?></a></p>
@@ -33,7 +35,7 @@ $deletable = 0;
 <?php if ($unused === []): ?>
 <p class="help"><?= e(t('Every file is used somewhere on the site.')) ?></p>
 <?php else: ?>
-<p class="help"><?= e(t('Nothing on the site points at these files: no page, build, news item, collection item, component, pop-up, newsletter or setting. Media has no trash – deleted files cannot be restored.')) ?></p>
+<p class="help"><?= e(t('Nothing on the site points at these files: no page, news item or draft, no form, menu, newsletter, redirect, short link, open request, setting or other content, and no gallery shows their folder. Media has no trash – deleted files cannot be restored.')) ?></p>
 <div class="tab-wrap">
 <table class="listing cleanup">
 <thead><tr><th scope="col"><input type="checkbox" data-select-all="cleanup" aria-label="<?= e(t('Select all')) ?>"></th><th scope="col"></th><th scope="col"><?= e(t('File')) ?></th><th scope="col"><?= e(t('Name (alternative text)')) ?></th></tr></thead>

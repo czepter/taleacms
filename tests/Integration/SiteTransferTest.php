@@ -257,6 +257,59 @@ final class SiteTransferTest extends DatabaseTestCase
         $this->assertSame(0, Sites::pending($beta) === [] ? 0 : count(array_filter(Sites::pending($beta), fn (array $s): bool => $s['prefix'] === 'tlb2_')));
     }
 
+    public function testEveryFileTheSiteNamesMovesWithIt(): void
+    {
+        $alpha = $this->db();
+        $beta = $alpha->forOwner('tlb_');
+        $shop = $alpha->forSite('tl2_');
+        $now = date('Y-m-d H:i:s');
+        $folder = 'media/' . $alpha->value('SELECT public_id FROM {owners} WHERE prefix = ?', ['tlb_']);
+        $paths = [];
+        $tag = bin2hex(random_bytes(3)); // the three engines share the media folder
+        foreach (['card', 'component', 'fact', 'look', 'twice', 'encoded', 'anim'] as $name) {
+            $paths[$name] = 'media/2026/10/move-' . $name . '-' . $tag . ($name === 'anim' ? '.gif' : '.jpg');
+        }
+        $thumb = substr($paths['anim'], 0, -4) . '-nahled.png';
+        $moved = fn (string $path): string => $folder . substr($path, strlen('media'));
+        $twice = fn (string $path): string => (string) json_encode(['data' => json_encode(['photo' => $path])]);
+        @mkdir(TALEA_ROOT . '/media/2026/10', 0775, true);
+        try {
+            foreach ($paths as $name => $path) {
+                file_put_contents(TALEA_ROOT . '/' . $path, $name);
+                $alpha->insert('media', ['image_path' => $path, 'thumb_path' => $name === 'anim' ? $thumb : '', 'created_at' => $now]);
+            }
+            file_put_contents(TALEA_ROOT . '/' . $thumb, 'thumb');
+            $alpha->update('sites', ['card_image' => $paths['card']], ['prefix' => 'tl2_']);
+            $alpha->insert('components', ['name' => 'Card', 'properties' => (string) json_encode([['key' => 'photo', 'default' => $paths['component']]]), 'site_id' => 2, 'updated_at' => $now]);
+            $alpha->insert('facts', ['fact_key' => 'plan', 'label' => 'Plan', 'value' => '/' . $paths['fact'], 'site_id' => 2, 'updated_at' => $now]);
+            $shop->insert('look_versions', ['data' => (string) json_encode(['menus' => [$paths['look']]]), 'created' => $now]);
+            $shop->insert('pages', ['title' => 'Files', 'slug' => 'files', 'description' => '', 'build_draft' => $twice($paths['twice']),
+                'text' => '<iframe src="https://viewer.test/?url=' . rawurlencode($paths['encoded']) . '"></iframe><img src="/' . $thumb . '">']);
+
+            Sites::provision($beta, $this->queue());
+
+            $copy = $beta->forSite('tlb2_');
+            $site = (int) $this->row($beta, 'tlb2_')['site_id'];
+            $this->assertSame($moved($paths['card']), $this->row($beta, 'tlb2_')['card_image']);
+            $this->assertSame((string) json_encode([['key' => 'photo', 'default' => $moved($paths['component'])]]), $beta->value("SELECT properties FROM {components} WHERE site_id = ? AND name = 'Card'", [$site]));
+            $this->assertSame('/' . $moved($paths['fact']), $beta->value("SELECT value FROM {facts} WHERE site_id = ? AND fact_key = 'plan'", [$site]));
+            $this->assertSame((string) json_encode(['menus' => [$moved($paths['look'])]]), $copy->value('SELECT data FROM {look_versions}'));
+            $this->assertSame($twice($moved($paths['twice'])), $copy->value("SELECT build_draft FROM {pages} WHERE slug = 'files'"), 'the escaping stays as it was');
+            $this->assertSame('<iframe src="https://viewer.test/?url=' . rawurlencode($moved($paths['encoded'])) . '"></iframe><img src="/' . $moved($thumb) . '">', $copy->value("SELECT text FROM {pages} WHERE slug = 'files'"));
+            foreach ([...array_values($paths), $thumb] as $path) {
+                $this->assertFileExists(TALEA_ROOT . '/' . $moved($path));
+            }
+        } finally {
+            foreach ([...array_values($paths), $thumb] as $path) {
+                @unlink(TALEA_ROOT . '/' . $path);
+                @unlink(TALEA_ROOT . '/' . $moved($path));
+            }
+            foreach (['/2026/10', '/2026', ''] as $sub) {
+                @rmdir(TALEA_ROOT . '/' . $folder . $sub);
+            }
+        }
+    }
+
     public function testAnAddressWithSeveralAccountsInTheNewOwnerMapsNobody(): void
     {
         $alpha = $this->db();
