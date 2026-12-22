@@ -156,9 +156,10 @@ final class Users extends Module
             }
         }
         $reactivated = $before !== null && (bool) $before['blocked'] && !$data['blocked'];
+        $blockedNow = $before !== null && !(bool) $before['blocked'] && (bool) $data['blocked'];
         $totpReset = !$isSelf && $r->postBool('totp_reset');
         $emailChanged = $before !== null && strcasecmp((string) $before['email'], (string) $data['email']) !== 0;
-        $this->db->transaction(function () use (&$id, $data, $modules, $sites, $sitesShown, $limited, $reactivated, $totpReset, $emailChanged, $r): void {
+        $this->db->transaction(function () use (&$id, $data, $modules, $sites, $sitesShown, $limited, $reactivated, $blockedNow, $totpReset, $emailChanged, $r): void {
             if ($id > 0) {
                 $this->db->update('users', $data, ['user_id' => $id]);
                 if ($emailChanged) {
@@ -173,6 +174,12 @@ final class Users extends Module
                     // account may be in the wrong hands, and a token would outlive the old password
                     self::revokeAccess($this->db, $id);
                     $this->db->delete('user_devices', ['user_id' => $id]); // and no browser stays "known" to the old password
+                }
+                if ($reactivated || $blockedNow) {
+                    Auth::endEverySignIn($this->db, $id); // unblocking must not bring an earlier sign-in back
+                }
+                if ($blockedNow) {
+                    \Talea\Admin\PasswordReset::clearLink($this->db, $id); // nor a reset link sent before the block
                 }
                 if ($reactivated && !$r->postBool('keep_connections')) {
                     self::revokeAccess($this->db, $id); // a blocked account may have been blocked because a token leaked
@@ -293,6 +300,7 @@ final class Users extends Module
             return $this->back('The account is not blocked.', type: 'error');
         }
         $this->db->update('users', ['blocked' => 0, 'auto_blocked_at' => null, 'failed_logins' => 0, 'locked_until' => null, 'confirmed_at' => date('Y-m-d H:i:s')], ['user_id' => $id]);
+        Auth::endEverySignIn($this->db, $id);
         $revoked = self::revokeAccess($this->db, $id);
 
         return $this->back($revoked > 0 ? 'The account has been reactivated – the user can sign in again. Its Claude connections and personal tokens were revoked.' : 'The account has been reactivated – the user can sign in again.');
