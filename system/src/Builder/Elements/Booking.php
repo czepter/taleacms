@@ -71,6 +71,7 @@ final class Booking extends Element
 .tl-booking-times { display: flex; flex-wrap: wrap; gap: var(--tl-space-2xs); }
 .tl-booking-times button { padding: 0.5em 0.9em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-background); color: inherit; font: inherit; cursor: pointer; }
 .tl-booking-selected { margin: 0; font-weight: 600; }
+.tl-booking-step:disabled, .tl-booking [type="submit"]:disabled { opacity: .55; cursor: not-allowed; }
 .tl-booking .tl-field { display: grid; gap: var(--tl-space-2xs); margin: 0; }
 .tl-booking .tl-field > label { font-weight: 600; }
 .tl-booking .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-booking .tl-field select, .tl-booking .tl-field textarea { box-sizing: border-box; width: 100%; padding: 0.7em 0.9em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
@@ -216,8 +217,10 @@ final class Booking extends Element
         }
         $html .= '</div></fieldset>';
 
-        // 4. the contact
-        $html .= '<fieldset class="tl-booking-step" data-step="contact"><legend>' . e(t('Your details')) . '</legend>'
+        // 4. the contact – off, with the booking button, while "Show free times" is there: it sends the form by GET, and a disabled field
+        // is not sent, so the name and e-mail stay out of the address (the script switches both on)
+        $off = $chosenService === null && !$k->editor ? ' disabled' : '';
+        $html .= '<fieldset class="tl-booking-step" data-step="contact"' . $off . '><legend>' . e(t('Your details')) . '</legend>'
             . '<p class="tl-field"><label for="' . $name . '-name">' . e(t('Your name')) . ' <span class="tl-required" aria-hidden="true">*</span></label><input id="' . $name . '-name" name="name" type="text" autocomplete="name" maxlength="150" required></p>'
             . '<p class="tl-field"><label for="' . $name . '-email">' . e(t('Your e-mail')) . ' <span class="tl-required" aria-hidden="true">*</span></label><input id="' . $name . '-email" name="email" type="email" autocomplete="email" maxlength="190" required></p>'
             . '<p class="tl-field"><label for="' . $name . '-phone">' . e(t('Phone')) . '</label><input id="' . $name . '-phone" name="phone" type="tel" autocomplete="tel" maxlength="30" pattern="' . Form::PHONE_PATTERN . '" title="' . e(t('Phone number, for example +44 20 7946 0958.')) . '"></p>'
@@ -243,7 +246,7 @@ final class Booking extends Element
             . $antispam->fields('booking|' . $k->source . '|' . $p['id'])
             . $html
             . Form::captcha($k)
-            . '<p class="tl-field"><button class="tl-button tl-button--primary" type="submit"' . $buttonData . '>' . e($buttonText) . '</button></p></form>';
+            . '<p class="tl-field"><button class="tl-button tl-button--primary" type="submit"' . $buttonData . $off . '>' . e($buttonText) . '</button></p></form>';
     }
 
     /**
