@@ -53,7 +53,7 @@
 <script>
 (function () {
 	var box = document.getElementById('tl-comment'), button = box.querySelector('.tl-comments-btn'), form = document.getElementById('tl-comment-panel');
-	var elementField = form.elements.element, quoteField = form.elements.citace, elementRow = form.querySelector('[data-tl-comment-element]'), quoteRow = form.querySelector('[data-tl-comment-quote]');
+	var elementField = form.elements.element, quoteField = form.elements.quote, elementRow = form.querySelector('[data-tl-comment-element]'), quoteRow = form.querySelector('[data-tl-comment-quote]');
 	var selected = null;
 	function open(on) {
 		form.hidden = !on; button.setAttribute('aria-expanded', on ? 'true' : 'false');

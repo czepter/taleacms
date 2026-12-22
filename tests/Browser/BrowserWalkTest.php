@@ -253,4 +253,34 @@ final class BrowserWalkTest extends TestCase
             $site->close();
         }
     }
+
+    /** text selected on a shared draft is quoted in the comment form and stored with the comment (tools/test-draft-comment.mjs) */
+    public function testSelectedTextIsQuotedInADraftComment(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en', 'extensions' => ['claude'], 'enabledExtensions' => 'claude']);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            $site->mcpResult('create_page', ['title' => 'Comment draft', 'slug' => 'comment-draft', 'visible' => false]);
+            $id = (string) $site->value('SELECT public_id FROM tl_pages WHERE slug = ?', ['comment-draft']);
+            $saved = $site->mcpResult('save_build', ['id' => $id, 'build' => ['v' => 1, 'children' => [['id' => 'sc1', 'type' => 'section', 'children' => [
+                ['id' => 'txtc1', 'type' => 'text', 'content' => ['html' => '<p>Quotable</p>']],
+            ]]]]]);
+            $this->assertEmpty($saved['errors'] ?? null, json_encode($saved['errors'] ?? null));
+            $link = (string) $site->mcpResult('preview_link', ['id' => $id, 'comments' => true])['preview'];
+
+            $project = dirname(__DIR__, 2);
+            $process = proc_open(['node', $project . '/tools/test-draft-comment.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
+                array_merge(getenv(), ['LINK' => $link, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules']));
+            $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+            $this->assertSame(0, proc_close($process), $output);
+            $this->assertSame([['quote' => 'Quotable', 'element' => 'txtc1', 'text' => 'Please reword this']],
+                $site->rows('SELECT quote, element, text FROM tl_draft_comments'), $output);
+        } finally {
+            $site->close();
+        }
+    }
 }
