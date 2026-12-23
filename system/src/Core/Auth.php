@@ -44,6 +44,7 @@ final class Auth
     /**
      * "Stay signed in": the cookie that brings a new session once the old one has ended (idle, absolute limit, closed browser).
      * Its sha256 is in user_remember_tokens; it lasts REMEMBER_DAYS from the sign-in and ends with a sign-out or a new password.
+     * The cookie is host-only; a handoff to another site of the owner gives that host its own, with the same expiry (AuthRemember).
      */
     public const string REMEMBER_COOKIE = 'tl_remember';
 
@@ -281,14 +282,7 @@ final class Auth
         $this->user = false;
         $this->issueDevice($idu);
         if ($remember) {
-            $token = bin2hex(random_bytes(32));
-            $expires = time() + self::REMEMBER_DAYS * 86400;
-            $this->db->insert('user_remember_tokens', ['user_id' => $idu, 'token_hash' => hash('sha256', $token), 'fingerprint' => $fingerprint,
-                'created_at' => date('Y-m-d H:i:s'), 'expires_at' => date('Y-m-d H:i:s', $expires)]);
-            if (random_int(1, 50) === 1) {
-                $this->db->run('DELETE FROM {user_remember_tokens} WHERE expires_at < NOW()');
-            }
-            $this->session->cookie(self::REMEMBER_COOKIE, $token, $expires);
+            $this->issueRemember($idu, $fingerprint, time() + self::REMEMBER_DAYS * 86400);
         }
     }
 
@@ -550,9 +544,10 @@ final class Auth
     /**
      * The sign-in of an administrator who came from another site of the owner with a handoff token (Core\Sites::claimHandoff): the
      * second site trusts the first one's sign-in, so no password and no second step is asked. A blocked account or one that is not an
-     * administrator is refused. A new session id, as for every sign-in.
+     * administrator is refused. A new session id, as for every sign-in. $grant: the "stay signed in" the browser has on the first site
+     * (rememberGrant there), which this host then gets too; an operator's row never does.
      */
-    public function signInFromHandoff(int $userId): bool
+    public function signInFromHandoff(int $userId, ?string $grant = null): bool
     {
         $user = $this->db->one('SELECT user_id, password, operator_user_id FROM {users} WHERE user_id = ? AND blocked = FALSE AND admin = ?', [$userId, self::ADMIN]);
         $fingerprint = ($user['operator_user_id'] ?? null) === null ? null : Owners::operatorFingerprint($this->db, (int) $user['operator_user_id']);
@@ -566,6 +561,8 @@ final class Auth
             $this->session->set('operator_fp', $fingerprint); // checked on every request (sessionUser)
             // an operator's row has no password or passkey of its own: the handoff is the proof (a normal handoff records none)
             $this->recordProof('handoff', $userId);
+        } elseif ($grant !== null) {
+            $this->takeRemember($userId, $grant);
         }
 
         return true;

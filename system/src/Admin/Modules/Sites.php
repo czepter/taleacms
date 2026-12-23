@@ -705,7 +705,7 @@ final class Sites extends Module
         if ($host === null) {
             return $this->back('Add a host name to this site first.', 'edit', ['id' => $site['public_id']], 'error');
         }
-        $token = SiteRegistry::handoffToken($this->db, $this->app->auth()->id(), (int) $site['site_id'], Antispam::visitorKey($this->request, $this->app->settings()));
+        $token = SiteRegistry::handoffToken($this->db, $this->app->auth()->id(), (int) $site['site_id'], Antispam::visitorKey($this->request, $this->app->settings()), $this->app->auth()->rememberGrant());
 
         // `to`: an administration address on that site to land on (an inbox row of another site), see SiteRegistry::landing()
         $to = SiteRegistry::landing($this->request->post('to'));

@@ -22,9 +22,10 @@ trait SiteHandoff
     /**
      * A one-time token for the sign-in on another site: only its sha256 is kept, with a hash of the network of the person who asked for
      * it ($network = Antispam::visitorKey of that request). The claim must come from the same network, so a link that leaks (a proxy log,
-     * a referrer, a client's script on the target host) signs nobody in from elsewhere.
+     * a referrer, a client's script on the target host) signs nobody in from elsewhere. $remember is the "stay signed in" the asking
+     * browser takes along (Auth::rememberGrant); it stays in the row, never in the address.
      */
-    public static function handoffToken(Db $db, int $userId, int $siteId, string $network): string
+    public static function handoffToken(Db $db, int $userId, int $siteId, string $network, ?string $remember = null): string
     {
         $db->run('DELETE FROM {handoff_tokens} WHERE expires_at < ?', [gmdate('Y-m-d H:i:s', time() - 3600)]);
         if (!self::allows($db, $db->one('SELECT user_id, admin, sites_limited FROM {users} WHERE user_id = ?', [$userId]), $siteId)) {
@@ -35,7 +36,7 @@ trait SiteHandoff
         }
         $token = bin2hex(random_bytes(32));
         // UTC: the token is written on one site and claimed on another, and the two may run in different time zones (date() or NOW() would stretch the 60 s)
-        $db->insert('handoff_tokens', ['token_hash' => hash('sha256', $token), 'user_id' => $userId, 'site_id' => $siteId, 'network_hash' => self::networkHash($network), 'expires_at' => gmdate('Y-m-d H:i:s', time() + self::HANDOFF_SECONDS)]);
+        $db->insert('handoff_tokens', ['token_hash' => hash('sha256', $token), 'user_id' => $userId, 'site_id' => $siteId, 'network_hash' => self::networkHash($network), 'expires_at' => gmdate('Y-m-d H:i:s', time() + self::HANDOFF_SECONDS), 'remember' => $remember]);
 
         return $token;
     }
@@ -61,5 +62,13 @@ trait SiteHandoff
 
         // roles per site: a token for a person who may not work on this site (the limit changed meanwhile) signs nobody in
         return $userId !== null && self::allows($db, $db->one('SELECT user_id, admin, sites_limited FROM {users} WHERE user_id = ?', [$userId]), $siteId) ? $userId : null;
+    }
+
+    /** The "stay signed in" a token carries (handoffToken); only for a token claimHandoff has just accepted. */
+    public static function handoffRemember(Db $db, string $token): ?string
+    {
+        $remember = $db->value('SELECT remember FROM {handoff_tokens} WHERE token_hash = ? AND used_at IS NOT NULL', [hash('sha256', $token)]);
+
+        return $remember === null ? null : (string) $remember;
     }
 }
