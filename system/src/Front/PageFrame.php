@@ -556,7 +556,8 @@ final class PageFrame
             return $id;
         }
 
-        return (int) $this->app->db()->value('SELECT page_id FROM {pages} WHERE translation_of = ? AND language = ?', [$id, $language]);
+        // an older translation can wait in the trash, or be restored and still hidden: neither takes the place of the live one
+        return (int) $this->app->db()->value('SELECT page_id FROM {pages} WHERE translation_of = ? AND language = ? AND deleted_at IS NULL ORDER BY visible DESC, page_id LIMIT 1', [$id, $language]);
     }
 
     /**
