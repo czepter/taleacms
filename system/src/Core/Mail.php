@@ -164,6 +164,12 @@ final class Mail
         return self::$silent === [] ? null : (self::$silent[self::server($siteSettings)] ?? null);
     }
 
+    /** The attempt that just failed ended in a timeout (a method, so that the analysis does not take the reset at its start for the state now). */
+    private static function waitedInVain(): bool
+    {
+        return self::$timedOut;
+    }
+
     /** "host:port" of the site's SMTP server; '' when it sends with the server's mail() function. */
     private static function server(Settings $siteSettings): string
     {
@@ -341,7 +347,7 @@ final class Mail
                 return true;
             } catch (\RuntimeException $e) {
                 self::$error = $e->getMessage();
-                if (self::$timedOut) {
+                if (self::waitedInVain()) {
                     self::$silent[self::server($siteSettings)] = self::$error; // the next message of this request does not wait for it again
                 }
                 self::close();
@@ -535,7 +541,7 @@ final class Mail
         do {
             $row = fgets(self::$connection, 1024);
             if ($row === false) {
-                self::$timedOut = (stream_get_meta_data(self::$connection)['timed_out'] ?? false) === true; // a closed connection is an answer of a kind, a timeout is not
+                self::$timedOut = stream_get_meta_data(self::$connection)['timed_out']; // a closed connection is an answer of a kind, a timeout is not
                 throw new \RuntimeException('The SMTP server did not respond in time.');
             }
             $response .= $row;
