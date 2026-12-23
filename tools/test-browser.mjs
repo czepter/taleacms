@@ -2173,7 +2173,8 @@ const clearDrafts = () => page.evaluate(() => Object.keys(localStorage).filter((
 const typeDraft = async (url, title, p = page) => { // writes a browser copy and waits until it is there
   await p.goto(BASE + url, { waitUntil: 'networkidle' });
   await p.fill('input[name="title"]', title);
-  await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('talea-draft:')), null, { timeout: 8000 });
+  const record = url.includes('module=pages') ? 'page-new' : 'news-new';
+  await p.waitForFunction((r) => Object.keys(localStorage).some((k) => k.startsWith('talea-draft:') && k.endsWith(r)), record, { timeout: 8000 });
 };
 
 await step('admin (drafts) a browser copy is kept under the account that wrote it', async () => {

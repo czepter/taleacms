@@ -541,11 +541,17 @@
 	/* ---------- automatic saving of unsaved text to the browser ---------- */
 
 	function autosave(form, editors) {
-		var key = 'talea-draft:' + form.getAttribute('data-draft');
+		// the browser copy belongs to the account the page was made for (image/admin-account.js decides what happens to the others and at sign-out)
+		var account = document.documentElement.getAttribute('data-account');
+		if (!account) { return; }
+		var key = 'talea-draft:' + account + '|' + form.getAttribute('data-draft');
+		var stopped = false; // signed out on purpose, here or in another tab: nothing is written any more
+		document.addEventListener('talea:signed-out', function () { stopped = true; clearTimeout(timer); clearTimeout(serverTimer); });
 		var field = Array.prototype.filter.call(form.elements, function (p) { return p.name && p.name !== '_csrf' && p.type !== 'password' && p.type !== 'file' && p.type !== 'submit'; });
 		var timer = null;
 
 		function save() {
+			if (stopped) { return; }
 			var data = { time: Date.now(), fields: {} };
 			field.forEach(function (p) { if (p.type === 'checkbox' || p.type === 'radio') { if (p.checked) { data.fields[p.name] = p.value; } else if (p.type === 'checkbox') { data.fields[p.name] = null; } } else { data.fields[p.name] = p.value; } });
 			try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) { /* the browser did not allow storage - the server remains */ }
@@ -557,7 +563,7 @@
 		var draftUrl = form.getAttribute('data-draft-url'), serverTimer = null, lastData = null;
 		function saveToServer() {
 			serverTimer = null;
-			if (!draftUrl || !lastData) { return; }
+			if (stopped || !draftUrl || !lastData) { return; }
 			var fd = new FormData();
 			fd.append('_csrf', csrf());
 			fd.append('news_id', NEWS_ID);
@@ -579,7 +585,7 @@
 		form.addEventListener('submit', function () { clearTimeout(timer); save(); });
 		// marked at the window, after every listener that may hold the send back (image/admin-account.js while the sign-in has ended)
 		window.addEventListener('submit', function (e) {
-			if (e.target !== form || e.defaultPrevented) { return; }
+			if (e.target !== form || e.defaultPrevented || stopped) { return; }
 			try { var d = JSON.parse(localStorage.getItem(key) || 'null'); if (d) { d.submitted = Date.now(); localStorage.setItem(key, JSON.stringify(d)); } } catch (err) { /* nothing */ }
 		});
 

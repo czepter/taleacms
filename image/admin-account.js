@@ -171,10 +171,37 @@
 		});
 	}
 
+	/* ---------- the browser copy of an unsaved news item or page: localStorage "talea-draft:<account>|<record>" (image/editor.js) ---------- */
+
+	var DRAFTS = 'talea-draft:';
+	var DRAFT_AGE = 14 * 86400000; // as long as the editor offers a copy
+	var ownDrafts = DRAFTS + account + '|';
+	var draftKeys = function () {
+		try { return Object.keys(localStorage).filter(function (k) { return k.indexOf(DRAFTS) === 0; }); } catch (e) { return []; }
+	};
+	var readDraft = function (key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
+	var dropDraft = function (key) { try { localStorage.removeItem(key); } catch (e) { /* blocked */ } };
+
+	// first of all: a copy that belongs to no account (written before they did) is offered to nobody, and goes; so does an old one, whoever wrote it.
+	// Another account's younger copy stays: two people who take turns at one browser keep their own, and a sign-in that only ended gets its copy back
+	draftKeys().forEach(function (key) {
+		var entry = readDraft(key);
+		if (key.indexOf('|') === -1 || !entry || !(Date.now() - entry.time <= DRAFT_AGE)) { dropDraft(key); }
+	});
+	// a success message confirmed the save: this account's copies of forms that were sent are no longer needed (another account's are not ours to judge)
+	if (document.querySelector('.notice-ok')) {
+		draftKeys().forEach(function (key) {
+			var entry = readDraft(key);
+			if (key.indexOf(ownDrafts) === 0 && entry && entry.submitted && Date.now() - entry.submitted < 15 * 60 * 1000) { dropDraft(key); }
+		});
+	}
+
 	// signing out on purpose removes the text in every open tab of this account; a sign-in that only ended does not
 	var forget = function () {
 		stopped = true;
 		keys().forEach(drop);
+		draftKeys().forEach(function (key) { if (key.indexOf(ownDrafts) === 0) { dropDraft(key); } });
+		document.dispatchEvent(new Event('talea:signed-out')); // the editor of this tab writes no copy any more
 	};
 	var channel = window.BroadcastChannel ? new BroadcastChannel('talea-signout') : null;
 	if (channel) { channel.addEventListener('message', function (e) { if (e.data === account) { forget(); } }); }
