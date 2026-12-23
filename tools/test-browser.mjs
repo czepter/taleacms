@@ -1900,6 +1900,9 @@ const signedOutDialog = async (words) => {
   await page.locator('dialog.account-check[open]').waitFor({ timeout: 5000 });
   const text = await accountDialog().innerText();
   expect(text.includes(words), `the dialog does not say "${words}": ${text}`);
+  // its accessible name, as the browser computes it, says the same (a screen reader announces it)
+  const named = await page.getByRole('alertdialog', { name: words }).count();
+  expect(named === 1, `no alertdialog whose accessible name says "${words}"`);
 };
 const companySave = () => page.locator('form:has(#company_name) .buttons [type="submit"]').first();
 const COMPANY = '/admin.php?module=settings&tab=company';
@@ -1989,11 +1992,15 @@ await step('admin (typed text) another account signed in: nothing is sent', asyn
   await signInAs('admin');
   await visit(COMPANY);
   await page.fill('#company_name', 'Never Sent Ltd');
-  await signInAs('typed-other');
+  await endSignIn();
   let posts = 0;
   const count = (r) => { if (r.method() === 'POST') { posts++; } };
   page.on('request', count);
   await companySave().click();
+  await signedOutDialog('signed out');
+  await accountDialog().locator('[data-back]').click();
+  await signInAs('typed-other');
+  await companySave().click(); // the same dialog again: its name follows what it says now
   await signedOutDialog('Another account');
   page.off('request', count);
   expect(posts === 0, 'the form was sent under another account');
