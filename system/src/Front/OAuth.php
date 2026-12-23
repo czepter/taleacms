@@ -129,10 +129,11 @@ final class OAuth
             return $this->error('invalid_request', 'Registration is sent with the POST method.', 405);
         }
         $antispam = new Antispam($this->app->db(), $this->app->settings());
-        if ($antispam->count($r->ip(), 'oauth-registrace', 0, 60) >= 20) {
+        $visitor = Antispam::limitKey($r, $this->app->settings());
+        if ($antispam->count($visitor, 'oauth-registrace', 0, 60) >= 20) {
             return $this->error('invalid_request', 'Too many registrations from this address. Try again in an hour.', 429);
         }
-        $antispam->write($r->ip(), 'oauth-registrace', 0);
+        $antispam->write($visitor, 'oauth-registrace', 0);
         $data = json_decode((string) file_get_contents('php://input'), true);
         $addresses = is_array($data['redirect_uris'] ?? null) ? array_values(array_filter($data['redirect_uris'], 'is_string')) : [];
         if ($addresses === [] || count($addresses) > 5 || array_filter($addresses, fn (string $a): bool => !self::isValidRedirectUri($a)) !== []) {

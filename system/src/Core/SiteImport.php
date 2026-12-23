@@ -25,6 +25,7 @@ use Talea\Builder\DesignSystem;
  */
 final class SiteImport
 {
+    use SiteImportMedia;
     use SiteImportRows;
 
     /** Tables in the order of import (a folder before media, a collection before its items). */
@@ -217,6 +218,38 @@ final class SiteImport
             'items' => (int) $db->value('SELECT COUNT(*) FROM {collection_items}'), 'media' => (int) $db->value('SELECT COUNT(*) FROM {media}')];
 
         return ['empty' => $c['pages'] <= 5 && $c['news'] <= 1 && $c['items'] === 0 && $c['media'] === 0] + $c;
+    }
+
+    /**
+     * Why a stopped import must not go on, or null. Its working files must still be there (a missing table file reads as "not in the
+     * archive"), and the content must be what the import had written: after a restored backup or edits, going on would lose rows.
+     *
+     * @param array<string, mixed> $state
+     */
+    public static function resumeRefusal(Db $db, array $state): ?string
+    {
+        $work = self::workFolder((string) $state['file'], self::dir($state));
+        $missing = !is_file($work . '/ids.json');
+        foreach ((array) $state['counts'] as $table => $count) {
+            $missing = $missing || ($count > 0 && !is_file($work . '/' . $table . '.ndjson'));
+        }
+        if ($missing) {
+            return 'The working files of the stopped import are gone, so it cannot go on. Restore the backup, delete the export file and import it again.';
+        }
+        if (!$state['emptied']) {
+            return null; // nothing was replaced yet: the check of an empty site applies
+        }
+        $content = self::siteContent($db);
+        $changed = false;
+        foreach (['pages' => 'pages', 'news' => 'news', 'collection_items' => 'items', 'media' => 'media'] as $table => $key) {
+            $changed = $changed || $content[$key] !== (int) ($state['result'][$table]['ok'] ?? 0);
+        }
+        // a restored backup can match those four and still miss what the other tables got
+        foreach ((array) $state['result'] as $table => $result) {
+            $changed = $changed || (in_array($table, self::TABLES, true) && (int) $db->value('SELECT COUNT(*) FROM {' . $table . '}') < (int) ($result['ok'] ?? 0));
+        }
+
+        return $changed ? 'The content of this site has changed since the import stopped, so it cannot go on without losing rows. Restore the backup, delete the export file and import it again.' : null;
     }
 
     /* ---------- 1. preparation ---------- */
@@ -434,36 +467,85 @@ final class SiteImport
             }
             $f = fopen($file, 'rb');
             fseek($f, (int) $state['offset']);
-            $this->db->transaction(function () use ($f, $table, &$state, &$done, $start): void {
-                while ($done < self::BATCH && microtime(true) - $start < self::SECONDS && ($line = fgets($f)) !== false) {
-                    $state['offset'] = ftell($f); // the next batch starts here instead of counting its way down the file again
-                    $state['position']++;
-                    $line = trim($line);
-                    if ($line === '') {
-                        continue; // the end of the file is not a skipped row
+            // the state says what is committed: the batch works on its own copy, taken over after the commit; what it noted beside the database goes back with a rollback
+            $batch = $state;
+            $before = [$this->people, $this->dropped, $this->map];
+            $ownerRows = $this->ownerRowsLength();
+            try {
+                $next = $this->db->transaction(function () use ($f, $table, $batch, &$done, $start): array {
+                    while ($done < self::BATCH && microtime(true) - $start < self::SECONDS && ($line = fgets($f)) !== false) {
+                        $batch['offset'] = ftell($f); // the next batch starts here instead of counting its way down the file again
+                        $batch['position']++;
+                        $line = trim($line);
+                        if ($line === '') {
+                            continue; // the end of the file is not a skipped row
+                        }
+                        $done++;
+                        $row = json_decode($line, true);
+                        $ok = is_array($row) && $this->insert($table, $row, (int) $batch['position']);
+                        $batch['result'][$table][$ok ? 'ok' : 'skipped'] = ($batch['result'][$table][$ok ? 'ok' : 'skipped'] ?? 0) + 1;
                     }
-                    $done++;
-                    $row = json_decode($line, true);
-                    $ok = is_array($row) && $this->insert($table, $row, (int) $state['position']);
-                    $state['result'][$table][$ok ? 'ok' : 'skipped'] = ($state['result'][$table][$ok ? 'ok' : 'skipped'] ?? 0) + 1;
-                }
-            });
-            fclose($f);
+
+                    return $batch;
+                });
+            } catch (\Throwable $e) {
+                [$this->people, $this->dropped, $this->map] = $before;
+                $this->cutOwnerRows($ownerRows);
+
+                throw $e;
+            } finally {
+                fclose($f);
+            }
+            $state = $next;
+            $this->keepNotes($state);
             $this->saveMap();
         }
-        $state['people'] = $this->people;
-        $state['refused_media'] = array_slice(array_merge((array) ($state['refused_media'] ?? []), $this->dropped), 0, 50);
-        $this->dropped = [];
         if ($state['table'] >= count($tables)) {
             $this->db->syncSequences(...array_values(array_diff(self::TABLES, $this->siteMode() ? self::OWNER_ROWS : [])));
             $this->loadIds((string) $state['file']);
             // the news came before the media they show
             $this->db->transaction(fn () => MediaUsage::recordNews($this->db, fn (string $id): int => $this->ref('media', $id)));
             $this->applySettings((string) $state['file'], (string) ($state['header']['talea'] ?? ''));
-            $state['phase'] = $state['media_total'] > 0 ? 'media' : 'done';
-            if ($state['phase'] === 'done') {
+            // the phase moves on only after all of this: it is repeatable, and a stopped import does it again
+            if ($state['media_total'] > 0) {
+                $state['phase'] = 'media';
+            } else {
                 $this->finish();
+                $state['phase'] = 'done';
             }
+        }
+    }
+
+    /**
+     * Moves what the committed rows noted into the state, so that a later error does not lose it.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function keepNotes(array &$state): void
+    {
+        $state['people'] = $this->people;
+        $state['refused_media'] = array_slice(array_merge((array) ($state['refused_media'] ?? []), $this->dropped), 0, 50);
+        $this->dropped = [];
+    }
+
+    private function ownerRowsFile(): string
+    {
+        return self::workFolder($this->stateFileName, $this->folder) . '/owner-rows.txt';
+    }
+
+    private function ownerRowsLength(): int
+    {
+        clearstatcache(true, $this->ownerRowsFile());
+
+        return is_file($this->ownerRowsFile()) ? (int) filesize($this->ownerRowsFile()) : 0;
+    }
+
+    /** The rows of a rolled back batch are gone, and their ids may go to another site's rows: they leave the list of this import. */
+    private function cutOwnerRows(int $length): void
+    {
+        if (is_file($this->ownerRowsFile()) && ($f = fopen($this->ownerRowsFile(), 'r+b')) !== false) {
+            ftruncate($f, $length);
+            fclose($f);
         }
     }
 
@@ -516,7 +598,8 @@ final class SiteImport
     private function addOwnerRow(string $table, array $row): int
     {
         $id = $this->db->insert($table, $row);
-        file_put_contents(self::workFolder($this->stateFileName, $this->folder) . '/owner-rows.txt', $table . ' ' . $id . "\n", FILE_APPEND | LOCK_EX);
+        // written at once, not after the commit: a killed process must still find the rows to take out
+        file_put_contents($this->ownerRowsFile(), $table . ' ' . $id . "\n", FILE_APPEND | LOCK_EX);
 
         return $id;
     }
@@ -532,7 +615,7 @@ final class SiteImport
     public function undoOwnerRows(array $state): void
     {
         $this->bind($state);
-        $list = self::workFolder($this->stateFileName, $this->folder) . '/owner-rows.txt';
+        $list = $this->ownerRowsFile();
         foreach (is_file($list) ? (file($list, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) : [] as $line) {
             [$table, $id] = explode(' ', $line) + [1 => '0'];
             if (in_array($table, self::OWNER_ROWS, true)) {
@@ -698,71 +781,6 @@ final class SiteImport
         }
     }
 
-    /* ---------- 3. media ---------- */
-
-    /**
-     * Files from the archive into media/, in batches. Only images and the attachment types Media accepts, only inside
-     * media/, never PHP or hidden files; an SVG is cleaned like an uploaded one.
-     *
-     * @param array<string, mixed> $state
-     */
-    public function importMedia(array &$state): void
-    {
-        $this->bind($state);
-        $zip = new \ZipArchive();
-        $path = self::path((string) $state['file'], $this->folder);
-        if ($path === null || $zip->open($path, \ZipArchive::RDONLY) !== true) {
-            throw new \RuntimeException('The file does not exist.');
-        }
-        $start = microtime(true);
-        $done = 0;
-        $total = $zip->numFiles;
-        while ($state['media_position'] < $total && $done < self::MEDIA_BATCH && microtime(true) - $start < self::SECONDS) {
-            $name = (string) $zip->getNameIndex((int) $state['media_position']);
-            $state['media_position']++;
-            $target = ArchiveMedia::target($zip, $name);
-            if ($target === null) {
-                continue;
-            }
-            $this->mediaMap ??= $this->siteMode() ? (array) json_decode((string) @file_get_contents(self::workFolder($this->stateFileName, $this->folder) . '/media-map.json'), true) : [];
-            $target = $this->mediaMap[$target] ?? $target; // a site import: into the owner's folder, under a name that is free
-            $done++;
-            $full = TALEA_ROOT . '/' . $target;
-            $ok = is_dir(dirname($full)) || @mkdir(dirname($full), 0775, true);
-            if ($ok && str_ends_with(strtolower($target), '.svg')) {
-                $content = Svg::sanitize((string) $zip->getFromName($name)); // an SVG is cleaned like an uploaded one
-                $ok = $content !== null && file_put_contents($full, $content) !== false;
-            } elseif ($ok) {
-                // streamed into the working folder: a video or a large PDF does not have to fit in memory, and the file reaches
-                // media/ only once its content is what the extension says
-                $temporary = self::workFolder((string) $state['file'], $this->folder) . '/media-' . bin2hex(random_bytes(6)) . '.tmp';
-                $in = $zip->getStream($name);
-                $out = $in === false ? false : @fopen($temporary, 'wb');
-                $ok = $in !== false && $out !== false && stream_copy_to_stream($in, $out) !== false;
-                foreach ([$in, $out] as $handle) {
-                    if (is_resource($handle)) {
-                        fclose($handle);
-                    }
-                }
-                $ok = $ok && ArchiveMedia::contentMatches($temporary, $target) && @rename($temporary, $full);
-                @unlink($temporary);
-            }
-            if (!$ok) {
-                $state['media']['skipped']++;
-                if (count($state['errors']) < 20) {
-                    $state['errors'][] = $target;
-                }
-                continue;
-            }
-            $state['media']['saved']++;
-        }
-        $zip->close();
-        if ($state['media_position'] >= $total) {
-            $state['phase'] = 'done';
-            $this->finish();
-        }
-    }
-
     /** After the import: the search index, the cache and the working files. */
     private function finish(): void
     {
@@ -794,7 +812,8 @@ final class SiteImport
      */
     public static function start(array $state, int $admin): void
     {
-        $state['phase'] = 'data';
+        // a stopped import goes on where it was; a preview starts with the data
+        $state['phase'] = $state['phase'] === 'media' ? 'media' : 'data';
         $state['admin'] = $admin;
         $state['error'] = '';
         self::saveState($state);

@@ -162,6 +162,20 @@ final class Auth
     }
 
     /**
+     * Whether another account has this address, so that saving it would make two that share it (account() signs neither in). Blocked
+     * accounts count. The column is case-insensitive on all engines, the same comparison sign-in uses. $current is the address the
+     * account has now: one that already shares it keeps saving its other data.
+     */
+    public static function emailTaken(Db $db, string $email, int $except, string $current = ''): bool
+    {
+        if ($email === '' || mb_strtolower($email) === mb_strtolower($current)) {
+            return false;
+        }
+
+        return $db->value('SELECT 1 FROM {users} WHERE email = ? AND user_id <> ? AND operator_user_id IS NULL', [$email, $except]) !== null;
+    }
+
+    /**
      * The password as typed when it matches the hash, null when it does not (3.3.3, N61: sign-in no longer trims it, as
      * none of the places that set a password do). A password saved trimmed before 3.3.3 still opens when typed with the
      * spaces; the second check runs for the real and the dummy hash alike, so the timing stays equal.

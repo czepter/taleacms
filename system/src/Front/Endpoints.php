@@ -102,8 +102,9 @@ final class Endpoints
         // cookie consent log: without the IP address, only a random identifier from the visitor's cookie
         $category = implode(',', array_intersect(explode(',', $request->post('category')), ['analytics', 'marketing'])) ?: 'none';
         $antispam = new \Talea\Core\Antispam($this->app->db(), $this->app->settings());
-        if ($this->app->settings()->bool('cookies_log') && preg_match('/^[a-f0-9]{32}$/', $request->post('id')) && $antispam->count($request->ip(), 'consent', 0, 60) < 20) {
-            $antispam->write($request->ip(), 'consent', 0);
+        $visitor = \Talea\Core\Antispam::limitKey($request, $this->app->settings());
+        if ($this->app->settings()->bool('cookies_log') && preg_match('/^[a-f0-9]{32}$/', $request->post('id')) && $antispam->count($visitor, 'consent', 0, 60) < 20) {
+            $antispam->write($visitor, 'consent', 0);
             $this->app->db()->insert('consents', ['visitor_token' => $request->post('id'), 'created_at' => date('Y-m-d H:i:s'), 'categories' => $category]);
         }
 
@@ -118,8 +119,9 @@ final class Endpoints
         $column = ['view' => 'impressions', 'close' => 'closes', 'conversion' => 'conversions'][$request->post('event')] ?? null;
         $antispam = new \Talea\Core\Antispam($this->app->db(), $this->app->settings());
         $popupId = $this->app->db()->internalId('popups', $request->post('popup'));
-        if ($column !== null && $popupId > 0 && $antispam->count($request->ip(), 'popup', 0, 60) < 60) {
-            $antispam->write($request->ip(), 'popup', 0);
+        $visitor = \Talea\Core\Antispam::limitKey($request, $this->app->settings());
+        if ($column !== null && $popupId > 0 && $antispam->count($visitor, 'popup', 0, 60) < 60) {
+            $antispam->write($visitor, 'popup', 0);
             $this->app->db()->run('UPDATE {popups} SET ' . $column . ' = ' . $column . ' + 1 WHERE popup_id = ? AND active = TRUE', [$popupId]);
         }
 
@@ -134,9 +136,10 @@ final class Endpoints
         // the per-IP limit comes first, before the published build is read
         $antispam = new \Talea\Core\Antispam($this->app->db(), $this->app->settings());
         $step = $request->postInt('step');
-        if ($step >= 1 && $step <= FormSteps::MAX_STEP && preg_match('/^[a-z0-9]{3,16}$/', $request->post('element')) && $antispam->count($request->ip(), 'form_step', 0, 60) < 120
+        $visitor = \Talea\Core\Antispam::limitKey($request, $this->app->settings());
+        if ($step >= 1 && $step <= FormSteps::MAX_STEP && preg_match('/^[a-z0-9]{3,16}$/', $request->post('element')) && $antispam->count($visitor, 'form_step', 0, 60) < 120
             && ($source = Forms::internalSource($this->app->db(), $request->post('source'))) !== '' && $step <= FormSteps::stepCount($this->app->db(), $source, $request->post('element'))) {
-            $antispam->write($request->ip(), 'form_step', 0);
+            $antispam->write($visitor, 'form_step', 0);
             FormSteps::record($this->app->db(), $source, $request->post('element'), $step);
         }
 
