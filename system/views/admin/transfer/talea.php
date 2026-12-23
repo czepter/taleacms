@@ -27,6 +27,15 @@ $rowsDone = array_sum(array_map(fn (array $v): int => (int) ($v['ok'] ?? 0) + (i
 <?php if ($state['backup'] !== ''): ?>
 <p><?= e(t('The state before the import is in backup %s (Settings → Backups).', $state['backup'])) ?></p>
 <?php endif ?>
+<?php if (in_array($state['phase'], ['data', 'media'], true)): ?>
+<form class="form" method="post" action="<?= e($module->url('talea_run')) ?>">
+<?= $csrf ?>
+<input type="hidden" name="file" value="<?= e($state['file']) ?>">
+<p><?= e(t('The import goes on from where it stopped.')) ?></p>
+<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'import-proof', 'help' => t('Needed to import or export a site – unless you signed in less than 10 minutes ago.')]) ?>
+<p class="buttons"><input class="btn" type="submit" value="<?= e(t('Continue')) ?>"></p>
+</form>
+<?php endif ?>
 <p class="navigation-row"><a class="navigation" href="<?= e($module->url()) ?>"><?= e(t('Back to Import and export')) ?></a></p>
 <?php elseif ($state['phase'] === 'preview'): ?>
 <p><?= e(t('Export of the site “%s” from Talea %s, created %s.', $h['name'], $h['talea'], $h['created_at'] !== '' ? format_date(date('Y-m-d H:i:s', (int) strtotime($h['created_at'])), true) : '–')) ?></p>
