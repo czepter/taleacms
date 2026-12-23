@@ -7,6 +7,7 @@
 /image/ukazka/
 /media/*
 !/media/.htaccess
+/storage/*.lock
 /storage/backups/
 /storage/database/
 /storage/import/*
