@@ -14,7 +14,8 @@ namespace Talea\Core;
  *    deleted, rows it changed or deleted are written back by their primary key (an update or an insert – never an upsert, which
  *    on MySQL also hits a row with the same unique address, never REPLACE, which would cascade-delete children).
  *  - A write the database refuses (the address is used by another row by now, the parent is gone) leaves that row, also when
- *    forced, and the rest is undone; refused rows are tried again as long as others still move (a chain of addresses).
+ *    forced, and the rest is undone; refused rows are tried again as long as others still move (a chain of addresses). Collections
+ *    or their items that swapped addresses go back together, as what names them goes back too (SWAPPABLE).
  *  - A row someone changed after the session (a person in the admin, another session) is a conflict: it is left alone and
  *    reported, unless the undo is forced.
  *  - A row the session created that other content depends on now (DEPENDENTS) stays, also when forced.
@@ -42,7 +43,7 @@ final class AgentJournal
     public const array TABLES = ['settings', 'categories', 'news', 'news_revisions', 'news_drafts', 'news_tags', 'tags', 'media', 'media_folders',
         'media_usage', 'pages', 'page_revisions', 'site_parts', 'build_revisions', 'classes', 'redirects', 'collections', 'collection_items', 'collection_templates',
         'document_versions', 'menus', 'sections', 'popups', 'components', 'newsletters', 'look_versions', 'facts', 'fact_history', 'hours_exceptions', 'blueprints',
-        'social_drafts', 'notebook', 'requests', 'request_messages', 'draft_comments', 'short_links'];
+        'page_templates', 'social_drafts', 'notebook', 'requests', 'request_messages', 'draft_comments', 'short_links'];
 
     /** The tool of a snapshot entry: a row an undo left, after_row = as it was then. No tool call is journaled under this name. */
     public const string SNAPSHOT_TOOL = 'undo_agent_session';
@@ -75,6 +76,9 @@ final class AgentJournal
         'media_folders' => [['media_folders', 'parent_id'], ['media', 'folder_id']],
         'requests' => [['request_messages', 'request_id']],
     ];
+
+    /** Tables whose swapped addresses are put back together => the columns that make an address unique. */
+    private const array SWAPPABLE = ['collections' => ['slug'], 'collection_items' => ['collection_id', 'language', 'slug']];
 
     /** Columns filled later by background work (the search index job): no later change of a row. */
     private const array DERIVED = ['search_text'];
@@ -311,6 +315,7 @@ final class AgentJournal
                     }
                 }
             } while ($waiting !== [] && count($waiting) < $tried);
+            self::putBackSwaps($site, $rows, $left, $result);
             $left = array_filter($left);
             $host->delete('agent_journal', ['session_id' => $sessionId, 'tool' => self::SNAPSHOT_TOOL]);
             foreach (array_reverse($rows, true) as $id => $row) {
@@ -393,6 +398,59 @@ final class AgentJournal
         $result['restored']++;
 
         return null;
+    }
+
+    /**
+     * Rows that could not go back because they hold each other's address: each is parked on a temporary one, then all get
+     * their earlier values. All or none; refused, they stay and are reported.
+     *
+     * @param \Closure(array<string, mixed>): Db $site
+     * @param array<string, array<string, mixed>> $rows of undo()
+     * @param array<string, ?string> $left why a row stays
+     * @param array<string, mixed> $result the counters of undo()
+     */
+    private static function putBackSwaps(\Closure $site, array $rows, array &$left, array &$result): void
+    {
+        $groups = [];
+        foreach ($rows as $id => $row) {
+            if (($left[$id] ?? null) === self::ADDRESS_TAKEN && isset(self::SWAPPABLE[$row['table']]) && $row['before'] !== null
+                && ($current = self::current($site($row), $row)) !== null) {
+                $address = fn (array $r): string => mb_strtolower(implode('|', array_map(fn (string $c): string => (string) $r[$c], self::SWAPPABLE[$row['table']])));
+                $before = (array) json_decode((string) $row['before'], true);
+                $groups[$row['prefix'] . '|' . $row['table']][$id] = ['row' => $row, 'holds' => $address($current), 'wants' => $address($before), 'values' => array_diff_key($before, $row['key'])];
+            }
+        }
+        foreach ($groups as $group) {
+            // only addresses held within the group: a row whose earlier address something else uses now drops out
+            do {
+                $count = count($group);
+                $group = array_filter($group, fn (array $g): bool => in_array($g['wants'], array_column($group, 'holds'), true));
+            } while (count($group) < $count);
+            if ($group === []) {
+                continue;
+            }
+            $db = $site(reset($group)['row']);
+            try {
+                $db->savepoint(function () use ($db, $group): void {
+                    foreach ($group as $g) {
+                        $db->update($g['row']['table'], ['slug' => 'undo-' . bin2hex(random_bytes(8))], $g['row']['key']);
+                    }
+                    foreach ($group as $g) {
+                        $db->update($g['row']['table'], $g['values'], $g['row']['key']);
+                    }
+                });
+            } catch (\PDOException $e) {
+                if (!Db::isRefusedRow($e)) {
+                    throw $e;
+                }
+
+                continue;
+            }
+            foreach (array_keys($group) as $id) {
+                $left[$id] = null;
+                $result['restored']++;
+            }
+        }
     }
 
     /** @param array<string, mixed> $row @return array<string, mixed>|null the row as it is now */

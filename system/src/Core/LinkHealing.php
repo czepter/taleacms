@@ -39,6 +39,62 @@ final class LinkHealing
     ];
 
     /**
+     * Where builds are (healed or not), for a change of what an element names: table => [key columns, build columns, language column].
+     *
+     * @var array<string, array{list<string>, list<string>, ?string}>
+     */
+    private const array BUILDS = [
+        'pages' => [['page_id'], ['build', 'build_draft'], 'language'],
+        'collections' => [['collection_id'], ['build', 'build_draft'], null],
+        'collection_templates' => [['collection_id', 'language'], ['build', 'build_draft'], 'language'],
+        'site_parts' => [['type', 'language', 'variant'], ['build', 'build_draft'], 'language'],
+        'components' => [['component_id'], ['build', 'build_draft'], null],
+        'popups' => [['popup_id'], ['build', 'build_draft'], null],
+        'forms' => [['form_id'], ['build', 'build_draft'], null],
+        'sections' => [['section_id'], ['element'], null],
+        'page_templates' => [['page_template_id'], ['build'], null],
+    ];
+
+    /**
+     * Passes every element (a node with type and content) of the stored builds that mention $word through $change(node,
+     * language of the build; '' where the table has none). Only rows with a changed element are written.
+     *
+     * @param \Closure(array<string, mixed>, string): array<string, mixed> $change
+     */
+    public static function inBuilds(Db $db, string $word, \Closure $change): void
+    {
+        $like = '%' . addcslashes($word, '%_\\') . '%';
+        foreach (self::BUILDS as $table => [$keys, $columns, $languageColumn]) {
+            $where = implode(' OR ', array_map(fn (string $c): string => $c . ' LIKE ?', $columns));
+            $own = $table === 'components' ? ' AND site_id = ' . Sites::currentId($db) : '';
+            $read = array_unique(array_merge($keys, $columns, $languageColumn === null ? [] : [$languageColumn]));
+            foreach ($db->all('SELECT ' . implode(', ', $read) . ' FROM {' . $table . '} WHERE (' . $where . ')' . $own, array_fill(0, count($columns), $like)) as $row) {
+                $language = $languageColumn === null ? '' : (string) $row[$languageColumn];
+                $walk = function (mixed $value) use (&$walk, $change, $language): mixed {
+                    if (!is_array($value)) {
+                        return $value;
+                    }
+                    if (is_string($value['type'] ?? null) && is_array($value['content'] ?? null)) {
+                        $value = $change($value, $language);
+                    }
+
+                    return array_map($walk, $value);
+                };
+                $update = [];
+                foreach ($columns as $column) {
+                    $data = json_decode((string) $row[$column], true);
+                    if (is_array($data) && ($changed = $walk($data)) !== $data) {
+                        $update[$column] = (string) json_encode($changed, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                    }
+                }
+                if ($update !== []) {
+                    $db->update($table, $update, array_intersect_key($row, array_flip($keys)));
+                }
+            }
+        }
+    }
+
+    /**
      * Rewrites links from $old to $new everywhere; returns how many stored values changed. $new may be a path or an
      * absolute URL (a redirect to another site); an absolute target is written as it is.
      */
@@ -52,7 +108,8 @@ final class LinkHealing
         $origin = rtrim((string) ($db->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? ''), '/');
         // /en/old may be another page than /old: a link with a language prefix is healed only by a redirect that names
         // that version (en/old), never by the default version's one
-        $changed = self::replace($db, $old, $new, $origin);
+        // only the last segment is searched for: JSON may hold the slashes of a path escaped
+        $changed = self::replace($db, basename($old), fn (string $url): ?string => self::rewrite($url, $old, $new, $origin));
         if ($changed > 0) {
             Events::record($db, 'links.healed', 'info', t('Links to /%s now lead to %s (%d places).', $old, $new, $changed), ['from' => $old, 'to' => $new, 'count' => $changed]);
         }
@@ -60,10 +117,15 @@ final class LinkHealing
         return $changed;
     }
 
-    /** One old address to a new one in every place; returns how many stored rows changed. */
-    private static function replace(Db $db, string $old, string $new, string $origin): int
+    /**
+     * Every link in every place through $rewrite (the new address, or null to leave it), in the values that mention $word;
+     * returns how many stored rows changed.
+     *
+     * @param \Closure(string): ?string $rewrite
+     */
+    public static function replace(Db $db, string $word, \Closure $rewrite): int
     {
-        $like = '%' . addcslashes($old, '%_\\') . '%';
+        $like = '%' . addcslashes($word, '%_\\') . '%';
         $changed = 0;
         foreach (self::PLACES as $table => [$keys, $columns]) {
             $where = implode(' OR ', array_map(fn (string $c): string => $c . ' LIKE ?', array_keys($columns)));
@@ -78,7 +140,7 @@ final class LinkHealing
                     if (!is_string($value) || $value === '') {
                         continue;
                     }
-                    $healed = $kind === 'json' ? self::json($value, $old, $new, $origin) : self::html($value, $old, $new, $origin);
+                    $healed = $kind === 'json' ? self::inJson($value, $word, $rewrite) : self::inHtml($value, $word, $rewrite);
                     if ($healed !== $value) {
                         $update[$column] = $healed;
                     }
@@ -128,14 +190,20 @@ final class LinkHealing
     /** Links in HTML: href attributes only (an image source is a file, not an address that moves). */
     public static function html(string $html, string $old, string $new, string $origin = ''): string
     {
-        if (!str_contains($html, $old)) {
+        return self::inHtml($html, $old, fn (string $url): ?string => self::rewrite($url, $old, $new, $origin));
+    }
+
+    /** @param \Closure(string): ?string $rewrite */
+    private static function inHtml(string $html, string $word, \Closure $rewrite): string
+    {
+        if (!str_contains($html, $word)) {
             return $html;
         }
         $changed = false;
         // on the parsed tree, never over the raw markup: "href='" inside a title or in the text is not an attribute
-        $out = Html::transform($html, function (\Dom\HTMLElement $body) use ($old, $new, $origin, &$changed): void {
+        $out = Html::transform($html, function (\Dom\HTMLElement $body) use ($rewrite, &$changed): void {
             foreach ($body->querySelectorAll('[href]') as $el) {
-                $healed = self::rewrite((string) $el->getAttribute('href'), $old, $new, $origin);
+                $healed = $rewrite((string) $el->getAttribute('href'));
                 if ($healed !== null) {
                     $el->setAttribute('href', $healed);
                     $changed = true;
@@ -153,19 +221,25 @@ final class LinkHealing
      */
     public static function json(string $json, string $old, string $new, string $origin = ''): string
     {
+        return self::inJson($json, $old, fn (string $url): ?string => self::rewrite($url, $old, $new, $origin));
+    }
+
+    /** @param \Closure(string): ?string $rewrite */
+    private static function inJson(string $json, string $word, \Closure $rewrite): string
+    {
         $data = json_decode($json, true);
         if (!is_array($data)) {
             return $json;
         }
         $changed = false;
-        $walk = function (mixed $value) use (&$walk, &$changed, $old, $new, $origin): mixed {
+        $walk = function (mixed $value) use (&$walk, &$changed, $word, $rewrite): mixed {
             if (is_array($value)) {
                 return array_map($walk, $value);
             }
-            if (!is_string($value) || !str_contains($value, $old)) {
+            if (!is_string($value) || !str_contains($value, $word)) {
                 return $value;
             }
-            $healed = str_contains($value, '<') ? self::html($value, $old, $new, $origin) : (self::rewrite($value, $old, $new, $origin) ?? $value);
+            $healed = str_contains($value, '<') ? self::inHtml($value, $word, $rewrite) : ($rewrite($value) ?? $value);
             $changed = $changed || $healed !== $value;
 
             return $healed;
