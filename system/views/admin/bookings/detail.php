@@ -35,7 +35,7 @@ foreach ($free as $slot) {
 		<dt><?= e(t('Service')) ?></dt><dd><?= e((string) ($b['service'] ?? '')) ?></dd>
 		<dt><?= e(t('Person')) ?></dt><dd><?= e((string) ($b['staff'] ?? '')) ?></dd>
 <?php if ($b['status'] === 'confirmed'): ?>
-		<dt><?= e(t('Reminder')) ?></dt><dd><?= $b['reminded_at'] !== null ? e(t('sent %s', format_date((string) $b['reminded_at'], true))) : e(t('not yet')) ?> · <?= e(t('the customer may cancel online until %s', format_date($deadline, true))) ?></dd>
+		<dt><?= e(t('Reminder')) ?></dt><dd><?= Booking::reminderSent($b) ? e(t('sent %s', format_date((string) $b['reminded_at'], true))) : e($b['reminded_at'] !== null ? t('not needed – the appointment was confirmed shortly before it') : t('not yet')) ?> · <?= e(t('the customer may cancel online until %s', format_date($deadline, true))) ?></dd>
 <?php endif ?>
 	</dl>
 <?php if ($passed): ?>
