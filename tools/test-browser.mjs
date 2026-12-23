@@ -2145,7 +2145,7 @@ await step('admin (typed text) news editor: a held-back save does not mark the b
   await signInAs('admin');
   await visit('/admin.php?module=news&action=new');
   await page.fill('input[name="title"]', 'Draft kept in the browser');
-  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('talea-draft:news-new') || 'null'));
+  const stored = () => page.evaluate(() => { const key = Object.keys(localStorage).find((k) => k.startsWith('talea-draft:')); return JSON.parse(localStorage.getItem(key) || 'null'); });
   const save = page.locator('.save-bar button[value="stay"]');
   await endSignIn();
   await save.click();
@@ -2155,11 +2155,130 @@ await step('admin (typed text) news editor: a held-back save does not mark the b
   expect(held.submitted === undefined, 'a held-back save is marked as sent');
   await accountDialog().locator('[data-back]').click();
   await signInAs('admin');
-  await page.evaluate(() => window.addEventListener('submit', () => sessionStorage.setItem('probe', localStorage.getItem('talea-draft:news-new'))));
+  await page.evaluate(() => window.addEventListener('submit', () => sessionStorage.setItem('probe', localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('talea-draft:'))))));
   await Promise.all([page.waitForNavigation(), save.click()]);
   await page.waitForLoadState('networkidle');
   const sent = JSON.parse(await page.evaluate(() => sessionStorage.getItem('probe')));
   expect(typeof sent.submitted === 'number', 'a sent save is not marked');
+});
+
+// the browser copy of an unsaved news item or page (image/editor.js) belongs to the account that wrote it (TALEA-134)
+const OTHER_ACCOUNT = '7a1e5c04-1111-4c11-8111-000000000001'; // 'typed-other', made by tests/Browser/BrowserWalkTest.php
+const NEW_NEWS = '/admin.php?module=news&action=new';
+const NEW_PAGE = '/admin.php?module=pages&action=new';
+const draftKeys = (p = page) => p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('talea-draft:')));
+const accountId = (p = page) => p.evaluate(() => document.documentElement.getAttribute('data-account'));
+const draftOffer = (p = page) => p.locator('.notice:has-text("unsaved draft")');
+const clearDrafts = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('talea-draft:')).forEach((k) => localStorage.removeItem(k)));
+const typeDraft = async (url, title, p = page) => { // writes a browser copy and waits until it is there
+  await p.goto(BASE + url, { waitUntil: 'networkidle' });
+  await p.fill('input[name="title"]', title);
+  await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('talea-draft:')), null, { timeout: 8000 });
+};
+
+await step('admin (drafts) a browser copy is kept under the account that wrote it', async () => {
+  await signInAs('admin');
+  await visit(NEW_NEWS);
+  await clearDrafts();
+  await typeDraft(NEW_NEWS, 'Written by admin');
+  const admin = await accountId();
+  expect((await draftKeys()).join() === `talea-draft:${admin}|news-new`, 'the copy is not bound to the account: ' + (await draftKeys()).join());
+  await typeDraft(NEW_PAGE, 'A page by admin');
+  expect((await draftKeys()).sort().join() === [`talea-draft:${admin}|news-new`, `talea-draft:${admin}|page-new`].join(), 'the page copy is not bound to the account: ' + (await draftKeys()).join());
+  await clearDrafts();
+});
+
+await step('admin (drafts) a browser copy is offered only to the account that wrote it, and stays for it', async () => {
+  await signInAs('admin');
+  await clearDrafts();
+  await typeDraft(NEW_NEWS, 'Written by admin');
+  await typeDraft(NEW_PAGE, 'A page by admin');
+  const admin = await accountId();
+  // somebody else signs in in the same browser and opens a new news item and a new page: nothing is offered, nothing is lost
+  await signInAs('typed-other');
+  for (const url of [NEW_NEWS, NEW_PAGE]) {
+    await visit(url);
+    await page.waitForTimeout(500);
+    expect(await draftOffer().count() === 0, 'another account is offered the draft of ' + url);
+    expect(await page.inputValue('input[name="title"]') === '', 'another account has the text of ' + url);
+  }
+  expect((await draftKeys()).includes(`talea-draft:${admin}|news-new`), 'the first account\'s copy was deleted by another account');
+  // an account that may open neither the news editor nor the page editor sees no form and no draft
+  await signInAs('typed-nobody');
+  await visit(NEW_NEWS);
+  await page.waitForTimeout(500);
+  expect(await page.locator('form[data-draft]').count() === 0 && await draftOffer().count() === 0, 'an account without the right is offered a draft');
+  expect((await draftKeys()).includes(`talea-draft:${admin}|news-new`), 'the first account\'s copy was deleted by an account without the right');
+  // the first account's sign-in only ended: after the new sign-in the copy is offered to it again
+  await signInAs('admin');
+  await visit(NEW_NEWS);
+  await draftOffer().waitFor({ timeout: 5000 });
+  await draftOffer().locator('button', { hasText: 'Restore it' }).click();
+  expect(await page.inputValue('input[name="title"]') === 'Written by admin', 'the first account did not get its draft back');
+  await clearDrafts();
+});
+
+await step('admin (drafts) a copy without an account, and an old one, is never offered and goes', async () => {
+  await signInAs('admin');
+  await visit(NEW_NEWS);
+  const admin = await accountId();
+  const entry = (title, age) => JSON.stringify({ time: Date.now() - age, fields: { title } });
+  await page.evaluate(([old, own, foreign]) => {
+    localStorage.setItem('talea-draft:news-new', old); // written before the copies belonged to an account
+    localStorage.setItem('talea-draft:page-new', old);
+    localStorage.setItem(own.key, own.value); // older than 14 days
+    localStorage.setItem(foreign.key, foreign.value); // somebody else's, also older than 14 days
+  }, [entry('Before accounts', 60000), { key: `talea-draft:${admin}|news-new`, value: entry('Expired', 15 * 86400000) }, { key: 'talea-draft:7a1e5c04-1111-4c11-8111-0000000000ff|news-new', value: entry('Foreign and expired', 15 * 86400000) }]);
+  await visit(NEW_NEWS);
+  await page.waitForTimeout(500);
+  expect(await draftOffer().count() === 0, 'a copy without an account, or an expired one, is offered');
+  expect(await page.inputValue('input[name="title"]') === '', 'the old text is in the form');
+  expect((await draftKeys()).length === 0, 'old copies stay in the browser: ' + (await draftKeys()).join());
+});
+
+await step('admin (drafts) a success message of another account does not delete a copy that was not saved', async () => {
+  await signInAs('admin');
+  await visit(NEW_NEWS);
+  await clearDrafts();
+  const admin = await accountId();
+  // the first account's text was sent, but the save failed (the sign-in ended): marked as submitted, still to be restored
+  await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({ time: Date.now(), submitted: Date.now(), fields: { title: 'Sent, not saved' } })), `talea-draft:${admin}|news-new`);
+  await signInAs('typed-other');
+  await visit(NEW_NEWS);
+  await page.fill('input[name="title"]', 'News of the other account');
+  await Promise.all([page.waitForNavigation(), page.locator('.save-bar button[value="stay"]').click()]);
+  await page.waitForLoadState('networkidle');
+  await page.locator('.notice-ok').first().waitFor({ timeout: 5000 });
+  const left = await draftKeys();
+  expect(left.includes(`talea-draft:${admin}|news-new`), 'a success message of another account deleted the copy: ' + left.join());
+  expect(left.length === 1, 'the saved copy of the account itself is not deleted: ' + left.join());
+  await signInAs('admin');
+  await visit(NEW_NEWS);
+  await page.locator('.notice:has-text("unsaved draft")').waitFor({ timeout: 5000 });
+  await clearDrafts();
+});
+
+await step('admin (drafts) signing out on purpose deletes the copies of the account in every tab', async () => {
+  await signInAs('admin');
+  await clearDrafts();
+  await typeDraft(NEW_NEWS, 'Gone after sign-out');
+  const tab = await context.newPage();
+  watch(tab);
+  await tab.goto(BASE + NEW_PAGE, { waitUntil: 'networkidle' });
+  await tab.fill('input[name="title"]', 'Second tab');
+  await tab.waitForFunction(() => Object.keys(localStorage).some((k) => k.endsWith('page-new')), null, { timeout: 8000 });
+  await Promise.all([page.waitForNavigation(), page.locator('form[action$="logout"] button').click()]);
+  expect((await draftKeys()).length === 0, 'the copies stay after sign-out: ' + (await draftKeys()).join());
+  await tab.waitForTimeout(500);
+  expect((await draftKeys(tab)).length === 0, 'the other tab keeps the copies after sign-out');
+  await tab.fill('input[name="title"]', 'Typed after the sign-out');
+  await tab.waitForTimeout(2500); // the autosave waits 1.5 seconds
+  expect((await draftKeys(tab)).length === 0, 'the signed-out tab writes a copy again: ' + (await draftKeys(tab)).join());
+  await tab.close();
+  await signInAs('admin');
+  await visit(NEW_NEWS);
+  await page.waitForTimeout(500);
+  expect(await draftOffer().count() === 0, 'a draft is offered after a deliberate sign-out');
 });
 
 page.setDefaultTimeout(30000);

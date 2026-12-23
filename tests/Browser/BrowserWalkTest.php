@@ -94,6 +94,10 @@ final class BrowserWalkTest extends TestCase
 
             // forms and typed text across an ended sign-in: an enquiry with a drafted reply, saved replies and a second account
             $site->exec("INSERT INTO tl_users (public_id, username, password, admin, name, email) VALUES ('7a1e5c04-1111-4c11-8111-000000000001', 'typed-other', ?, 1, 'Typed Other', '')", [password_hash($site->password, PASSWORD_DEFAULT)]);
+            // the editors' browser copies of unsaved texts (TALEA-134): this account may write news and pages, 'typed-nobody' may open neither
+            $site->exec("INSERT INTO tl_user_permissions (user_id, module) SELECT user_id, 'news' FROM tl_users WHERE username = 'typed-other'");
+            $site->exec("INSERT INTO tl_user_permissions (user_id, module) SELECT user_id, 'pages' FROM tl_users WHERE username = 'typed-other'");
+            $site->exec("INSERT INTO tl_users (public_id, username, password, admin, name, email) VALUES ('7a1e5c04-1111-4c11-8111-000000000004', 'typed-nobody', ?, 1, 'Typed Nobody', '')", [password_hash($site->password, PASSWORD_DEFAULT)]);
             $site->exec("INSERT INTO tl_enquiries (public_id, created_at, form, source, page, email, data, status, suggested_reply) VALUES ('7a1e5c04-1111-4c11-8111-000000000002', NOW(), 'Contact', 'page:1', '/contact', 'typed@example.com', ?, 1, 'Dear customer')",
                 ['[["Message","Can you do 40 windows by spring? We need a price."]]']);
             $site->exec("INSERT INTO tl_saved_replies (public_id, language, name, body, position, created_at) VALUES ('7a1e5c04-1111-4c11-8111-000000000003', '', 'Thanks', 'Thank you for your message.', 1, NOW())");
