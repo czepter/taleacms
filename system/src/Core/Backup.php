@@ -558,8 +558,49 @@ final class Backup
     }
 
     /**
-     * Automatic backup – called by the background job backup (cron, or a visit after the page was sent). Since 1.8 every day
-     * something changed on the site (the change log, a new enquiry), otherwise once a week.
+     * What visitors send leaves no row in the change log (the log records what people do in the administration), so the daily
+     * backup also looks at these tables: table => the columns that carry the time of something a visitor did. An application and a
+     * course registration are enquiries; a booking or a reservation is new at `created_at` and cancelled by the customer at
+     * `cancelled_at`; a newsletter sign-up is new at `created_at` and confirmed at `confirmed_at`; a member signs up and confirms the
+     * same way; a personal form link is answered at `used_at`. Left out on purpose: statistics, consents, sign-in times and reminder
+     * marks (a visit, a login or a background job alone must not make a backup).
+     */
+    public const array FROM_VISITORS = [
+        'enquiries' => ['created_at'],
+        'bookings' => ['created_at', 'cancelled_at'],
+        'reservations' => ['created_at', 'cancelled_at'],
+        'subscribers' => ['created_at', 'confirmed_at'],
+        'members' => ['created_at', 'confirmed_at'],
+        'form_links' => ['used_at'],
+    ];
+
+    /**
+     * Did something change since $since (a time stamp)? The change log and the tables of FROM_VISITORS are asked one row at a time
+     * (LIMIT 1, never a count). A database error counts as a change: a failing question must not turn into "nothing happened", and a
+     * backup that cannot be made records its own failure.
+     *
+     * @param array<string, list<string>> $sources table => time columns
+     */
+    public static function changedSince(Db $db, int $since, array $sources = self::FROM_VISITORS): bool
+    {
+        $time = date('Y-m-d H:i:s', $since);
+        foreach (['change_log' => ['created_at']] + $sources as $table => $columns) {
+            $where = implode(' OR ', array_map(static fn (string $column): string => $column . ' > ?', $columns));
+            try {
+                if ($db->value('SELECT 1 FROM {' . $table . '} WHERE ' . $where . ' LIMIT 1', array_fill(0, count($columns), $time)) !== null) {
+                    return true;
+                }
+            } catch (\Throwable) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Automatic backup – called by the background job backup (cron, or a visit after the page was sent). Every day something
+     * changed on the site (the change log, what visitors sent: FROM_VISITORS), otherwise once a week.
      */
     public static function createAutomatic(Db $db, Settings $settings): void
     {
@@ -573,9 +614,7 @@ final class Backup
         }
         $last = self::listAll()[0]['time'] ?? 0;
         $age = time() - $last;
-        $changed = fn (): bool => (int) $db->value('SELECT COUNT(*) FROM {change_log} WHERE created_at > ?', [date('Y-m-d H:i:s', $last)]) > 0
-            || (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE created_at > ?', [date('Y-m-d H:i:s', $last)]) > 0;
-        if ($age > 7 * 86400 || ($age > 86400 && $changed())) {
+        if ($age > 7 * 86400 || ($age > 86400 && self::changedSince($db, $last))) {
             try {
                 $file = self::create($db, 'auto');
                 Events::record($db, 'backup.created', 'info', t('Automatic backup %s', $file), ['file' => $file]);
