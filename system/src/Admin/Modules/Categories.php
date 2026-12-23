@@ -86,14 +86,17 @@ final class Categories extends Module
             return $refusal;
         }
         $id = $this->idParam('category_id');
+        $stored = $id > 0 ? $this->db->one('SELECT language, translation_of FROM {categories} WHERE category_id = ?', [$id]) : null;
         $data = [
             'name' => $r->post('name'),
             'slug' => slugify($r->post('slug') !== '' ? $r->post('slug') : $r->post('name'), 110),
             'description' => \Talea\Core\Html::forUser($r->post('description'), $this->app->auth()),
             'weight' => max(0, min(65535, $r->postInt('weight', 100))),
-            'language' => \Talea\Core\Language::column($this->app->settings(), $r->post('language')),
+            'language' => \Talea\Core\Language::columnForSave($this->app->settings(), $r->hasPost('language') ? $r->post('language') : null, (string) ($stored['language'] ?? '')),
         ];
-        $data['translation_of'] = $data['language'] === '' ? null : ($this->db->value("SELECT category_id FROM {categories} WHERE category_id = ? AND language = '' AND category_id <> ?", [$this->idParam('translation_of'), $id]) ?: null);
+        // a form without the field (no active language version) keeps the stored original
+        $original = $r->hasPost('translation_of') ? $this->idParam('translation_of') : (int) ($stored['translation_of'] ?? 0);
+        $data['translation_of'] = $data['language'] === '' ? null : ($this->db->value("SELECT category_id FROM {categories} WHERE category_id = ? AND language = '' AND category_id <> ?", [$original, $id]) ?: null);
         if ($data['name'] === '') {
             return $this->form(['category_id' => $id] + $data, ['name' => 'Fill in the category name.']);
         }

@@ -276,7 +276,8 @@ final class News extends Module
         }
         // the language version is taken from the category; a translation is linked to the news item in the default language (slug or number)
         $data['language'] = (string) $this->db->value('SELECT language FROM {categories} WHERE category_id = ?', [$data['category_id']]);
-        $original = trim($r->post('translation_of'));
+        // a form without the field (no active language version) keeps the stored original
+        $original = $r->hasPost('translation_of') ? trim($r->post('translation_of')) : $this->publicId((int) ($previous['translation_of'] ?? 0));
         $data['translation_of'] = $original === '' || $data['language'] === '' ? null
             : ($this->db->value("SELECT news_id FROM {news} WHERE (public_id = ? OR slug = ?) AND language = '' AND news_id <> ?", [$original, basename((string) parse_url($original, PHP_URL_PATH)), $id]) ?: null);
 

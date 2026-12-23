@@ -7,6 +7,7 @@ namespace Talea\Tests\Unit;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Talea\Core\Language;
+use Talea\Core\Settings;
 use Talea\Core\WpImport;
 use Talea\Core\WpLanguages;
 
@@ -152,5 +153,48 @@ final class RegionalLanguagesTest extends TestCase
     public function testTranslationGroupsKeepRegionalKeys(): void
     {
         $this->assertSame(['pt-br' => 4, 'en' => 3], WpLanguages::translationMap('a:2:{s:5:"pt-br";i:4;s:2:"en";i:3;}'));
+    }
+
+    /** @return array<string, array{string, ?string, string, string}> additional languages, posted, stored, column */
+    public static function saves(): array
+    {
+        return [
+            'switched off, sent back' => ['', 'de', 'de', 'de'],
+            'switched off, field not sent' => ['', null, 'de', 'de'],
+            'switched off, another active' => ['fr', 'de', 'de', 'de'],
+            'switched off, default chosen' => ['fr', '', 'de', ''],
+            'switched off, another chosen' => ['fr', 'fr', 'de', 'fr'],
+            'switched off, one not active chosen' => ['fr', 'pl', 'de', ''],
+            'active to default' => ['de', '', 'de', ''],
+            'active to another' => ['de,fr', 'fr', 'de', 'fr'],
+            'new record' => ['de', 'de', '', 'de'],
+            'new record, switched off' => ['', 'de', '', ''],
+            'new record, no field' => ['de', null, '', ''],
+            'stored is the default language' => ['fr', null, 'en', ''],
+        ];
+    }
+
+    #[DataProvider('saves')]
+    public function testColumnForSaveKeepsASwitchedOffLanguage(string $additional, ?string $posted, string $stored, string $expected): void
+    {
+        $this->assertSame($expected, Language::columnForSave($this->settings($additional), $posted, $stored));
+    }
+
+    public function testTheSwitchedOffStoredLanguageIsOffered(): void
+    {
+        $this->assertSame(['fr', 'de'], Language::offered($this->settings('fr'), 'de'));
+        $this->assertSame(['de'], Language::offered($this->settings(''), 'de'));
+        $this->assertSame(['de'], Language::offered($this->settings('de'), 'de'), 'listed once');
+        $this->assertSame([], Language::offered($this->settings(''), ''), 'the default language');
+        $this->assertSame([], Language::offered($this->settings(''), 'en'), 'the default language by its code');
+        $this->assertSame([], Language::offered($this->settings(''), 'xx'), 'an unknown code');
+    }
+
+    private function settings(string $additional): Settings
+    {
+        $settings = (new \ReflectionClass(Settings::class))->newInstanceWithoutConstructor();
+        (new \ReflectionProperty(Settings::class, 'values'))->setValue($settings, ['site_language' => 'en', 'additional_languages' => $additional, 'extensions' => 'languages']);
+
+        return $settings;
     }
 }

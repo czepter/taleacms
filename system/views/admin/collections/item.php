@@ -22,7 +22,8 @@
  */
 use Talea\Core\Language;
 
-$languages = Language::additional($app->settings());
+$activeLanguages = Language::additional($app->settings());
+$languages = Language::offered($app->settings(), (string) $p['language']);
 $contentDir = Language::dirAttribute(Language::ofContent($app->settings(), (string) $p['language'])); // an item of a right-to-left version (Arabic)
 $detail = (bool) $k['detail'];
 $icon = fn (string $paths): string => '<svg class="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $paths . '</svg>';
@@ -162,7 +163,7 @@ if ($actions !== '') {
 				<div class="website-field"><label for="language"><?= e(t('Language')) ?></label><select id="language" name="language">
 					<option value=""><?= e(Language::AVAILABLE[Language::defaults($app->settings())][0]) ?></option>
 <?php foreach ($languages as $j): ?>
-					<option value="<?= e($j) ?>"<?= $p['language'] === $j ? ' selected' : '' ?>><?= e(Language::AVAILABLE[$j][0]) ?></option>
+					<option value="<?= e($j) ?>"<?= $p['language'] === $j ? ' selected' : '' ?>><?= e(Language::AVAILABLE[$j][0]) ?><?= in_array($j, $activeLanguages, true) ? '' : ' (' . e(t('switched off')) . ')' ?></option>
 <?php endforeach ?>
 				</select></div>
 <?php endif ?>
