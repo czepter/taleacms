@@ -68,8 +68,11 @@ final class MediaUsage
             ['', 'look_versions', 'id', "''", ['data']],
             ['', 'experiments', 'experiment_id', "''", ['previous_build']],
             // an undo writes the earlier row back; the rows of the library itself name only themselves
-            // (a scalar subquery, not EXISTS: MySQL would start from the sessions and sort the whole journal again at every step)
-            ['', 'agent_journal', 'id', "''", ['before_row'], "t.tbl NOT IN ('media', 'media_folders') AND (SELECT s.undone_at FROM {agent_sessions} s WHERE s.id = t.session_id) IS NULL"],
+            // (a scalar subquery, not EXISTS: MySQL would start from the sessions and sort the whole journal again at every step);
+            // of an undone session only the rows the undo left (they have a snapshot, the last entries of the session) can still be written back
+            ['', 'agent_journal', 'id', "''", ['before_row'], "t.tbl NOT IN ('media', 'media_folders') AND ((SELECT s.undone_at FROM {agent_sessions} s WHERE s.id = t.session_id) IS NULL"
+                . " OR ((SELECT l.tool FROM {agent_journal} l WHERE l.session_id = t.session_id ORDER BY l.id DESC LIMIT 1) = '" . AgentJournal::SNAPSHOT_TOOL . "'"
+                . " AND (SELECT COUNT(*) FROM {agent_journal} k WHERE k.session_id = t.session_id AND k.tool = '" . AgentJournal::SNAPSHOT_TOOL . "' AND k.tbl = t.tbl AND k.row_key = t.row_key AND k.site_prefix = t.site_prefix) > 0))"],
         ];
     }
 

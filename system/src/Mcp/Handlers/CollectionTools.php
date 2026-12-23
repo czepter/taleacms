@@ -173,10 +173,16 @@ trait CollectionTools
         $k = $collection();
         $notices = Notices::count($db, $k); // an official notice board keeps its notices for good (2.11)
         $need($notices === 0, sprintf(Notices::REFUSAL_COLLECTION, $notices));
+        $items = (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE collection_id = ?', [$k['collection_id']]);
+        $templates = (int) $db->value('SELECT COUNT(*) FROM {collection_templates} WHERE collection_id = ?', [$k['collection_id']]);
+        if ($items + $templates > 0) {
+            $db->journal?->untracked('collections', $items . ' items and ' . $templates . ' templates were deleted for good with the collection');
+        }
         $db->delete('collections', ['collection_id' => $k['collection_id']]); // items and templates go with it (foreign keys)
         \Talea\Front\Cache::clear();
 
-        return ['deleted' => $k['slug']];
+        return ['deleted' => $k['slug'], 'items_deleted' => $items,
+            'note' => 'The items and templates cannot be brought back, also not by undo_agent_session, which restores only the collection itself.'];
     }
 
     /** list_collection_items */

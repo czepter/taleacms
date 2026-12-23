@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Talea\Tests\Site\AgentAddons;
 
+use Talea\Core\AgentJournal;
 use Talea\Tests\Site\Support\SiteTestCase;
 use PHPUnit\Framework\Attributes\Group;
 
@@ -12,6 +13,9 @@ use PHPUnit\Framework\Attributes\Group;
 final class ConsentRetentionTest extends SiteTestCase
 {
     use AgentHelpers;
+
+    /** The conflict an MCP undo reports for the period. */
+    private const array LEFT = ['table' => 'settings', 'key' => ['name' => 'cookies_log_months'], 'reason' => AgentJournal::CONSENT_PERIOD];
 
     private function stored(): ?string
     {
@@ -78,7 +82,7 @@ final class ConsentRetentionTest extends SiteTestCase
             $result = json_decode($this->site()->mcpConfirmedText('undo_agent_session', ['id' => $session, 'confirm' => true, 'force' => $force]), true);
 
             $this->assertSame('36', $this->stored(), 'the longer period stays' . ($force ? ' (force)' : ''));
-            $this->assertStringContainsString('cookies_log_months', (string) json_encode($result['conflicts'] ?? null), 'and is reported');
+            $this->assertSame([self::LEFT], $result['conflicts'] ?? null, 'and is reported');
             $this->assertSame('Before the session', $this->site()->settingValue('site_description'), 'the rest of the session is undone');
         }
     }
@@ -89,6 +93,55 @@ final class ConsentRetentionTest extends SiteTestCase
         $this->adminPost('/admin.php?module=changelog&action=undo', ['id' => $session], '/admin.php?module=changelog&action=sessions');
 
         $this->assertSame(['24', 'Before the session'], [$this->stored(), $this->site()->settingValue('site_description')]);
+    }
+
+    /** @return array<string, mixed> the answer of undo_agent_session */
+    private function mcpUndo(int $session, bool $force = false): array
+    {
+        return (array) json_decode($this->site()->mcpConfirmedText('undo_agent_session', ['id' => $session, 'confirm' => true, 'force' => $force]), true);
+    }
+
+    private function adminUndo(int $session): void
+    {
+        $this->adminPost('/admin.php?module=changelog&action=undo', ['id' => $session], '/admin.php?module=changelog&action=sessions');
+    }
+
+    private function rowsLeft(int $session): int
+    {
+        return (int) $this->sq("SELECT COUNT(*) FROM tl_agent_journal WHERE session_id = ? AND tool = 'undo_agent_session'", [$session]);
+    }
+
+    public function testThePeriodStaysOverMcpUntilTheAdministrationUndoesTheSessionAgain(): void
+    {
+        $session = $this->lengtheningSession('Changed once more');
+        $this->mcpUndo($session);
+
+        foreach ([false, true] as $force) {
+            $result = $this->mcpUndo($session, $force);
+            $this->assertSame([self::LEFT], $result['conflicts'] ?? null, 'reported again' . ($force ? ' (force)' : ''));
+            $this->assertSame([0, 0], [$result['restored'] ?? null, $result['removed'] ?? null], 'nothing else is touched');
+            $this->assertSame(['36', 'Before the session'], [$this->stored(), $this->site()->settingValue('site_description')]);
+            $this->assertSame(1, $this->rowsLeft($session));
+        }
+
+        $this->adminUndo($session);
+        $this->assertSame('24', $this->stored(), 'without force');
+        $this->assertSame(0, $this->rowsLeft($session));
+    }
+
+    public function testAPeriodTheSessionStoredFirstIsRemovedOnlyInTheAdministration(): void
+    {
+        $this->site()->exec("DELETE FROM tl_settings WHERE name = 'cookies_log_months'");
+        $this->site()->exec("UPDATE tl_agent_sessions SET last_at = '2000-01-01 00:00:00'");
+        $this->update(['cookies_log_months' => 60]);
+        $session = (int) $this->sq('SELECT MAX(id) FROM tl_agent_sessions');
+
+        $this->assertSame([self::LEFT], $this->mcpUndo($session)['conflicts'] ?? null);
+        $this->assertSame('60', $this->stored(), 'removing the row would fall back to the default 36');
+
+        $this->adminUndo($session);
+        $this->assertNull($this->stored());
+        $this->assertSame(0, $this->rowsLeft($session));
     }
 
     public function testTheSettingsFormStillSavesAShorterPeriod(): void
