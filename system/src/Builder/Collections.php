@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Talea\Builder;
 
+use Talea\Core\App;
 use Talea\Core\Db;
+use Talea\Core\Language;
+use Talea\Core\Response;
 use Talea\Core\WpContent;
 
 /**
@@ -58,6 +61,28 @@ final class Collections
         $value = trim($value);
 
         return $value === '' || preg_match('#^/[^\s"<>]{0,250}$#', $value) === 1 || (preg_match('#^https://[^\s"<>]{3,250}$#i', $value) === 1) ? $value : null;
+    }
+
+    /**
+     * Where the address of an item that is not shown leads in a collection with a redirect of hidden items; null = a 404 (no
+     * redirect is set, or no item has the address). An item of this language version that is only scheduled gets a 302 that is
+     * not stored: a browser keeps a 301 for good and would never see the published item.
+     *
+     * @param array<string, mixed> $collection
+     */
+    public static function hiddenRedirect(App $app, array $collection, string $slug): ?Response
+    {
+        $db = $app->db();
+        $to = (string) ($collection['hidden_redirect'] ?? '');
+        if ($to === '' || $db->value('SELECT 1 FROM {collection_items} WHERE collection_id = ? AND slug = ?', [$collection['collection_id'], $slug]) === null) {
+            return null;
+        }
+        $to = str_starts_with($to, 'https://') ? $to : $app->url(ltrim($to, '/'));
+        // an item in the trash is never published (Notifications::process), whatever date it kept
+        $scheduled = $db->value('SELECT 1 FROM {collection_items} WHERE collection_id = ? AND slug = ? AND language = ? AND visible = FALSE AND publish_at IS NOT NULL AND deleted_at IS NULL',
+            [$collection['collection_id'], $slug, Language::siteColumn()]) !== null;
+
+        return $scheduled ? new Response('', 302, ['Location' => $to, 'Cache-Control' => 'no-store']) : Response::redirect($to, 301);
     }
 
     /**
