@@ -46,6 +46,9 @@ final class PageCacheStaleTest extends SiteTestCase
             do {
                 curl_multi_exec($multi, $running);
                 curl_multi_select($multi, 0.05);
+                if (TestDatabase::isPostgres()) {
+                    $site->pdo->query('SELECT pg_stat_clear_snapshot()'); // inside a transaction pg_stat_activity repeats its first answer
+                }
                 $waiting = (int) $site->pdo->query($blocked)->fetchColumn() > 0;
             } while (!$waiting && $running > 0 && microtime(true) < $deadline);
             $this->assertTrue($waiting, 'the save waits for the row');

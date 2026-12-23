@@ -485,6 +485,9 @@ final class SiteImport
                         $ok = is_array($row) && $this->insert($table, $row, (int) $batch['position']);
                         $batch['result'][$table][$ok ? 'ok' : 'skipped'] = ($batch['result'][$table][$ok ? 'ok' : 'skipped'] ?? 0) + 1;
                     }
+                    if (!$this->siteMode() || !in_array($table, self::OWNER_ROWS, true)) {
+                        $this->db->syncSequences($table); // with every batch, not only at the end: a stopped import leaves a site people go on working in
+                    }
 
                     return $batch;
                 });

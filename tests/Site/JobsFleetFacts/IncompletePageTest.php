@@ -28,7 +28,7 @@ final class IncompletePageTest extends SiteTestCase
         $columns = [];
         for ($i = 0; $i < $statement->columnCount(); $i++) {
             $name = $statement->getColumnMeta($i)['name'];
-            $columns[] = $name === $column ? "CASE WHEN ABS(-9223372036854775807 - ($where)) > 0 THEN $name END AS $name" : $name;
+            $columns[] = $name === $column ? "CASE WHEN ABS(-9223372036854775807 - CASE WHEN $where THEN 1 ELSE 0 END) > 0 THEN $name END AS $name" : $name;
         }
         $statement = null;
         $this->site()->exec("ALTER TABLE $table RENAME TO {$table}_x");
@@ -157,7 +157,7 @@ final class IncompletePageTest extends SiteTestCase
         $this->page('reviews-hole', [self::heading('PAGEMARK'), ['type' => 'google_reviews']]);
 
         $this->assertHoleIsNotKept('/reviews-hole', ['PAGEMARK', 'class="tl-reviews-list"'], ['class="tl-reviews-list"'],
-            fn (callable $test) => $this->whileRowsFail('tl_google_reviews', 'author', '1', $test));
+            fn (callable $test) => $this->whileRowsFail('tl_google_reviews', 'author', 'TRUE', $test));
     }
 
     public function testAnAddonTokenOrFilterThatCannotReadLeavesThePageUncached(): void
