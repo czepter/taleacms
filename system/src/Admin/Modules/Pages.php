@@ -1001,9 +1001,8 @@ final class Pages extends Module
     /** Restore from the trash: the page returns hidden, only the user publishes it. */
     protected function actionRestore(): Response
     {
-        if ($this->request->isPost()) {
-            $this->db->run('UPDATE {pages} SET deleted_at = NULL WHERE page_id = ?', [$this->idParam('page_id')]);
-            \Talea\Core\SeoScore::refresh($this->app, 'page', $this->idParam('page_id'));
+        if ($this->request->isPost() && \Talea\Core\PageTrash::restore($this->db, $id = $this->idParam('page_id'))) {
+            \Talea\Core\SeoScore::refresh($this->app, 'page', $id);
         }
 
         return $this->back('The page has been restored as hidden – publish it in its settings.');
@@ -1038,6 +1037,7 @@ final class Pages extends Module
         $copy['title'] = mb_substr(t('%s (copy)', $page['title']), 0, 200);
         $copy['slug'] = $this->availableSlug(mb_substr($page['slug'] . '-copy', 0, 110), 0, (string) $page['language']);
         $copy['visible'] = 0;
+        $copy['publish_at'] = null; // the schedule is the original's: a copy goes live only when a person publishes it
         $copy['in_menu'] = 0; // the copy does not get into the navigation until someone adds it there
         $copy['translation_of'] = null;
         $copy['updated_at'] = date('Y-m-d H:i:s');

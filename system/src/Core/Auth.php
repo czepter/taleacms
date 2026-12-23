@@ -264,6 +264,13 @@ final class Auth
      */
     private function startSignIn(int $idu, string $passwordHash, bool $remember = false): void
     {
+        // the form token stays with its account: a page another account left open in this session is not accepted under this one.
+        // token_user outlives the sign-in (sessionUser removes user_id when it ends); the same account keeps the token
+        $owner = $this->session->get('token_user') ?? $this->session->get('user_id');
+        if ($owner !== null && $owner !== $idu) {
+            $this->session->remove('_csrf');
+        }
+        $this->session->set('token_user', $idu);
         $this->session->set('user_id', $idu);
         $this->session->remove('proof'); // a sign-in starts without proof; the credential that opened it records its own (recordProof)
         $fingerprint = $this->fingerprint($idu, $passwordHash);

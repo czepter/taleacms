@@ -24,6 +24,7 @@ use Talea\Front\Subscription;
  * mailbox does not exist, Mail::$bounced) puts the address on the list, but only when the server accepted other mail in the same run – a server
  * that refuses everyone says nothing about the addresses. A newsletter on its way can be paused, resumed and cancelled, and pauses itself when
  * 5 of the last 50 e-mails fail (Core\MailingControl). Who it goes to: Core\MailingAudience.
+ * With the Newsletter feature switched off nothing starts and nothing goes on: a due one goes back to the drafts, a sending one is paused.
  */
 final class Mailing
 {
@@ -34,6 +35,9 @@ final class Mailing
         'brake' => 'It paused itself: too many e-mails failed at the mail server. Check the mail settings, then resume it or cancel it.',
         'audience' => 'It was not sent at its time: the audience it was written for does not exist on the site any more. Choose who it goes to and schedule it again.',
         'company' => 'It was not sent at its time: the company name or the postal address in Business details is missing. Fill them in and schedule it again.',
+        'news' => 'It was not sent at its time: there is no news item to send. Publish a news item or choose No news, then schedule it again.',
+        'feature' => 'It was not sent at its time: the Newsletter feature was switched off. Schedule it again if it should still go out.',
+        'feature_paused' => 'It was paused because the Newsletter feature was switched off. Resume it or cancel it.',
     ];
 
     public const array NEWS_MODES = ['latest' => 'The latest news', 'chosen' => 'Chosen news items', 'none' => 'No news'];
@@ -266,7 +270,7 @@ final class Mailing
         if ($expected !== null && $expected !== $count) {
             throw new AudienceChanged($expected, $count);
         }
-        if (self::newsItems($app, $n) === [] && $n['news_mode'] !== 'none') {
+        if (self::lacksNews($app, $n)) {
             throw new \DomainException('The newsletter has no news items to send – publish a news item or choose No news.');
         }
         if ($at === null || $at === '') {
@@ -281,10 +285,10 @@ final class Mailing
         $db->update('newsletters', ['status' => 'scheduled', 'scheduled_at' => $time->format('Y-m-d H:i:s'), 'notice' => '', 'changed' => date('Y-m-d H:i:s')], ['id' => $id]);
     }
 
-    /** A scheduled newsletter goes back to the drafts. */
-    public static function unschedule(App $app, int $id): void
+    /** A scheduled newsletter goes back to the drafts. @return bool false = it was not scheduled (any more), so nothing changed */
+    public static function unschedule(App $app, int $id): bool
     {
-        $app->db()->run("UPDATE {newsletters} SET status = 'draft', scheduled_at = NULL WHERE id = ? AND status = 'scheduled'", [$id]);
+        return $app->db()->run("UPDATE {newsletters} SET status = 'draft', scheduled_at = NULL WHERE id = ? AND status = 'scheduled'", [$id])->rowCount() > 0;
     }
 
     /** Freezes the content and puts every subscriber of the audience who may be written to in the queue; the first batch goes out on the next cron call. */
@@ -315,8 +319,59 @@ final class Mailing
         if (self::sender($app->settings()) === []) {
             return 'company'; // the footer must say who sends it: checked at the start as well as at the click (the details may have been cleared since)
         }
+        if (self::lacksNews($app, $n)) {
+            return 'news'; // the chosen or latest news items were unpublished or deleted since the click
+        }
 
         return null;
+    }
+
+    /** Is it to carry news, and there is none to carry? */
+    private static function lacksNews(App $app, array $n): bool
+    {
+        return $n['news_mode'] !== 'none' && self::newsItems($app, $n) === [];
+    }
+
+    /**
+     * A due scheduled newsletter is not sent: back to the drafts with the reason (never widened, never sent half-way). Its author is told by
+     * e-mail, except when the feature was switched off: somebody did that on purpose and the link would lead to a screen that is gone.
+     * Nothing happens when somebody sent or unscheduled it in the meantime.
+     */
+    private static function refuse(App $app, array $n, string $notice): void
+    {
+        $db = $app->db();
+        if ($db->run("UPDATE {newsletters} SET status = 'draft', scheduled_at = NULL, notice = ?, changed = ? WHERE id = ? AND status = 'scheduled'", [$notice, date('Y-m-d H:i:s'), $n['id']])->rowCount() === 0) {
+            return;
+        }
+        Events::record($db, 'mail.newsletter_refused', 'warning', mb_substr(t('The scheduled newsletter “%s” was not sent: %s', (string) $n['subject'], t(self::NOTICES[$notice])), 0, 255), ['newsletter' => (int) $n['id']]);
+        if ($notice !== 'feature') {
+            MailingControl::tellAuthor($app, $n, t('Newsletter not sent: %s', (string) $n['subject']),
+                t('Hello,') . "\n\n" . t('your scheduled newsletter “%s” is a draft again.', (string) $n['subject']) . ' ' . t(self::NOTICES[$notice]) . "\n"
+                . self::absolute($app, 'admin.php?module=newsletters&action=edit&id=' . $n['public_id']) . "\n");
+        }
+    }
+
+    /**
+     * The Newsletter feature is switched off: due scheduled newsletters go back to the drafts and those on their way are paused. The queue
+     * keeps its place and nothing starts again by itself when the feature is switched on: a person resumes.
+     */
+    private static function stopForSwitchedOffFeature(App $app): void
+    {
+        $db = $app->db();
+        foreach ($db->all("SELECT * FROM {newsletters} WHERE status = 'scheduled' AND scheduled_at <= NOW()") as $n) {
+            self::refuse($app, $n, 'feature');
+        }
+        foreach ($db->all("SELECT id, subject FROM {newsletters} WHERE status = 'sending'") as $n) {
+            if (MailingControl::pause($app, (int) $n['id'], 'feature_paused')) {
+                Events::record($db, 'mail.newsletter_paused', 'warning', mb_substr(t('The newsletter “%s” was paused: the Newsletter feature is switched off.', (string) $n['subject']), 0, 255), ['newsletter' => (int) $n['id']]);
+            }
+        }
+    }
+
+    /** Recipients are kept only while sending (and a day for the hourly limit). */
+    private static function forgetRecipients(Db $db): void
+    {
+        $db->run("DELETE FROM {newsletter_queue} WHERE newsletter_id IN (SELECT id FROM {newsletters} WHERE status IN ('sent', 'cancelled') AND finished_at < NOW() - INTERVAL 1 DAY)");
     }
 
     /**
@@ -327,14 +382,18 @@ final class Mailing
     {
         $db = $app->db();
         $s = $app->settings();
+        if (!Extensions::isEnabled($s, 'newsletter_signup')) {
+            self::stopForSwitchedOffFeature($app);
+            self::forgetRecipients($db);
+
+            return 0;
+        }
         if ($s->get('mail_mode') !== 'smtp' || $s->get('smtp_host') === '') {
             return 0; // waits until SMTP is set up again
         }
         foreach ($db->all("SELECT * FROM {newsletters} WHERE status = 'scheduled' AND scheduled_at <= NOW() ORDER BY scheduled_at") as $n) {
             if (($notice = self::startRefusal($app, $n)) !== null) {
-                // never widened, never sent half-way: back to a draft with the reason
-                $db->update('newsletters', ['status' => 'draft', 'scheduled_at' => null, 'notice' => $notice, 'changed' => date('Y-m-d H:i:s')], ['id' => $n['id']]);
-                Events::record($db, 'mail.newsletter_refused', 'warning', mb_substr(t('The scheduled newsletter “%s” was not sent: %s', (string) $n['subject'], t(self::NOTICES[$notice])), 0, 255), ['newsletter' => (int) $n['id']]);
+                self::refuse($app, $n, $notice);
                 continue;
             }
             self::start($app, $n);
@@ -408,8 +467,7 @@ final class Mailing
         // finished: nothing left to try (a newsletter that has just started and has no recipients yet is not finished)
         $db->run("UPDATE {newsletters} AS n SET status = 'sent', finished_at = NOW() WHERE n.status = 'sending' AND (n.recipients > 0 OR n.started_at < NOW() - INTERVAL 5 MINUTE)
             AND NOT EXISTS (SELECT 1 FROM {newsletter_queue} q WHERE q.newsletter_id = n.id AND q.next_attempt IS NOT NULL)");
-        // recipients are kept only while sending (and a day for the hourly limit)
-        $db->run("DELETE FROM {newsletter_queue} WHERE newsletter_id IN (SELECT id FROM {newsletters} WHERE status IN ('sent', 'cancelled') AND finished_at < NOW() - INTERVAL 1 DAY)");
+        self::forgetRecipients($db);
 
         return $sent;
     }

@@ -329,7 +329,7 @@ final class Kernel
         if ($request->isPost() && !$app->session->csrfValid($request)) {
             return $this->page('Invalid request', $app->view->render('admin/error', ['app' => $app,
                 'text' => 'The form has expired. Go back, reload the page and submit it again.',
-            ]), 400);
+            ]), 400)->withHeader('X-Talea-Refused', 'form-token'); // nothing was done: a script may send it again with a new token
         }
 
         // every change in the admin invalidates the site page cache, except the editors' ongoing requests (DRAFT_ACTIONS)
@@ -359,7 +359,7 @@ final class Kernel
         // a password link opened in a browser that is signed in: the page ends that sign-in when the link is for another account
         $passwordLink = $action === 'password' && ($request->isPost() ? $request->post('token') : $request->get('token')) !== '';
         if ($app->auth()->user() === null || $passwordLink) {
-            return $action === 'password' ? (new PasswordReset($app))->handle() : $this->login();
+            return $action === 'password' ? (new PasswordReset($app))->handle() : $this->login()->withHeader('X-Talea-Refused', 'signed-out');
         }
         if ($action === 'logout' && $request->isPost()) {
             $app->auth()->logout();
@@ -410,7 +410,8 @@ final class Kernel
         }
         if ($action === 'token') {
             // after a new sign-in in another tab, the editor takes the valid form token here and continues saving
-            return Response::json(['csrf' => $app->session->csrfToken()]);
+            // with the account, so that an editor never goes on under somebody else's sign-in
+            return Response::json(['csrf' => $app->session->csrfToken(), 'user' => (string) $app->auth()->user()['public_id']]);
         }
         if ($action === 'proof' && $request->isPost()) {
             return $this->proof();

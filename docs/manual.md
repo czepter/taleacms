@@ -594,7 +594,8 @@ switcher** element to the footer (a dropdown that opens upwards) and turn off *L
 Administrators set up the AI under **Settings → AI**. Enable the **writing assistant** under **Features** – it uses your own key. Then choose a provider
 (Anthropic Claude, OpenAI, Google Gemini, Mistral), enter the API key and model under **Settings → AI → Your own AI key**. The **Instructions for the AI**
 and the **Guardrails for the AI** are on the same screen; the instructions (brand voice, words to use or avoid) hold for the writing assistant and for
-every Claude connection alike. The hourly limit of changes counts everything one person's Claude connections change together, and
+every Claude connection alike. The hourly limit of changes counts everything one person's Claude connections change together (stopping a
+newsletter – pausing it or taking back its schedule – always works and does not count), and
 each person's changes form their own sessions to undo (**Change log → AI sessions**), even when two colleagues name their connections alike.
 Connecting Claude is a screen of its own for everyone who signs in: **AI → Claude connection**.
 The assistant only suggests. Text goes to the provider only when you click an assistant button.

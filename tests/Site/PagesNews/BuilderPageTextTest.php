@@ -172,6 +172,39 @@ final class BuilderPageTextTest extends SiteTestCase
         $this->assertStringContainsString('<p>TWO</p>', $this->published('tab'));
     }
 
+    /** The version is that of the stored draft wherever it is computed: opening, saving, publishing and the answer to a conflict. */
+    public function testAPageThatWasOnlyOpenedIsSavedAndPublishedWithItsVersion(): void
+    {
+        $id = $this->page('version');
+        $opened = $this->open($id);
+        $this->assertSame($opened['version'], $this->open($id)['version'], 'opening again changes nothing');
+        $saved = $this->act('build_save', $id, ['build' => (string) json_encode($opened['build']), 'version' => $opened['version']]);
+        $this->assertSame(200, $saved->status, $saved->body);
+        $published = $this->act('build_publish', $id, ['version' => json_decode($saved->body, true)['version']]);
+        $this->assertSame(200, $published->status, $published->body);
+
+        $untouched = $this->page('versionuntouched');
+        $published = $this->act('build_publish', $untouched, ['version' => $this->open($untouched)['version']]);
+        $this->assertSame(200, $published->status, $published->body);
+    }
+
+    public function testAConflictAnswerHoldsTheNewerTextWithoutTheMarker(): void
+    {
+        $id = $this->page('answer');
+        $opened = $this->open($id);
+        $this->newText($id, 'TWO');
+        $conflict = $this->act('build_save', $id, ['build' => (string) json_encode($opened['build']), 'version' => $opened['version']]);
+        $this->assertSame(409, $conflict->status);
+        $this->assertStringContainsString('TWO', $conflict->body);
+        $this->assertStringNotContainsString('from_text', $conflict->body);
+        $answer = json_decode($conflict->body, true);
+        $this->assertSame($this->open($id)['version'], $answer['version']);
+        $newer = $this->act('build_save', $id, ['build' => (string) json_encode($answer['build']), 'version' => $answer['version']]);
+        $this->assertSame(200, $newer->status, $newer->body);
+        $this->assertSame(200, $this->act('build_publish', $id, ['version' => json_decode($newer->body, true)['version']])->status);
+        $this->assertStringContainsString('TWO', $this->published('answer'));
+    }
+
     public function testADraftSavedWithOlderContentStays(): void
     {
         $id = $this->page('older');

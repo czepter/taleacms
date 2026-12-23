@@ -439,7 +439,7 @@ trait SettingsTools
 
         return ['sessions' => array_map(fn (array $r): array => ['id' => (int) $r['id'], 'connection' => $r['connection'], 'person' => $r['person'] !== null ? (string) $r['person'] : null, 'started' => substr((string) $r['started_at'], 0, 16),
             'last' => substr((string) $r['last_at'], 0, 16), 'rows_changed' => (int) $r['rows_changed'], 'untracked_writes' => (int) $r['rows_untracked'], 'tools' => (string) ($r['tools'] ?? ''),
-            'undone' => $r['undone_at'] !== null ? substr((string) $r['undone_at'], 0, 16) : null], \Talea\Core\AgentJournal::sessions($this->app->db(), max(1, min(100, (int) ($a['limit'] ?? 20)))))];
+            'undone' => $r['undone_at'] !== null ? substr((string) $r['undone_at'], 0, 16) : null, 'rows_left' => (int) $r['rows_left']], \Talea\Core\AgentJournal::sessions($this->app->db(), max(1, min(100, (int) ($a['limit'] ?? 20)))))];
     }
 
     /** undo_agent_session (2.17) */
@@ -453,8 +453,8 @@ trait SettingsTools
         }
 
         return \Talea\Core\AgentJournal::undo($this->app, (int) ($a['id'] ?? 0), ($a['force'] ?? false) === true, keepConsentPeriod: true)
-            + ['note' => 'Tell the user what was put back, and list any rows left because they changed since (conflicts) and writes undo could not follow (untracked). '
-                . 'A longer cookies_log_months is never shortened here, also with force: it is listed as a conflict and an administrator sets it in the administration.'];
+            + ['note' => 'Tell the user what was put back, and list any rows left as they are (conflicts, each with its reason) and writes undo could not follow (untracked). '
+                . 'A longer cookies_log_months is never shortened here, also with force: it is listed as a conflict, and an administrator puts it back by undoing the session again in the administration (Change log → AI sessions).'];
     }
 
     /** processing_record (2.14, Core\Privacy) */

@@ -11,9 +11,16 @@ namespace Talea\Core;
  * can take a whole session back in one step.
  *
  *  - Undo restores, in reverse order, every row the session touched to its state before the session: rows it created are
- *    deleted, rows it changed or deleted are written back (an upsert – never REPLACE, which would cascade-delete children).
+ *    deleted, rows it changed or deleted are written back by their primary key (an update or an insert – never an upsert, which
+ *    on MySQL also hits a row with the same unique address, never REPLACE, which would cascade-delete children).
+ *  - A write the database refuses (the address is used by another row by now, the parent is gone) leaves that row, also when
+ *    forced, and the rest is undone; refused rows are tried again as long as others still move (a chain of addresses).
  *  - A row someone changed after the session (a person in the admin, another session) is a conflict: it is left alone and
  *    reported, unless the undo is forced.
+ *  - A row the session created that other content depends on now (DEPENDENTS) stays, also when forced.
+ *  - Over MCP a longer consent record period (cookies_log_months) is never shortened, also with force: that row stays.
+ *  - The rows an undo leaves are remembered as snapshot entries (tool SNAPSHOT_TOOL: the row as it is then). While there are
+ *    any, the session can be undone again for those rows only; a row changed since its snapshot is closed for good.
  *  - A write the journal cannot follow (a raw INSERT … SELECT, a statement without a WHERE it can repeat) is recorded as
  *    untracked and named in the result – undo never pretends to be complete when it is not.
  *  - Only content tables are journaled (TABLES); logs, statistics, queues and security tables are not part of a session.
@@ -36,6 +43,41 @@ final class AgentJournal
         'media_usage', 'pages', 'page_revisions', 'site_parts', 'build_revisions', 'classes', 'redirects', 'collections', 'collection_items', 'collection_templates',
         'document_versions', 'menus', 'sections', 'popups', 'components', 'newsletters', 'look_versions', 'facts', 'fact_history', 'hours_exceptions', 'blueprints',
         'social_drafts', 'notebook', 'requests', 'request_messages', 'draft_comments', 'short_links'];
+
+    /** The tool of a snapshot entry: a row an undo left, after_row = as it was then. No tool call is journaled under this name. */
+    public const string SNAPSHOT_TOOL = 'undo_agent_session';
+
+    /** Why undo left a row as it is (the reason of a conflict). */
+    public const string CHANGED = 'changed after the session';
+
+    public const string IN_USE = 'other content depends on it';
+
+    public const string CHANGED_SINCE_UNDO = 'changed after the previous undo';
+
+    public const string ADDRESS_TAKEN = 'its address or name is used by another row';
+
+    public const string REFUSED = 'the database refused it, for example because what it belonged to no longer exists';
+
+    public const string CONSENT_PERIOD = 'a shorter cookies_log_months deletes consent records, so an administrator undoes it in the administration';
+
+    /**
+     * Content that hangs on a row: parent table => [child table, column]. A created row with such a child is not deleted (the
+     * database would delete the child along, or orphan it). A row's own history, index and figures are not listed
+     * (revisions, drafts, fact_history, document_versions and downloads, media_usage, the news_tags of a news item, stats_*):
+     * they belong to the row itself.
+     */
+    private const array DEPENDENTS = [
+        'collections' => [['collection_items', 'collection_id'], ['collection_templates', 'collection_id']],
+        'categories' => [['news', 'category_id']],
+        'tags' => [['news_tags', 'tag_id']],
+        'pages' => [['pages', 'parent_id'], ['experiments', 'page_id']],
+        'news' => [['social_drafts', 'news_id']],
+        'media_folders' => [['media_folders', 'parent_id'], ['media', 'folder_id']],
+        'requests' => [['request_messages', 'request_id']],
+    ];
+
+    /** Columns filled later by background work (the search index job): no later change of a row. */
+    private const array DERIVED = ['search_text'];
 
     /** Counters that move on their own (a visitor follows a short link): undo neither counts them as a change nor takes them back. */
     private const array VOLATILE = ['short_links' => ['hits', 'last_hit_at']];
@@ -156,14 +198,14 @@ final class AgentJournal
 
     /**
      * A raw statement given to Core\Db::run(): UPDATE/DELETE with a WHERE is repeated as a SELECT to find its rows; an
-     * INSERT … ON DUPLICATE KEY UPDATE with the full primary or unique key in its columns is followed by that key. Returns
+     * INSERT … ON DUPLICATE KEY UPDATE (or an INSERT that ignores a duplicate) with the full primary or unique key in its columns is followed by that key. Returns
      * a closure to call after the statement ran, or null when there is nothing to journal.
      *
      * @param array<int|string, scalar|null> $params
      */
     public function aroundRaw(string $sql, array $params): ?\Closure
     {
-        if ($this->busy || preg_match('/^\s*(UPDATE|DELETE\s+FROM|INSERT\s+INTO|REPLACE\s+INTO)\s+\{([a-z0-9_]+)\}/i', $sql, $m) !== 1 || !self::journaled($m[2])) {
+        if ($this->busy || preg_match('/^\s*(UPDATE|DELETE\s+FROM|INSERT(?:\s+IGNORE)?\s+INTO|REPLACE\s+INTO)\s+\{([a-z0-9_]+)\}/i', $sql, $m) !== 1 || !self::journaled($m[2])) {
             return null;
         }
         $table = $m[2];
@@ -175,8 +217,9 @@ final class AgentJournal
 
             return fn () => $this->record($table, $before);
         }
-        if ($verb === 'INSERT' && array_is_list($params) && preg_match('/^\s*INSERT\s+INTO\s+\{[a-z0-9_]+\}\s*\(([^)]+)\)\s*VALUES\s*\(([^)]*)\)\s*(?:AS\s+new_row\s+)?ON\s+(?:DUPLICATE|CONFLICT)/is', $sql, $i) === 1) {
-            $columns = array_map(fn (string $c): string => trim($c, " `\"\t\n"), explode(',', $i[1]));
+        if ($verb === 'INSERT' && array_is_list($params) && preg_match('/^\s*INSERT(\s+IGNORE)?\s+INTO\s+\{[a-z0-9_]+\}\s*\(([^)]+)\)\s*VALUES\s*\([^)]*\)\s*(?:AS\s+new_row\s+)?(ON\s+(?:DUPLICATE|CONFLICT))?/is', $sql, $i) === 1
+            && ($i[1] !== '' || isset($i[3]))) {
+            $columns = array_map(fn (string $c): string => trim($c, " `\"\t\n"), explode(',', $i[2]));
             if (count($columns) === count($params)) {
                 $values = array_combine($columns, $params);
                 foreach ($this->quietly(fn (): array => array_values($this->db->uniqueKeys($table))) as $key) {
@@ -201,75 +244,86 @@ final class AgentJournal
     /** @return list<array<string, mixed>> the newest sessions with their counts */
     public static function sessions(Db $db, int $limit = 50): array
     {
-        return $db->all('SELECT s.*, (SELECT CASE WHEN u.name = \'\' THEN u.username ELSE u.name END FROM {users} u WHERE u.user_id = s.user_id) AS person, (SELECT COUNT(*) FROM {agent_journal} j WHERE j.session_id = s.id AND j.untracked IS NULL) AS rows_changed,
-            (SELECT COUNT(*) FROM {agent_journal} j WHERE j.session_id = s.id AND j.untracked IS NOT NULL) AS rows_untracked,
-            (SELECT ' . $db->dialect()->groupConcat('j.tool', ', ', 'j.tool', true) . ' FROM {agent_journal} j WHERE j.session_id = s.id) AS tools
+        $entry = '{agent_journal} j WHERE j.session_id = s.id AND j.tool <> \'' . self::SNAPSHOT_TOOL . '\'';
+
+        return $db->all('SELECT s.*, (SELECT CASE WHEN u.name = \'\' THEN u.username ELSE u.name END FROM {users} u WHERE u.user_id = s.user_id) AS person, (SELECT COUNT(*) FROM ' . $entry . ' AND j.untracked IS NULL) AS rows_changed,
+            (SELECT COUNT(*) FROM ' . $entry . ' AND j.untracked IS NOT NULL) AS rows_untracked,
+            (SELECT COUNT(*) FROM {agent_journal} j WHERE j.session_id = s.id AND j.tool = \'' . self::SNAPSHOT_TOOL . '\' AND j.untracked IS NULL) AS rows_left,
+            (SELECT ' . $db->dialect()->groupConcat('j.tool', ', ', 'j.tool', true) . ' FROM ' . $entry . ') AS tools
             FROM {agent_sessions} s ORDER BY s.id DESC LIMIT ' . max(1, min(200, $limit)));
     }
 
     /**
      * Takes a session back. Returns what happened: rows restored, rows of the session deleted, conflicts left alone (with
-     * table and key) and writes it could not follow. $keepConsentPeriod (MCP): a shorter cookies_log_months is not put back.
+     * table, key and reason) and writes it could not follow. An undone session with rows left can be undone again: only those.
+     * $keepConsentPeriod (MCP): a shorter cookies_log_months is not put back.
      *
-     * @return array{restored: int, removed: int, conflicts: list<array{table: string, key: array<string, mixed>}>, untracked: list<string>, undone: bool}
+     * @return array{restored: int, removed: int, conflicts: list<array{table: string, key: array<string, mixed>|string, reason: string}>, untracked: list<string>, undone: bool}
      */
     public static function undo(App $app, int $sessionId, bool $force = false, bool $keepConsentPeriod = false): array
     {
         $db = $app->db();
         $session = $db->one('SELECT * FROM {agent_sessions} WHERE id = ?', [$sessionId]) ?? throw new \InvalidArgumentException('The session does not exist.');
-        if ($session['undone_at'] !== null) {
+        $again = $session['undone_at'] !== null;
+        $entries = [];
+        $snapshots = [];
+        foreach ($db->all('SELECT * FROM {agent_journal} WHERE session_id = ? ORDER BY id', [$sessionId]) as $e) {
+            if ($e['tool'] !== self::SNAPSHOT_TOOL) {
+                $entries[] = $e;
+            } elseif ($e['untracked'] === null) { // not one redacted by forget()
+                $snapshots[self::rowId($e)] = $e['after_row'];
+            }
+        }
+        if ($again && $snapshots === []) {
             throw new \DomainException('This session was already undone.');
         }
-        $entries = $db->all('SELECT * FROM {agent_journal} WHERE session_id = ? ORDER BY id', [$sessionId]);
-        $untracked = array_values(array_unique(array_map(fn (array $e): string => $e['tbl'] . ': ' . $e['untracked'] . ' (' . $e['tool'] . ')',
+        $untracked = $again ? [] : array_values(array_unique(array_map(fn (array $e): string => $e['tbl'] . ': ' . $e['untracked'] . ' (' . $e['tool'] . ')',
             array_filter($entries, fn (array $e): bool => $e['untracked'] !== null))));
         // per row: the state before the session (the first entry) and after it (the last one), in the order they were first touched
         $rows = [];
         foreach ($entries as $e) {
-            if ($e['untracked'] !== null) {
+            $id = self::rowId($e);
+            if ($e['untracked'] !== null || ($again && !array_key_exists($id, $snapshots))) {
                 continue;
             }
-            $id = $e['site_prefix'] . '|' . $e['tbl'] . '|' . $e['row_key'];
-            $rows[$id] ??= ['prefix' => (string) $e['site_prefix'], 'table' => $e['tbl'], 'key' => (array) json_decode((string) $e['row_key'], true), 'before' => $e['before_row']];
+            $rows[$id] ??= ['prefix' => (string) $e['site_prefix'], 'table' => $e['tbl'], 'row_key' => (string) $e['row_key'], 'key' => (array) json_decode((string) $e['row_key'], true), 'before' => $e['before_row']];
             $rows[$id]['after'] = $e['after_row'];
+            if ($again) {
+                $rows[$id]['snapshot'] = $snapshots[$id];
+            }
         }
         $result = ['restored' => 0, 'removed' => 0, 'conflicts' => [], 'untracked' => $untracked, 'undone' => false];
         // restoring the settings row can change the instructions for Claude: that change is recorded like any other (#149)
         $instructions = fn (): string => ClaudeInstructions::combine((string) ($db->value("SELECT value FROM {settings} WHERE name = 'claude_instructions'") ?? ''), Blueprint::claudeTexts($db));
         $instructionsBefore = $instructions();
-        $db->transaction(function (Db $host) use ($rows, $force, $keepConsentPeriod, &$result): void {
-            foreach (array_reverse($rows) as $row) {
-                // a row is written back on the site it was changed on (same connection)
-                $db = $row['prefix'] === '' ? $host->forSite($host->ownerPrefix) : $host->forSite($row['prefix']);
-                $current = $db->one('SELECT * FROM {' . $row['table'] . '} WHERE ' . self::condition($db, array_keys($row['key'])), array_values($row['key']));
-                $expected = $row['after'] !== null ? json_decode((string) $row['after'], true) : null;
-                $volatile = array_flip(self::VOLATILE[$row['table']] ?? []);
-                if ($keepConsentPeriod && $row['table'] === 'settings' && ($row['key']['name'] ?? '') === 'cookies_log_months') {
-                    $months = fn (?array $r): int => (int) ($r['value'] ?? Settings::DEFAULTS['cookies_log_months']);
-                    if (Privacy::shortensConsentPeriod($months($current), $months($row['before'] === null ? null : (array) json_decode((string) $row['before'], true)))) {
-                        $result['conflicts'][] = ['table' => $row['table'], 'key' => $row['key']];
-
-                        continue;
+        $db->transaction(function (Db $host) use ($rows, $sessionId, $force, $keepConsentPeriod, &$result): void {
+            // a row is written back on the site it was changed on (same connection)
+            $site = fn (array $row): Db => $host->forSite($row['prefix'] === '' ? $host->ownerPrefix : $row['prefix']);
+            // newest first; a row in use or refused waits while others still move (its child or its old address may still be there)
+            $waiting = array_reverse($rows, true);
+            $left = [];
+            do {
+                $tried = count($waiting);
+                foreach ($waiting as $id => $row) {
+                    $left[$id] = self::putBack($site($row), $row, $force, $keepConsentPeriod, $result);
+                    if (!in_array($left[$id], [self::IN_USE, self::ADDRESS_TAKEN, self::REFUSED], true)) {
+                        unset($waiting[$id]);
                     }
                 }
-                if (!$force && !self::same($current === null ? null : array_diff_key($current, $volatile), $expected === null ? null : array_diff_key($expected, $volatile))) {
-                    $pk = Db::PRIMARY_KEYS[$row['table']] ?? null; // a row of a public-id table is named by its public id, never by the integer key
-                    $result['conflicts'][] = ['table' => $row['table'], 'key' => $pk !== null && count($row['key']) === 1 && isset($row['key'][$pk]) ? $db->publicId($row['table'], (int) $row['key'][$pk]) : $row['key']];
-
+            } while ($waiting !== [] && count($waiting) < $tried);
+            $left = array_filter($left);
+            $host->delete('agent_journal', ['session_id' => $sessionId, 'tool' => self::SNAPSHOT_TOOL]);
+            foreach (array_reverse($rows, true) as $id => $row) {
+                if (!isset($left[$id])) {
                     continue;
                 }
-                if ($row['before'] === null) {
-                    if ($current !== null) {
-                        $db->delete($row['table'], $row['key']);
-                        $result['removed']++;
-                    }
-
-                    continue;
+                $current = self::current($site($row), $row);
+                $result['conflicts'][] = self::conflict($row, $current, $left[$id]);
+                if ($left[$id] !== self::CHANGED_SINCE_UNDO) {
+                    $host->insert('agent_journal', ['session_id' => $sessionId, 'call_no' => 0, 'tool' => self::SNAPSHOT_TOOL, 'tbl' => $row['table'],
+                        'site_prefix' => $row['prefix'], 'row_key' => $row['row_key'], 'before_row' => null,
+                        'after_row' => $current === null ? null : (string) json_encode($current, JSON_UNESCAPED_UNICODE), 'created_at' => date('Y-m-d H:i:s')]);
                 }
-                $before = array_intersect_key($current ?? [], $volatile) + (array) json_decode((string) $row['before'], true);
-                $columns = array_keys($before);
-                $db->upsert($row['table'], $before, $db->primaryKey($row['table']));
-                $result['restored']++;
             }
         });
         $user = $app->auth()->user();
@@ -279,10 +333,130 @@ final class AgentJournal
         array_diff(array_column($rows, 'prefix'), [$host]) === [] ? \Talea\Front\Cache::clear() : \Talea\Front\Cache::clearAll(); // rows of another site: its pages go too
         ClaudeInstructions::changed($app, $instructionsBefore, $instructions());
         \Talea\Admin\ChangeLog::write($app, 'changelog', 'undo_session', '#' . $sessionId . ' ' . $session['connection'] . ': ' . $result['restored'] . '/' . $result['removed'] . '/' . count($result['conflicts']));
-        Events::record($db, 'claude.session_undone', 'info', t('A Claude session was undone: %d rows restored, %d removed, %d left because they changed since.', $result['restored'], $result['removed'], count($result['conflicts'])),
+        Events::record($db, 'claude.session_undone', 'info', t('A Claude session was undone: %d rows restored, %d removed, %d left as they are.', $result['restored'], $result['removed'], count($result['conflicts'])),
             ['session' => $sessionId, 'restored' => $result['restored'], 'removed' => $result['removed'], 'conflicts' => count($result['conflicts'])]);
 
         return $result;
+    }
+
+    /**
+     * Takes one row back to its state before the session, or says why it stays (the reason constants).
+     *
+     * @param array<string, mixed> $row of undo()
+     * @param array<string, mixed> $result the counters of undo()
+     */
+    private static function putBack(Db $db, array $row, bool $force, bool $keepConsentPeriod, array &$result): ?string
+    {
+        $current = self::current($db, $row);
+        if (array_key_exists('snapshot', $row) && !self::unchanged($row['table'], $current, $row['snapshot'])) {
+            return self::CHANGED_SINCE_UNDO;
+        }
+        if (!$force && !self::unchanged($row['table'], $current, $row['after'])) {
+            return self::CHANGED;
+        }
+        if ($keepConsentPeriod && self::shortensConsentPeriod($row, $current)) {
+            return self::CONSENT_PERIOD;
+        }
+        if ($row['before'] === null) {
+            if ($current !== null) {
+                if (self::inUse($db, $row)) {
+                    return self::IN_USE;
+                }
+                try {
+                    $db->savepoint(fn (): int => $db->delete($row['table'], $row['key']));
+                } catch (\PDOException $e) {
+                    return Db::isRefusedRow($e) ? self::IN_USE : throw $e;
+                }
+                $result['removed']++;
+            }
+
+            return null;
+        }
+        $before = array_intersect_key($current ?? [], array_flip(self::VOLATILE[$row['table']] ?? [])) + (array) json_decode((string) $row['before'], true);
+        // by the primary key only: another row may use the same address or name now, and that one is not ours to write
+        $values = array_diff_key($before, $row['key']);
+        try {
+            $db->savepoint(function () use ($db, $row, $current, $before, $values): void {
+                if ($current === null) {
+                    $db->insert($row['table'], $before);
+                } elseif ($values !== []) {
+                    $db->update($row['table'], $values, $row['key']);
+                }
+            });
+        } catch (\PDOException $e) {
+            if (!Db::isRefusedRow($e)) {
+                throw $e;
+            }
+
+            return Db::isDuplicate($e) ? self::ADDRESS_TAKEN : self::REFUSED;
+        }
+        $result['restored']++;
+
+        return null;
+    }
+
+    /** @param array<string, mixed> $row @return array<string, mixed>|null the row as it is now */
+    private static function current(Db $db, array $row): ?array
+    {
+        return $db->one('SELECT * FROM {' . $row['table'] . '} WHERE ' . self::condition($db, array_keys($row['key'])), array_values($row['key']));
+    }
+
+    /** @param array<string, mixed>|null $current whether the row is still as journaled in $json (null = not there) */
+    private static function unchanged(string $table, ?array $current, ?string $json): bool
+    {
+        $ignore = array_flip([...self::DERIVED, ...self::VOLATILE[$table] ?? []]);
+        $strip = fn (?array $r): ?array => $r === null ? null : array_diff_key($r, $ignore);
+
+        return self::same($strip($current), $strip($json === null ? null : (array) json_decode($json, true)));
+    }
+
+    /** @param array<string, mixed> $row whether content depends on the row (DEPENDENTS), trashed content included */
+    private static function inUse(Db $db, array $row): bool
+    {
+        foreach (self::DEPENDENTS[$row['table']] ?? [] as [$table, $column]) {
+            if ($db->value('SELECT 1 FROM {' . $table . '} WHERE ' . $column . ' = ? LIMIT 1', [$row['key'][Db::PRIMARY_KEYS[$row['table']]]]) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array<string, mixed>|null $current whether putting the row back deletes consent records sooner (a missing row = the default)
+     */
+    private static function shortensConsentPeriod(array $row, ?array $current): bool
+    {
+        if ($row['table'] !== 'settings' || ($row['key']['name'] ?? '') !== 'cookies_log_months') {
+            return false;
+        }
+        $months = fn (?array $r): int => (int) ($r['value'] ?? Settings::DEFAULTS['cookies_log_months']);
+
+        return Privacy::shortensConsentPeriod($months($current), $months($row['before'] === null ? null : (array) json_decode((string) $row['before'], true)));
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array<string, mixed>|null $current
+     * @return array{table: string, key: array<string, mixed>|string, reason: string}
+     */
+    private static function conflict(array $row, ?array $current, string $reason): array
+    {
+        $pk = Db::PRIMARY_KEYS[$row['table']] ?? null;
+        $key = $row['key'];
+        if ($pk !== null && count($key) === 1 && isset($key[$pk])) { // a row of a public-id table is named by its public id, never by the integer key
+            $known = $current ?? (array) json_decode((string) ($row['before'] ?? $row['after']), true);
+            $key = (string) ($known['public_id'] ?? '');
+        }
+
+        return ['table' => $row['table'], 'key' => $key, 'reason' => $reason];
+    }
+
+    /** @param array<string, mixed> $entry one row of one site, as the journal names it */
+    private static function rowId(array $entry): string
+    {
+        return $entry['site_prefix'] . '|' . $entry['tbl'] . '|' . $entry['row_key'];
     }
 
     /**
