@@ -13,6 +13,9 @@ namespace Talea\Core;
  * (Notifications::runInBackground), so the visitor does not wait for the service. A failed attempt is retried later
  * (5 min, 30 min, 2 h, 12 h), then it gives up – the subscriber has the status "error" in the admin and can be retried.
  *
+ * Two runs never send one task twice: a run claims it before the call (next_attempt_at ten minutes ahead, the error empty – a task that waits for
+ * a retry always has one). The claim of a run that died runs out and the task is tried again.
+ *
  * The API key is stored only on the site ("Settings → Features") and is neither shown nor changed over MCP.
  *
  * A "connection" is the service, key, list and webhook address; its target (target()) is what an address is transferred to. When a save changes the
@@ -33,6 +36,11 @@ final class Newsletter
 
     /** After how many minutes the next attempt comes (by the number of failed ones). */
     private const array RETRY_DELAYS = [5, 30, 120, 720];
+
+    private const int CLAIM_SECONDS = 600;
+
+    /** A task that a run is sending right now (for 'add' tasks; a removal held back behind such a one looks the same). */
+    private const string CLAIMED = "error = '' AND next_attempt_at > NOW()";
 
     public static function isEnabled(Settings $s): bool
     {
@@ -196,29 +204,47 @@ final class Newsletter
             return;
         }
         $db = $app->db();
+        // a removal must reach the service after an addition that is on its way there: it waits a minute (also one that replaces such a removal)
+        $delay = $action === 'remove' && $db->value("SELECT 1 FROM {subscription_queue} WHERE email = ? AND action IN ('add', 'remove') AND " . self::CLAIMED, [$email]) !== null ? 60 : 0;
         // an older pending task for the same address is redundant – the latest state applies (a removal for an earlier connection stays)
         $db->run("DELETE FROM {subscription_queue} WHERE email = ? AND action IN ('add', 'remove')", [$email]);
-        $db->insert('subscription_queue', ['email' => $email, 'action' => $action, 'attempts' => 0, 'next_attempt_at' => date('Y-m-d H:i:s'), 'created_at' => date('Y-m-d H:i:s')]);
+        $db->insert('subscription_queue', ['email' => $email, 'action' => $action, 'attempts' => 0, 'next_attempt_at' => date('Y-m-d H:i:s', time() + $delay), 'created_at' => date('Y-m-d H:i:s')]);
         $db->run("UPDATE {subscribers} SET sync = 'pending', sync_error = '' WHERE email = ?", [$email]);
     }
 
-    /** All confirmed subscribers who are not in the service yet (after connecting the service). @return int how many are waiting */
+    /**
+     * All confirmed subscribers who are not in the service yet (after connecting the service). A task that is being sent is left as it is.
+     *
+     * @return int how many are waiting
+     */
     public static function enqueueAll(App $app): int
     {
         if (!self::isEnabled($app->settings())) {
             return 0;
         }
-        $count = 0;
-        $withdrawn = self::withdrawn($app->db());
-        foreach ($app->db()->all("SELECT email FROM {subscribers} WHERE status = 1 AND sync <> 'ok'") as $o) {
-            if ($withdrawn((string) $o['email'])) {
-                continue;
+        $db = $app->db();
+        $withdrawn = self::withdrawn($db);
+        $emails = array_values(array_filter(array_map('strval', array_column($db->all("SELECT email FROM {subscribers} WHERE status = 1 AND sync <> 'ok'"), 'email')),
+            static fn (string $email): bool => !$withdrawn($email)));
+        if (!$db->lock(self::lockName($db))) {
+            return count($emails); // somebody else is queueing them
+        }
+        try {
+            foreach ($emails as $email) {
+                $db->run("DELETE FROM {subscription_queue} WHERE email = ? AND action IN ('add', 'remove') AND NOT (action = 'add' AND " . self::CLAIMED . ')', [$email]);
+                // in one statement: a run may have finished this address since the list was read
+                $queued = $db->run("INSERT INTO {subscription_queue} (email, action, attempts, next_attempt_at, created_at)
+                    SELECT email, 'add', 0, NOW(), NOW() FROM {subscribers} WHERE email = ? AND status = 1 AND sync <> 'ok'
+                    AND NOT EXISTS (SELECT 1 FROM {subscription_queue} q WHERE q.email = ? AND q.action IN ('add', 'remove'))", [$email, $email])->rowCount();
+                if ($queued > 0) {
+                    $db->run("UPDATE {subscribers} SET sync = 'pending', sync_error = '' WHERE email = ?", [$email]);
+                }
             }
-            self::enqueue($app, (string) $o['email'], 'add');
-            $count++;
+        } finally {
+            $db->unlock(self::lockName($db));
         }
 
-        return $count;
+        return count($emails);
     }
 
     /** Retry abandoned tasks right away. */
@@ -252,7 +278,9 @@ final class Newsletter
             $email = (string) $u['email'];
             $action = (string) $u['action'];
             $earlier = str_starts_with($action, 'remove:');
-            if (!$earlier && !$enabled) {
+            // claimed first: a second run that read the same rows leaves them alone
+            if ((!$earlier && !$enabled) || $db->run('UPDATE {subscription_queue} SET next_attempt_at = ?, error = \'\' WHERE queue_id = ? AND action = ? AND next_attempt_at <= NOW()',
+                [date('Y-m-d H:i:s', time() + self::CLAIM_SECONDS), $u['queue_id'], $action])->rowCount() === 0) {
                 continue;
             }
             $subscriber = $db->one('SELECT status, source FROM {subscribers} WHERE email = ?', [$email]);
@@ -268,17 +296,18 @@ final class Newsletter
                     throw new \RuntimeException('The mailing service is not set up.');
                 }
                 self::apply($s, $connection, $email, $action === 'add' ? 'add' : 'remove', (string) ($subscriber['source'] ?? ''));
-                $db->delete('subscription_queue', ['queue_id' => $u['queue_id']]);
+                // only while the task is still there (not replaced by a later one meanwhile), and before it goes: nobody sees "no task and not ok"
                 if (!$earlier) {
-                    $db->run("UPDATE {subscribers} SET sync = 'ok', sync_error = '' WHERE email = ?", [$email]);
+                    $db->run("UPDATE {subscribers} SET sync = 'ok', sync_error = '' WHERE email = ? AND EXISTS (SELECT 1 FROM {subscription_queue} WHERE queue_id = ?)", [$email, $u['queue_id']]);
                 }
+                $db->delete('subscription_queue', ['queue_id' => $u['queue_id']]);
                 $done++;
             } catch (\RuntimeException $e) {
                 $attempts = (int) $u['attempts'] + 1;
                 $delay = self::RETRY_DELAYS[$attempts - 1] ?? null;
-                $error = mb_substr($e->getMessage(), 0, 250);
-                $db->update('subscription_queue', ['attempts' => $attempts, 'error' => $error, 'next_attempt_at' => $delay === null ? null : date('Y-m-d H:i:s', time() + $delay * 60)], ['queue_id' => $u['queue_id']]);
-                if ($delay === null && !$earlier) {
+                $error = mb_substr($e->getMessage(), 0, 250) ?: 'The service did not respond.'; // never empty: that is a claim
+                $kept = $db->update('subscription_queue', ['attempts' => $attempts, 'error' => $error, 'next_attempt_at' => $delay === null ? null : date('Y-m-d H:i:s', time() + $delay * 60)], ['queue_id' => $u['queue_id']]);
+                if ($delay === null && !$earlier && $kept > 0) {
                     $db->run("UPDATE {subscribers} SET sync = 'error', sync_error = ? WHERE email = ?", [$error, $email]);
                 }
             }
