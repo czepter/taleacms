@@ -66,8 +66,8 @@ final class PageTemplates
      */
     public static function copyOf(Db $db, string $publicId, string $language, bool $admin): ?array
     {
-        $row = $publicId === '' ? null : $db->one('SELECT build, build_draft FROM {pages} WHERE public_id = ? AND language = ? AND deleted_at IS NULL', [$publicId, $language]);
-        $json = $row['build_draft'] ?? $row['build'] ?? null;
+        $row = $publicId === '' ? null : $db->one('SELECT * FROM {pages} WHERE public_id = ? AND language = ? AND deleted_at IS NULL', [$publicId, $language]);
+        $json = ($row === null ? null : Publisher::currentDraft($row)) ?? $row['build'] ?? null;
         if ($json === null) {
             return null;
         }

@@ -337,7 +337,7 @@ final class ContentCheck
      */
     public static function pageInput(array $page): array
     {
-        $build = Build::fromJson($page['build_draft'] ?? $page['build'] ?? null);
+        $build = Build::fromJson(\Talea\Builder\Publisher::currentDraft($page) ?? $page['build'] ?? null);
 
         return [
             'title' => (string) ($page['seo_title'] !== '' ? $page['seo_title'] : $page['title']),

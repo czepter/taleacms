@@ -806,7 +806,9 @@ what it finds.
 open, the groups that are fine are folded with a tick. It also shows when the personal-data clean-up last ran (a warning after
 two days without a run), the errors of the last 24 hours and, apart, PHP notices about outdated functions, which never stop a page.
 **Mail delivery** turns to a warning when messages of the last 7 days could not be sent: it gives their number and what the
-mail server last answered.
+mail server last answered. It also counts messages that did not reach every recipient: when the server refuses some addresses of a
+message for good, the others still get it, the message counts as sent and is not sent again, and Settings → Mail → Recent messages
+names the refused addresses with the server's answer. A temporary refusal of any address retries the message to all of them.
 
 **Private files.** Once a day the site writes a harmless test file into `storage/` and `storage/backups/` and asks its own address for it, and for
 `config.php`. If the web server hands any of them out, System status shows an error (and an alert is recorded), because backups, exports and

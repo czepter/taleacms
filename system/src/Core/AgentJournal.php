@@ -15,6 +15,7 @@ namespace Talea\Core;
  *  - A row someone changed after the session (a person in the admin, another session) is a conflict: it is left alone and
  *    reported, unless the undo is forced.
  *  - A row the session created that other content depends on now (DEPENDENTS) stays, also when forced.
+ *  - Over MCP a longer consent record period (cookies_log_months) is never shortened, also with force: that row stays.
  *  - The rows an undo leaves are remembered as snapshot entries (tool SNAPSHOT_TOOL: the row as it is then). While there are
  *    any, the session can be undone again for those rows only; a row changed since its snapshot is closed for good.
  *  - A write the journal cannot follow (a raw INSERT … SELECT, a statement without a WHERE it can repeat) is recorded as
@@ -49,6 +50,8 @@ final class AgentJournal
     public const string IN_USE = 'other content depends on it';
 
     public const string CHANGED_SINCE_UNDO = 'changed after the previous undo';
+
+    public const string CONSENT_PERIOD = 'a shorter cookies_log_months deletes consent records, so an administrator undoes it in the administration';
 
     /**
      * Content that hangs on a row: parent table => [child table, column]. A created row with such a child is not deleted (the
@@ -246,10 +249,11 @@ final class AgentJournal
     /**
      * Takes a session back. Returns what happened: rows restored, rows of the session deleted, conflicts left alone (with
      * table, key and reason) and writes it could not follow. An undone session with rows left can be undone again: only those.
+     * $keepConsentPeriod (MCP): a shorter cookies_log_months is not put back.
      *
      * @return array{restored: int, removed: int, conflicts: list<array{table: string, key: array<string, mixed>|string, reason: string}>, untracked: list<string>, undone: bool}
      */
-    public static function undo(App $app, int $sessionId, bool $force = false): array
+    public static function undo(App $app, int $sessionId, bool $force = false, bool $keepConsentPeriod = false): array
     {
         $db = $app->db();
         $session = $db->one('SELECT * FROM {agent_sessions} WHERE id = ?', [$sessionId]) ?? throw new \InvalidArgumentException('The session does not exist.');
@@ -285,7 +289,7 @@ final class AgentJournal
         // restoring the settings row can change the instructions for Claude: that change is recorded like any other (#149)
         $instructions = fn (): string => ClaudeInstructions::combine((string) ($db->value("SELECT value FROM {settings} WHERE name = 'claude_instructions'") ?? ''), Blueprint::claudeTexts($db));
         $instructionsBefore = $instructions();
-        $db->transaction(function (Db $host) use ($rows, $sessionId, $force, &$result): void {
+        $db->transaction(function (Db $host) use ($rows, $sessionId, $force, $keepConsentPeriod, &$result): void {
             // a row is written back on the site it was changed on (same connection)
             $site = fn (array $row): Db => $host->forSite($row['prefix'] === '' ? $host->ownerPrefix : $row['prefix']);
             // newest first; a row in use waits while others still move (its child may have been there before it)
@@ -294,7 +298,7 @@ final class AgentJournal
             do {
                 $tried = count($waiting);
                 foreach ($waiting as $id => $row) {
-                    $left[$id] = self::putBack($site($row), $row, $force, $result);
+                    $left[$id] = self::putBack($site($row), $row, $force, $keepConsentPeriod, $result);
                     if ($left[$id] !== self::IN_USE) {
                         unset($waiting[$id]);
                     }
@@ -329,12 +333,13 @@ final class AgentJournal
     }
 
     /**
-     * Takes one row back to its state before the session, or says why it stays (CHANGED, IN_USE, CHANGED_SINCE_UNDO).
+     * Takes one row back to its state before the session, or says why it stays (CHANGED, IN_USE, CHANGED_SINCE_UNDO,
+     * CONSENT_PERIOD).
      *
      * @param array<string, mixed> $row of undo()
      * @param array<string, mixed> $result the counters of undo()
      */
-    private static function putBack(Db $db, array $row, bool $force, array &$result): ?string
+    private static function putBack(Db $db, array $row, bool $force, bool $keepConsentPeriod, array &$result): ?string
     {
         $current = self::current($db, $row);
         if (array_key_exists('snapshot', $row) && !self::unchanged($row['table'], $current, $row['snapshot'])) {
@@ -342,6 +347,9 @@ final class AgentJournal
         }
         if (!$force && !self::unchanged($row['table'], $current, $row['after'])) {
             return self::CHANGED;
+        }
+        if ($keepConsentPeriod && self::shortensConsentPeriod($row, $current)) {
+            return self::CONSENT_PERIOD;
         }
         if ($row['before'] === null) {
             if ($current !== null) {
@@ -386,6 +394,20 @@ final class AgentJournal
         }
 
         return false;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array<string, mixed>|null $current whether putting the row back deletes consent records sooner (a missing row = the default)
+     */
+    private static function shortensConsentPeriod(array $row, ?array $current): bool
+    {
+        if ($row['table'] !== 'settings' || ($row['key']['name'] ?? '') !== 'cookies_log_months') {
+            return false;
+        }
+        $months = fn (?array $r): int => (int) ($r['value'] ?? Settings::DEFAULTS['cookies_log_months']);
+
+        return Privacy::shortensConsentPeriod($months($current), $months($row['before'] === null ? null : (array) json_decode((string) $row['before'], true)));
     }
 
     /**

@@ -33,7 +33,7 @@ final class SearchStats
             return;
         }
         $term = self::term($q);
-        if ($term === null || Antispam::tally('search|' . $app->db()->prefix . '|' . $app->request->ip(), 'search-term', 86400) > self::DAILY_CAP) {
+        if ($term === null || Antispam::tally('search|' . $app->db()->prefix . '|' . Antispam::limitKey($app->request, $app->settings()), 'search-term', 86400) > self::DAILY_CAP) {
             return;
         }
         $app->db()->upsert('stats_searches', ['day' => date('Y-m-d'), 'term' => $term, 'searches' => 1, 'empty_searches' => $found === 0 ? 1 : 0], ['day', 'term'],

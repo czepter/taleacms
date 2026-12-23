@@ -103,7 +103,7 @@ $field('mail_reply_to_name', 'Name for replies', 'text', 'Optional – the name 
 	<td class="number"><?= e(format_date($z['created_at'], true)) ?></td>
 	<td><?= e($z['recipient']) ?></td>
 	<td><?= e($z['subject']) ?></td>
-	<td><?php if ($z['sent_at'] !== null): ?><span class="badge badge-published"><?= e(t('sent')) ?></span><?= (int) $z['attempts'] > 1 ? ' ' . e(t('on attempt %s', (int) $z['attempts'])) : '' ?>
+	<td><?php if ($z['sent_at'] !== null): ?><span class="badge badge-published"><?= e(t('sent')) ?></span><?= (int) $z['attempts'] > 1 ? ' ' . e(t('on attempt %s', (int) $z['attempts'])) : '' ?><?php if ($z['error'] !== ''): ?><br><small><?= e($z['error']) ?></small><?php endif ?>
 <?php elseif ($z['next_attempt_at'] !== null): ?><span class="badge badge-draft"><?= e(t('waiting for the next attempt')) ?></span> <?= e(format_date($z['next_attempt_at'], true)) ?><br><small><?= e($z['error']) ?></small>
 <?php else: ?><span class="badge badge-draft"><?= e(t('not sent')) ?></span><br><small><?= e($z['error']) ?></small><?php endif ?></td>
 </tr>

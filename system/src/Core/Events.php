@@ -33,6 +33,7 @@ final class Events
         'backup.deleted' => 'A backup file was deleted by a person (the file name).',
         'security.key_renewed' => 'The signing key was renewed: preview links, download links and form signatures made before are void.',
         'mail.failed' => 'An e-mail could not be sent after all attempts.',
+        'mail.recipient_refused' => 'An e-mail went out, but the mail server refused some of its recipients for good (the addresses are in Settings → Mail, never in the event).',
         'mail.newsletter_paused' => 'A newsletter paused itself: 5 of the last 50 e-mails failed at the mail server (the newsletter id only). It waits for a person to resume or cancel it.',
         'mail.newsletter_refused' => 'A scheduled newsletter was not sent at its time (its audience or the company details are gone) and went back to the drafts (the newsletter id only).',
         'indexnow.failed' => 'Search engines did not take the report of new, changed and removed pages three times in a row (Search engines → Overview shows the last answer).',
