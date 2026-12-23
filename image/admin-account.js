@@ -202,7 +202,8 @@
 			dialog = document.createElement('dialog');
 			dialog.className = 'confirmation account-check';
 			dialog.setAttribute('role', 'alertdialog');
-			dialog.innerHTML = '<p></p><div><a class="btn" target="_blank" rel="noopener"></a> <button type="button" class="navigation" data-back></button></div>';
+			dialog.setAttribute('aria-labelledby', 'account-check-text');
+			dialog.innerHTML = '<p id="account-check-text"></p><div><a class="btn" target="_blank" rel="noopener"></a> <button type="button" class="navigation" data-back></button></div>';
 			dialog.querySelector('a').href = ADMIN;
 			dialog.querySelector('a').textContent = T('Sign in in a new tab');
 			dialog.querySelector('[data-back]').textContent = T('Back to the form');
