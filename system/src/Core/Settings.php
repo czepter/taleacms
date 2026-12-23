@@ -220,6 +220,8 @@ final class Settings
         'smtp_provider' => '',         // the mail service chosen in Settings → Mail (Core\MailServices); '' = derived from smtp_host
         'notification_check' => '0',   // when the check for newly published news items last ran
         'tasks_last_run' => '0',       // when cron last called /tasks (newsletters are sent only while cron runs)
+        'newsletter_previous' => '',   // JSON N => connection (service, key, list, webhook) of the waiting removals `remove:N` (Core\Newsletter), sealed
+        'newsletter_last_target' => '', // what the subscribers' marks "transferred" are about while the mailing service is switched off
         'newsletter_hourly_limit' => '300', // newsletters: at most this many e-mails per hour (the SMTP relay's limit)
         'newsletter_footer' => 'You receive this e-mail because you subscribed to our newsletter.', // newsletters: why the e-mail arrived, in the footer next to the sender (a language version has its own: newsletter_footer_de…)
         'data_cleanup' => '0',         // when the daily cleanup of personal data last COMPLETED, every step without an error (Core\Notifications)
