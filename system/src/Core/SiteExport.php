@@ -298,6 +298,9 @@ final class SiteExport
     {
         foreach ($rows as $row) {
             unset($row['search_text']); // derived: the new site fills its own search text from the content
+            if (isset($row['build_draft'])) {
+                $row['build_draft'] = \Talea\Builder\Publisher::withoutMarker((string) $row['build_draft']);
+            }
             yield self::row($db, $table, $row, $refs, $json);
         }
     }

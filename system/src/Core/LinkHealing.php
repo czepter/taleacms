@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Talea\Core;
 
+use Talea\Builder\Publisher;
+
 /**
  * Self-healing internal links (2.14): when an address of the site changes (a page, news item or category gets a new
  * slug, an address is redirected by hand or by the 404 repair), the links that pointed to the old address are rewritten
@@ -67,7 +69,8 @@ final class LinkHealing
             $where = implode(' OR ', array_map(fn (string $c): string => $c . ' LIKE ?', array_keys($columns)));
             // components are shared by the sites of an owner: only this site's own are rewritten (a shared one may link another site's addresses)
             $own = $table === 'components' ? ' AND site_id = ' . Sites::currentId($db) : '';
-            $rows = $db->all('SELECT ' . implode(', ', array_merge($keys, array_keys($columns))) . ' FROM {' . $table . '} WHERE (' . $where . ')' . $own, array_fill(0, count($columns), $like));
+            $read = $table === 'pages' ? ['public_id', 'title'] : []; // for the text version and the untouched draft below
+            $rows = $db->all('SELECT ' . implode(', ', array_merge($keys, $read, array_keys($columns))) . ' FROM {' . $table . '} WHERE (' . $where . ')' . $own, array_fill(0, count($columns), $like));
             foreach ($rows as $row) {
                 $update = [];
                 foreach ($columns as $column => $kind) {
@@ -78,6 +81,14 @@ final class LinkHealing
                     $healed = $kind === 'json' ? self::json($value, $old, $new, $origin) : self::html($value, $old, $new, $origin);
                     if ($healed !== $value) {
                         $update[$column] = $healed;
+                    }
+                }
+                if ($table === 'pages' && $update !== []) {
+                    if (isset($update['text'])) {
+                        Publisher::textVersion($db, (int) $row['page_id'], 0, (string) $row['title'], (string) $row['text']);
+                    }
+                    if (Publisher::untouched($row)) { // healing is no edit: the draft stays one that follows the text
+                        $update['build_draft'] = Publisher::openedDraft($update + $row);
                     }
                 }
                 if ($update !== []) {

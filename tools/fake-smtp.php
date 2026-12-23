@@ -3,6 +3,8 @@
  * Talea – a fake SMTP server for tests: accepts every message and writes it to <dir>/<n>.eml (the envelope recipient on the
  * first line as "X-Rcpt-To:"). A recipient whose address contains "odmitnout" is refused (550), to test failed deliveries,
  * and so is a message that contains "REFUSE-THIS-MESSAGE" (550 5.7.1, like a spam filter).
+ * A recipient whose address contains "temporary" (451 4.7.1 at RCPT) and a message that contains "DEFER-THIS-MESSAGE" (451 4.3.0 after DATA)
+ * fail for now; both are accepted once the file <dir>/accept-temporary exists, to test a retry that succeeds.
  * No TLS and no login – set smtp_encryption to "none" and leave smtp_user empty.
  *   php tools/fake-smtp.php <port> <dir>
  */
@@ -28,8 +30,11 @@ while ($client = @stream_socket_accept($server, -1)) {
             $say('250 OK');
         } elseif ($command === 'RCPT') {
             $address = preg_match('/<([^>]*)>/', $line, $m) ? $m[1] : '';
+            clearstatcache();
             if (str_contains($address, 'odmitnout')) {
                 $say('550 5.1.1 Mailbox unavailable');
+            } elseif (str_contains($address, 'temporary') && !is_file($dir . '/accept-temporary')) {
+                $say('451 4.7.1 Try again later');
             } else {
                 $to[] = $address;
                 $say('250 OK');
@@ -37,6 +42,7 @@ while ($client = @stream_socket_accept($server, -1)) {
         } elseif ($command === 'DATA') {
             $say('354 End data with <CR><LF>.<CR><LF>');
             $data = '';
+            clearstatcache();
             while (($row = fgets($client)) !== false && rtrim($row, "\r\n") !== '.') {
                 $data .= str_starts_with($row, '..') ? substr($row, 1) : $row;
             }
@@ -47,6 +53,8 @@ while ($client = @stream_socket_accept($server, -1)) {
             }
             if (str_contains($readable, 'REFUSE-THIS-MESSAGE')) {
                 $say('550 5.7.1 Refused by local policy');
+            } elseif (str_contains($readable, 'DEFER-THIS-MESSAGE') && !is_file($dir . '/accept-temporary')) {
+                $say('451 4.3.0 Try again later');
             } else {
                 file_put_contents(sprintf('%s/%04d.eml', $dir, ++$count), 'X-Rcpt-To: ' . implode(', ', $to) . "\r\n" . $data);
                 $say('250 OK queued');
