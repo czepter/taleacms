@@ -17,16 +17,23 @@ final class Routes
     /** The custom first segment of the news URLs ('' = the default /news). */
     public static function newsSlug(?Db $db): string
     {
-        if (self::$news === null && $db !== null) {
-            try {
-                $stored = (string) ($db->value("SELECT value FROM {settings} WHERE name = 'news_slug'") ?? '');
-                self::$news = self::systemSlugError($stored) === null ? $stored : ''; // an import or a direct write must not point /mcp or /api at the news
-            } catch (\Throwable) {
-                self::$news = ''; // site before installation
+        // a failed read gives '' for this call only: nothing is remembered, so the next call asks again
+        return self::$news ?? ($db !== null ? (string) \Talea\Front\Cache::readable(fn (): string => self::read($db), '') : '');
+    }
+
+    /** Reads and remembers the custom news slug; a database that cannot be read is an error, a missing table is not. */
+    private static function read(Db $db): string
+    {
+        try {
+            $stored = (string) ($db->value("SELECT value FROM {settings} WHERE name = 'news_slug'") ?? '');
+        } catch (\PDOException $e) {
+            if (!Db::isMissing($e)) {
+                throw $e;
             }
+            $stored = ''; // site before installation
         }
 
-        return self::$news ?? '';
+        return self::$news = self::systemSlugError($stored) === null ? $stored : ''; // an import or a direct write must not point /mcp or /api at the news
     }
 
     /** Settings::set keeps the value current; null forgets it (read again from the database). */
@@ -35,10 +42,10 @@ final class Routes
         self::$news = $slug;
     }
 
-    /** Does a page or collection slug collide with the custom news slug? */
+    /** Does a page or collection slug collide with the custom news slug? An unreadable setting is an error, never "free". */
     public static function isNewsSlug(string $slug, ?Db $db): bool
     {
-        return $slug !== '' && $slug === self::newsSlug($db);
+        return $slug !== '' && $slug === (self::$news ?? ($db !== null ? self::read($db) : ''));
     }
 
     /** Format and system addresses only (no database): the slug is one lowercase segment and not a path of the system. */

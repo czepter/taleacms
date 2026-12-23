@@ -240,7 +240,12 @@ final class GoogleBusiness
             return ''; // disconnected or the location unset in the meantime: nothing to deliver any more
         }
         if ($action === 'gbp.hours') {
-            $body = ['regularHours' => self::regularHours(Hours::week($app->settings())), 'specialHours' => self::specialHours(Hours::exceptions($db), new \DateTimeImmutable('today'))];
+            $exceptions = Hours::exceptionsForPage($db);
+            if ($exceptions === null) {
+                // an empty list would delete the holidays on Google: the delivery waits in the queue
+                return 'The exceptions to the opening hours could not be read; nothing was sent.';
+            }
+            $body = ['regularHours' => self::regularHours(Hours::week($app->settings())), 'specialHours' => self::specialHours($exceptions, new \DateTimeImmutable('today'))];
             if (!Hours::understood($app->settings())) {
                 unset($body['regularHours']); // unreadable is not "closed all week": the listing keeps the hours it has
             }

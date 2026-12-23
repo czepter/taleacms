@@ -43,6 +43,14 @@ final class Booking
             return Response::json(['error' => 'limit'], 429);
         }
         $antispam->write($r->ip(), 'booking_query', 0);
+
+        // unreadable data offers no time: the script gets an error, not an empty or a full calendar
+        return Cache::readable(fn (): Response => $this->freeTimes($what)) ?? Response::json(['error' => 'unavailable'], 503);
+    }
+
+    private function freeTimes(string $what): Response
+    {
+        $r = $this->app->request;
         $service = Bookings::service($this->app->db(), $this->app->db()->internalId('booking_services', $r->get('service')), true);
         $staffId = $this->app->db()->internalId('booking_staff', $r->get('staff')); // 0 = anyone
         if ($service === null) {

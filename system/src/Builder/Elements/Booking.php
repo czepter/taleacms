@@ -6,8 +6,10 @@ namespace Talea\Builder\Elements;
 
 use Talea\Builder\Context;
 use Talea\Builder\Element;
+use Talea\Builder\Renderer;
 use Talea\Core\Antispam;
 use Talea\Core\Booking as Bookings;
+use Talea\Front\Cache;
 
 /**
  * Online booking of an appointment (3.0, Core\Booking): the visitor picks a service, a person (or anyone), a day and a
@@ -123,6 +125,13 @@ final class Booking extends Element
     }
 
     public static function render(array $p, string $a, string $children, Context $k): string
+    {
+        // free times that cannot be read are not offered: no element, and the page is not cached
+        return Cache::readable(fn (): string => self::form($p, $a, $k)) ?? Renderer::broken($p, $k);
+    }
+
+    /** @param array<string, mixed> $p */
+    private static function form(array $p, string $a, Context $k): string
     {
         $o = $p['content'];
         $r = $k->app->request;

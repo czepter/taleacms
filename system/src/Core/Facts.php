@@ -110,24 +110,9 @@ final class Facts
         if (isset(self::$cache[$language])) {
             return self::$cache[$language];
         }
-        $s = $app->settings();
-        $out = [];
-        foreach (self::BUILT_IN as $key => $label) {
-            $value = match ($key) {
-                'site_name' => $s->get('site_name'),
-                'company_address' => implode(', ', \Talea\Front\Company::address($s)),
-                'year' => date('Y'),
-                default => $s->get($key),
-            };
-            $type = match ($key) { 'company_phone' => 'phone', 'company_email' => 'email', 'year' => 'year', 'google_rating', 'google_reviews' => 'number', default => 'text' };
-            $out[$key] = ['key' => $key, 'label' => t($label), 'type' => $type, 'value' => $value, 'display' => $value, 'schema' => '', 'source' => '', 'updated' => null, 'builtIn' => true, 'translated' => false, 'shared' => false];
-        }
-        try {
-            // the site's own row first, so the shared row with the same key and language is skipped below
-            $rows = $app->db()->all('SELECT * FROM {facts} WHERE language IN (?, ?) AND ' . Sites::visible($app->db()) . ' ORDER BY fact_key, language, site_id IS NULL', ['', $language]);
-        } catch (\Throwable) {
-            $rows = []; // before the 2.10 migration
-        }
+        $out = self::builtIn($app);
+        // the site's own row first, so the shared row with the same key and language is skipped below
+        $rows = $app->db()->all('SELECT * FROM {facts} WHERE language IN (?, ?) AND ' . Sites::visible($app->db()) . ' ORDER BY fact_key, language, site_id IS NULL', ['', $language]);
         $seen = [];
         foreach ($rows as $r) {
             $key = (string) $r['fact_key'];
@@ -146,6 +131,36 @@ final class Facts
         }
 
         return self::$cache[$language] = $out;
+    }
+
+    /**
+     * The facts for the pages of the site: when the table cannot be read, only the built-in ones (they come from the settings),
+     * and the page is not cached. The administration and MCP use all(), which gets the error.
+     *
+     * @return array<string, array{key: string, label: string, type: string, value: string, display: string, schema: string, source: string, updated: ?string, builtIn: bool, translated: bool, shared: bool}>
+     */
+    public static function forPage(App $app, string $language = ''): array
+    {
+        return \Talea\Front\Cache::readable(fn (): array => self::all($app, $language)) ?? self::builtIn($app);
+    }
+
+    /** @return array<string, array{key: string, label: string, type: string, value: string, display: string, schema: string, source: string, updated: ?string, builtIn: bool, translated: bool, shared: bool}> */
+    private static function builtIn(App $app): array
+    {
+        $s = $app->settings();
+        $out = [];
+        foreach (self::BUILT_IN as $key => $label) {
+            $value = match ($key) {
+                'site_name' => $s->get('site_name'),
+                'company_address' => implode(', ', \Talea\Front\Company::address($s)),
+                'year' => date('Y'),
+                default => $s->get($key),
+            };
+            $type = match ($key) { 'company_phone' => 'phone', 'company_email' => 'email', 'year' => 'year', 'google_rating', 'google_reviews' => 'number', default => 'text' };
+            $out[$key] = ['key' => $key, 'label' => t($label), 'type' => $type, 'value' => $value, 'display' => $value, 'schema' => '', 'source' => '', 'updated' => null, 'builtIn' => true, 'translated' => false, 'shared' => false];
+        }
+
+        return $out;
     }
 
     /** The value as the site shows it: numbers with the thousands separator of the language, a date in its format. */
@@ -478,11 +493,11 @@ final class Facts
     /** @param callable(string): string $out how a value goes into the text (escaped for HTML, as is for plain text) */
     private static function replace(string $text, App $app, callable $out): string
     {
-        $facts = self::all($app, Language::siteColumn());
+        $facts = self::forPage($app, Language::siteColumn());
         $text = (string) preg_replace_callback(self::TOKEN_PATTERN, fn (array $m): string => $out((string) ($facts[$m[1]]['display'] ?? '')), $text);
         $text = (string) preg_replace_callback(self::HOURS_PATTERN, fn (array $m): string => $out(self::hours($app, $m[1])), $text);
 
-        return (string) preg_replace_callback(self::COMPUTED_PATTERN, fn (array $m): string => $out((string) self::computed($app, $m[1], $m[2])), $text);
+        return (string) preg_replace_callback(self::COMPUTED_PATTERN, fn (array $m): string => $out((string) \Talea\Front\Cache::readable(fn (): ?string => self::computed($app, $m[1], $m[2]))), $text);
     }
 
     /** {{hours.status}} = open now / closed, until when; {{hours.today}} = today's hours (2.10, Core\Hours). */
@@ -539,15 +554,11 @@ final class Facts
         $db = $app->db();
         $language = Language::siteColumn();
         $count = null;
-        try {
-            if ($what === 'news') {
-                $count = Extensions::isEnabled($app->settings(), 'news')
-                    ? (int) $db->value('SELECT COUNT(*) FROM {news} WHERE visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL AND language = ?', [$language]) : null;
-            } elseif (preg_match('/^[a-z0-9][a-z0-9-]{0,109}$/', $what) && $db->one('SELECT collection_id FROM {collections} WHERE slug = ?', [$what]) !== null) {
-                $count = (int) $db->value('SELECT COUNT(*) FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.slug = ? AND p.visible = TRUE AND p.deleted_at IS NULL AND p.language = ?', [$what, $language]);
-            }
-        } catch (\Throwable) {
-            $count = null;
+        if ($what === 'news') {
+            $count = Extensions::isEnabled($app->settings(), 'news')
+                ? (int) $db->value('SELECT COUNT(*) FROM {news} WHERE visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL AND language = ?', [$language]) : null;
+        } elseif (preg_match('/^[a-z0-9][a-z0-9-]{0,109}$/', $what) && $db->one('SELECT collection_id FROM {collections} WHERE slug = ?', [$what]) !== null) {
+            $count = (int) $db->value('SELECT COUNT(*) FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.slug = ? AND p.visible = TRUE AND p.deleted_at IS NULL AND p.language = ?', [$what, $language]);
         }
 
         return self::$counts[$what] = $count;
@@ -563,11 +574,7 @@ final class Facts
     {
         $dated = array_filter(self::all($app), fn (array $f): bool => !$f['builtIn'] && in_array($f['type'], ['year', 'date'], true) && $f['value'] !== '');
         $factKey = array_key_first($dated) ?? 'founded';
-        try {
-            $collection = (string) ($app->db()->value('SELECT slug FROM {collections} ORDER BY collection_id LIMIT 1') ?? 'reference');
-        } catch (\Throwable) {
-            $collection = 'reference';
-        }
+        $collection = (string) ($app->db()->value('SELECT slug FROM {collections} ORDER BY collection_id LIMIT 1') ?? 'reference');
         $out = [];
         foreach ([
             ['years_since', '2004', 'Full years since a year or a date (2004 or 2004-05-01).'],
@@ -618,7 +625,7 @@ final class Facts
     public static function schema(App $app): array
     {
         $out = [];
-        foreach (self::all($app, Language::siteColumn()) as $f) {
+        foreach (self::forPage($app, Language::siteColumn()) as $f) {
             if ($f['schema'] === '' || $f['value'] === '') {
                 continue;
             }
