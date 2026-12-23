@@ -121,4 +121,30 @@ final class BuilderConflictsTest extends SiteTestCase
         $this->assertStringContainsString('The form has expired', $refused->body);
         $this->assertSame($draft, $this->site()->value('SELECT build_draft FROM tl_pages WHERE slug = ?', ['about-us']), 'and nothing was done');
     }
+
+    public function testAnotherAccountSignedInToTheSameSessionGetsItsOwnToken(): void
+    {
+        $this->adminPost('/admin.php?module=users&action=save', ['user_id' => 0, 'name' => 'Second', 'username' => 'second', 'password' => $this->site()->password, 'admin' => 1], '/admin.php?module=users&action=new');
+        $browser = $this->site()->client('shared');
+        $this->site()->signIn($browser);
+        $token = $this->site()->csrf($browser);
+        $save = fn (string $text) => $browser->post('/admin.php?module=pages&action=build_save&id=' . $this->pagePublicId(), ['_csrf' => $token,
+            'build' => '{"v":1,"children":[{"id":"sek1","type":"section","children":[{"id":"nad1","type":"heading","content":{"text":"' . $text . '"}}]}]}']);
+        $draft = fn (): string => (string) $this->site()->value('SELECT build_draft FROM tl_pages WHERE slug = ?', ['about-us']);
+        // the sign-in ends while the session lives on, as after the idle limit or a changed password
+        $expire = fn (string $user) => $this->site()->exec('UPDATE tl_users SET session_epoch = session_epoch + 1 WHERE username = ?', [$user]);
+
+        $expire('admin');
+        $this->site()->signIn($browser);
+        $this->assertSame(200, $save('Same person')->status, 'the same person keeps the token: the open page goes on');
+
+        $expire('admin');
+        $this->site()->signIn($browser, 'second');
+        $before = $draft();
+        $refused = $save('Under another name');
+        $this->assertSame(400, $refused->status, 'the token of the first account is not accepted under the second');
+        $this->assertSame('form-token', $refused->headers['x-talea-refused'] ?? null);
+        $this->assertSame($before, $draft(), 'and nothing was done');
+        $this->assertNotSame($token, $this->site()->csrf($browser));
+    }
 }

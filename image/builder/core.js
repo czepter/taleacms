@@ -365,14 +365,16 @@ const draftChoice = (j) => ({
 export function conflictDialog(j, choice = draftChoice(j)) {
 	setState(j.error, true);
 	return new Promise((done) => {
-		const pick = (way) => () => { d.close(); done(way()); };
-		const d = el('dialog', { class: 'bd-dialog' },
+		let chosen = false;
+		const pick = (way) => () => { chosen = true; d.close(); done(way()); };
+		const d = el('dialog', { class: 'bd-dialog', closedby: 'none' },
 			el('div', {}, el('h2', {}, T('Concurrent edit')), el('p', {}, j.error), el('p', {}, choice.explanation)),
 			el('footer', {},
 				el('button', { type: 'button', class: 'bd-btn', onclick: pick(choice.newer) }, T('Load newer')),
 				el('button', { type: 'button', class: 'bd-btn bd-btn-main', onclick: pick(choice.mine) }, T('Overwrite with mine'))));
+		// saving waits for the choice: a browser that closes the dialog all the same (a second Esc) gets it back
 		d.addEventListener('cancel', (e) => e.preventDefault());
-		d.addEventListener('close', () => d.remove());
+		d.addEventListener('close', () => (chosen ? d.remove() : d.showModal()));
 		document.body.append(d);
 		d.showModal();
 	});

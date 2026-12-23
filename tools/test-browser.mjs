@@ -1523,6 +1523,28 @@ await step('builder (conflict): renaming a changed shared class asks, then renam
   await classAction({ name: 'walk-renamed', delete: '1' });
 });
 
+await step('builder (conflict): a conflict dialog closed by a second Esc comes back, for the draft and for a class', async () => {
+  const escape = async () => { for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(200); } };
+  await openBuilder(page, 'conflict');
+  const theirs = (await editorData('conflict')).build;
+  find(theirs.children, 'ch1').content.text = 'Theirs again';
+  await elsewhere(`/admin.php?module=pages&action=build_save&id=${COMPOSE.conflict}`, { build: JSON.stringify(theirs) });
+  await setHeading('Mine after Esc');
+  await conflictBox().waitFor({ timeout: 8000 });
+  await escape();
+  expect(await conflictBox().count() === 1, 'the draft conflict is gone without a choice: nothing is saved any more');
+  await choose('Overwrite with mine');
+  await eventually(async () => headingOf((await editorData('conflict')).build), 'Mine after Esc', 'the draft');
+  await openClass('color: red;');
+  await classAction({ css: 'color: blue;' });
+  await classCss().fill('color: teal;');
+  await conflictBox().waitFor({ timeout: 8000 });
+  await escape();
+  expect(await conflictBox().count() === 1, 'the class conflict is gone without a choice: the class is never saved again');
+  await choose('Overwrite with mine');
+  await eventually(serverCss, 'color: teal;', 'the class');
+});
+
 /** Ends the session and signs somebody in from another tab: the form token of the open builder is stale from here on. */
 async function signInElsewhere(user) {
   await context.clearCookies();
