@@ -194,6 +194,32 @@ final class BrowserWalkTest extends TestCase
         }
     }
 
+    /**
+     * The buttons of the opening-hours exceptions (tools/test-hours-form.mjs, TALEA-93): they post the whole Business details form but
+     * save none of it, so they ask first while something on the page is unsaved, and do not ask when nothing is.
+     */
+    public function testHoursExceptionButtonsAskWhenSomethingIsUnsaved(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en']);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            $site->mcpResult('save_hours_exception', ['from' => date('Y-m-d', strtotime('+3 day')), 'note' => 'First']);
+            $site->mcpResult('save_hours_exception', ['from' => date('Y-m-d', strtotime('+5 day')), 'note' => 'Second']);
+            $process = proc_open(['node', dirname(__DIR__, 2) . '/tools/test-hours-form.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__, 2),
+                array_merge(getenv(), ['BASE' => $site->base, 'PASSWORD' => $site->password, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules']));
+            $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+            $this->assertSame(0, proc_close($process), $output);
+            $this->assertSame('0', (string) $site->value('SELECT COUNT(*) FROM tl_hours_exceptions'), 'both exceptions are deleted');
+            $this->assertSame('0', (string) $site->value("SELECT COUNT(*) FROM tl_settings WHERE name = 'company_phone'"), 'what was typed and not saved is lost, as the question said');
+        } finally {
+            $site->close();
+        }
+    }
+
     /** Enter in the public booking form (tools/test-booking-enter.mjs), with and without the script, never puts name or e-mail into an address */
     public function testEnterInTheBookingFormNeverPutsContactDataInTheAddress(): void
     {

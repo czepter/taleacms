@@ -43,6 +43,15 @@ final class Hours
         return $week;
     }
 
+    /** Why a save is refused when a date is not a date, or the last day comes before the first one. */
+    public const string DATES = 'Enter the dates as YYYY-MM-DD; the last day must not be before the first one.';
+
+    /** Why a save is refused when an exception that is not closed has no hours. */
+    public const string HOURS = 'Enter the hours of the exception, e.g. 9:00-12:00 (more ranges with a comma), or mark the days as closed.';
+
+    /** Why a save is refused when the last day of the exception is over (the day is the day of the site's time zone). */
+    public const string PAST = 'The last day of the exception has already passed. Enter today or a later date.';
+
     /** Shown when the stored hours cannot be read: after a change of the site language their day names were written in. */
     public const string NOT_UNDERSTOOD = 'The site does not understand the day names in the opening hours, so it works as if there were none. Write them again in the site language or as Mo, Tu, We, Th, Fr, Sa, Su.';
 
@@ -295,7 +304,8 @@ final class Hours
     }
 
     /**
-     * Saves an exception; returns null, or the error. proposed (3.2) saves it as a proposal the site ignores until a person
+     * Saves an exception; returns null, or the error (the same for the admin and for MCP). Days that are over are refused: the last
+     * day decides, in the time zone of the site. proposed (3.2) saves it as a proposal the site ignores until a person
      * applies it; saving an existing proposal without it applies it.
      *
      * @param array{from?: string, to?: string, closed?: bool, hours?: string, note?: string, notice_days?: int, proposed?: bool} $data
@@ -305,12 +315,16 @@ final class Hours
         $from = (string) ($data['from'] ?? '');
         $to = (string) (($data['to'] ?? '') !== '' ? $data['to'] : $from);
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) || strtotime($from) === false || strtotime($to) === false || $to < $from) {
-            return 'Enter the dates as YYYY-MM-DD; the last day must not be before the first one.';
+            return self::DATES;
+        }
+        // the zone of the site is the PHP zone (App::applyTimezone); a period that runs now and ends today or later stays allowed
+        if ($to < date('Y-m-d')) {
+            return self::PAST;
         }
         $closed = (bool) ($data['closed'] ?? true);
         $hours = trim((string) ($data['hours'] ?? ''));
         if (!$closed && (self::parseRanges($hours) ?? []) === []) {
-            return 'Enter the hours of the exception, e.g. 9:00-12:00 (more ranges with a comma), or mark the days as closed.';
+            return self::HOURS;
         }
         $row = ['date_from' => $from, 'date_to' => $to, 'closed' => $closed ? 1 : 0, 'hours' => $closed ? '' : mb_substr($hours, 0, 100),
             'note' => mb_substr(trim(strip_tags((string) ($data['note'] ?? ''))), 0, 150), 'notice_days' => max(0, min(60, (int) ($data['notice_days'] ?? 7))),

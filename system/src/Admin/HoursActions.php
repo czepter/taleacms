@@ -11,17 +11,41 @@ use Talea\Core\Response;
  */
 trait HoursActions
 {
-    /** An exception to the opening hours (2.10, Core\Hours). */
+    /**
+     * An exception to the opening hours (2.10, Core\Hours). The button sits inside the Business details form and posts all of it, so the
+     * other fields are saved first, the way Save does it (the same rights, the same checks, the same proofs). What is refused stays in the
+     * form, and the message says what was saved and what was not.
+     */
     protected function actionHoursAdd(): Response
     {
         if (!$this->request->isPost()) {
             return $this->back('', '', ['tab' => 'company']);
         }
+        $saved = $this->storeFields('company');
+        \Talea\Core\GoogleBusiness::hoursChanged($this->app); // the regular week goes to the Business Profile (2.13)
         $error = \Talea\Core\Hours::save($this->app, ['from' => $this->request->post('exception_from'), 'to' => $this->request->post('exception_to'),
             'closed' => $this->request->postBool('exception_closed'), 'hours' => $this->request->post('exception_hours'), 'note' => $this->request->post('exception_note'),
             'notice_days' => $this->request->postInt('exception_notice', 7)]);
 
-        return $error !== null ? $this->back($error, '', ['tab' => 'company'], 'error') : $this->back('The exception is saved.', '', ['tab' => 'company']);
+        $parts = $saved['refused'];
+        if ($saved['errors'] !== []) {
+            $parts[] = $this->invalidMessage('company', $saved['errors'], $saved['given']);
+            $this->retain('company', $saved['errors'], $saved['given']);
+        }
+        if ($error !== null) {
+            // everything typed for the exception comes back, the refused date or hours marked
+            $this->retain('company', in_array($error, [\Talea\Core\Hours::DATES, \Talea\Core\Hours::PAST], true) ? ['exception_from', 'exception_to'] : ['exception_hours'], [
+                'exception_from' => $this->request->post('exception_from'), 'exception_to' => $this->request->post('exception_to'), 'exception_closed' => $this->request->postBool('exception_closed') ? '1' : '0',
+                'exception_hours' => $this->request->post('exception_hours'), 'exception_note' => $this->request->post('exception_note'), 'exception_notice' => (string) $this->request->postInt('exception_notice', 7)]);
+        }
+        $clean = $parts === [];
+        if ($error === null) {
+            $parts[] = $clean ? t('The business details and the exception are saved.') : t('The exception is saved.');
+        } else {
+            $parts[] = $clean ? t('The business details are saved, but the exception was not: %s', t($error)) : t('The exception was not saved: %s', t($error));
+        }
+
+        return $this->back(implode(' ', $parts), '', ['tab' => 'company'], $clean && $error === null ? 'ok' : 'error');
     }
 
     protected function actionHoursDelete(): Response
