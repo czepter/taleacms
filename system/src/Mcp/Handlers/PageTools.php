@@ -111,7 +111,7 @@ trait PageTools
             }
         }
         // content check of the saved version (2.14, Core\ContentCheck), read-only – the same list the editor shows
-        $builds = $this->app->db()->one('SELECT build, build_draft FROM {pages} WHERE page_id = ?', [(int) $page['page_id']]) ?? [];
+        $builds = $this->app->db()->one('SELECT public_id, build, build_draft FROM {pages} WHERE page_id = ?', [(int) $page['page_id']]) ?? [];
         $page['content_check'] = Language::runWith('en', fn (): array => \Talea\Core\ContentCheck::forPage($page + $builds), 'admin-');
 
         $page['seo_analysis'] = Language::runWith('en', fn (): array => \Talea\Core\ContentCheck::analyse(\Talea\Core\SeoScore::input($this->app, 'page', $this->app->db()->one('SELECT * FROM {pages} WHERE page_id = ?', [(int) $page['page_id']]))), 'admin-');

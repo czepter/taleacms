@@ -124,12 +124,13 @@ trait BuilderActions
         $schema = self::translateSchema($schema);
         Library::createClasses($this->db, ['card']); // card pattern in the Collection list
         $defaultLanguage = Language::defaults($app->settings());
+        $loadedBuild = Build::fromJson(Publisher::withoutMarker($target['draft'] ?? $target['build']));
         $data = [
             'page' => ['id' => $e['id'] ?? null, 'title' => $target['title'], 'url' => $e['url'], 'visible' => $e['visible'], 'published' => $target['build'] !== null, 'can_publish' => $app->auth()->canPublish(),
                 'headings' => (bool) ($e['headings'] ?? false), 'description' => (string) ($e['description'] ?? ''), 'image' => (string) ($e['image'] ?? ''), // check before publishing: the page should have one h1 and not skip levels
                 'news_wrapper' => $newsWrapper, // check before publishing: the news item's title is the one main heading
                 'form' => (bool) ($e['form'] ?? false)], // the form builder (Modules\Forms): the build is the form's fields alone
-            'build' => $loadedBuild = Build::fromJson($target['draft'] ?? $target['build']),
+            'build' => $loadedBuild,
             'errors' => $this->buildErrors($target, $loadedBuild), // the findings of the display conditions, the editor shows them at the elements
             // a form with no notification address of its own falls back on the site e-mail – the pre-publish check needs to know there is one
             'site_email' => \Talea\Core\Mail::addresses($app->settings()->get('site_email')) !== [],
@@ -672,7 +673,8 @@ trait BuilderActions
     private function checkVersionConflict(array $target): ?Response
     {
         return $this->versionConflict(self::computeBuildVersion($target['draft'] ?? $target['build']), function () use ($target): array {
-            $newer = Build::fromJson($target['draft'] ?? $target['build']);
+            // the marker of a page text only opened (from_text) stays on the server; the version is that of the stored JSON, marker included
+            $newer = Build::fromJson(Publisher::withoutMarker($target['draft'] ?? $target['build']));
 
             return ['build' => $newer, 'errors' => $this->buildErrors($target, $newer),
                 'error' => t('Someone else has edited this page in the meantime (or you opened it in another window).')];

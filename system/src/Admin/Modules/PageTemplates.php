@@ -33,7 +33,7 @@ final class PageTemplates extends Module
     protected function actionSave(): Response
     {
         $page = $this->request->isPost() ? $this->db->byPublicId('pages', $this->request->post('page_id')) : null;
-        $json = $page === null || $page['deleted_at'] !== null ? null : ($page['build_draft'] ?? $page['build']);
+        $json = $page === null || $page['deleted_at'] !== null ? null : (\Talea\Builder\Publisher::currentDraft($page) ?? $page['build']);
         if ($page === null || $json === null) {
             return $this->back('Only a page built in the builder can be saved as a template.', '', [], 'error');
         }

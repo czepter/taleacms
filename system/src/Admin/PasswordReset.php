@@ -6,6 +6,7 @@ namespace Talea\Admin;
 
 use Talea\Core\Antispam;
 use Talea\Core\App;
+use Talea\Core\ErrorReport;
 use Talea\Core\Language;
 use Talea\Core\Mail;
 use Talea\Core\Response;
@@ -15,6 +16,8 @@ use Talea\Core\Response;
  *
  * - The response to a request is always the same, whether the account exists or not - the page does not reveal who manages the site.
  *   The e-mail is queued and sent after the response (3.3.3), so the time of the answer does not reveal it either.
+ * - Accounts that share an address each get a link of their own, with their own allowance. The work happens after the response
+ *   (afterResponse), so the time of the answer does not reveal how many accounts there are.
  * - The database holds only a hash of the token; the link is valid for an hour and can be used once.
  * - Requests are limited per visitor address and per account (ACCOUNT_REQUESTS): many addresses cannot flood one inbox, and
  *   past the account's limit the last link sent stays valid. The answer is the same either way.
@@ -29,6 +32,9 @@ final class PasswordReset
 
     /** Reset mails one account gets per LINK_LIFETIME from the sign-in page, from all addresses together. */
     private const int ACCOUNT_REQUESTS = 3;
+
+    /** @var list<array<string, mixed>> the accounts a request of this response named: afterResponse() sends their links */
+    private static array $requested = [];
 
     public function __construct(private readonly App $app)
     {
@@ -56,16 +62,37 @@ final class PasswordReset
             } else {
                 $app->db()->insert('ip_checks', ['ip' => $ip, 'type' => 'reset', 'checked_at' => date('Y-m-d H:i:s')]);
                 $who = trim($app->request->post('user_id'));
-                $user = $who === '' ? null : $app->db()->one("SELECT * FROM {users} WHERE (username = ? OR email = ?) AND blocked = FALSE AND email <> '' AND operator_user_id IS NULL LIMIT 1", [$who, $who]);
-                // counted by the account, not by the typed name: a user name and an e-mail address share one allowance
-                if ($user !== null && !self::longLinkPending($user) && Antispam::tally(Antispam::scopedKey($app->db(), 'user:' . $user['user_id']), 'reset-account', self::LINK_LIFETIME) <= self::ACCOUNT_REQUESTS) {
-                    $this->sendLink($user);
-                }
+                self::$requested = $who === '' ? [] : $app->db()->all("SELECT * FROM {users} WHERE (username = ? OR email = ?) AND blocked = FALSE AND email <> '' AND operator_user_id IS NULL ORDER BY user_id", [$who, $who]);
                 $sent = true;
             }
         }
 
         return $this->page(['step' => 'request', 'sent' => $sent, 'error' => $error], $error === null ? 200 : 429);
+    }
+
+    /** After the page was sent (admin.php, before Mail::afterResponse): a link for each account the request named. */
+    public static function afterResponse(App $app): void
+    {
+        $users = self::$requested;
+        if ($users === []) {
+            return;
+        }
+        self::$requested = [];
+        if (function_exists('fastcgi_finish_request')) {
+            fastcgi_finish_request();
+        }
+        ignore_user_abort(true);
+        $reset = new self($app);
+        foreach ($users as $user) {
+            try {
+                // counted by the account, not by the typed name: a user name and an e-mail address share one allowance
+                if (!self::longLinkPending($user) && Antispam::tally(Antispam::scopedKey($app->db(), 'user:' . $user['user_id']), 'reset-account', self::LINK_LIFETIME) <= self::ACCOUNT_REQUESTS) {
+                    $reset->sendLink($user);
+                }
+            } catch (\Throwable $e) {
+                ErrorReport::capture($e, 'warning', ['tags' => ['mail' => 'password-reset']]); // one account's failure does not stop the others
+            }
+        }
     }
 
     /** An invitation or a link an administrator sent is waiting: its time lies in the future (sendLink), a request's never does. @param array<string, mixed> $user */
@@ -108,8 +135,8 @@ final class PasswordReset
                     . "\n\n" . t('If you did not ask for a new password, delete this e-mail – your password stays unchanged.')],
         }, 'admin-', Language::normalizeRegister((string) ($user['register'] ?? ''))); // the recipient's form of address, not that of whoever sent the link
         if ($reason === 'request') {
-            // a request from the sign-in page: the e-mail goes to the queue and out right after the response (admin.php,
-            // Mail::afterResponse), so the answer takes as long whether the account exists or not (3.3.3, N59)
+            // a request from the sign-in page (already after the response, afterResponse): the e-mail goes to the queue and
+            // Mail::afterResponse sends it, so the answer takes as long whether the account exists or not (3.3.3, N59)
             Mail::later($app->settings(), (string) $user['email'], $subject, $text);
         } else {
             Mail::send($app->settings(), (string) $user['email'], $subject, $text);
@@ -157,6 +184,6 @@ final class PasswordReset
     /** @param array<string, mixed> $data */
     private function page(array $data, int $status): Response
     {
-        return Response::html($this->app->view->render('admin/password', ['app' => $this->app, 'token' => '', 'account' => ''] + $data), $status);
+        return Response::html($this->app->view->render('admin/password', $data + ['app' => $this->app, 'token' => '', 'account' => '']), $status);
     }
 }

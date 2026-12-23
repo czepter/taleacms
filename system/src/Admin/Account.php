@@ -67,6 +67,11 @@ final class Account
                         $message = ['error', $refusal];
                         break;
                     }
+                    // asked after the password: a stolen session alone does not find out which addresses have an account
+                    if (\Talea\Core\Auth::emailTaken($db, $email, (int) $user['user_id'], (string) $user['email'])) {
+                        $message = ['error', 'Another account already uses this e-mail address. Nothing was saved.'];
+                        break;
+                    }
                     $db->update('users', ['name' => mb_substr($r->post('name'), 0, 100), 'email' => $email, 'url' => mb_substr($r->post('url'), 0, 255), 'position' => mb_substr($r->post('position'), 0, 100), 'photo' => mb_substr($r->post('photo'), 0, 255), 'bio' => mb_substr($r->post('bio'), 0, 1200),
                         // admin language, Czech explicitly too – an empty value would mean the site language
                         'language' => isset(\Talea\Core\Language::ADMIN_LANGUAGES[$r->post('language')]) ? $r->post('language') : '',

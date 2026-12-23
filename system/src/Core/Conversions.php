@@ -68,10 +68,11 @@ final class Conversions
         }
         $db = $app->db();
         $antispam = new Antispam($db, $app->settings());
-        if ($antispam->count($request->ip(), 'conversion', 0, 60) >= 60) {
+        $visitor = Antispam::limitKey($request, $app->settings());
+        if ($antispam->count($visitor, 'conversion', 0, 60) >= 60) {
             return new Response('', 204);
         }
-        $antispam->write($request->ip(), 'conversion', 0);
+        $antispam->write($visitor, 'conversion', 0);
         // only pages the statistics have seen (the page view is counted before anyone can click) – no rows for made-up addresses
         if ((int) $db->value('SELECT COUNT(*) FROM {stats_pages} WHERE path = ? AND day >= CURRENT_DATE - INTERVAL 1 DAY', [$path]) === 0) {
             return new Response('', 204);

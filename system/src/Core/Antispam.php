@@ -205,6 +205,16 @@ final class Antispam
         return self::network(self::visitorIp($request->serverValues(), $settings->get('trusted_proxy')));
     }
 
+    /**
+     * What the limits of the public site count by (forms, newsletter, bookings, search and the beacons): a visitor whose address
+     * Cloudflare passed on counts by visitorKey() – an IPv6 visitor there owns a whole /64 –, everybody else by the address of the
+     * connection (Request::ip()) exactly as before, so without Cloudflare nothing changes, also for running counters.
+     */
+    public static function limitKey(Request $request, Settings $settings): string
+    {
+        return self::visitorIp($request->serverValues(), $settings->get('trusted_proxy')) === $request->ip() ? $request->ip() : self::visitorKey($request, $settings);
+    }
+
     /** @param list<string> $entries addresses and networks (CIDR) */
     public static function inList(string $ip, array $entries): bool
     {

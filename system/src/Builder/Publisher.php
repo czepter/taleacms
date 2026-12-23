@@ -15,16 +15,123 @@ final class Publisher
 {
     public const int VERSIONS_KEPT = 20;
 
+    public const int TEXT_VERSIONS_KEPT = 30;
+
+    /**
+     * Root key of a page draft that only came into being by opening the builder: "<page public id>:<hash of title and text>:<hash
+     * of the elements>". Build::sanitize() drops it, so every save by the editor or MCP removes it.
+     */
+    private const string OPENED = 'from_text';
+
+    /** The draft made when a text page is opened in the builder, marked as untouched. @param array<string, mixed> $page */
+    public static function openedDraft(array $page): string
+    {
+        $build = Build::fromText((string) $page['title'], (string) $page['text']);
+
+        return Build::toJson($build + [self::OPENED => $page['public_id'] . ':' . self::textHash($page) . ':' . self::elementsHash($build)]);
+    }
+
+    /**
+     * Nobody has touched the draft since it was made by opening this page: the marker is this page's (a copy carries it to another
+     * one) and the elements are still the same (code that changes a draft in place does not renew it).
+     *
+     * @param array<string, mixed> $page
+     */
+    public static function untouched(array $page): bool
+    {
+        $build = Build::fromJson($page['build_draft'] ?? null);
+        $mark = explode(':', (string) ($build[self::OPENED] ?? ''));
+
+        return count($mark) === 3 && $mark[0] === ($page['public_id'] ?? null) && $mark[2] === self::elementsHash($build);
+    }
+
+    /**
+     * The draft of a page as its current content: an untouched draft of a text the page no longer has (or of its old title) is made
+     * again from the present one; any other draft is returned as it is. Writes nothing.
+     *
+     * @param array<string, mixed> $page
+     */
+    public static function currentDraft(array $page): ?string
+    {
+        $draft = $page['build_draft'] ?? null;
+        if (($page['build'] ?? null) !== null || !self::untouched($page)
+            || explode(':', (string) Build::fromJson($draft)[self::OPENED])[1] === self::textHash($page)) {
+            return $draft;
+        }
+
+        return self::openedDraft($page);
+    }
+
+    /**
+     * currentDraft() written to the database, wherever the draft is taken up to be edited or published.
+     *
+     * @param array<string, mixed> $page full row of the page
+     * @return array<string, mixed> the row with the draft that is in the database now
+     */
+    public static function followText(Db $db, array $page): array
+    {
+        $draft = self::currentDraft($page);
+        if ($draft === ($page['build_draft'] ?? null)) {
+            return $page;
+        }
+        // only over the draft that was judged: somebody may be saving right now
+        $db->update('pages', ['build_draft' => $draft], ['page_id' => $page['page_id'], 'build_draft' => $page['build_draft']]);
+
+        return ['build_draft' => $db->value('SELECT build_draft FROM {pages} WHERE page_id = ?', [$page['page_id']])] + $page;
+    }
+
+    /** A draft or build without the marker of openedDraft(). */
+    public static function withoutMarker(?string $json): ?string
+    {
+        $build = Build::fromJson($json);
+        if (!isset($build[self::OPENED])) {
+            return $json;
+        }
+        unset($build[self::OPENED]);
+
+        return Build::toJson($build);
+    }
+
+    /** @param array<string, mixed> $page */
+    private static function textHash(array $page): string
+    {
+        return hash('sha256', $page['title'] . "\0" . $page['text']);
+    }
+
+    /** @param array<string, mixed> $build */
+    private static function elementsHash(array $build): string
+    {
+        return hash('sha256', Build::toJson($build['children'] ?? []));
+    }
+
+    /** The previous form of a page's title and text to the history (the last 30 versions). User 0 = nobody signed in. */
+    public static function textVersion(Db $db, int $pageId, int $userId, string $title, string $text): void
+    {
+        $db->insert('page_revisions', ['page_id' => $pageId, 'created_at' => date('Y-m-d H:i:s'), 'user_id' => $userId ?: null, 'title' => $title, 'text' => $text]);
+        // not one statement with a subquery: the Claude session journal can follow only this form (Core\AgentJournal)
+        $boundary = $db->value('SELECT revision_id FROM {page_revisions} WHERE page_id = ? ORDER BY revision_id DESC LIMIT 1 OFFSET ' . self::TEXT_VERSIONS_KEPT, [$pageId]);
+        if ($boundary !== null) {
+            $db->run('DELETE FROM {page_revisions} WHERE page_id = ? AND revision_id <= ?', [$pageId, $boundary]);
+        }
+    }
+
     /**
      * Page: the content without the layout is saved into the text – search, llms.txt, the API and the return to text draw on it. A build
      * whose elements are hidden by conditions saves an empty text too (everything it said was for a condition), not the earlier one.
      */
     public static function page(App $app, array $page): void
     {
-        $new = FormRecords::adopt($app, 'page:' . (int) $page['page_id'], 'page:' . (int) $page['page_id'], $page['build_draft'] ?? $page['build']);
+        $new = (string) self::withoutMarker(FormRecords::adopt($app, 'page:' . (int) $page['page_id'], 'page:' . (int) $page['page_id'], $page['build_draft'] ?? $page['build']));
         self::version($app, ['page_id' => $page['page_id']], $page['build'], $new, $page['updated_at'] ?? null);
         $text = Build::asText(Build::fromJson($new) ?? []);
-        $app->db()->update('pages', ['build' => $new, 'build_draft' => null, 'updated_at' => date('Y-m-d H:i:s')] + ($text !== '' || str_contains($new, '"conditions"') ? ['text' => $text] : []), ['page_id' => $page['page_id']]);
+        $replaces = $text !== '' || str_contains($new, '"conditions"');
+        // the row as it is now ($page may carry another draft): a text that is not just the one of the previous build is kept
+        $stored = $app->db()->one('SELECT title, text, build FROM {pages} WHERE page_id = ?', [$page['page_id']]);
+        if ($replaces && $stored !== null && trim((string) $stored['text']) !== '' && $stored['text'] !== $text
+            && $stored['text'] !== Build::asText(Build::fromJson($stored['build']) ?? [])) {
+            self::textVersion($app->db(), (int) $page['page_id'], $app->auth()->id(), (string) $stored['title'], (string) $stored['text']);
+        }
+        $app->db()->update('pages', ['build' => $new, 'build_draft' => null, 'updated_at' => date('Y-m-d H:i:s')] + ($replaces ? ['text' => $text] : []), ['page_id' => $page['page_id']]);
         \Talea\Core\SeoScore::refresh($app, 'page', (int) $page['page_id']);
         \Talea\Core\Search::indexPage($app->db(), (int) $page['page_id']); // found at once, not after the next fill
         \Talea\Front\Cache::clear();
@@ -102,9 +209,15 @@ final class Publisher
         // 2.8: every publishing is an event (who: a user id and whether it came through a Claude connection)
         \Talea\Core\Events::record($app->db(), 'build.published', 'info', t('Published: %s', isset($target['page_id']) ? 'page ' . (int) $target['page_id'] : (string) ($target['part'] ?? '')),
             $target + ['username' => $app->auth()->id() ?: null, 'claude' => $app->auth()->connection() !== null]);
-        if ($old === null || $old === $newVersion) {
-            return;
+        if ($old !== null && $old !== $newVersion) {
+            self::keepBuild($app, $target, $old, $date);
         }
+    }
+
+    /** A build that is about to be replaced or dropped goes to the history. @param array{page_id?: int|string, part?: string} $target */
+    public static function keepBuild(App $app, array $target, string $old, ?string $date = null): void
+    {
+        $old = (string) self::withoutMarker($old);
         $db = $app->db();
         $db->insert('build_revisions', $target + ['created_at' => $date ?? date('Y-m-d H:i:s'), 'user_id' => $app->auth()->id() ?: null, 'build' => $old]);
         [$whereParts, $value] = self::whereClause($target);
