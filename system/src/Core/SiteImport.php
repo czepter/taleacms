@@ -273,57 +273,55 @@ final class SiteImport
         $entries = [];
         $renamed = [];
         $warnings = [];
-        if (KaletaExport::is($path)) {
-            // a Kaleta export becomes a Talea export in place; everything below reads only the converted file
-            $converted = $work . '/converted.' . strtolower(pathinfo($path, PATHINFO_EXTENSION));
-            $warnings = KaletaExport::convert($path, $converted);
-            if (!rename($converted, $path)) {
-                throw new \RuntimeException('Cannot write the converted export.');
-            }
-        }
-        if (str_ends_with(strtolower($path), '.zip')) {
-            if (!class_exists(\ZipArchive::class)) {
-                throw new \RuntimeException('The PHP zip extension is missing on the server – upload content.json from the archive instead.');
-            }
-            $zip = new \ZipArchive();
-            if ($zip->open($path, \ZipArchive::RDONLY) !== true || ($in = $zip->getStream('content.json')) === false) {
-                throw new \RuntimeException('The file is not a Talea export (content.json is missing in the archive).');
-            }
-            $out = fopen($json, 'wb');
-            stream_copy_to_stream($in, $out);
-            fclose($in);
-            fclose($out);
-            for ($i = 0; $i < $zip->numFiles; $i++) {
-                $name = (string) $zip->getNameIndex($i);
-                $target = ArchiveMedia::target($zip, $name);
-                if ($target !== null) {
-                    $mediaCount++;
-                    $entries[$name] = $target;
-                    if ($target !== $name) {
-                        $renamed[$name] = $target; // photo.JPG is saved as photo.jpg – the content follows (split())
-                    }
+        try {
+            if (KaletaExport::is($path)) {
+                // a Kaleta export becomes a Talea export in place; everything below reads only the converted file
+                $converted = $work . '/converted.' . strtolower(pathinfo($path, PATHINFO_EXTENSION));
+                $warnings = KaletaExport::convert($path, $converted);
+                if (!rename($converted, $path)) {
+                    throw new \RuntimeException('Cannot write the converted export.');
                 }
             }
-            $zip->close();
-            if ($owner !== null) {
-                // a site import: the files go into the owner's media folder, next to what the owner's other sites keep there
-                $known = null; // every media path of the owner, read once: asking the table per file scans the unindexed thumb_path each time
-                $mediaMap = ArchiveMedia::intoFolder(array_values(array_unique($entries)), (string) $state['media_dir'], static function (string $p) use ($owner, &$known): bool {
-                    $known ??= array_flip(array_merge(...array_map(static fn (array $r): array => [(string) $r['image_path'], (string) $r['thumb_path']], $owner->all('SELECT image_path, thumb_path FROM {media}')))); // ponytail: all paths in memory (~100 bytes a row), chunk by folder if an owner has millions
-                    return is_file(TALEA_ROOT . '/' . $p) || isset($known[$p]);
-                }, substr(sha1((string) ($state['site_prefix'] ?? '') . '|' . $state['file']), 0, 6));
-                $renamed = []; // the content follows by name, also the archive's own spelling of an upper-case extension
-                foreach ($entries as $name => $target) {
-                    if ($mediaMap[$target] !== $name) {
-                        $renamed[$name] = $mediaMap[$target];
+            if (str_ends_with(strtolower($path), '.zip')) {
+                if (!class_exists(\ZipArchive::class)) {
+                    throw new \RuntimeException('The PHP zip extension is missing on the server – upload content.json from the archive instead.');
+                }
+                $zip = ArchiveLimits::open($path);
+                if ($zip === null || $zip->locateName('content.json') === false) {
+                    throw new \RuntimeException('The file is not a Talea export (content.json is missing in the archive).');
+                }
+                // the sizes the archive states, against the limits, and room for what is unpacked: content.json and its split into tables, the media
+                [$contentSize, $unpacked] = ArchiveLimits::inspect($zip);
+                ArchiveLimits::ensureSpace($work, $unpacked + $contentSize);
+                ArchiveLimits::copyEntry($zip, 'content.json', $json, ArchiveLimits::get('content'));
+                for ($i = 0; $i < $zip->numFiles; $i++) {
+                    $name = (string) $zip->getNameIndex($i);
+                    $target = ArchiveMedia::target($zip, $name);
+                    if ($target !== null) {
+                        $mediaCount++;
+                        $entries[$name] = $target;
+                        if ($target !== $name) {
+                            $renamed[$name] = $target; // photo.JPG is saved as photo.jpg – the content follows (split())
+                        }
                     }
                 }
-                file_put_contents($work . '/media-map.json', (string) json_encode($mediaMap === [] ? new \stdClass() : $mediaMap, JSON_UNESCAPED_SLASHES));
+                $zip->close();
+                if ($owner !== null) {
+                    $renamed = self::placeInOwnerFolder($owner, $state, $entries, $work);
+                }
+            } else {
+                $size = (int) filesize($path);
+                if ($size > ArchiveLimits::get('content')) {
+                    throw new \RuntimeException(ArchiveLimits::FILE_TOO_BIG);
+                }
+                ArchiveLimits::ensureSpace($work, 2 * $size);
+                copy($path, $json);
             }
-        } else {
-            copy($path, $json);
+            [$header, $counts] = self::split($json, $work, $renamed);
+        } catch (\Throwable $e) {
+            self::cleanUp((string) $state['file'], self::dir($state)); // nothing of a refused archive stays behind: no half-written content.json, no table files
+            throw $e;
         }
-        [$header, $counts] = self::split($json, $work, $renamed);
         @unlink($json);
         if (($header['format'] ?? '') !== 'talea-export') {
             throw new \RuntimeException('The file is not a Talea export.');
@@ -343,8 +341,8 @@ final class SiteImport
     }
 
     /**
-     * content.json as written by SiteExport has one row per line – read as a stream. Any other layout (e.g. formatted by hand)
-     * is read whole, when it is not too large.
+     * content.json as written by SiteExport has one row per line – read as a stream, a row never longer than ArchiveLimits LINE (a longer one
+     * ends the streaming). Any other layout (e.g. formatted by hand) is read whole, when it is not larger than ArchiveLimits WHOLE.
      *
      * @param array<string, string> $renamed media saved under another name (archive name => saved name, ArchiveMedia::target())
      * @return array{0: array<string, mixed>, 1: array<string, int>} header with settings, rows per table
@@ -367,11 +365,19 @@ final class SiteImport
             }
         };
         $f = fopen($json, 'rb');
-        $first = (string) fgets($f);
-        $header = json_decode(rtrim(rtrim($first), ',') . '}', true);
+        $limit = ArchiveLimits::get('line');
+        // a line is read in pieces of at most the limit (+ 1): fgets() without a length would take a whole endless line into memory
+        $first = (string) fgets($f, $limit + 2);
+        $tooLong = strlen($first) > $limit && !str_ends_with($first, "\n");
+        $header = $tooLong ? null : json_decode(rtrim(rtrim($first), ',') . '}', true);
         $table = null;
         $streamed = is_array($header);
-        while ($streamed && ($line = fgets($f)) !== false) {
+        while ($streamed && ($line = fgets($f, $limit + 2)) !== false) {
+            if (strlen($line) > $limit && !str_ends_with($line, "\n")) {
+                $streamed = false;
+                $tooLong = true;
+                break;
+            }
             $line = rtrim($line);
             if (preg_match('/^"([a-z_]+)":\[$/', $line, $m)) {
                 $table = $m[1];
@@ -394,8 +400,8 @@ final class SiteImport
                 fclose($h);
             }
             [$parts, $counts] = [[], []];
-            if (filesize($json) > 64 * 1024 * 1024) {
-                throw new \RuntimeException('The file is not a Talea export.');
+            if (filesize($json) > ArchiveLimits::get('whole')) {
+                throw new \RuntimeException($tooLong ? ArchiveLimits::LINE_TOO_LONG : 'The file is not a Talea export.');
             }
             $data = json_decode((string) file_get_contents($json), true);
             if (!is_array($data)) {

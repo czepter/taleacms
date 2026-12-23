@@ -36,11 +36,8 @@ final class KaletaExport
     public static function is(string $path): bool
     {
         if (str_ends_with(strtolower($path), '.zip')) {
-            if (!class_exists(\ZipArchive::class)) {
-                return false;
-            }
-            $zip = new \ZipArchive();
-            if ($zip->open($path, \ZipArchive::RDONLY) !== true) {
+            $zip = ArchiveLimits::open($path);
+            if ($zip === null) {
                 return false;
             }
             $found = $zip->locateName('obsah.json') !== false && $zip->locateName('content.json') === false;
@@ -54,22 +51,30 @@ final class KaletaExport
 
     /**
      * Writes the Talea export of the Kaleta export $in (a .zip with obsah.json and media/, or obsah.json alone) to $out.
-     * The whole obsah.json is read into memory.
+     * The whole obsah.json is read into memory, so it may not be larger than ArchiveLimits WHOLE.
      *
      * @return array<string, int> what did not convert cleanly: message => how often
-     * @throws \RuntimeException not a Kaleta export, an unknown format version, or the file cannot be written
+     * @throws \RuntimeException not a Kaleta export, an unknown format version, over a limit, or the file cannot be written
      */
     public static function convert(string $in, string $out): array
     {
         $v = require dirname(__DIR__, 2) . '/data/kaleta-vocabulary.php';
         $isZip = str_ends_with(strtolower($in), '.zip');
         if ($isZip) {
-            $zip = new \ZipArchive();
-            if ($zip->open($in, \ZipArchive::RDONLY) !== true || ($json = $zip->getFromName('obsah.json')) === false) {
+            $zip = ArchiveLimits::open($in);
+            if ($zip === null || $zip->locateName('obsah.json') === false) {
                 throw new \RuntimeException('The file is not a Talea export (content.json is missing in the archive).');
             }
-            $zip->close();
+            try {
+                $json = ArchiveLimits::readEntry($zip, 'obsah.json', ArchiveLimits::get('whole'));
+            } finally {
+                $zip->close();
+            }
+            ArchiveLimits::ensureSpace(dirname($out), (int) filesize($in)); // the converted archive is a copy of this one
         } else {
+            if ((int) filesize($in) > ArchiveLimits::get('whole')) {
+                throw new \RuntimeException(ArchiveLimits::FILE_TOO_BIG);
+            }
             $json = (string) file_get_contents($in);
         }
         $data = json_decode($json, true);

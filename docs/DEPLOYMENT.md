@@ -263,6 +263,25 @@ publishes content that uses them or approves them in Media; then they move to `m
 draft previews: the image's Caddyfile does this; on your own nginx use the `/media/` block of `system/nginx.example.conf`
 (without it, waiting files are 404 in previews too; publishing still works).
 
+## Import limits
+
+An import archive (Talea export, Kaleta export; the upload in Transfer and Sites → Import a Talea archive) is untrusted input: a few
+kilobytes of zip can inflate to gigabytes. Nothing is unpacked before the sizes the archive states are checked against these limits and
+the free disk space; then at most the stated size plus one byte is copied per entry, and an entry that is not the size it states is
+refused. A refused archive stops the import with a message, leaves no working files and changes nothing on the site. A media file over
+its limit is skipped and listed, the rest comes in. Every export Talea writes itself is inside the defaults. With a very large site, raise
+a limit with the environment variable `TALEA_IMPORT_<NAME>` (a whole number, bytes or entries):
+
+| Name | Default | What |
+|---|---|---|
+| `ENTRIES` | 200000 | entries in the archive (an image with its variants is 3 to 5) |
+| `CONTENT` | 1 GB | `content.json` unpacked (the size of an import file itself) |
+| `FILE` | 200 MB | one media file unpacked (what the media library takes) |
+| `UNPACKED` | 2 GB + 1 MB | everything unpacked together: `content.json` and up to 1 GB of media (`SiteExport::MAX_MEDIA`) |
+| `LINE` | 32 MB | one row of `content.json` |
+| `WHOLE` | 64 MB | a JSON file read whole into memory: an export laid out by hand, `obsah.json` of a Kaleta export |
+| `SVG` | 2 MB | one SVG file |
+
 ## Add-ons
 
 `extensions/` is a volume, so add-ons survive an image update. After an update check that each add-on still supports the new core
