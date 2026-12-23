@@ -213,11 +213,7 @@ final class ReservationFlow
         $now ??= new \DateTimeImmutable();
         $closed = Reservations::closeExpired($db, $now);
         $mailed = 0;
-        try {
-            $ids = $db->all("SELECT id FROM {reservations} WHERE status = 'expired' AND expired_notified_at IS NULL ORDER BY id LIMIT 50");
-        } catch (\Throwable) {
-            return ['closed' => $closed, 'mailed' => 0]; // before the migration
-        }
+        $ids = $db->all("SELECT id FROM {reservations} WHERE status = 'expired' AND expired_notified_at IS NULL ORDER BY id LIMIT 50");
         foreach ($ids as $row) {
             $id = (int) $row['id'];
             if ($db->run('UPDATE {reservations} SET expired_notified_at = ? WHERE id = ? AND expired_notified_at IS NULL', [$now->format('Y-m-d H:i:s'), $id])->rowCount() === 0) {

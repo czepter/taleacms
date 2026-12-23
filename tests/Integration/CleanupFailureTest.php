@@ -37,11 +37,16 @@ final class CleanupFailureTest extends DatabaseTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // a failed statement poisons the transaction a test runs in on PostgreSQL, and the clean-up must go on after one: these tests commit what they
+        // set up (the database is the class's own) and put everything back by hand
+        $this->db()->pdo()->commit();
         $this->app = new App(['db' => $this->dbConfig()], Request::fromGlobals());
         (new \ReflectionProperty(App::class, 'db'))->setValue($this->app, $this->db());
         $this->settings = $this->app->settings();
         $this->settings->set('enquiries_months', '6');
         $this->settings->set('extensions', 'bookings');
+        $this->settings->set('data_cleanup', '0');
+        $this->settings->set('data_cleanup_started', '0');
         $this->db()->run('DELETE FROM {subscribers}');
         $this->db()->run('DELETE FROM {bookings}');
         $this->db()->run("DELETE FROM {jobs} WHERE name = 'cleanup'");
@@ -53,6 +58,8 @@ final class CleanupFailureTest extends DatabaseTestCase
             $this->db()->run('ALTER TABLE {' . $table . '_gone} RENAME TO {' . $table . '}');
         }
         $this->broken = [];
+        $this->db()->run('DELETE FROM {subscribers}');
+        $this->db()->run('DELETE FROM {bookings}');
         foreach ($this->droppedColumns as $column) {
             $this->db()->run('ALTER TABLE {bookings} ADD COLUMN ' . $column . ' TIMESTAMP NULL');
         }
@@ -105,6 +112,7 @@ final class CleanupFailureTest extends DatabaseTestCase
     private function age(int $seconds): void
     {
         $this->db()->run("UPDATE {jobs} SET last_run = ? WHERE name = 'cleanup'", [date('Y-m-d H:i:s', time() - $seconds)]);
+        $this->settings->set('data_cleanup_started', (string) (time() - $seconds));
     }
 
     public function testAFailedStepDoesNotKeepTheOthersFromRunning(): void
@@ -163,13 +171,15 @@ final class CleanupFailureTest extends DatabaseTestCase
         $this->settings->set('data_cleanup_started', (string) (time() - 120)); // started two minutes ago, never reported back
         $this->oldBooking();
 
-        try {
-            $this->cleanup('visit');
-        } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('did not finish', $e->getMessage(), 'a cut-off run is a failure, not a success');
-        }
+        $this->assertSame(Scheduler::WAITING, $this->cleanup('visit'));
+        $this->assertSame(Scheduler::WAITING, $this->cleanup('cron'));
 
-        $this->assertSame(1, (int) $this->db()->value('SELECT COUNT(*) FROM {bookings}'), 'the visit did not start the work again');
+        $this->assertSame(1, (int) $this->db()->value('SELECT COUNT(*) FROM {bookings}'), 'neither a visit nor cron started the work again');
+        $this->assertSame((string) (time() - 120), $this->settings->get('data_cleanup_started'), 'the marker of the run stays');
+
+        $this->age(3600); // the hour is over
+        $this->assertSame('ok', $this->cleanup('visit'));
+        $this->assertSame(0, (int) $this->db()->value('SELECT COUNT(*) FROM {bookings}'), 'then it runs again');
     }
 
     public function testADatabaseErrorInTheBookingsCleanUpIsNotZero(): void
