@@ -70,6 +70,15 @@ final class Reservation
         if (Antispam::tally($this->visitor(), 'reservation-query', 60) > self::QUERY_LIMIT) {
             return $this->json(['error' => 'limit'], 429);
         }
+
+        // unreadable data offers no time: the script says that the free times could not be loaded
+        return Cache::readable(fn (): Response => $this->freeTables($what)) ?? $this->json(['error' => 'unavailable'], 503);
+    }
+
+    private function freeTables(string $what): Response
+    {
+        $r = $this->app->request;
+        $db = $this->app->db();
         $area = ReservationPublic::area($db, $r->get('area'));
         if ($area === null) {
             return $this->json(['error' => 'area'], 404);

@@ -541,6 +541,10 @@ For an **imprint** (legal notice, Impressum) fill in the commercial register ent
 create a page from the **Imprint** template (Pages → New page) – the Company details element in *Imprint* mode lists all
 filled-in details of the operator.
 
+If the site cannot read its data (a database fault), it claims nothing it does not know: opening hours, “open now” and free
+booking or reservation times are left out rather than shown as usual, the page is not kept in the page cache, nothing is sent
+to Google, and the error is written to the error log (storage/log/errors.log).
+
 ## 9. News, SEO and languages
 
 **News** is the company blog: categories, tags, scheduled publishing, trash, version history. SEO takes care of itself

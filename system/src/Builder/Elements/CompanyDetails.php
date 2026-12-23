@@ -64,7 +64,7 @@ final class CompanyDetails extends Element
                 $siteSettings->get('company_name'),
                 trim(($siteSettings->get('company_id') !== '' ? t('Company ID') . ' ' . $siteSettings->get('company_id') : '') . ($siteSettings->get('company_vat_id') !== '' ? ', ' . t('VAT ID') . ' ' . $siteSettings->get('company_vat_id') : ''), ', '),
             ])))),
-            'hours' => ($rows = [...\Talea\Front\Company::openingHoursLines($siteSettings), ...self::upcomingExceptions($k)]) !== []
+            'hours' => ($rows = self::hoursRows($k)) !== []
                 ? '<ul' . Text::withClass($a, 'tl-hours') . '>' . implode('', array_map(fn (string $r): string => '<li>' . e($r) . '</li>', $rows)) . '</ul>'
                 : ($k->editor ? $wrapper('') : self::EMPTY_HOURS),
             // open now, until when / when it opens next – with the exceptions (2.10); the page must not be cached for long
@@ -76,15 +76,21 @@ final class CompanyDetails extends Element
     }
 
     /**
-     * Exceptions to the opening hours in the next 30 days, as lines under the regular hours (2.10).
+     * The regular hours and under them the exceptions in the next 30 days (2.10). Nothing at all when the exceptions cannot be
+     * read: the regular week alone would claim a holiday is open.
      *
      * @return list<string>
      */
-    private static function upcomingExceptions(Context $k): array
+    private static function hoursRows(Context $k): array
     {
+        $exceptions = \Talea\Core\Hours::exceptionsForPage($k->app->db());
+        if ($exceptions === null) {
+            return [];
+        }
         $limit = date('Y-m-d', strtotime('+30 days'));
 
-        return array_map(\Talea\Core\Hours::describe(...), array_values(array_filter(\Talea\Core\Hours::exceptions($k->app->db()), fn (array $e): bool => $e['from'] <= $limit)));
+        return [...\Talea\Front\Company::openingHoursLines($k->app->settings()),
+            ...array_map(\Talea\Core\Hours::describe(...), array_values(array_filter($exceptions, fn (array $e): bool => $e['from'] <= $limit)))];
     }
 
     /**

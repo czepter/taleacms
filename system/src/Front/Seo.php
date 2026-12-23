@@ -245,7 +245,7 @@ final class Seo
             array_push($rows, '> ' . str_replace("\n", ' ', $s->get('site_description')), '');
         }
         // business facts (2.10): what the company states about itself, kept in one place
-        $facts = array_filter(\Talea\Core\Facts::all($this->app, \Talea\Core\Language::siteColumn()), fn (array $f): bool => !$f['builtIn'] && $f['display'] !== '');
+        $facts = array_filter(\Talea\Core\Facts::forPage($this->app, \Talea\Core\Language::siteColumn()), fn (array $f): bool => !$f['builtIn'] && $f['display'] !== '');
         if ($facts !== []) {
             $rows[] = '## ' . t('Facts');
             foreach ($facts as $f) {
@@ -663,8 +663,13 @@ final class Seo
         $s = $this->app->settings();
         // company from "Settings → Business details" (Organization or LocalBusiness with address, opening hours and map; Person on a personal site)
         $issuer = Company::schema($s, $this->siteSettings, $this->absoluteUrl(...), \Talea\Core\Facts::schema($this->app)); // + facts with a schema property (2.10)
-        if (!in_array($issuer['@type'], ['Organization', 'Person'], true) && ($special = \Talea\Core\Hours::schema(\Talea\Core\Hours::exceptions($this->app->db()))) !== []) {
-            $issuer['specialOpeningHoursSpecification'] = $special; // holidays and other exceptions to the opening hours (2.10)
+        if (!in_array($issuer['@type'], ['Organization', 'Person'], true)) {
+            $exceptions = \Talea\Core\Hours::exceptionsForPage($this->app->db());
+            if ($exceptions === null) {
+                unset($issuer['openingHoursSpecification']); // unreadable: the regular week alone would claim a holiday is open
+            } elseif (($special = \Talea\Core\Hours::schema($exceptions)) !== []) {
+                $issuer['specialOpeningHoursSpecification'] = $special; // holidays and other exceptions to the opening hours (2.10)
+            }
         }
         if ($newsItem === null) {
             $chart = [

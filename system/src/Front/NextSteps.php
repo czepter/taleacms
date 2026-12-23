@@ -131,7 +131,9 @@ final class NextSteps
             return null;
         }
         $week = Hours::week($app->settings());
+        $exceptions = Hours::exceptionsForPage($app->db());
 
-        return self::deadline(array_merge(...array_values($week)) === [] ? self::DEFAULT_WEEK : $week, Hours::exceptions($app->db()), $now, $hours);
+        // unreadable exceptions: no day is promised rather than a holiday
+        return $exceptions === null ? null : self::deadline(array_merge(...array_values($week)) === [] ? self::DEFAULT_WEEK : $week, $exceptions, $now, $hours);
     }
 }

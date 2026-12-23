@@ -271,11 +271,7 @@ final class Reservations
     /** @return array<string, mixed>|null */
     public static function area(Db $db, int $id, bool $activeOnly = false): ?array
     {
-        try {
-            $row = $id > 0 ? $db->one('SELECT * FROM {reservation_areas} WHERE id = ?' . ($activeOnly ? ' AND active = TRUE' : ''), [$id]) : null;
-        } catch (\Throwable) {
-            return null; // before the migration
-        }
+        $row = $id > 0 ? $db->one('SELECT * FROM {reservation_areas} WHERE id = ?' . ($activeOnly ? ' AND active = TRUE' : ''), [$id]) : null;
 
         return $row === null ? null : self::areaRow($row);
     }
@@ -283,11 +279,7 @@ final class Reservations
     /** @return list<array<string, mixed>> */
     public static function areas(Db $db, bool $activeOnly = true): array
     {
-        try {
-            $rows = $db->all('SELECT * FROM {reservation_areas}' . ($activeOnly ? ' WHERE active = TRUE' : '') . ' ORDER BY sort_order, name, id');
-        } catch (\Throwable) {
-            return [];
-        }
+        $rows = $db->all('SELECT * FROM {reservation_areas}' . ($activeOnly ? ' WHERE active = TRUE' : '') . ' ORDER BY sort_order, name, id');
 
         return array_map(self::areaRow(...), $rows);
     }

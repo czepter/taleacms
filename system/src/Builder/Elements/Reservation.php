@@ -194,6 +194,13 @@ final class Reservation extends Element
 
     public static function render(array $p, string $a, string $children, Context $k): string
     {
+        // free tables that cannot be read are not offered: no element, and the page is not cached
+        return \Talea\Front\Cache::readable(fn (): string => self::element($p, $a, $k)) ?? \Talea\Builder\Renderer::broken($p, $k);
+    }
+
+    /** @param array<string, mixed> $p */
+    private static function element(array $p, string $a, Context $k): string
+    {
         $o = $p['content'];
         $area = ReservationPublic::area($k->app->db(), (string) ($o['area'] ?? ''));
         if ($area === null) {

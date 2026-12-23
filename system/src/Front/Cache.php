@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Front;
 
 use Talea\Core\App;
+use Talea\Core\ErrorReport;
 use Talea\Core\Response;
 
 /**
@@ -12,7 +13,7 @@ use Talea\Core\Response;
  * A page from the cache costs one database query instead of dozens. Any change clears the cache, and so does a new day (texts that
  * depend on the date: the opening-hours notice, the year in the footer); five minutes after the last change the background jobs
  * build the most important pages again (maintain()), so the first visitor does not wait. Nothing personal is cached: signed-in
- * administration users, previews.
+ * administration users, previews. Nothing is stored of a request that could not read all it shows (incomplete()).
  */
 final class Cache
 {
@@ -46,6 +47,40 @@ final class Cache
 
     /** @var resource|null lock of the page this request is regenerating right now */
     private static $lock = null;
+
+    /** @var array<string, true> the errors of this request's failed reads; not empty = its output is not stored */
+    private static array $incomplete = [];
+
+    /** Something this request shows could not be read: nothing it produces is stored, and each distinct error is logged once. */
+    public static function incomplete(\Throwable $e): void
+    {
+        $key = $e::class . '|' . $e->getMessage() . '|' . $e->getFile() . ':' . $e->getLine();
+        if (!isset(self::$incomplete[$key])) {
+            self::$incomplete[$key] = true;
+            ErrorReport::log($e, ErrorReport::capture($e, 'warning'));
+        }
+    }
+
+    /**
+     * For what the public site reads: a database error gives $otherwise (which must claim nothing) and the request is not stored.
+     * The administration and MCP read without it, so they get the error.
+     *
+     * @template T
+     * @template F
+     * @param callable(): T $read
+     * @param F $otherwise
+     * @return T|F
+     */
+    public static function readable(callable $read, mixed $otherwise = null): mixed
+    {
+        try {
+            return $read();
+        } catch (\PDOException $e) {
+            self::incomplete($e);
+
+            return $otherwise;
+        }
+    }
 
     /** A further site's pages go to their own folder (storage/cache/pages-tl2_), so clearing one site never empties another. */
     public static function useSite(?string $prefix): void
@@ -118,7 +153,7 @@ final class Cache
             @mkdir(self::folder(), 0775, true);
         }
         // a change was saved while this page was being built: it may show the old state, and nothing would replace it for a day
-        if (self::$generation === null || self::$generation === self::generation()) {
+        if (self::$incomplete === [] && (self::$generation === null || self::$generation === self::generation())) {
             @file_put_contents($file, json_encode(['news_id' => $idc]) . "\n" . $html, LOCK_EX);
         }
         if (self::$lock !== null) {
@@ -159,7 +194,7 @@ final class Cache
         if (!is_dir(self::folder())) {
             @mkdir(self::folder(), 0775, true);
         }
-        if ($generation === self::generation()) {
+        if (self::$incomplete === [] && $generation === self::generation()) {
             @file_put_contents($file, $content, LOCK_EX);
         }
 
