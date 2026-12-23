@@ -129,8 +129,8 @@ final class Mail
             . '<body><div dir="rtl" style="font:15px/1.6 Tahoma, Arial, sans-serif; text-align: right; white-space: pre-wrap;">' . $body . '</div></body></html>';
     }
 
-    /** A message was queued by later() in this request: afterResponse() sends it. */
-    private static bool $pending = false;
+    /** @var list<int> the messages later() queued in this request (mail_id): afterResponse() sends these and no others */
+    private static array $pending = [];
 
     /**
      * Puts the message into the queue (tl_mail) and sends it right after the response (afterResponse in admin.php; the
@@ -140,12 +140,11 @@ final class Mail
     public static function later(Settings $siteSettings, string $recipient, string $subject, string $text): void
     {
         try {
-            $siteSettings->db()->insert('mail', [
+            self::$pending[] = $siteSettings->db()->insert('mail', [
                 'recipient' => mb_substr($recipient, 0, 190), 'subject' => mb_substr($subject, 0, 255), 'created_at' => date('Y-m-d H:i:s'), 'attempts' => 0,
                 'sent_at' => null, 'error' => '', 'next_attempt_at' => date('Y-m-d H:i:s'),
                 'body' => json_encode(['to' => $recipient, 'text' => $text, 'html' => '', 'headers' => []], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
             ]);
-            self::$pending = true;
         } catch (\Throwable $e) {
             ErrorReport::capture($e, 'warning', ['tags' => ['mail' => 'queue']]);
             self::send($siteSettings, $recipient, $subject, $text); // without the queue table (before a migration) right away
@@ -181,19 +180,23 @@ final class Mail
         return $siteSettings->int('smtp_port') ?: ($siteSettings->get('smtp_encryption') === 'ssl' ? 465 : 587);
     }
 
-    /** After the page was sent (admin.php): delivers what later() queued in this request; what fails waits for a retry. */
+    /**
+     * After the page was sent (index.php, admin.php): delivers what later() queued in this request, however many older messages wait – a sign-in link
+     * must not come after a backlog. Those stay with the background jobs (cron, or a visit once a minute), and so does what fails here.
+     */
     public static function afterResponse(App $app): void
     {
-        if (!self::$pending) {
+        $own = self::$pending;
+        if ($own === []) {
             return;
         }
-        self::$pending = false;
+        self::$pending = [];
         if (function_exists('fastcgi_finish_request')) {
             fastcgi_finish_request();
         }
         ignore_user_abort(true);
         try {
-            self::processQueue($app->settings());
+            self::processQueue($app->settings(), count($own), $own);
         } catch (\Throwable $e) {
             ErrorReport::capture($e, 'warning', ['tags' => ['mail' => 'after-response']]); // the background jobs try again
         }
@@ -240,15 +243,20 @@ final class Mail
         Events::record($db, 'mail.recipient_refused', 'warning', mb_substr(t('E-mail “%s” did not reach every recipient, see Settings → Mail', $subject), 0, 255), ['mail' => $id]);
     }
 
-    /** Another attempt at messages waiting in the queue; called from background tasks. Returns the number sent. */
-    public static function processQueue(Settings $siteSettings, int $maxCount = 10): int
+    /**
+     * Another attempt at messages waiting in the queue, the oldest first; called from background tasks. Returns the number sent.
+     *
+     * @param list<int> $only just these messages (mail_id), when they are due; empty = whatever is due
+     */
+    public static function processQueue(Settings $siteSettings, int $maxCount = 10, array $only = []): int
     {
         if (self::silence($siteSettings) !== null) {
             return 0; // the server did not answer a moment ago in this request: nothing is claimed, no attempt is used up
         }
         $db = $siteSettings->db();
         $sent = 0;
-        foreach ($db->all('SELECT * FROM {mail} WHERE sent_at IS NULL AND body IS NOT NULL AND next_attempt_at <= NOW() ORDER BY mail_id LIMIT ' . max(1, $maxCount)) as $z) {
+        $own = $only === [] ? '' : ' AND mail_id IN (' . implode(',', array_map(intval(...), $only)) . ')';
+        foreach ($db->all('SELECT * FROM {mail} WHERE sent_at IS NULL AND body IS NOT NULL AND next_attempt_at <= NOW()' . $own . ' ORDER BY mail_id LIMIT ' . max(1, $maxCount)) as $z) {
             if (self::silence($siteSettings) !== null) {
                 break; // the attempt before waited for the server in vain: the rest keeps its attempts for the next run
             }
