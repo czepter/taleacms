@@ -203,10 +203,12 @@ final class Booking
             if ($ranges === null) {
                 return null;
             }
-            foreach ($ranges as [$from, $to]) {
-                if ($to <= $from) {
+            foreach ($ranges as $i => [$from, $to]) {
+                // a night ("18:00-02:00") and a closing at midnight ("18:00-00:00") are hours; "17-9", "9-9" and "0:00-0:00" are none (Hours::extent)
+                if (Hours::extent($from, $to) === null) {
                     return null;
                 }
+                $ranges[$i][1] = $to === '00:00' ? '24:00' : $to;
             }
             $out[$weekday] = $ranges;
         }
@@ -542,10 +544,16 @@ final class Booking
             $blocked[] = [$at($start), $at($end)];
         }
         $out = [];
+        $midnight = $at($day . ' 00:00');
+        $dayEnd = Hours::moment($midnight, 1440);
         foreach ($ranges as [$from, $to]) {
-            $rangeStart = $at($day . ' ' . $from);
-            $rangeEnd = $to === '24:00' ? $at($day . ' 00:00')->modify('+1 day') : $at($day . ' ' . $to);
-            for ($t = $rangeStart; $t->modify('+' . $durationMin . ' minutes') <= $rangeEnd; $t = $t->modify('+' . $stepMin . ' minutes')) {
+            if (($extent = Hours::extent($from, $to)) === null) {
+                continue; // no hours: "9-5" is a typo, "0:00-0:00" a closed day
+            }
+            // a night runs past midnight: a time that starts before it may end after it, and the part after it is the next day's (no time twice)
+            $rangeStart = Hours::moment($midnight, $extent[0]);
+            $rangeEnd = Hours::moment($midnight, $extent[1]);
+            for ($t = $rangeStart; $t < $dayEnd && $t->modify('+' . $durationMin . ' minutes') <= $rangeEnd; $t = $t->modify('+' . $stepMin . ' minutes')) {
                 if ($t < $earliest) {
                     continue;
                 }
@@ -599,7 +607,7 @@ final class Booking
     {
         $db = $app->db();
         $ids = array_map(fn (array $m): int => (int) $m['id'], $members);
-        $cal = ['week' => [], 'site' => Hours::week($app->settings()), 'exceptions' => Hours::exceptions($db), 'busy' => array_fill_keys($ids, []), 'off' => array_fill_keys($ids, [])];
+        $cal = ['week' => [], 'site' => Hours::week($app->settings()), 'exceptions' => Hours::exceptions($db, false, true), 'busy' => array_fill_keys($ids, []), 'off' => array_fill_keys($ids, [])];
         foreach ($ids as $id) {
             $cal['week'][$id] = self::hoursFor($db, $id, $serviceId);
         }
@@ -620,8 +628,7 @@ final class Booking
     }
 
     /**
-     * The hours of one person on one day: their own weekly hours (a closed day of the site is a day off for them too), or
-     * the site's opening hours with their exceptions when they have none of their own.
+     * The hours of one person on one calendar day, the rest of yesterday's night included (BookingRules::dayRanges).
      *
      * @param array<int, list<array{0: string, 1: string}>> $own
      * @param array<string, list<array{0: string, 1: string}>> $site
@@ -630,15 +637,7 @@ final class Booking
      */
     public static function dayRanges(array $own, array $site, array $exceptions, \DateTimeImmutable $date): array
     {
-        $siteDay = Hours::day($site, $exceptions, $date);
-        if ($own === []) {
-            return $siteDay['ranges'];
-        }
-        if ($siteDay['exception'] !== null && !empty($siteDay['exception']['closed'])) {
-            return [];
-        }
-
-        return $own[(int) $date->format('N')] ?? [];
+        return BookingRules::dayRanges($own, $site, $exceptions, $date);
     }
 
     /**

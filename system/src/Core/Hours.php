@@ -62,26 +62,29 @@ final class Hours
     }
 
     /**
-     * Exceptions that have not ended yet (or all of them), the nearest first.
+     * Exceptions that have not ended yet (or all of them), the nearest first. $yesterday also lists the ones that ended yesterday: the
+     * night of that day runs into today (a calculation of nights asks for them, a list for people does not).
      *
      * A failed read is an error here, never an empty list: a holiday must not become a normal open day.
      *
      * @return list<array{id: int, from: string, to: string, closed: bool, hours: string, note: string, notice_days: int}>
      */
-    public static function exceptions(Db $db, bool $pastToo = false): array
+    public static function exceptions(Db $db, bool $pastToo = false, bool $yesterday = false): array
     {
-        return array_map(self::row(...), $db->all('SELECT * FROM {hours_exceptions} WHERE proposed = FALSE' . ($pastToo ? '' : ' AND date_to >= CURRENT_DATE') . ' ORDER BY date_from, id LIMIT 200'));
+        $since = $pastToo ? '' : ($yesterday ? ' AND date_to >= ?' : ' AND date_to >= CURRENT_DATE');
+
+        return array_map(self::row(...), $db->all('SELECT * FROM {hours_exceptions} WHERE proposed = FALSE' . $since . ' ORDER BY date_from, id LIMIT 200', $yesterday && !$pastToo ? [date('Y-m-d', strtotime('-1 day'))] : []));
     }
 
     /**
      * The same for the pages of the site and the Google sync: null = they cannot be read (logged), so nothing is claimed about the hours,
-     * nothing is sent and the page is not cached.
+     * nothing is sent and the page is not cached. $yesterday as in exceptions().
      *
      * @return list<array{id: int, from: string, to: string, closed: bool, hours: string, note: string, notice_days: int}>|null
      */
-    public static function exceptionsForPage(Db $db): ?array
+    public static function exceptionsForPage(Db $db, bool $yesterday = false): ?array
     {
-        return \Talea\Front\Cache::readable(fn (): array => self::exceptions($db));
+        return \Talea\Front\Cache::readable(fn (): array => self::exceptions($db, false, $yesterday));
     }
 
     /**
@@ -138,6 +141,112 @@ final class Hours
         return $out;
     }
 
+    /** The longest range over midnight, in minutes, that is read as one night ("22:00-06:00" yes, "9-5" – 9 to 17 written another way – no). */
+    private const int LONGEST_NIGHT = 18 * 60;
+
+    /** "08:30" → 510; the hours may pass 24 ("26:00", see normalised()). */
+    public static function minutes(string $hhmm): int
+    {
+        return (int) substr($hhmm, 0, 2) * 60 + (int) substr($hhmm, 3, 2);
+    }
+
+    /** 510 → "08:30"; 1560 → "26:00" (2:00 the next day). */
+    public static function clock(int $minutes): string
+    {
+        return sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);
+    }
+
+    /**
+     * A range of hours as minutes from the midnight of the day it opens: [opens, closes], the closing past 1440 when it runs over
+     * midnight ("18:00-02:00" is [1080, 1560]). "18:00-00:00" and "18:00-24:00" close at midnight. null = no hours: "0:00-0:00" and
+     * "9-9", a range over midnight of more than 18 hours ("9-5" is a typo for 9–17, not a night), an opening at 24:00 or later.
+     * Takes the ranges as written and as normalised() gives them.
+     *
+     * @return array{0: int, 1: int}|null
+     */
+    public static function extent(string $opens, string $closes): ?array
+    {
+        $from = self::minutes($opens);
+        $to = self::minutes($closes);
+        if ($from >= 1440) {
+            return null;
+        }
+        if ($to === 0 && $from > 0) {
+            $to = 1440;
+        }
+        if ($to > $from) {
+            return $to <= 1440 || $to - $from <= self::LONGEST_NIGHT ? [$from, $to] : null;
+        }
+
+        return $to < $from && 1440 - $from + $to <= self::LONGEST_NIGHT ? [$from, 1440 + $to] : null;
+    }
+
+    /**
+     * Ranges as the calculations of times use them: the ones that are hours only, the nearest opening first, a night closing past
+     * 24:00 ("18:00-02:00" → "18:00"–"26:00"), midnight as "24:00".
+     *
+     * @param list<array{0: string, 1: string}> $ranges
+     * @return list<array{0: string, 1: string}>
+     */
+    public static function normalised(array $ranges): array
+    {
+        $out = [];
+        foreach ($ranges as [$opens, $closes]) {
+            if (($extent = self::extent($opens, $closes)) !== null) {
+                $out[] = [self::clock($extent[0]), self::clock($extent[1])];
+            }
+        }
+        usort($out, fn (array $a, array $b): int => strcmp($a[0], $b[0]));
+
+        return $out;
+    }
+
+    /**
+     * The moment of a time of a day, in the clock of its zone: past 24:00 it is the next day ("26:00" is 2:00 there). Clock changes
+     * in between are the clock's: a time that does not exist moves on, one that exists twice is the first.
+     */
+    public static function moment(\DateTimeImmutable $date, int $minutes): \DateTimeImmutable
+    {
+        $midnight = $date->setTime(0, 0);
+
+        return $minutes >= 1440 ? $midnight->modify('+1 day')->setTime(intdiv($minutes - 1440, 60), ($minutes - 1440) % 60) : $midnight->setTime(intdiv($minutes, 60), $minutes % 60);
+    }
+
+    /**
+     * The hours that open on one day, normalised (nights close past 24:00), with the exception that decides them. A night belongs
+     * to the day it opens on: a closed exception on that day ends it, however the next day is.
+     *
+     * @param array<string, list<array{0: string, 1: string}>> $week
+     * @param list<array<string, mixed>> $exceptions
+     * @return array{ranges: list<array{0: string, 1: string}>, exception: ?array<string, mixed>}
+     */
+    public static function open(array $week, array $exceptions, \DateTimeImmutable $date): array
+    {
+        $day = self::day($week, $exceptions, $date);
+
+        return ['ranges' => self::normalised($day['ranges']), 'exception' => $day['exception']];
+    }
+
+    /**
+     * The hours of a calendar day for the calculations of times: what opened on it (it may run past midnight) and the rest of
+     * yesterday's night, "00:00" to its closing. A time is offered on the day it starts, so none is offered twice.
+     *
+     * @param list<array{0: string, 1: string}> $yesterday normalised
+     * @param list<array{0: string, 1: string}> $today normalised
+     * @return list<array{0: string, 1: string}>
+     */
+    public static function withNight(array $yesterday, array $today): array
+    {
+        $night = [];
+        foreach ($yesterday as [, $closes]) {
+            if ($closes > '24:00') {
+                $night[] = ['00:00', self::clock(self::minutes($closes) - 1440)];
+            }
+        }
+
+        return $night === [] ? $today : [...$night, ...$today];
+    }
+
     /**
      * The hours of one day: the exception that covers it, or the regular week.
      *
@@ -158,7 +267,8 @@ final class Hours
     }
 
     /**
-     * Open now? Until when, or when it opens next (within two weeks).
+     * Open now? Until when, or when it opens next (within two weeks). After midnight the night of yesterday counts: its day decides
+     * (yesterday's exception that closed it ends it), today's exception does not.
      *
      * @param array<string, list<array{0: string, 1: string}>> $week
      * @param list<array<string, mixed>> $exceptions
@@ -166,31 +276,33 @@ final class Hours
      */
     public static function status(array $week, array $exceptions, \DateTimeImmutable $now): array
     {
-        $today = self::day($week, $exceptions, $now);
-        $time = $now->format('H:i');
-        foreach ($today['ranges'] as [$opens, $closes]) {
-            if ($time >= $opens && $time < $closes) {
-                return ['open' => true, 'until' => $closes, 'next' => null, 'exception' => $today['exception']];
+        foreach ([$now->modify('-1 day'), $now] as $date) {
+            $day = self::open($week, $exceptions, $date);
+            foreach ($day['ranges'] as [$opens, $closes]) {
+                if (self::moment($date, self::minutes($opens)) <= $now && $now < self::moment($date, self::minutes($closes))) {
+                    return ['open' => true, 'until' => $closes > '24:00' ? self::clock(self::minutes($closes) - 1440) : $closes, 'next' => null, 'exception' => $day['exception']];
+                }
             }
         }
+        $exception = self::day($week, $exceptions, $now)['exception'];
         for ($i = 0; $i <= 14; $i++) {
             $date = $now->setTime(0, 0)->modify('+' . $i . ' days');
-            foreach (self::day($week, $exceptions, $date)['ranges'] as [$opens]) {
-                $at = $date->setTime((int) substr($opens, 0, 2), (int) substr($opens, 3, 2));
+            foreach (self::open($week, $exceptions, $date)['ranges'] as [$opens]) {
+                $at = self::moment($date, self::minutes($opens));
                 if ($at > $now) {
-                    return ['open' => false, 'until' => null, 'next' => $at, 'exception' => $today['exception']];
+                    return ['open' => false, 'until' => null, 'next' => $at, 'exception' => $exception];
                 }
             }
         }
 
-        return ['open' => false, 'until' => null, 'next' => null, 'exception' => $today['exception']];
+        return ['open' => false, 'until' => null, 'next' => null, 'exception' => $exception];
     }
 
     /** "Open now, until 17:00" / "Closed now, opens tomorrow at 8:00" in the site language ('' without opening hours or with unreadable exceptions). */
     public static function statusText(App $app, ?\DateTimeImmutable $now = null): string
     {
         $week = self::week($app->settings());
-        $exceptions = self::exceptionsForPage($app->db());
+        $exceptions = self::exceptionsForPage($app->db(), true);
         if ($exceptions === null || (array_merge(...array_values($week)) === [] && $exceptions === [])) {
             return '';
         }
@@ -281,8 +393,9 @@ final class Hours
      */
     public static function specification(string $text, string $language = ''): array
     {
+        // a night is one specification of the day it opens ("Sa 18:00-02:00"); what is no hours ("Mo 9-5", "Tu 0:00-0:00") says nothing
         return array_map(fn (array $h): array => ['@type' => 'OpeningHoursSpecification', 'dayOfWeek' => $h['days'], 'opens' => $h['from'], 'closes' => $h['to']],
-            Company::parseOpeningHours($text, $language) ?? []);
+            array_values(array_filter(Company::parseOpeningHours($text, $language) ?? [], fn (array $h): bool => self::extent($h['from'], $h['to']) !== null)));
     }
 
     /**
@@ -295,7 +408,7 @@ final class Hours
     {
         $out = [];
         foreach ($exceptions as $e) {
-            foreach ($e['closed'] ? [['00:00', '00:00']] : (self::parseRanges((string) $e['hours']) ?? []) as [$opens, $closes]) {
+            foreach ($e['closed'] ? [['00:00', '00:00']] : array_filter(self::parseRanges((string) $e['hours']) ?? [], fn (array $r): bool => self::extent($r[0], $r[1]) !== null) as [$opens, $closes]) {
                 $out[] = ['@type' => 'OpeningHoursSpecification', 'opens' => $opens, 'closes' => $closes, 'validFrom' => $e['from'], 'validThrough' => $e['to']];
             }
         }

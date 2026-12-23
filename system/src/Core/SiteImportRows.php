@@ -178,7 +178,7 @@ trait SiteImportRows
         $area = $this->ref('reservation_areas', $r['area_id'] ?? null);
         $ranges = Hours::parseRanges((string) ($r['time_from'] ?? '') . '-' . (string) ($r['time_to'] ?? ''));
         $weekday = (int) ($r['weekday'] ?? 0);
-        if ($area <= 0 || $weekday < 1 || $weekday > 7 || $ranges === null || count($ranges) !== 1 || $ranges[0][1] <= $ranges[0][0] || $ranges[0][1] > '24:00') {
+        if ($area <= 0 || $weekday < 1 || $weekday > 7 || $ranges === null || count($ranges) !== 1 || Hours::extent($ranges[0][0], $ranges[0][1]) === null) {
             return null;
         }
 

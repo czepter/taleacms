@@ -35,7 +35,7 @@ final class NextSteps
 
     /**
      * When a reply promised within the given working hours is due: only open hours count, closed days and the exceptions
-     * to the hours (Hours::day) are skipped. Friday 16:00 + 4 hours with Mo–Fr 8–17 is Monday 11:00. When no day in the
+     * to the hours (Hours::open) are skipped. Friday 16:00 + 4 hours with Mo–Fr 8–17 is Monday 11:00. When no day in the
      * next year is open at all, plain hours are added.
      *
      * @param array<string, list<array{0: string, 1: string}>> $week
@@ -44,20 +44,19 @@ final class NextSteps
     public static function deadline(array $week, array $exceptions, \DateTimeImmutable $from, int $workingHours): \DateTimeImmutable
     {
         $remaining = max(0, $workingHours) * 60;
-        for ($i = 0; $i <= 366; $i++) {
-            $date = $from->setTime(0, 0)->modify('+' . $i . ' days');
-            $ranges = Hours::day($week, $exceptions, $date)['ranges'];
-            usort($ranges, fn (array $a, array $b): int => strcmp($a[0], $b[0]));
-            foreach ($ranges as [$opens, $closes]) {
-                $start = $date->setTime((int) substr($opens, 0, 2), (int) substr($opens, 3, 2));
+        // from yesterday on: a night that opened then may still be open (Hours::open: a night belongs to the day it opens, so it is counted once)
+        for ($i = -1; $i <= 366; $i++) {
+            $date = $from->setTime(0, 0)->modify($i . ' days');
+            foreach (Hours::open($week, $exceptions, $date)['ranges'] as [$opens, $closes]) {
+                $start = Hours::moment($date, Hours::minutes($opens));
                 $start = $start < $from ? $from : $start;
-                $end = $date->setTime((int) substr($closes, 0, 2), (int) substr($closes, 3, 2));
+                $end = Hours::moment($date, Hours::minutes($closes));
                 if ($end <= $start) {
                     continue;
                 }
                 $available = intdiv($end->getTimestamp() - $start->getTimestamp(), 60);
                 if ($remaining <= $available) {
-                    return $start->modify('+' . $remaining . ' minutes');
+                    return $start->setTimestamp($start->getTimestamp() + $remaining * 60); // real minutes: a clock change inside the night counts
                 }
                 $remaining -= $available;
             }
@@ -131,7 +130,7 @@ final class NextSteps
             return null;
         }
         $week = Hours::week($app->settings());
-        $exceptions = Hours::exceptionsForPage($app->db());
+        $exceptions = Hours::exceptionsForPage($app->db(), true);
 
         // unreadable exceptions: no day is promised rather than a holiday
         return $exceptions === null ? null : self::deadline(array_merge(...array_values($week)) === [] ? self::DEFAULT_WEEK : $week, $exceptions, $now, $hours);
