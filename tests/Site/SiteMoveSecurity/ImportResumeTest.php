@@ -91,6 +91,11 @@ final class ImportResumeTest extends SiteTestCase
         $this->assertStringContainsString('value="Continue"', $stopped);
         $this->assertSame(1, (int) $site->value('SELECT COUNT(*) FROM tl_pages'));
 
+        // the stopped site can be worked in: the next number is free although the import wrote its rows with their own
+        $this->adminPost('/admin.php?module=categories&action=save', ['name' => 'By hand', 'slug' => 'by-hand', 'description' => '', 'weight' => 100], formPage: '/admin.php?module=categories');
+        $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tl_categories WHERE slug = 'by-hand'"), 'a category is saved while the import is stopped');
+        $site->exec("DELETE FROM tl_categories WHERE slug = 'by-hand'");
+
         $site->exec("INSERT INTO tl_pages (public_id, title, slug, description, text, visible, updated_at) VALUES (?, 'Added', 'added', '', '', TRUE, NOW())", [Uuid::v4()]);
         $refused = $this->adminPost('/admin.php?module=transfer&action=talea_run', ['file' => $file]);
         $this->assertStringContainsString('has changed since the import stopped', $site->admin()->get(str_replace($site->base, '', $refused->redirect))->body);

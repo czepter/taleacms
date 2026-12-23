@@ -174,6 +174,9 @@ final class TestSql
     private static function asNumber(string $expr): string
     {
         $e = trim($expr);
+        if (preg_match('/^CASE\s.*\sEND$/is', $e) === 1) {
+            return $e; // already a value: the conditions inside it are not the expression's own
+        }
         // (SELECT <predicate or boolean column> FROM …): the select item becomes the number
         if (preg_match('/^\(\s*SELECT\s+/i', $e, $m) === 1 && substr($e, -1) === ')' && ($from = self::topLevel(substr($e, 1, -1), ' FROM ')) !== null) {
             $inner = substr($e, 1, -1);
