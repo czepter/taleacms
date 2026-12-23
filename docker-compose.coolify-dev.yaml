@@ -1,0 +1,82 @@
+# Talea test environment on Coolify: builds the checked-out branch (dev) instead of pulling a release. See docs/TEST-ENVIRONMENT.md.
+# Never for a live site: test data only. Every start points the site's mail at the mailpit service and switches indexing off.
+# Coolify: new resource -> Docker Compose (build pack), branch dev, compose file /docker-compose.coolify-dev.yaml.
+# Domains: web on port 8080, mailpit on port 8025. Coolify fills the SERVICE_* magic variables.
+# Set by hand: MAILPIT_UI_AUTH, one htpasswd line (user:hash) for the Mailpit inbox; without it the stack does not start.
+
+services:
+  web:
+    build:
+      context: .
+      target: production
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      - SERVICE_FQDN_WEB_8080
+      - TALEA_SITE_URL=${SERVICE_URL_WEB}
+      - TALEA_DB_DRIVER=pgsql
+      - TALEA_DB_HOST=db
+      - TALEA_DB_NAME=talea
+      - TALEA_DB_USER=${SERVICE_USER_DB}
+      - TALEA_DB_PASSWORD=${SERVICE_PASSWORD_DB}
+      # must list only the proxy's addresses or network (docs/DEPLOYMENT.md)
+      - TALEA_TRUSTED_PROXIES=${TALEA_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,fc00::/7,::1}
+      - TALEA_SECRET_KEY=${SERVICE_PASSWORD_64_SECRET}
+    # runs after the image's entrypoint (migrations). An installed site gets its mail settings reset on every start; if that fails,
+    # the container does not serve. Written without PHP variables, so Compose and Coolify have no "$" to interpolate.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        php -r '
+          require "/app/system/bootstrap.php";
+          if (Talea\Core\Config::load() !== null) {
+              array_map(
+                  Talea\Core\App::boot()->settings()->set(...),
+                  ["mail_mode", "smtp_host", "smtp_port", "smtp_encryption", "smtp_user", "smtp_provider", "indexing"],
+                  ["smtp", "mailpit", "1025", "none", "", "", "0"]
+              );
+          }
+        '
+        exec frankenphp run --config /etc/caddy/Caddyfile
+    volumes:
+      - storage:/app/storage
+      - media:/app/media
+      - extensions:/app/extensions
+    depends_on:
+      db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    mem_limit: 384m
+    environment:
+      - POSTGRES_DB=talea
+      - POSTGRES_USER=${SERVICE_USER_DB}
+      - POSTGRES_PASSWORD=${SERVICE_PASSWORD_DB}
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      retries: 20
+
+  # catches all outgoing mail (SMTP mailpit:1025, only inside the stack); the inbox holds sign-in and reset links, so it needs a login
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    restart: unless-stopped
+    mem_limit: 128m
+    environment:
+      - SERVICE_FQDN_MAILPIT_8025
+      - MP_UI_AUTH=${MAILPIT_UI_AUTH:?}
+      - MP_MAX_MESSAGES=1000
+
+volumes:
+  db:
+  storage:
+  media:
+  extensions:
