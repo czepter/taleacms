@@ -240,7 +240,7 @@ final class ErrorReport
             'line' => (int) ($data['line'] ?? 0), 'column' => (int) ($data['column'] ?? 0), 'path' => (string) ($data['path'] ?? '/')];
         $own = $app->request->basePath() . '/image/';
         $ours = str_starts_with(self::urlPath($report['source']), $own) || array_filter(self::browserFrames($report['stack']), fn (array $f): bool => str_starts_with((string) $f['filename'], $own)) !== [];
-        if ($report['message'] === '' || !$ours || Antispam::tally($app->request->ip(), 'js-error', 60) > 20) {
+        if ($report['message'] === '' || !$ours || Antispam::tally(Antispam::limitKey($app->request, $app->settings()), 'js-error', 60) > 20) {
             return;
         }
         self::browser($report, $area, self::browserName($ua));

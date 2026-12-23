@@ -61,7 +61,7 @@ $field('site_email', 'Site email', 'email', 'System notifications are sent to it
 		<option value=""<?= ($values['trusted_proxy'] ?? '') === '' ? ' selected' : '' ?>><?= e(t('nothing else – visitors connect directly or through my own proxy')) ?></option>
 		<option value="cloudflare"<?= ($values['trusted_proxy'] ?? '') === 'cloudflare' ? ' selected' : '' ?>>Cloudflare</option>
 	</select>
-	<span class="help"><?= e(t('Your address as the site sees it: %s.', Talea\Core\Antispam::visitorIp($app->request->serverValues(), $values['trusted_proxy'] ?? ''))) ?> <?= e(t('The sign-in, password reset and Claude connection limits count visitors by it; behind Cloudflare choose Cloudflare. A reverse proxy in front of the container is set with the TALEA_TRUSTED_PROXIES environment variable (see docs/DEPLOYMENT.md), otherwise all visitors look alike.')) ?></span></div>
+	<span class="help"><?= e(t('Your address as the site sees it: %s.', Talea\Core\Antispam::visitorIp($app->request->serverValues(), $values['trusted_proxy'] ?? ''))) ?> <?= e(t('The sign-in, password reset and Claude connection limits and the limits of the public site (forms, newsletter, bookings, search) count visitors by it; behind Cloudflare choose Cloudflare. A reverse proxy in front of the container is set with the TALEA_TRUSTED_PROXIES environment variable (see docs/DEPLOYMENT.md), otherwise all visitors look alike.')) ?></span></div>
 </div>
 <div class="row">
 	<label for="site_language"><?= e(t('Site language')) ?></label>

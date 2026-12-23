@@ -127,7 +127,7 @@ final class Forms
             // a too-fast submission (autofill) has its own message: waiting a moment is enough, no need to reload the page
             return $redirectUri($reason === 'too_fast' ? 'too_fast' : 'verification');
         }
-        if ($antispam->count($r->ip(), 'form', 0, 10) >= self::LIMIT) {
+        if ($antispam->count(Antispam::limitKey($r, $this->app->settings()), 'form', 0, 10) >= self::LIMIT) {
             return $redirectUri('limit');
         }
         // an event's registration (2.11): the server checks again that it is still open – the page may be older than the last place.
@@ -268,7 +268,7 @@ final class Forms
             }
             $data[] = [$field['label'], $value, 'name' => $name];
         }
-        $antispam->write($r->ip(), 'form', 0);
+        $antispam->write(Antispam::limitKey($r, $this->app->settings()), 'form', 0);
         // the link is taken now, so two submissions with the same link cannot both go through; a failed one gives it back
         if ($link !== null && !\Talea\Core\FormLinks::claim($this->app->db(), $link)) {
             return $redirectUri('verification');

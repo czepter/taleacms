@@ -153,7 +153,7 @@ final class Request
 
     public function ip(): string
     {
-        // behind TALEA_TRUSTED_PROXIES this is the client, not the proxy (the Cloudflare header needs the setting: Antispam::visitorKey())
+        // behind TALEA_TRUSTED_PROXIES this is the client, not the proxy (the Cloudflare header needs the setting, so a limit counts by Antispam::limitKey(), not by this)
         return Antispam::visitorIp($this->server, '');
     }
 

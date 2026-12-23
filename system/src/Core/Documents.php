@@ -206,10 +206,11 @@ final class Documents
             return;
         }
         $antispam = new Antispam($app->db(), $app->settings());
-        if ($antispam->count($r->ip(), 'download', $idp, 60) > 0) {
+        $visitor = Antispam::limitKey($r, $app->settings());
+        if ($antispam->count($visitor, 'download', $idp, 60) > 0) {
             return;
         }
-        $antispam->write($r->ip(), 'download', $idp);
+        $antispam->write($visitor, 'download', $idp);
         $app->db()->upsert('document_downloads', ['item_id' => $idp, 'day' => date('Y-m-d'), 'count' => 1], ['item_id', 'day'], ['count' => '{old.count} + 1']);
     }
 

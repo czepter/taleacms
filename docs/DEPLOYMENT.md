@@ -33,6 +33,9 @@ skips trusted proxies and takes the first other address. Sign-in, reset and form
   (or `$remote_addr`). A proxy that passes the client's `X-Forwarded-For` through lets anyone choose their address.
 - On Coolify every container on the shared network is inside the trusted private range, so keep the application off networks you do not control.
 - Behind Cloudflare also set Settings, `trusted_proxy`; this works with your own proxy between Cloudflare and the container too.
+- With a Cloudflare Tunnel the connection comes from `cloudflared` (your own container or host), not from a Cloudflare address, so
+  `trusted_proxy` alone does not help. Put the address of `cloudflared` in `TALEA_TRUSTED_PROXIES`: the visitor is then read from the
+  `X-Forwarded-For` header Cloudflare set. Without it all visitors share one limit.
 
 ## The site's secret
 
