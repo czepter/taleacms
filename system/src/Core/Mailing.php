@@ -399,7 +399,7 @@ final class Mailing
             self::start($app, $n);
         }
         $allowed = min(self::BATCH, max(10, $s->int('newsletter_hourly_limit')) - (int) $db->value('SELECT COUNT(*) FROM {newsletter_queue} WHERE sent_at >= NOW() - INTERVAL 1 HOUR'));
-        $rows = $allowed <= 0 ? [] : $db->all("SELECT q.id, q.newsletter_id, q.attempts, o.email, o.token, o.status FROM {newsletter_queue} q
+        $rows = $allowed <= 0 ? [] : $db->all("SELECT q.id, q.newsletter_id, q.attempts, o.email, o.token, o.status, o.language FROM {newsletter_queue} q
             JOIN {newsletters} n ON n.id = q.newsletter_id AND n.status = 'sending' LEFT JOIN {subscribers} o ON o.subscriber_id = q.subscriber_id
             WHERE q.next_attempt <= NOW() ORDER BY q.id LIMIT " . (int) $allowed);
         $kept = $rows === [] ? [] : MailingAudience::kept($db);
@@ -429,7 +429,7 @@ final class Mailing
                 $newsletters[$id] = (array) $db->one('SELECT subject, html, text, outcomes FROM {newsletters} WHERE id = ?', [$id]);
             }
             $n = &$newsletters[$id];
-            $unsubscribe = Subscription::unsubscribeLink($app, (string) $q['token']);
+            $unsubscribe = Subscription::unsubscribeLink($app, (string) $q['token'], (string) $q['language']);
             $ok = Mail::deliverNow($s, (string) $q['email'], (string) $n['subject'],
                 str_replace(self::UNSUBSCRIBE, $unsubscribe, (string) $n['text']), str_replace(self::UNSUBSCRIBE, e($unsubscribe), (string) $n['html']),
                 ['List-Unsubscribe' => '<' . $unsubscribe . '>', 'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click']);

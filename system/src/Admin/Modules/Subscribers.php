@@ -35,12 +35,16 @@ final class Subscribers extends Module
         $all = $sites !== [];
         $list = $all ? SubscriberSites::list($this->db, $sites, $search, $pageNumber) : null;
 
+        $service = \Talea\Core\Newsletter::isEnabled($this->app->settings()) ? $this->app->settings()->get('newsletter_service') : '';
+
         return $this->view('list', 'Subscribers', [
             'subscribers' => $list['rows'] ?? $this->withKept($this->db->all('SELECT * FROM {subscribers}' . $whereParts . ' ORDER BY subscriber_id DESC LIMIT 100 OFFSET ' . (($pageNumber - 1) * 100), $params)),
             'total' => $list['total'] ?? (int) $this->db->value('SELECT COUNT(*) FROM {subscribers}' . $whereParts, $params),
             'confirmed' => $list['confirmed'] ?? (int) $this->db->value('SELECT COUNT(*) FROM {subscribers} WHERE status = 1'),
-            'service' => \Talea\Core\Newsletter::isEnabled($this->app->settings()) ? $this->app->settings()->get('newsletter_service') : '',
-            'queue' => $this->db->one('SELECT SUM(CASE WHEN next_attempt_at IS NOT NULL THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN next_attempt_at IS NULL THEN 1 ELSE 0 END) AS failed FROM {subscription_queue}') ?? ['pending' => 0, 'failed' => 0],
+            'service' => $service,
+            'queue' => $this->db->one('SELECT SUM(CASE WHEN next_attempt_at IS NOT NULL THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN next_attempt_at IS NULL THEN 1 ELSE 0 END) AS failed FROM {subscription_queue}'
+                // with no service connected only the removals from an earlier one still go out
+                . ($service === '' ? " WHERE action LIKE 'remove:%'" : '')) ?? ['pending' => 0, 'failed' => 0],
             'search' => $search, 'pageNumber' => $pageNumber,
             'sites' => $all ? array_column($sites, null, 'site_id') : [], 'sitesFilter' => Sites::inboxFilter($this->app, $all),
         ]);
@@ -111,7 +115,7 @@ final class Subscribers extends Module
         fputcsv($f, [t('Email'), t('Subscribed'), t('Confirmed'), t('Unsubscribe link'), t('Consent: wording'), t('Consent: page'), t('Consent: form')], ';', '"', '');
         foreach ($this->db->all('SELECT * FROM {subscribers} WHERE status = 1 ORDER BY subscriber_id') as $o) {
             $row = array_map(fn (string $v): string => preg_match('/^[=+\-@\t\r]/', $v) ? "'" . $v : $v,
-                [(string) $o['email'], (string) $o['created_at'], (string) $o['confirmed_at'], \Talea\Front\Subscription::unsubscribeLink($this->app, (string) $o['token']),
+                [(string) $o['email'], (string) $o['created_at'], (string) $o['confirmed_at'], \Talea\Front\Subscription::unsubscribeLink($this->app, (string) $o['token'], (string) $o['language']),
                     (string) $o['consent_text'], (string) $o['consent_page'], (string) $o['consent_form']]);
             fputcsv($f, $row, ';', '"', '');
         }

@@ -98,7 +98,9 @@ final class PersonalData
                 $db->all('SELECT enquiry_id, public_id, created_at, form, page, topic, email, data, campaign, landing_page, referrer FROM {enquiries} WHERE LOWER(email) = ? OR LOWER(data) LIKE ? ORDER BY enquiry_id', [$email, $like])),
                 fn (array $r): bool => self::belongsTo($r, $email))),
             'subscriber' => $subscriber,
-            'sync' => $db->all('SELECT action, created_at, attempts FROM {subscription_queue} WHERE LOWER(email) = ?', [$email]),
+            // `remove:N` (a removal from an earlier mailing service) is a removal to the person
+            'sync' => array_map(fn (array $r): array => ['action' => explode(':', (string) $r['action'])[0]] + $r,
+                $db->all('SELECT action, created_at, attempts FROM {subscription_queue} WHERE LOWER(email) = ?', [$email])),
             'mail' => $db->all('SELECT mail_id, subject, created_at, sent_at FROM {mail} WHERE LOWER(recipient) = ? ORDER BY mail_id', [$email]),
             'testimonials' => $db->all('SELECT id, enquiry_id, created_at, used_at, item_id, consent FROM {form_links} WHERE LOWER(email) = ? ORDER BY id', [$email]),
             'bookings' => $bookings,
