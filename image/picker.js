@@ -18,7 +18,8 @@
 	var SCRIPT = document.querySelector('script[data-admin-url]');
 	if (!SCRIPT) { return; }
 	var GALLERY = SCRIPT.getAttribute('data-admin-url') + '/media';
-	var CSRF = (document.querySelector('input[name="_csrf"]') || {}).value || '';
+	// read at each use: image/admin-account.js puts in the current token after a new sign-in
+	var csrf = function () { return (document.querySelector('input[name="_csrf"]') || {}).value || ''; };
 	var NEWS_ID = (document.querySelector('form[data-draft] input[name="news_id"]') || {}).value || ''; // public id of the news item ('' = a new one)
 	var PAGE = 60; // files per page of the listing
 
@@ -240,7 +241,7 @@
 		if (o.editable === false) { return done(used); } // not the person's file: nothing is posted
 		// the description goes to Media first, so every place that uses the image has it; a failure never keeps the image from being inserted
 		var data = new FormData();
-		data.append('_csrf', CSRF); data.append('media_id', o.id); data.append('name', typed);
+		data.append('_csrf', csrf()); data.append('media_id', o.id); data.append('name', typed);
 		fetch(GALLERY + '/save_caption', { method: 'POST', body: data, credentials: 'same-origin' })
 			.then(function (r) { return r.json(); })
 			.then(function (j) { if (j.ok) { o.name = typed; } })

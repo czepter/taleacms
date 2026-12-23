@@ -118,7 +118,7 @@ final class BuilderConflictsTest extends SiteTestCase
         $refused = $this->site()->admin()->post('/admin.php?module=pages&action=build_save&id=' . $this->pagePublicId(), ['_csrf' => $old, 'build' => '{"v":1,"children":[]}']);
         $this->assertSame(400, $refused->status, 'a token of the ended session stays refused');
         $this->assertSame('form-token', $refused->headers['x-talea-refused'] ?? null);
-        $this->assertStringContainsString('The form has expired', $refused->body);
+        $this->assertStringContainsString('Nothing was saved', $refused->body);
         $this->assertSame($draft, $this->site()->value('SELECT build_draft FROM tl_pages WHERE slug = ?', ['about-us']), 'and nothing was done');
     }
 

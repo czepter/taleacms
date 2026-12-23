@@ -256,6 +256,192 @@ final class AgentJournalUndoTest extends DatabaseTestCase
         $this->assertTrue($this->exists('pages', $page));
     }
 
+    /** @return array<string, mixed> the whole row, to compare byte for byte */
+    private function full(string $table, int $id): array
+    {
+        return (array) $this->db()->one('SELECT * FROM {' . $table . '} WHERE ' . Db::PRIMARY_KEYS[$table] . ' = ?', [$id]);
+    }
+
+    private function column(string $table, int $id, string $column): mixed
+    {
+        return $this->full($table, $id)[$column] ?? null;
+    }
+
+    /** @return array{table: string, key: string, reason: string} */
+    private static function left(string $table, string $key, string $reason): array
+    {
+        return ['table' => $table, 'key' => $key, 'reason' => $reason];
+    }
+
+    /** @return array<string, array{0: bool}> */
+    public static function forced(): array
+    {
+        return ['without force' => [false], 'with force' => [true]];
+    }
+
+    #[DataProvider('forced')]
+    public function testAPersonsCategoryAtTheAddressOfADeletedOneIsNotOverwritten(bool $force): void
+    {
+        $slug = self::unique('events');
+        $old = self::insert($this->db(), 'categories', ['slug' => $slug]);
+        $public = $this->db()->publicId('categories', $old);
+        $page = self::insert($this->db(), 'pages', ['title' => 'First']);
+        $session = $this->claude(function (Db $db) use ($old, $page): void {
+            $db->delete('categories', ['category_id' => $old]);
+            $db->update('pages', ['title' => 'Claude'], ['page_id' => $page]);
+        });
+        $persons = self::insert($this->db(), 'categories', ['slug' => $slug, 'name' => 'Person']);
+        $before = $this->full('categories', $persons);
+
+        $result = $this->undo($session, $force);
+
+        $this->assertSame($before, $this->full('categories', $persons));
+        $this->assertSame([self::left('categories', $public, AgentJournal::ADDRESS_TAKEN)], $result['conflicts']);
+        $this->assertSame([1, 'First', false], [$result['restored'], $this->column('pages', $page, 'title'), $this->exists('categories', $old)]);
+    }
+
+    public function testASecondUndoPutsTheRowBackOnceTheAddressIsFree(): void
+    {
+        $slug = self::unique('events');
+        $old = self::insert($this->db(), 'categories', ['slug' => $slug]);
+        $session = $this->claude(fn (Db $db) => $db->delete('categories', ['category_id' => $old]));
+        $persons = self::insert($this->db(), 'categories', ['slug' => $slug]);
+        $this->undo($session);
+        $this->db()->update('categories', ['slug' => $slug . '-person'], ['category_id' => $persons]);
+
+        $result = $this->undo($session);
+
+        $this->assertSame([[], 1, $slug], [$result['conflicts'], $result['restored'], $this->column('categories', $old, 'slug')]);
+        $this->assertSame(0, (int) $this->row($session)['rows_left']);
+    }
+
+    #[DataProvider('forced')]
+    public function testARenamedPageStaysWhenAPersonsPageTookItsOldAddress(bool $force): void
+    {
+        $slug = self::unique('about');
+        $page = self::insert($this->db(), 'pages', ['slug' => $slug]);
+        $other = self::insert($this->db(), 'pages', ['title' => 'First']);
+        $session = $this->claude(function (Db $db) use ($page, $other, $slug): void {
+            $db->update('pages', ['title' => 'Claude'], ['page_id' => $other]);
+            $db->update('pages', ['slug' => $slug . '-new'], ['page_id' => $page]);
+        });
+        $persons = self::insert($this->db(), 'pages', ['slug' => $slug]);
+        $before = [$this->full('pages', $page), $this->full('pages', $persons)];
+
+        $result = $this->undo($session, $force);
+
+        $this->assertSame($before, [$this->full('pages', $page), $this->full('pages', $persons)]);
+        $this->assertSame([self::left('pages', $this->db()->publicId('pages', $page), AgentJournal::ADDRESS_TAKEN)], $result['conflicts']);
+        $this->assertSame([1, 'First'], [$result['restored'], $this->column('pages', $other, 'title')]);
+    }
+
+    public function testAPersonsRedirectFromTheSameAddressIsNotOverwritten(): void
+    {
+        $path = self::unique('old');
+        $redirect = fn (string $to): int => $this->db()->insert('redirects', ['from_path' => $path, 'to_path' => $to, 'created_at' => date('Y-m-d H:i:s')]);
+        $old = $redirect('claude');
+        $public = $this->db()->publicId('redirects', $old);
+        $session = $this->claude(fn (Db $db) => $db->delete('redirects', ['redirect_id' => $old]));
+        $persons = $redirect('person');
+        $before = $this->full('redirects', $persons);
+
+        $result = $this->undo($session, true);
+
+        $this->assertSame($before, $this->full('redirects', $persons));
+        $this->assertSame([[self::left('redirects', $public, AgentJournal::ADDRESS_TAKEN)], 0], [$result['conflicts'], $result['restored']]);
+    }
+
+    /** @return array<string, array{0: bool}> */
+    public static function chainOrders(): array
+    {
+        return ['the freed address first' => [false], 'the taken address first' => [true]];
+    }
+
+    #[DataProvider('chainOrders')]
+    public function testAChainOfAddressesInOneSessionGoesBackInEitherOrder(bool $blockedFirst): void
+    {
+        [$a, $b] = [self::unique('a'), self::unique('x')];
+        $first = self::insert($this->db(), 'pages', ['slug' => $a]);
+        $second = self::insert($this->db(), 'pages', ['slug' => $b]);
+        $session = $this->claude(function (Db $db) use ($first, $second, $a, $blockedFirst): void {
+            if ($blockedFirst) { // the second page is touched first, so the first one is written back before its address is free
+                $db->update('pages', ['title' => 'Claude'], ['page_id' => $second]);
+            }
+            $db->update('pages', ['slug' => $a . '-moved'], ['page_id' => $first]);
+            $db->update('pages', ['slug' => $a], ['page_id' => $second]);
+        });
+
+        $result = $this->undo($session);
+
+        $this->assertSame([[], 2], [$result['conflicts'], $result['restored']]);
+        $this->assertSame([$a, $b], [$this->column('pages', $first, 'slug'), $this->column('pages', $second, 'slug')]);
+    }
+
+    public function testASwapOfTwoAddressesStaysAndIsReported(): void
+    {
+        [$a, $b] = [self::unique('a'), self::unique('b')];
+        $first = self::insert($this->db(), 'pages', ['slug' => $a]);
+        $second = self::insert($this->db(), 'pages', ['slug' => $b]);
+        $session = $this->claude(function (Db $db) use ($first, $second, $a, $b): void {
+            $db->update('pages', ['slug' => $a . '-tmp'], ['page_id' => $first]);
+            $db->update('pages', ['slug' => $a], ['page_id' => $second]);
+            $db->update('pages', ['slug' => $b], ['page_id' => $first]);
+        });
+        $before = [$this->full('pages', $first), $this->full('pages', $second)];
+
+        $result = $this->undo($session, true);
+
+        $this->assertSame($before, [$this->full('pages', $first), $this->full('pages', $second)]);
+        $this->assertSame([AgentJournal::ADDRESS_TAKEN, AgentJournal::ADDRESS_TAKEN], array_column($result['conflicts'], 'reason'));
+        $this->assertSame(0, $result['restored']);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function orphans(): array
+    {
+        return ['news of a deleted category' => ['news'], 'item of a deleted collection' => ['collection_items']];
+    }
+
+    #[DataProvider('orphans')]
+    public function testARowWhoseParentIsGoneStaysAndTheRestIsUndone(string $table): void
+    {
+        [$parentTable, $column] = $table === 'news' ? ['categories', 'category_id'] : ['collections', 'collection_id'];
+        $parent = self::insert($this->db(), $parentTable, []);
+        $id = self::insert($this->db(), $table, [$column => $parent]);
+        $public = $this->db()->publicId($table, $id);
+        $page = self::insert($this->db(), 'pages', ['title' => 'First']);
+        $session = $this->claude(function (Db $db) use ($table, $id, $page): void {
+            $db->update('pages', ['title' => 'Claude'], ['page_id' => $page]);
+            $db->delete($table, [Db::PRIMARY_KEYS[$table] => $id]);
+        });
+        $this->db()->delete($parentTable, [Db::PRIMARY_KEYS[$parentTable] => $parent]);
+
+        $result = $this->undo($session, true);
+
+        $this->assertSame([self::left($table, $public, AgentJournal::REFUSED)], $result['conflicts']);
+        $this->assertSame([1, 'First', false], [$result['restored'], $this->column('pages', $page, 'title'), $this->exists($table, $id)]);
+    }
+
+    public function testAnErrorThatRefusesNoRowStillUndoesNothing(): void
+    {
+        [$first, $second] = [self::insert($this->db(), 'pages', ['title' => 'First']), self::insert($this->db(), 'pages', ['title' => 'Second'])];
+        $session = $this->claude(function (Db $db) use ($first, $second): void {
+            $db->update('pages', ['title' => 'Claude 1'], ['page_id' => $first]);
+            $db->update('pages', ['title' => 'Claude 2'], ['page_id' => $second]);
+        });
+        $entry = $this->db()->one('SELECT id, before_row FROM {agent_journal} WHERE session_id = ? ORDER BY id LIMIT 1', [$session]);
+        $this->db()->update('agent_journal', ['before_row' => (string) json_encode((array) json_decode((string) $entry['before_row'], true) + ['nope' => 1])], ['id' => $entry['id']]);
+
+        try {
+            $this->undo($session, true);
+            $this->fail('the error must come through');
+        } catch (\PDOException) {
+        }
+
+        $this->assertSame(['Claude 1', 'Claude 2'], [$this->column('pages', $first, 'title'), $this->column('pages', $second, 'title')]);
+        $this->assertNull($this->row($session)['undone_at']);
+    }
+
     public function testASessionUndoneByAnOlderVersionStaysClosed(): void
     {
         $page = self::insert($this->db(), 'pages', ['title' => 'First']);

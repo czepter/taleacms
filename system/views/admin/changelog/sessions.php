@@ -13,10 +13,12 @@
 <p><?= e(t('Changes one Claude connection makes in a row (with less than %d minutes between them) form a session. Undo puts back everything the session changed – pages, builds and drafts, news, collection items, menus, settings, the look – as it was before. Sessions are kept %d days.', Talea\Core\AgentJournal::SESSION_GAP, Talea\Core\AgentJournal::JOURNAL_DAYS)) ?></p>
 <?php if ($result !== null && ($result['conflicts'] !== [] || $result['untracked'] !== [])): ?>
 <div class="notice error" role="alert">
-<?php foreach ([Talea\Core\AgentJournal::CHANGED, Talea\Core\AgentJournal::IN_USE, Talea\Core\AgentJournal::CHANGED_SINCE_UNDO] as $reason): ?>
+<?php foreach ([Talea\Core\AgentJournal::CHANGED, Talea\Core\AgentJournal::IN_USE, Talea\Core\AgentJournal::ADDRESS_TAKEN, Talea\Core\AgentJournal::REFUSED, Talea\Core\AgentJournal::CHANGED_SINCE_UNDO] as $reason): ?>
 <?php if (($group = array_values(array_filter($result['conflicts'], fn (array $c): bool => $c['reason'] === $reason))) !== []): ?>
 <p><?= e(match ($reason) {
 	Talea\Core\AgentJournal::IN_USE => t('%d rows were left because other content depends on them. Remove or move that content first, then undo again.', count($group)),
+	Talea\Core\AgentJournal::ADDRESS_TAKEN => t('%d rows were left because something else uses their address or name now. Change that address first, then undo again.', count($group)),
+	Talea\Core\AgentJournal::REFUSED => t('%d rows were left because the database refused them, for example because what they belonged to no longer exists.', count($group)),
 	Talea\Core\AgentJournal::CHANGED_SINCE_UNDO => t('%d rows were changed after the previous undo and stay as they are for good. Check them by hand.', count($group)),
 	default => t('%d rows were changed after the session (by a person or another session) and were left as they are. Undo again with “Also overwrite later changes” to put them back too.', count($group)),
 }) ?></p>

@@ -313,7 +313,7 @@ final class Kernel
         }
         if ($request->isPost() && !$app->session->csrfValid($request)) {
             return $this->page('Invalid request', $app->view->render('admin/error', ['app' => $app,
-                'text' => 'The form has expired. Go back, reload the page and submit it again.',
+                'text' => 'Nothing was saved. Go back and copy what you wrote before you reload the page. Then send it again.',
             ]), 400)->withHeader('X-Talea-Refused', 'form-token'); // nothing was done: a script may send it again with a new token
         }
 

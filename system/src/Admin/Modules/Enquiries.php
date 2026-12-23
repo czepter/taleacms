@@ -170,6 +170,9 @@ final class Enquiries extends Module
                 $who = $this->idParam('assigned_to', 'users');
                 $this->db->update('enquiries', ['note' => mb_substr(trim($this->request->post('note')), 0, 5000),
                     'assigned_to' => $who > 0 && isset($this->listAssignees((int) $this->db->value('SELECT assigned_to FROM {enquiries} WHERE enquiry_id = ?', [$id]))[$this->publicId($who, 'users')]) ? $who : null], ['enquiry_id' => $id]);
+                if (!$this->request->postBool('autosave')) {
+                    $this->app->session->noteKept('saved', 'enquiry:' . $this->publicId($id));
+                }
             }
         }
 
@@ -245,6 +248,10 @@ final class Enquiries extends Module
         $reply = $this->db->byPublicId('saved_replies', $this->request->post('reply'));
         if ($this->request->isPost() && $enquiry !== null && $reply !== null) {
             $this->db->update('enquiries', ['suggested_reply' => mb_substr(\Talea\Core\SavedReplies::fill((string) $reply['body'], \Talea\Core\SavedReplies::valuesFor($this->app->settings(), $enquiry)), 0, 5000)], ['enquiry_id' => $id]);
+        }
+
+        if ($reply !== null) {
+            $this->app->session->noteKept('replaced', 'enquiry:' . $this->publicId($id) . ':suggested_reply');
         }
 
         return $this->back($reply !== null ? 'The saved reply is in the drafted reply. Read it, then reply by e-mail.' : 'The saved reply does not exist.', 'detail', ['id' => $this->publicId($id)], $reply !== null ? 'ok' : 'error');

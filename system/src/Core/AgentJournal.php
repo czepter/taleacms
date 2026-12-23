@@ -11,7 +11,10 @@ namespace Talea\Core;
  * can take a whole session back in one step.
  *
  *  - Undo restores, in reverse order, every row the session touched to its state before the session: rows it created are
- *    deleted, rows it changed or deleted are written back (an upsert – never REPLACE, which would cascade-delete children).
+ *    deleted, rows it changed or deleted are written back by their primary key (an update or an insert – never an upsert, which
+ *    on MySQL also hits a row with the same unique address, never REPLACE, which would cascade-delete children).
+ *  - A write the database refuses (the address is used by another row by now, the parent is gone) leaves that row, also when
+ *    forced, and the rest is undone; refused rows are tried again as long as others still move (a chain of addresses).
  *  - A row someone changed after the session (a person in the admin, another session) is a conflict: it is left alone and
  *    reported, unless the undo is forced.
  *  - A row the session created that other content depends on now (DEPENDENTS) stays, also when forced.
@@ -50,6 +53,10 @@ final class AgentJournal
     public const string IN_USE = 'other content depends on it';
 
     public const string CHANGED_SINCE_UNDO = 'changed after the previous undo';
+
+    public const string ADDRESS_TAKEN = 'its address or name is used by another row';
+
+    public const string REFUSED = 'the database refused it, for example because what it belonged to no longer exists';
 
     public const string CONSENT_PERIOD = 'a shorter cookies_log_months deletes consent records, so an administrator undoes it in the administration';
 
@@ -292,14 +299,14 @@ final class AgentJournal
         $db->transaction(function (Db $host) use ($rows, $sessionId, $force, $keepConsentPeriod, &$result): void {
             // a row is written back on the site it was changed on (same connection)
             $site = fn (array $row): Db => $host->forSite($row['prefix'] === '' ? $host->ownerPrefix : $row['prefix']);
-            // newest first; a row in use waits while others still move (its child may have been there before it)
+            // newest first; a row in use or refused waits while others still move (its child or its old address may still be there)
             $waiting = array_reverse($rows, true);
             $left = [];
             do {
                 $tried = count($waiting);
                 foreach ($waiting as $id => $row) {
                     $left[$id] = self::putBack($site($row), $row, $force, $keepConsentPeriod, $result);
-                    if ($left[$id] !== self::IN_USE) {
+                    if (!in_array($left[$id], [self::IN_USE, self::ADDRESS_TAKEN, self::REFUSED], true)) {
                         unset($waiting[$id]);
                     }
                 }
@@ -333,8 +340,7 @@ final class AgentJournal
     }
 
     /**
-     * Takes one row back to its state before the session, or says why it stays (CHANGED, IN_USE, CHANGED_SINCE_UNDO,
-     * CONSENT_PERIOD).
+     * Takes one row back to its state before the session, or says why it stays (the reason constants).
      *
      * @param array<string, mixed> $row of undo()
      * @param array<string, mixed> $result the counters of undo()
@@ -356,14 +362,34 @@ final class AgentJournal
                 if (self::inUse($db, $row)) {
                     return self::IN_USE;
                 }
-                $db->delete($row['table'], $row['key']);
+                try {
+                    $db->savepoint(fn (): int => $db->delete($row['table'], $row['key']));
+                } catch (\PDOException $e) {
+                    return Db::isRefusedRow($e) ? self::IN_USE : throw $e;
+                }
                 $result['removed']++;
             }
 
             return null;
         }
         $before = array_intersect_key($current ?? [], array_flip(self::VOLATILE[$row['table']] ?? [])) + (array) json_decode((string) $row['before'], true);
-        $db->upsert($row['table'], $before, $db->primaryKey($row['table']));
+        // by the primary key only: another row may use the same address or name now, and that one is not ours to write
+        $values = array_diff_key($before, $row['key']);
+        try {
+            $db->savepoint(function () use ($db, $row, $current, $before, $values): void {
+                if ($current === null) {
+                    $db->insert($row['table'], $before);
+                } elseif ($values !== []) {
+                    $db->update($row['table'], $values, $row['key']);
+                }
+            });
+        } catch (\PDOException $e) {
+            if (!Db::isRefusedRow($e)) {
+                throw $e;
+            }
+
+            return Db::isDuplicate($e) ? self::ADDRESS_TAKEN : self::REFUSED;
+        }
         $result['restored']++;
 
         return null;
