@@ -154,7 +154,7 @@ $pageLink = $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank"
 	<span class="help"><?= e(t('Talea never sends the draft by itself. Read it, then reply by e-mail.')) ?></span>
 </div>
 <?php if ($savedReplies !== [] && !$anonymised): ?>
-<form class="enquiry-after" method="post" action="<?= e($module->url('reply_use')) ?>"<?= trim((string) ($p['suggested_reply'] ?? '')) !== '' ? ' data-confirm="' . e(t('Replace the drafted reply with the saved reply?')) . '"' : '' ?>><?= $csrf ?><input type="hidden" name="id" value="<?= e($p['public_id']) ?>">
+<form class="enquiry-after" method="post" action="<?= e($module->url('reply_use')) ?>" data-replaces-draft<?= trim((string) ($p['suggested_reply'] ?? '')) !== '' ? ' data-confirm="' . e(t('Replace the drafted reply with the saved reply?')) . '"' : '' ?>><?= $csrf ?><input type="hidden" name="id" value="<?= e($p['public_id']) ?>">
 	<label for="saved-reply"><?= e(t('Saved reply')) ?></label>
 	<select id="saved-reply" name="reply">
 <?php foreach ($savedReplies as $reply): ?>
@@ -186,7 +186,7 @@ $pageLink = $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank"
 </div>
 <?php endif ?>
 </div>
-<form class="enquiry-side" id="enquiry-handling" method="post" action="<?= e($module->url('triage')) ?>" data-autosave>
+<form class="enquiry-side" id="enquiry-handling" method="post" action="<?= e($module->url('triage')) ?>" data-autosave data-keep-text="enquiry:<?= e($p['public_id']) ?>" data-keep-fields="note suggested_reply">
 	<?= $csrf ?><input type="hidden" name="id" value="<?= e($p['public_id']) ?>">
 	<div class="enquiry-side-head"><h2><?= e(t('Handling')) ?></h2><span class="small-text" data-autosave-state aria-live="polite"></span></div>
 	<div class="enquiry-field"><span class="enquiry-field-head"><label for="category"><?= e(t('Kind')) ?></label><?php if ($app->auth()->isAdmin()): ?><a href="<?= e($app->url('admin.php?module=settings&tab=enquiries#kinds')) ?>"><?= e(t('Edit kinds')) ?></a><?php endif ?></span>

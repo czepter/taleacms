@@ -185,6 +185,8 @@ function refreshToken() {
 		if (!j.csrf) { return false; }
 		if (j.user !== D.account) { return 'other'; }
 		csrf = j.csrf;
+		const field = document.querySelector('input[name="_csrf"]');
+		if (field) { field.value = csrf; } // image/editor.js and picker.js read it there
 		return true;
 	}).catch(() => false);
 }

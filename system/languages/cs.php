@@ -2357,7 +2357,6 @@ Odkaz platí %d dní.
     'The form adds to a collection that does not exist.' => 'Formulář přidává do kolekce, která neexistuje.',
     'The form could not be verified. Reload the page and try again.' => 'Formulář se nepodařilo ověřit. Obnovte stránku a zkuste to znovu.',
     'The form fills “%s”, which is not a field of the collection “%s”.' => 'Formulář vyplňuje „%s“, což není pole kolekce „%s“.',
-    'The form has expired. Go back, reload the page and submit it again.' => 'Platnost formuláře vypršela. Vraťte se zpět, obnovte stránku a odešlete jej znovu.',
     'The form has expired. Reload the page and try again.' => 'Platnost formuláře vypršela. Obnovte stránku a zkuste to znovu.',
     'The form offers options the collection field “%s” does not have: %s. A visitor who picks one is asked to choose again.' => 'Formulář nabízí možnosti, které pole kolekce „%s“ nemá: %s. Kdo některou zvolí, bude požádán o novou volbu.',
     'The form was sent before we could check that a person is sending it. Please wait a moment and send it again.' => 'Formulář odešel dřív, než jsme stihli ověřit, že ho posílá člověk. Počkejte prosím chvilku a odešlete ho znovu.',

@@ -301,7 +301,8 @@
 		var changed = form.hasAttribute('data-unsaved-changed');
 		form.addEventListener('input', function () { changed = true; });
 		form.addEventListener('change', function () { changed = true; });
-		form.addEventListener('submit', function () { changed = false; });
+		// on window, after every other submit handler: a form held back (a confirmation, a check of the sign-in) is still unsaved
+		window.addEventListener('submit', function (e) { if (e.target === form && !e.defaultPrevented) { changed = false; } });
 		// fields outside the form that belong to it by form="…" (the Order column of collection items): their events do not reach it
 		Array.prototype.forEach.call(form.elements, function (field) {
 			if (!form.contains(field)) { field.addEventListener('input', function () { changed = true; }); }
@@ -451,28 +452,53 @@
 	// A form that saves itself (data-autosave, the handling of an enquiry): sent a moment after a change, its button hidden.
 	// Fields outside the form (form="…") count too. A failed save brings the button back and says so.
 	document.querySelectorAll('form[data-autosave]').forEach(function (form) {
-		var state = form.querySelector('[data-autosave-state]'), timer = null;
+		var state = form.querySelector('[data-autosave-state]'), timer = null, unsent = false;
 		var show = function (text) { if (state) { state.textContent = text; } };
+		var content = function () {
+			var data = new FormData(form);
+			data.append('autosave', '1'); // the server says nothing about kept text for a save the page watches itself
+			return data;
+		};
 		var save = function () {
 			timer = null;
+			unsent = false;
 			show(T('Saving…'));
-			fetch(form.action, { method: 'POST', body: new FormData(form), credentials: 'same-origin' })
+			var data = content();
+			window.taleaPost(form.action, data)
 				.then(function (r) {
-					// the answer is the detail again (back() redirects there); anything else, e.g. the sign-in, did not save
-					if (!r.ok || r.url.indexOf('action=detail') < 0) { throw new Error('not saved'); }
+					// the answer is the detail again (back() redirects there); anything else did not save
+					if (!r.ok || new URL(r.url).pathname.indexOf('/detail/') < 0) { throw new Error('not saved'); }
 					show(T('Saved automatically.'));
+					form.dispatchEvent(new CustomEvent('talea:saved', { bubbles: true, detail: data }));
 				})
-				.catch(function () { show(T('Saving failed.')); form.classList.remove('autosaving'); });
+				.catch(function (e) {
+					if (!e.account || e.account === 'unknown') { show(T('Saving failed.')); form.classList.remove('autosaving'); return; }
+					unsent = true;
+					if (e.account === 'other') { show(T('Not saved: another account is signed in.')); return; }
+					show(T('Not saved: you are signed out. Your text stays here and is saved after you sign in again.') + ' ');
+					var link = document.createElement('a');
+					link.href = document.documentElement.dataset.adminUrl;
+					link.target = '_blank';
+					link.rel = 'noopener';
+					link.textContent = T('Sign in in a new tab');
+					if (state) { state.appendChild(link); }
+				});
 		};
+		document.addEventListener('talea:signed-in', function () { if (unsent) { save(); } });
 		var later = function (e, delay) {
 			if (e.target.form !== form) { return; }
 			clearTimeout(timer);
 			timer = setTimeout(save, delay);
 		};
 		form.classList.add('autosaving');
+		// a form that replaces the drafted reply (data-replaces-draft) goes out: a waiting save would put the old draft back over it
+		// after the page is left. The note that waited is kept by the browser (image/admin-account.js) and saved on the next page.
+		window.addEventListener('submit', function (e) {
+			if (!e.defaultPrevented && e.target.hasAttribute('data-replaces-draft')) { clearTimeout(timer); timer = null; }
+		});
 		// leaving the page while a change waits: it still goes out
 		window.addEventListener('pagehide', function () {
-			if (timer !== null) { clearTimeout(timer); timer = null; fetch(form.action, { method: 'POST', body: new FormData(form), credentials: 'same-origin', keepalive: true }); }
+			if (timer !== null) { clearTimeout(timer); timer = null; fetch(form.action, { method: 'POST', body: content(), credentials: 'same-origin', keepalive: true }); }
 		});
 		document.addEventListener('change', function (e) { later(e, 200); });
 		document.addEventListener('input', function (e) { if (e.target.tagName === 'TEXTAREA') { later(e, 1200); } });
@@ -563,7 +589,7 @@
 			data.append('name', field.value);
 			field.classList.remove('error');
 			if (mark) { mark.remove(); mark = null; }
-			fetch(field.getAttribute('data-address'), { method: 'POST', body: data, credentials: 'same-origin' })
+			window.taleaPost(field.getAttribute('data-address'), data)
 				.then(function (r) { return r.json(); })
 				.then(function (j) {
 					if (!j.ok) { throw new Error(j.error); }
@@ -574,7 +600,14 @@
 					mark.textContent = '\u2713 ' + T('Saved');
 					field.after(mark);
 				})
-				.catch(function () { field.value = previous; field.classList.add('error'); });
+				.catch(function (e) {
+					field.classList.add('error');
+					if (e.account !== 'signed-out' && e.account !== 'other') { field.value = previous; return; }
+					mark = document.createElement('span');
+					mark.setAttribute('role', 'status');
+					mark.textContent = e.account === 'other' ? T('Not saved: another account is signed in.') : T('Not saved: you are signed out.');
+					field.after(mark);
+				});
 		});
 	});
 	// Media: "Find a folder" hides the folders of the tree that do not match, but keeps the ancestors of a match (closed branches open while filtering)
@@ -590,12 +623,6 @@
 			});
 		});
 	});
-	// the sign-in is kept alive while the admin is open (otherwise after inactivity a form submit would fail and unsaved text would be lost)
-	if (document.querySelector('form[method="post"]')) {
-		setInterval(function () {
-			if (document.visibilityState === 'visible') { fetch(document.documentElement.dataset.adminUrl + '/token', { credentials: 'same-origin' }).catch(function () { /* offline: nothing */ }); }
-		}, 10 * 60 * 1000);
-	}
 	// a success message confirmed the save: unsaved copies of submitted forms (image/editor.js) are no longer needed
 	if (document.querySelector('.notice-ok')) {
 		try {
