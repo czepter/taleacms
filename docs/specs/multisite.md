@@ -219,6 +219,13 @@ Decisions of the night build, marked **Proposed** for the owner's review. Needs 
   `Antispam::visitorKey`, i.e. REMOTE_ADDR or the address behind `TALEA_TRUSTED_PROXIES`/Cloudflare, an IPv6 address by its /64). A claim from another
   network is refused and does not use the token up. Behind a CDN whose edge address changes between two requests of the same person, set
   `TALEA_TRUSTED_PROXIES` so the visitor's own address counts.
+- **"Stay signed in" goes along.** The `tl_remember` cookie is host-only, so a switch hands the right over: when the asking browser holds a
+  valid one of the signed-in account (`Auth::rememberGrant`), the token row keeps its expiry (UTC, the sites may differ in time zone) and
+  the account's fingerprint (`handoff_tokens.remember`, never in the address). The target sets a token and cookie of its own with that expiry,
+  never a later one (`Auth::signInFromHandoff`), keeps one it already has that lasts at least as long, and sets nothing when the password or
+  second factor changed between asking and claiming. It is one more row in `user_remember_tokens`, so it ends like any other (sign-out on
+  that host, a new password, a second-factor change, "stay signed in" ended elsewhere, a blocked account) and counts as another device in
+  My account. Operators never get one.
 - **The operator's session in a client** also depends on the operator's password: the session keeps a fingerprint of the operator's password in owner 1
   (`Owners::operatorFingerprint`), compared on every request, so a new password of the operator ends it; turning two-factor sign-in on or off, removing a
   passkey, an administrator's 2FA reset or "end stay signed in" of the operator remove the operator's rows in the clients (`Auth::forgetOtherDevices` →
