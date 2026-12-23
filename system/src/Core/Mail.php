@@ -18,7 +18,7 @@ final class Mail
     public static string $error = '';
 
     /**
-     * The SMTP server refused the message or a recipient for good (a 5xx reply after MAIL FROM, e.g. a spam filter's
+     * The SMTP server refused the message, the sender or every recipient for good (a 5xx reply after MAIL FROM, e.g. a spam filter's
      * "550 5.7.1"): another attempt would get the same answer, so it is not retried.
      */
     public static bool $refused = false;
@@ -29,6 +29,12 @@ final class Mail
      * (Core\Mailing writes the address to the suppression list only when the server accepted other mail meanwhile).
      */
     public static bool $bounced = false;
+
+    /**
+     * The last message went out, but not to everyone: "refused addresses – the server's reply" of the recipients refused for good ('' = all
+     * accepted). It goes to the mail log (error) and never into an event.
+     */
+    public static string $partial = '';
 
     /** The code of the last SMTP reply (0 = none yet). */
     private static int $code = 0;
@@ -58,18 +64,22 @@ final class Mail
         }
         $ok = self::deliver($siteSettings, $recipient, $subject, $text, $html, $headers);
         $error = self::$error;
+        $partial = self::$partial;
         $refused = self::$refused && $queueOnFailure; // a refused test e-mail is answered on the spot, not in the problem log
         $queueOnFailure = $queueOnFailure && !self::$refused;
         try {
             $id = $siteSettings->db()->insert('mail', [
                 'recipient' => mb_substr($recipient, 0, 190), 'subject' => mb_substr($subject, 0, 255), 'created_at' => date('Y-m-d H:i:s'), 'attempts' => 1,
-                'sent_at' => $ok ? date('Y-m-d H:i:s') : null, 'error' => mb_substr($error, 0, 255),
+                'sent_at' => $ok ? date('Y-m-d H:i:s') : null, 'error' => mb_substr($ok ? $partial : $error, 0, 255),
                 'body' => $ok || !$queueOnFailure ? null : json_encode(['to' => $recipient, 'text' => $text, 'html' => $html, 'headers' => $headers], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
                 'next_attempt_at' => $ok || !$queueOnFailure ? null : date('Y-m-d H:i:s', time() + self::RETRY_DELAYS[0] * 60),
             ]);
             if ($refused) {
                 // refused for good: reported now, as the last failed attempt of a queued message is
                 Events::record($siteSettings->db(), 'mail.failed', 'error', mb_substr(t('E-mail “%s” could not be sent: %s', $subject, $error), 0, 255), ['mail' => $id]);
+            }
+            if ($partial !== '' && $queueOnFailure) {
+                self::recordPartial($siteSettings->db(), $subject, $id);
             }
             if (random_int(1, 50) === 1) {
                 $siteSettings->db()->run('DELETE FROM {mail} WHERE created_at < NOW() - INTERVAL 30 DAY');
@@ -110,7 +120,7 @@ final class Mail
             $siteSettings->db()->insert('mail', [
                 'recipient' => mb_substr($recipient, 0, 190), 'subject' => mb_substr($subject, 0, 255), 'created_at' => date('Y-m-d H:i:s'), 'attempts' => 0,
                 'sent_at' => null, 'error' => '', 'next_attempt_at' => date('Y-m-d H:i:s'),
-                'body' => json_encode(['text' => $text, 'html' => '', 'headers' => []], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+                'body' => json_encode(['to' => $recipient, 'text' => $text, 'html' => '', 'headers' => []], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
             ]);
             self::$pending = true;
         } catch (\Throwable $e) {
@@ -151,6 +161,18 @@ final class Mail
         return ['count' => $count, 'error' => is_array($data) && isset($data['mail']) ? (string) $db->value('SELECT error FROM {mail} WHERE mail_id = ?', [(int) $data['mail']]) : ''];
     }
 
+    /** Messages since $since that reached only some of their recipients (the event mail.recipient_refused, one per message). */
+    public static function partialSince(Db $db, string $since): int
+    {
+        return (int) $db->value("SELECT COUNT(*) FROM {events} WHERE type = 'mail.recipient_refused' AND created_at > ?", [$since]);
+    }
+
+    /** The subject only: neither the address nor the server's reply, which often quotes it (Core\Events). */
+    private static function recordPartial(Db $db, string $subject, int $id): void
+    {
+        Events::record($db, 'mail.recipient_refused', 'warning', mb_substr(t('E-mail “%s” did not reach every recipient, see Settings → Mail', $subject), 0, 255), ['mail' => $id]);
+    }
+
     /** Another attempt at messages waiting in the queue; called from background tasks. Returns the number sent. */
     public static function processQueue(Settings $siteSettings, int $maxCount = 10): int
     {
@@ -166,7 +188,10 @@ final class Mail
             }
             // 'to' keeps a list longer than the log column; messages queued before it have only the column
             if (self::deliver($siteSettings, (string) ($body['to'] ?? $z['recipient']), $z['subject'], (string) ($body['text'] ?? ''), (string) ($body['html'] ?? ''), (array) ($body['headers'] ?? []))) {
-                $db->update('mail', ['sent_at' => date('Y-m-d H:i:s'), 'body' => null, 'next_attempt_at' => null, 'error' => ''], ['mail_id' => $z['mail_id']]);
+                $db->update('mail', ['sent_at' => date('Y-m-d H:i:s'), 'body' => null, 'next_attempt_at' => null, 'error' => mb_substr(self::$partial, 0, 255)], ['mail_id' => $z['mail_id']]);
+                if (self::$partial !== '') {
+                    self::recordPartial($db, (string) $z['subject'], (int) $z['mail_id']);
+                }
                 $sent++;
             } else {
                 $end = self::$refused || !isset(self::RETRY_DELAYS[$attempt - 1]);
@@ -201,6 +226,7 @@ final class Mail
         self::$error = '';
         self::$refused = false;
         self::$bounced = false;
+        self::$partial = '';
         if (Demo::active()) {
             self::$error = 'Sending e-mail is switched off in the public demo.';
 
@@ -295,6 +321,9 @@ final class Mail
     }
 
     /**
+     * A recipient refused for good (5xx) is left out and the others get the message; when every one is, the first refusal is thrown. Any other
+     * failed reply or a lost connection throws before DATA: nobody got anything and the queue retries the whole list.
+     *
      * @param list<string> $recipients
      * @param list<string> $headers
      */
@@ -306,28 +335,51 @@ final class Mail
             self::statement('RSET', [250]);
         }
         self::statement('MAIL FROM:<' . $from . '>', [250]);
+        $refused = [];
+        $first = null;
+        $bounced = false;
+        $reply = '';
         foreach ($recipients as $recipient) {
-            self::refusable('RCPT TO:<' . $recipient . '>', [250, 251], null, true);
+            try {
+                self::statement('RCPT TO:<' . $recipient . '>', [250, 251]);
+            } catch (\RuntimeException $e) {
+                if (self::$code < 500 || self::$code > 599) {
+                    throw $e;
+                }
+                if ($first === null) {
+                    [$first, $bounced, $reply] = [$e, self::mailboxMissing(self::$code, self::$reply), trim((string) preg_replace('/\s+/', ' ', self::$reply))];
+                }
+                $refused[] = $recipient;
+            }
+        }
+        if ($first !== null && count($refused) === count($recipients)) {
+            self::$refused = true;
+            self::$bounced = $bounced;
+
+            throw $first;
         }
         self::statement('DATA', [354]);
         // a line starting with a dot gets the dot doubled, a lone dot ends the message
         $message = preg_replace('/^\./m', '..', implode("\r\n", $headers) . "\r\n\r\n" . $body) ?? '';
         self::refusable(rtrim($message, "\r\n") . "\r\n.", [250], t('the message'));
+        if ($refused !== []) {
+            // valid UTF-8 whatever the server wrote: a row the database refuses would stay in the queue and go out again
+            self::$partial = mb_scrub(implode(', ', $refused) . ' – ' . $reply, 'UTF-8');
+        }
     }
 
     /**
-     * A statement whose 5xx reply is final: an unknown mailbox, or a message the server's filter refused. The name is what
+     * A statement whose 5xx reply is final: a message the server's filter refused. The name is what
      * the error calls it (the message, not its first header).
      *
      * @param list<int> $expected
      */
-    private static function refusable(string $statement, array $expected, ?string $name = null, bool $recipient = false): void
+    private static function refusable(string $statement, array $expected, string $name): void
     {
         try {
             self::statement($statement, $expected, false, $name);
         } catch (\RuntimeException $e) {
             self::$refused = self::$code >= 500 && self::$code < 600;
-            self::$bounced = $recipient && self::mailboxMissing(self::$code, self::$reply); // a refused recipient, not a refused message
 
             throw $e;
         }

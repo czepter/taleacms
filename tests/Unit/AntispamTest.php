@@ -91,6 +91,56 @@ final class AntispamTest extends TestCase
         }
     }
 
+    /** The public site's limits: the /64 only for a visitor Cloudflare passed on, everybody else by the exact address as ever. */
+    public function testLimitKey(): void
+    {
+        $key = fn (string $setting, string $remote, ?string $cf = null): string => Antispam::limitKey(new \Talea\Core\Request([], [], ['REMOTE_ADDR' => $remote] + ($cf === null ? [] : ['HTTP_CF_CONNECTING_IP' => $cf])),
+            \Talea\Tests\Support\FakeSettings::site(['trusted_proxy' => $setting]));
+
+        $this->assertSame('198.51.100.7', $key('cloudflare', '172.70.1.2', '198.51.100.7'), 'through Cloudflare: the visitor');
+        $this->assertSame('2001:db8:1:2::/64', $key('cloudflare', '172.70.1.2', '2001:db8:1:2::9'), 'through Cloudflare over IPv6: the /64');
+        $this->assertSame('2001:db8:1:2::9', $key('cloudflare', '2001:db8:1:2::9'), 'direct IPv6: the full address');
+        $this->assertSame('203.0.113.50', $key('cloudflare', '203.0.113.50', '198.51.100.7'), 'a forged header');
+        $this->assertSame('172.70.1.2', $key('cloudflare', '172.70.1.2', 'junk'));
+        $this->assertSame('172.70.1.2', $key('', '172.70.1.2', '198.51.100.7'), 'without the setting');
+    }
+
+    /** A Cloudflare Tunnel: the peer is cloudflared, not Cloudflare, so only X-Forwarded-For of the trusted proxy can say who the visitor is. */
+    public function testCloudflareTunnel(): void
+    {
+        $server = ['REMOTE_ADDR' => '172.18.0.5', 'HTTP_X_FORWARDED_FOR' => '1.2.3.4, 198.51.100.7', 'HTTP_CF_CONNECTING_IP' => '198.51.100.7'];
+        $this->assertSame('172.18.0.5', Antispam::visitorIp($server, 'cloudflare'), 'the setting alone: everybody is cloudflared');
+        putenv('TALEA_TRUSTED_PROXIES=172.16.0.0/12');
+        try {
+            $this->assertSame(['198.51.100.7', '198.51.100.7'], [Antispam::visitorIp($server, 'cloudflare'), Antispam::visitorIp($server, '')], 'the right-most entry is the one Cloudflare added');
+        } finally {
+            putenv('TALEA_TRUSTED_PROXIES');
+        }
+    }
+
+    /**
+     * No new limit counts by Request::ip() (behind Cloudflare that is one address for everybody): every other use is listed here with
+     * its reason.
+     */
+    public function testNoLimitCountsByTheConnectionAddress(): void
+    {
+        $allowed = [
+            'Core/Antispam.php' => 2, // limitKey() itself: compares it and returns it for a visitor without Cloudflare
+            'Core/Captcha.php' => 1, // remoteip for the CAPTCHA provider, not a limit
+            'Core/Conversions.php' => 1, // the daily statistics fingerprint
+            'Front/Stats.php' => 1, // the daily statistics fingerprint
+        ];
+        $found = [];
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(TALEA_ROOT . '/system/src', \FilesystemIterator::SKIP_DOTS)) as $file) {
+            $count = preg_match_all('/->ip\(\)/', (string) file_get_contents($file->getPathname()));
+            if ($count > 0) {
+                $found[substr($file->getPathname(), strlen(TALEA_ROOT . '/system/src/'))] = $count;
+            }
+        }
+        ksort($found);
+        $this->assertSame($allowed, $found, 'count a public limit by Antispam::limitKey()');
+    }
+
     public function testScopedKey(): void
     {
         $site1 = new Db('sqlite::memory:', '', '', 'tl_', 'tl_', 'tl_');

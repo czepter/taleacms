@@ -37,13 +37,14 @@ final class Subscription
         if ($reason !== null) {
             return 'error';
         }
-        if ($antispam->count($r->ip(), 'subscribe', 0, 10) >= self::LIMIT) {
+        $visitor = Antispam::limitKey($r, $this->app->settings());
+        if ($antispam->count($visitor, 'subscribe', 0, 10) >= self::LIMIT) {
             return 'limit';
         }
         if (!\Talea\Core\Captcha::accepted($this->app->settings(), \Talea\Core\Captcha::verify($this->app->settings(), $r))) {
             return 'captcha';
         }
-        $antispam->write($r->ip(), 'subscribe', 0);
+        $antispam->write($visitor, 'subscribe', 0);
         $email = mb_strtolower(trim($r->post('email')));
         if (mb_strlen($email) > 190 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
             return 'error';

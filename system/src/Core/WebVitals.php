@@ -109,10 +109,11 @@ final class WebVitals
         }
         $db = $app->db();
         $antispam = new Antispam($db, $app->settings());
-        if ($antispam->count($request->ip(), 'vitals', 0, 60) >= 60) {
+        $visitor = Antispam::limitKey($request, $app->settings());
+        if ($antispam->count($visitor, 'vitals', 0, 60) >= 60) {
             return new Response('', 204);
         }
-        $antispam->write($request->ip(), 'vitals', 0);
+        $antispam->write($visitor, 'vitals', 0);
         // only pages the statistics have seen (the page view is counted before the beacon arrives) – no rows for made-up addresses
         if ((int) $db->value('SELECT COUNT(*) FROM {stats_pages} WHERE path = ? AND day >= CURRENT_DATE - INTERVAL 1 DAY', [$path]) === 0) {
             return new Response('', 204);

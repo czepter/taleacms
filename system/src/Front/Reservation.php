@@ -160,7 +160,8 @@ final class Reservation
         }
         $email = strtolower(trim($input['email']));
         $emailKey = Antispam::scopedKey($db, $email, true);
-        if ($antispam->count($r->ip(), 'reservation', 0, 60) >= self::LIMIT
+        $visitor = Antispam::limitKey($r, $this->app->settings());
+        if ($antispam->count($visitor, 'reservation', 0, 60) >= self::LIMIT
             || (filter_var($email, FILTER_VALIDATE_EMAIL) !== false && Antispam::tally($emailKey, 'reservation-email', 3600, false) >= self::PER_EMAIL)) {
             return $answer(Element::problem(['field' => 'form', 'reason' => 'limit'], $area, $contact) + ['reason' => 'limit'], 429);
         }
@@ -172,7 +173,7 @@ final class Reservation
             'note' => $input['note'], 'source' => 'web', 'page_path' => $back, 'language' => Language::siteColumn(), 'by' => 'customer']);
         switch ($result['result'] ?? '') {
             case 'ok':
-                $antispam->write($r->ip(), 'reservation', 0);
+                $antispam->write($visitor, 'reservation', 0);
                 Antispam::tally($emailKey, 'reservation-email', 3600);
 
                 return $this->created($json, $result['reservation'], $area, $posted);

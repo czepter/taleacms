@@ -209,11 +209,11 @@ final class AgentJournal
 
     /**
      * Takes a session back. Returns what happened: rows restored, rows of the session deleted, conflicts left alone (with
-     * table and key) and writes it could not follow.
+     * table and key) and writes it could not follow. $keepConsentPeriod (MCP): a shorter cookies_log_months is not put back.
      *
      * @return array{restored: int, removed: int, conflicts: list<array{table: string, key: array<string, mixed>}>, untracked: list<string>, undone: bool}
      */
-    public static function undo(App $app, int $sessionId, bool $force = false): array
+    public static function undo(App $app, int $sessionId, bool $force = false, bool $keepConsentPeriod = false): array
     {
         $db = $app->db();
         $session = $db->one('SELECT * FROM {agent_sessions} WHERE id = ?', [$sessionId]) ?? throw new \InvalidArgumentException('The session does not exist.');
@@ -237,13 +237,21 @@ final class AgentJournal
         // restoring the settings row can change the instructions for Claude: that change is recorded like any other (#149)
         $instructions = fn (): string => ClaudeInstructions::combine((string) ($db->value("SELECT value FROM {settings} WHERE name = 'claude_instructions'") ?? ''), Blueprint::claudeTexts($db));
         $instructionsBefore = $instructions();
-        $db->transaction(function (Db $host) use ($rows, $force, &$result): void {
+        $db->transaction(function (Db $host) use ($rows, $force, $keepConsentPeriod, &$result): void {
             foreach (array_reverse($rows) as $row) {
                 // a row is written back on the site it was changed on (same connection)
                 $db = $row['prefix'] === '' ? $host->forSite($host->ownerPrefix) : $host->forSite($row['prefix']);
                 $current = $db->one('SELECT * FROM {' . $row['table'] . '} WHERE ' . self::condition($db, array_keys($row['key'])), array_values($row['key']));
                 $expected = $row['after'] !== null ? json_decode((string) $row['after'], true) : null;
                 $volatile = array_flip(self::VOLATILE[$row['table']] ?? []);
+                if ($keepConsentPeriod && $row['table'] === 'settings' && ($row['key']['name'] ?? '') === 'cookies_log_months') {
+                    $months = fn (?array $r): int => (int) ($r['value'] ?? Settings::DEFAULTS['cookies_log_months']);
+                    if (Privacy::shortensConsentPeriod($months($current), $months($row['before'] === null ? null : (array) json_decode((string) $row['before'], true)))) {
+                        $result['conflicts'][] = ['table' => $row['table'], 'key' => $row['key']];
+
+                        continue;
+                    }
+                }
                 if (!$force && !self::same($current === null ? null : array_diff_key($current, $volatile), $expected === null ? null : array_diff_key($expected, $volatile))) {
                     $pk = Db::PRIMARY_KEYS[$row['table']] ?? null; // a row of a public-id table is named by its public id, never by the integer key
                     $result['conflicts'][] = ['table' => $row['table'], 'key' => $pk !== null && count($row['key']) === 1 && isset($row['key'][$pk]) ? $db->publicId($row['table'], (int) $row['key'][$pk]) : $row['key']];

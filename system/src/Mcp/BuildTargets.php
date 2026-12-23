@@ -107,6 +107,8 @@ trait BuildTargets
             $a['id'] = $this->savePage(null, ['title' => (string) ($a['title'] ?? '')])['id'];
         }
         $row = $db->one('SELECT * FROM {pages} WHERE page_id = ? AND deleted_at IS NULL', [(int) ($a['id'] ?? 0)]) ?? throw new \InvalidArgumentException('The page does not exist. Use list_pages.');
+        // an untouched draft of an older text is not what Claude reads, edits or publishes; a read-only connection writes nothing
+        $row = ($auth->connection()['access'] ?? '') === 'read' ? ['build_draft' => Publisher::currentDraft($row)] + $row : Publisher::followText($db, $row);
 
         return ['kind' => 'page', 'row' => $row, 'build' => $row['build'], 'draft' => $row['build_draft'], 'language' => Language::ofContent($siteSettings, $row['language']),
             'revision' => ['page_id' => (int) $row['page_id']]];
