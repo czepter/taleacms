@@ -1,6 +1,7 @@
 <?php
 /**
- * Form row "Language version" - only when the site has other languages (the Language versions extension).
+ * Form row "Language version" - only when the site has other languages (the Language versions extension) or the record is stored in
+ * a switched-off one.
  *
  * @var Talea\Core\App $app
  * @var string $value  current value of the jazyk column ('' = default language)
@@ -10,8 +11,9 @@
  */
 use Talea\Core\Language;
 
-$additional = Language::additional($app->settings());
-if ($additional === []) {
+$active = Language::additional($app->settings());
+$offered = Language::offered($app->settings(), $value);
+if ($offered === []) {
     return;
 }
 ?>
@@ -19,8 +21,8 @@ if ($additional === []) {
 	<label for="language"><?= e(t('Language version')) ?></label>
 	<div><select id="language" name="language">
 		<option value=""><?= e(Language::AVAILABLE[Language::defaults($app->settings())][0]) ?> (<?= e(t('default')) ?>)</option>
-<?php foreach ($additional as $code): ?>
-		<option value="<?= e($code) ?>"<?= $value === $code ? ' selected' : '' ?>><?= e(Language::AVAILABLE[$code][0]) ?> – /<?= e($code) ?>/</option>
+<?php foreach ($offered as $code): ?>
+		<option value="<?= e($code) ?>"<?= $value === $code ? ' selected' : '' ?>><?= e(Language::AVAILABLE[$code][0]) ?> – /<?= e($code) ?>/<?= in_array($code, $active, true) ? '' : ' (' . e(t('switched off')) . ')' ?></option>
 <?php endforeach ?>
 	</select>
 <?php if (($hint ?? '') !== ''): ?>

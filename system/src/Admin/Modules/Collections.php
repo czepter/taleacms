@@ -566,7 +566,7 @@ final class Collections extends Module
         }
         $seo = slugify($r->post('slug') !== '' ? $r->post('slug') : $name, 150);
         // the slug is unique within a language: a translation of the item can have the same one (/compare/wordpress, /de/compare/wordpress)
-        $language = Language::column($this->app->settings(), $r->post('language'));
+        $language = Language::columnForSave($this->app->settings(), $r->hasPost('language') ? $r->post('language') : null, (string) ($previous['language'] ?? ''));
         $seo = \Talea\Core\Slug::makeUnique($seo, fn (string $a): bool => $this->db->value('SELECT item_id FROM {collection_items} WHERE collection_id = ? AND language = ? AND slug = ? AND item_id <> ?', [$k['collection_id'], $language, $a, $idp]) !== null);
         $row = ['collection_id' => $k['collection_id'], 'name' => $name, 'slug' => $seo, 'data' => (string) json_encode($data, JSON_UNESCAPED_UNICODE),
             'sort_order' => max(-9999, min(9999, $r->postInt('sort_order'))), 'language' => $language, 'updated_at' => date('Y-m-d H:i:s'),

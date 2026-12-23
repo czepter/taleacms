@@ -296,7 +296,7 @@ trait CollectionTools
         }
         // the slug is unique within a language: an item's translation should have the same one (the language
         // switcher and hreflang find it by the slug)
-        $itemLanguage = array_key_exists('language', $a) ? Language::column($siteSettings, (string) $a['language']) : (string) ($previous['language'] ?? '');
+        $itemLanguage = array_key_exists('language', $a) ? Language::columnForSave($siteSettings, (string) $a['language'], (string) ($previous['language'] ?? '')) : (string) ($previous['language'] ?? '');
         $seo = \Talea\Core\Slug::makeUnique($seo, fn (string $a): bool => $db->value('SELECT item_id FROM {collection_items} WHERE collection_id = ? AND language = ? AND slug = ? AND item_id <> ?', [$collection['collection_id'], $itemLanguage, $a, (int) ($previous['item_id'] ?? 0)]) !== null);
         $row = ['name' => $itemName, 'slug' => $seo, 'data' => (string) json_encode($data, JSON_UNESCAPED_UNICODE), 'updated_at' => date('Y-m-d H:i:s')]
             + (array_key_exists('language', $a) ? ['language' => $itemLanguage] : [])

@@ -602,7 +602,7 @@ final class Pages extends Module
             return $refusal;
         }
         $new = $id === 0;
-        ['id' => $id, 'errors' => $errors, 'data' => $data] = $this->persist($new ? null : ['page_id' => $id], $_POST);
+        ['id' => $id, 'errors' => $errors, 'data' => $data] = $this->persist($new ? null : ['page_id' => $id], $_POST + ['translation_of' => $this->publicId((int) $this->db->value('SELECT translation_of FROM {pages} WHERE page_id = ?', [$id]))]); // no field (no active language version) = the stored original
         if ($errors !== []) {
             $previous = $id > 0 ? $this->db->one('SELECT build, build_draft, password_hash FROM {pages} WHERE page_id = ?', [$id]) : null;
 
@@ -764,8 +764,8 @@ final class Pages extends Module
     private function placement(int $id, array $in): array
     {
         $post = fn (string $key): string => is_string($in[$key] ?? null) ? trim($in[$key]) : '';
-        $language = \Talea\Core\Language::column($this->app->settings(), $post('language'));
-        $custom = $id > 0 ? (string) $this->db->value('SELECT slug FROM {pages} WHERE page_id = ?', [$id]) : '';
+        ['slug' => $custom, 'language' => $stored] = $this->db->one('SELECT slug, language FROM {pages} WHERE page_id = ?', [$id]) ?? ['slug' => '', 'language' => ''];
+        $language = \Talea\Core\Language::columnForSave($this->app->settings(), array_key_exists('language', $in) ? $post('language') : null, $stored);
         $parent = ($parentId = $this->db->internalId('pages', $post('parent_id'))) > 0 ? $this->db->one('SELECT page_id, slug FROM {pages} WHERE page_id = ? AND page_id <> ? AND language = ? AND deleted_at IS NULL', [$parentId, $id, $language]) : null;
         if ($parent !== null && $custom !== '' && str_starts_with($parent['slug'] . '/', $custom . '/')) {
             $parent = null;

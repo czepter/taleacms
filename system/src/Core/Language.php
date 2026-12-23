@@ -431,4 +431,32 @@ final class Language
 
         return $code === self::defaults($s) || !in_array($code, self::additional($s), true) ? '' : $code;
     }
+
+    /**
+     * column() for saving a record that is stored in $stored ('' = new or default language): a language version that is switched off
+     * stays as it is when the form sends it back or does not send the field at all (null).
+     */
+    public static function columnForSave(Settings $s, ?string $posted, string $stored): string
+    {
+        if ($stored !== '' && $stored !== self::defaults($s) && ($posted === null || $posted === $stored)) {
+            return $stored;
+        }
+
+        return self::column($s, (string) $posted);
+    }
+
+    /**
+     * Additional languages a record's form offers: the active ones and the switched-off one the record is stored in.
+     *
+     * @return list<string>
+     */
+    public static function offered(Settings $s, string $stored): array
+    {
+        $offered = self::additional($s);
+        if (isset(self::AVAILABLE[$stored]) && $stored !== self::defaults($s) && !in_array($stored, $offered, true)) {
+            $offered[] = $stored;
+        }
+
+        return $offered;
+    }
 }
