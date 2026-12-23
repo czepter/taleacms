@@ -153,6 +153,28 @@ final class Antispam
         }
     }
 
+    /** Keeps what a key led to (the enquiry a form submission was stored as), so the same submission is recognised for a while. */
+    public function remember(string $key, string $type, int $target): void
+    {
+        $this->write($key, $type, $target);
+    }
+
+    /** What remember() kept for the key in the last $minutes (the newest), null when nothing. */
+    public function recall(string $key, string $type, int $minutes): ?int
+    {
+        $target = $this->db->value(
+            'SELECT target FROM {ip_checks} WHERE type = ? AND ip = ? AND checked_at > NOW() - INTERVAL ? MINUTE ORDER BY checked_at DESC, check_id DESC LIMIT 1',
+            [$type, self::hash($key), $minutes],
+        );
+
+        return $target === null ? null : (int) $target;
+    }
+
+    public function forget(string $key, string $type): void
+    {
+        $this->db->run('DELETE FROM {ip_checks} WHERE type = ? AND ip = ?', [$type, self::hash($key)]);
+    }
+
     /** Cloudflare's published address ranges (https://www.cloudflare.com/ips/): the only senders whose CF-Connecting-IP header is believed. */
     public const array CLOUDFLARE = [
         '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20',
