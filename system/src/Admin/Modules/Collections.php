@@ -793,9 +793,11 @@ final class Collections extends Module
         return $moved;
     }
 
+    /** Back from the trash (admin and MCP): hidden and without a schedule, so only a person publishes it. */
     public static function restoreItem(\Talea\Core\Db $db, int $idp, int $idk): bool
     {
-        return $db->run('UPDATE {collection_items} SET deleted_at = NULL WHERE item_id = ? AND collection_id = ? AND deleted_at IS NOT NULL', [$idp, $idk])->rowCount() > 0;
+        // visible too: not everything that goes to the trash is hidden on the way (a form's draft answer, Core\FormLinks)
+        return $db->run('UPDATE {collection_items} SET deleted_at = NULL, publish_at = NULL, visible = FALSE WHERE item_id = ? AND collection_id = ? AND deleted_at IS NOT NULL', [$idp, $idk])->rowCount() > 0;
     }
 
     /** Items longer than 30 days in the trash are deleted permanently (job trash, with pages, news and enquiries). */

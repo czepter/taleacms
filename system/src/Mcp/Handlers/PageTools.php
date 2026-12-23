@@ -271,13 +271,13 @@ trait PageTools
         $type = (string) ($a['type'] ?? '');
         if ($type === 'page') {
             $need($auth->hasModule('pages'), 'Pages can be restored by editors and administrators.');
-            $ok = $db->run('UPDATE {pages} SET deleted_at = NULL WHERE page_id = ? AND deleted_at IS NOT NULL', [$id])->rowCount() > 0;
+            $ok = \Talea\Core\PageTrash::restore($db, $id);
         } elseif ($type === 'news') {
             $need($auth->hasModule('news'), 'News items can be restored only by users with the News section.');
             $ok = $db->run('UPDATE {news} SET deleted_at = NULL WHERE news_id = ? AND deleted_at IS NOT NULL' . ($auth->canPublish() ? '' : ' AND author_id = ' . (int) $auth->id()), [$id])->rowCount() > 0;
         } elseif ($type === 'collection_item') {
             $need($auth->hasModule('collections'), 'Collection items can be restored only by users with the Collections section.');
-            $ok = $db->run('UPDATE {collection_items} SET deleted_at = NULL WHERE item_id = ? AND deleted_at IS NOT NULL', [$id])->rowCount() > 0;
+            $ok = \Talea\Admin\Modules\Collections::restoreItem($db, $id, (int) $db->value('SELECT collection_id FROM {collection_items} WHERE item_id = ?', [$id]));
         } elseif ($type === 'enquiry') {
             $need($auth->hasModule('enquiries'), 'Enquiries can be restored only by users with the Enquiries section.');
             if (\Talea\Admin\Modules\Enquiries::restoreAndSync($this->app, [$id]) === 0) {
