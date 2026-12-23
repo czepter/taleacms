@@ -31,6 +31,7 @@ final class MailQueueOrderTest extends DatabaseTestCase
     {
         parent::setUp();
         Mail::forgetSilence();
+        (new \ReflectionProperty(Mail::class, 'pending'))->setValue(null, []); // another test of this process may have queued without a response; its numbers would match rows here
         $this->dir = sys_get_temp_dir() . '/talea-mail-' . bin2hex(random_bytes(4));
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         $port = (int) substr((string) stream_socket_get_name($probe, false), strrpos((string) stream_socket_get_name($probe, false), ':') + 1);
