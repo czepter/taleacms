@@ -86,6 +86,29 @@ final class UndoClaudeSessionTest extends SiteTestCase
         $this->site()->exec('UPDATE tl_pages SET parent_id = NULL WHERE page_id = ?', [self::$old]);
     }
 
+    public function testAnAddressSomethingElseUsesNowIsReported(): void
+    {
+        $this->newSession();
+        $page = $this->firstId($this->mcpText('create_page', ['title' => 'Address holder', 'slug' => 'undo-address', 'visible' => false]));
+        $this->newSession();
+        $this->site()->mcp('update_page', ['id' => $this->site()->publicId('pages', $page), 'slug' => 'undo-address-moved']);
+        $session = (int) $this->sq('SELECT MAX(id) FROM tl_agent_sessions');
+        $this->newSession();
+        $this->mcpText('create_page', ['title' => 'Address taker', 'slug' => 'undo-address', 'visible' => false]);
+
+        $text = $this->site()->mcpConfirmedText('undo_agent_session', ['id' => $session, 'confirm' => true, 'force' => true]);
+
+        $this->assertStringContainsString('its address or name is used by another row', $text);
+        $this->assertSame('undo-address-moved|Address taker', $this->sq('SELECT slug FROM tl_pages WHERE page_id = ?', [$page]) . '|' . $this->sq("SELECT title FROM tl_pages WHERE slug = 'undo-address'"));
+
+        $admin = $this->site()->admin();
+        $csrf = $admin->get('/admin.php?module=changelog&action=sessions')->csrf();
+        $admin->post('/admin.php?module=changelog&action=undo', ['_csrf' => $csrf, 'id' => $session, 'force' => '1']);
+        $body = $admin->get('/admin.php?module=changelog&action=sessions')->body;
+
+        $this->assertStringContainsString('something else uses their address or name now. Change that address first, then undo again.', $body);
+    }
+
     public function testDeletingACollectionSaysItsItemsAreGoneForGoodAndSoDoesTheUndo(): void
     {
         $this->newSession();
