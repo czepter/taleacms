@@ -51,6 +51,10 @@ final class Kernel
             $language = $m[1];
             $app->languagePrefix = $m[1];
             $app->request->setPath($m[2] ?? '/');
+        } elseif (preg_match('#^/(' . Language::TAG . ')(/subscribe(\.html)?)$#', $app->request->path(), $m) && isset(Language::AVAILABLE[$m[1]])
+            && ($app->request->get('unsubscribe') !== '' || $app->request->get('confirm') !== '')) {
+            // a link already in somebody's inbox survives its language version: served in the default language, no redirect (one click is a POST)
+            $app->request->setPath($m[2]);
         }
         Language::setSite($app->settings(), $language);
         // system URLs in the version's language (/news ↔ /news): the internal form is used from here on, a foreign form

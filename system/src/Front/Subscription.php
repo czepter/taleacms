@@ -145,14 +145,18 @@ final class Subscription
         return [t('Subscription confirmed'), '<p>' . e(t('Thank you, we will send news to %s. You can unsubscribe using the link in every e-mail.', $o['email'])) . '</p>'];
     }
 
-    /** Unsubscribe link for the mailing tool (subscriber export). */
-    public static function unsubscribeLink(App $app, string $token): string
+    /**
+     * Unsubscribe link for a newsletter and the subscriber export, in the language the person subscribed in (`subscribers.language`, '' = the
+     * default; a version that is switched off falls back to it).
+     */
+    public static function unsubscribeLink(App $app, string $token, string $language): string
     {
-        return (new self($app))->address('subscribe?unsubscribe=' . $token);
+        return (new self($app))->address('subscribe?unsubscribe=' . $token, $language);
     }
 
-    private function address(string $path): string
+    /** @param ?string $language null = the language of this request */
+    private function address(string $path, ?string $language = null): string
     {
-        return rtrim($this->app->settings()->get('site_url') ?: $this->app->request->origin(), '/') . $this->app->url($path);
+        return rtrim($this->app->settings()->get('site_url') ?: $this->app->request->origin(), '/') . ($language === null ? $this->app->url($path) : $this->app->urlIn($path, $language));
     }
 }
