@@ -291,10 +291,12 @@ final class Server
                 $result = \Talea\Mcp\PublicIds::out($this->app->db(), $name, $result, $arguments);
             } finally {
                 $db->journal = null;
+                if ($tools->isWriteTool($name)) {
+                    \Talea\Front\Cache::clear(); // also after a tool that wrote something and then failed
+                }
             }
             if ($tools->isWriteTool($name)) {
                 ChangeLog::write($this->app, 'claude', \Talea\Core\Guardrails::onlyStops($name, $given) ? \Talea\Core\Guardrails::STOP_ACTION : $name, mb_substr((string) ($given['title'] ?? $given['name'] ?? $given['template'] ?? $given['id'] ?? ''), 0, 200), $reason);
-                \Talea\Front\Cache::clear();
                 if (!$this->app->auth()->draftsOnly()) {
                     \Talea\Core\MediaStaging::promotePublished($db); // files waiting for approval that published content now uses (#150)
                 }

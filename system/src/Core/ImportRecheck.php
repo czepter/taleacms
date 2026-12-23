@@ -72,6 +72,7 @@ final class ImportRecheck
             return $state;
         }
         $end = microtime(true) + $seconds;
+        $before = $state['changed'];
         do {
             [$zdroj, $typ, $key] = $state['after'] ?? ['', '', ''];
             $rows = $db->all("SELECT source, type, source_id, local_id FROM {import_map} WHERE type IN ('news', 'page', 'item') AND local_id > 0
@@ -90,6 +91,9 @@ final class ImportRecheck
             $state['done'] = count($rows) < self::BATCH;
             $settings->set(self::SETTING, (string) json_encode($state, JSON_UNESCAPED_UNICODE));
         } while (!$state['done'] && microtime(true) < $end);
+        if ($state['changed'] > $before) {
+            \Talea\Front\Cache::clear(); // the cached pages still hold the content as it was
+        }
 
         return $state;
     }

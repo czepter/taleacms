@@ -173,7 +173,7 @@ final class NewsPages
         }
         $perPage = $this->news->perPage();
         $results = $search->snippets(array_slice($found['results'], ($pageNumber - 1) * $perPage, $perPage), $q);
-        $this->frame->pastEnd = $pageNumber > 1 && $results === [];
+        [$this->frame->paged, $this->frame->pastEnd] = [true, $pageNumber > 1 && $results === []];
 
         return $this->frame->page(t('Search'), $this->frame->view->render('search', [
             'heading' => t('Search'),
@@ -249,7 +249,7 @@ final class NewsPages
      */
     private function listVariables(array $news, int $total, int $pageNumber, string $path, array $params = []): array
     {
-        $this->frame->pastEnd = $pageNumber > 1 && $news === [];
+        [$this->frame->paged, $this->frame->pastEnd] = [true, $pageNumber > 1 && $news === []];
 
         return [
             'news' => array_map(fn (array $n): array => ['intro' => PageFrame::authored((string) $n['intro'])] + $n, $news),

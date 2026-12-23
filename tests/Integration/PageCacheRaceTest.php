@@ -1,0 +1,134 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Talea\Tests\Integration;
+
+use PHPUnit\Framework\Attributes\Group;
+use Talea\Core\App;
+use Talea\Core\ImportRecheck;
+use Talea\Core\Request;
+use Talea\Core\Settings;
+use Talea\Front\Cache;
+use Talea\Tests\Support\DatabaseTestCase;
+use Talea\Tests\Support\HookedFiles;
+
+/** A page built from an old state must not stay in the cache: the change that replaces it may run at any moment of the build. */
+#[Group('integration')]
+final class PageCacheRaceTest extends DatabaseTestCase
+{
+    private const string SITE = 'racetest_';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Cache::useSite(self::SITE); // a folder of its own, never the checkout's page cache
+        $this->empty();
+        Cache::clear(); // a first generation, as on any site that was ever changed
+    }
+
+    protected function tearDown(): void
+    {
+        $this->empty();
+        @rmdir(Cache::folder());
+        Cache::useSite(null);
+        parent::tearDown();
+    }
+
+    private function empty(): void
+    {
+        foreach (glob(Cache::folder() . '/*') ?: [] as $file) {
+            unlink($file);
+        }
+    }
+
+    /** @return list<string> the stored pages and texts */
+    private function stored(): array
+    {
+        return array_map(basename(...), glob(Cache::folder() . '/*.html') ?: []);
+    }
+
+    /** A visitor's request: the App, then its settings, as the public kernel reads them before it looks into the cache. */
+    private function visitor(): App
+    {
+        $app = new App(['db' => $this->dbConfig()], new Request([], [], ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/race', 'HTTP_HOST' => 'localhost']));
+        $app->settings()->get('site_name');
+
+        return $app;
+    }
+
+    public function testAPageIsNotStoredWhenASettingWasSavedAfterTheRequestReadTheSettings(): void
+    {
+        $app = $this->visitor();
+        Cache::clear(); // what an administrator's save does
+        Cache::load($app);
+        Cache::save($app, '<p>old settings</p>', null);
+
+        $this->assertSame([], $this->stored());
+    }
+
+    public function testATextIsNotStoredWhenASettingWasSavedAfterTheRequestReadTheSettings(): void
+    {
+        $app = $this->visitor();
+        Cache::clear();
+        Cache::text($app, 'sitemap', fn (): string => 'old settings');
+
+        $this->assertSame([], $this->stored());
+    }
+
+    public function testAPageSavedWhileTheCacheIsBeingClearedDoesNotSurvive(): void
+    {
+        $app = $this->visitor();
+        Cache::load($app);
+        file_put_contents(Cache::folder() . '/other.html', 'x');
+
+        HookedFiles::during('unlink', '/\.html$/', fn () => Cache::save($app, '<p>old</p>', null), Cache::clear(...));
+
+        $this->assertSame([], $this->stored());
+    }
+
+    public function testAPageDoesNotSurviveAClearBetweenTheCheckAndTheWrite(): void
+    {
+        $app = $this->visitor();
+        Cache::load($app);
+
+        HookedFiles::during('write', '/\.html$/', Cache::clear(...), fn () => Cache::save($app, '<p>old</p>', null));
+
+        $this->assertSame([], $this->stored());
+    }
+
+    public function testATextDoesNotSurviveAClearBetweenTheCheckAndTheWrite(): void
+    {
+        $app = $this->visitor();
+
+        HookedFiles::during('write', '/\.html$/', Cache::clear(...), fn () => Cache::text($app, 'sitemap', fn (): string => 'old'));
+
+        $this->assertSame([], $this->stored());
+    }
+
+    public function testAnUndisturbedPageAndTextAreStored(): void
+    {
+        $app = $this->visitor();
+        Cache::load($app);
+        Cache::save($app, '<p>page</p>', null);
+        Cache::text($app, 'sitemap', fn (): string => 'text');
+
+        $this->assertCount(2, $this->stored());
+    }
+
+    public function testTheImportRecheckClearsTheCacheWhenItChangedSomething(): void
+    {
+        $db = $this->db();
+        $settings = new Settings($db);
+        $category = $db->insert('categories', ['name' => 'Imported', 'slug' => 'imported', 'description' => '', 'language' => '']);
+        $news = $db->insert('news', ['slug' => 'imported', 'title' => 'Imported', 'intro' => '', 'text' => '<p onclick="x()">Text</p>', 'category_id' => $category, 'published_at' => '2026-01-01 10:00:00', 'language' => '']);
+        $db->insert('import_map', ['source' => 'web:old.example', 'type' => 'news', 'source_id' => '1', 'local_id' => $news]);
+        ImportRecheck::start($settings);
+        file_put_contents(Cache::folder() . '/page.html', 'the unsafe page');
+
+        $state = ImportRecheck::run($db, $settings, 10.0);
+
+        $this->assertSame(1, $state['changed'] ?? 0);
+        $this->assertSame([], $this->stored());
+    }
+}
