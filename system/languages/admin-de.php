@@ -103,6 +103,8 @@ return [
     '%d rows were changed after the previous undo and stay as they are for good. Check them by hand.' => '%d Zeilen wurden nach dem letzten Rückgängigmachen geändert und bleiben endgültig, wie sie sind. Prüfen Sie sie von Hand.',
     '%d rows were changed after the session (by a person or another session) and were left as they are. Undo again with “Also overwrite later changes” to put them back too.' => '%d Zeilen wurden nach der Sitzung geändert (von einem Menschen oder einer anderen Sitzung) und bleiben, wie sie sind. Machen Sie die Sitzung mit „Auch spätere Änderungen überschreiben“ erneut rückgängig, um auch sie zurückzusetzen.',
     '%d rows were left because other content depends on them. Remove or move that content first, then undo again.' => '%d Zeilen wurden belassen, weil andere Inhalte von ihnen abhängen. Entfernen oder verschieben Sie zuerst diese Inhalte und machen Sie die Sitzung dann erneut rückgängig.',
+    '%d rows were left because something else uses their address or name now. Change that address first, then undo again.' => '%d Zeilen wurden belassen, weil inzwischen etwas anderes ihre Adresse oder ihren Namen verwendet. Ändern Sie zuerst diese Adresse und machen Sie die Sitzung dann erneut rückgängig.',
+    '%d rows were left because the database refused them, for example because what they belonged to no longer exists.' => '%d Zeilen wurden belassen, weil die Datenbank sie abgelehnt hat, zum Beispiel weil das, wozu sie gehörten, nicht mehr existiert.',
     '%d seat' => '%d Platz',
     '%d seats' => '%d Plätze',
     '%d seats at the same time' => '%d Plätze gleichzeitig',
