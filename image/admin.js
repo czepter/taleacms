@@ -310,6 +310,14 @@
 		window.addEventListener('beforeunload', function (e) {
 			if (changed) { e.preventDefault(); e.returnValue = ''; }
 		});
+		// a button that posts the form without saving it (data-confirm-unsaved="text": delete, apply or discard one of the opening-hours
+		// exceptions) asks first, with the confirmation dialog above, but only while something on the page is unsaved. This listener is on the
+		// form, so it runs before the document's one that opens the dialog.
+		form.addEventListener('submit', function (e) {
+			var button = e.submitter;
+			if (!button || !button.hasAttribute('data-confirm-unsaved')) { return; }
+			if (changed) { button.setAttribute('data-confirm', button.getAttribute('data-confirm-unsaved')); } else { button.removeAttribute('data-confirm'); }
+		});
 	});
 	/* ---------- small handlers instead of inline scripts (the admin has a Content-Security-Policy without 'unsafe-inline') ---------- */
 

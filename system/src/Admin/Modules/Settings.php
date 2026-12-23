@@ -24,6 +24,7 @@ class Settings extends Module
 {
     use \Talea\Admin\ServerActions;
     use \Talea\Admin\HoursActions;
+    use \Talea\Admin\SettingsKept;
     use \Talea\Admin\FleetActions;
 
     public const string IDENT = 'settings';
@@ -156,53 +157,6 @@ class Settings extends Module
     }
 
     /**
-     * Fields a save did not apply: they are highlighted and show the given values (what the person typed) when the tab opens again.
-     *
-     * @param list<string> $fields
-     * @param array<string, string> $values
-     */
-    private function retain(string $tab, array $fields, array $values): void
-    {
-        $kept = $this->app->session->get('settings_invalid');
-        $kept = is_array($kept) && ($kept['tab'] ?? '') === $tab ? $kept : ['tab' => $tab, 'fields' => [], 'values' => []];
-        $this->app->session->set('settings_invalid', ['tab' => $tab, 'fields' => [...$kept['fields'], ...$fields], 'values' => $values + $kept['values']]);
-    }
-
-    /**
-     * Sensitive settings that came without a proof (SensitiveSettings): the old values stay, and what the person typed goes back into
-     * the form – except a secret, which is never printed back.
-     *
-     * @param list<string> $keys
-     * @param array<string, string> $before
-     * @param array<string, string> $stored the sealed secrets as they were stored (SensitiveSettings::stored): one that cannot be opened reads as empty
-     */
-    private function keepRefused(string $tab, array $keys, array $before, array $stored): void
-    {
-        $settings = $this->app->settings();
-        $types = $this->fields($tab);
-        $typed = [];
-        foreach ($keys as $key) {
-            if (!str_starts_with($types[$key] ?? '', 'secret')) {
-                $typed[$key] = $settings->get($key);
-            }
-        }
-        SensitiveSettings::restore($settings, $keys, $before, $stored);
-        $this->retain($tab, $keys, $typed);
-    }
-
-    /** Invalid values: a message with the field names as the user sees them, and the entered values back into the highlighted fields. */
-    private function rejectInvalid(string $tab, array $errors, array $given): Response
-    {
-        $template = (string) @file_get_contents(TALEA_SYSTEM . '/views/admin/settings/' . $tab . '.php');
-        $names = array_map(fn (string $key): string => ($parsed = Messages::parseKey($key)) !== null
-            ? MessageSettings::invalid($parsed, $given[$key] ?? '')
-            : (preg_match('/\$field\(\s*\'' . preg_quote($key, '/') . '\',\s*\'([^\']+)\'/', $template, $m) ? '„' . t($m[1]) . '“' : $key), $errors);
-        $this->app->session->set('settings_invalid', ['tab' => $tab, 'fields' => $errors, 'values' => $given]);
-
-        return $this->back(t('These fields have an invalid format and were not saved: %s. Please correct them (they are highlighted); the other settings are saved.', implode(', ', $names)), '', $this->tabParams($tab), 'error');
-    }
-
-    /**
      * Where a save returns to: the tab, and on the analytics tab the service's page (and the wizard step) it came from.
      *
      * @return array<string, string>
@@ -307,12 +261,15 @@ class Settings extends Module
         ]);
     }
 
-    protected function actionSave(): Response
+    /**
+     * Stores the fields of a tab from the posted form: what is valid is saved, what is not stays as it was and is kept for the form, and a
+     * change that needs a fresh proof is held back. Save does it, and so do the buttons of a form that save something else beside it
+     * (the opening-hours exceptions, Admin\HoursActions), so the other fields are never lost and the same rights and proofs apply.
+     *
+     * @return array{errors: list<string>, given: array<string, string>, refused: list<string>, zoneBefore: string, instructionsBefore: string}
+     */
+    private function storeFields(string $tab): array
     {
-        $tab = $this->tab($this->request->post('tab'));
-        if (!$this->request->isPost()) {
-            return $this->back();
-        }
         $settings = $this->app->settings();
         $errors = [];
         $given = [];
@@ -423,6 +380,18 @@ class Settings extends Module
             $this->retain($tab, ['site_url'], ['site_url' => $this->request->post('site_url')]);
             $refused[] = t('The new address has another host name. Passkeys work only on the host they were registered for: %d account(s) would sign in with the password and the second step until they add a passkey again. Tick “Change the host name anyway” and save again.', $fallbacks);
         }
+
+        return ['errors' => $errors, 'given' => $given, 'refused' => $refused, 'zoneBefore' => $zoneBefore, 'instructionsBefore' => $instructionsBefore];
+    }
+
+    protected function actionSave(): Response
+    {
+        $tab = $this->tab($this->request->post('tab'));
+        if (!$this->request->isPost()) {
+            return $this->back();
+        }
+        $settings = $this->app->settings();
+        ['errors' => $errors, 'given' => $given, 'refused' => $refused, 'zoneBefore' => $zoneBefore, 'instructionsBefore' => $instructionsBefore] = $this->storeFields($tab);
         if ($refused !== []) {
             return $this->back(implode(' ', $refused), '', $this->tabParams($tab), 'error');
         }
