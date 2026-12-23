@@ -662,30 +662,8 @@ final class Kernel
         if (!Extensions::isEnabled($this->app->settings(), 'redirects')) {
             return null;
         }
-        $path = trim($path, '/');
-        // a language version's redirects carry its prefix (en/old: /old may be another page's – with slugs per language, or from a
-        // Polylang or WPML import), so in a language version the prefixed form comes first; the form without it still answers
-        $sources = $this->app->languagePrefix !== '' ? [$this->app->languagePrefix . '/' . $path, $path] : [$path];
-        foreach ($sources as $source) {
-            $plain = (string) preg_replace('#\.html$#', '', $source);
-            $rule = $this->app->db()->one('SELECT * FROM {redirects} WHERE from_path IN (?, ?, ?) AND active = TRUE AND match_type = \'exact\' ORDER BY from_path = ? DESC LIMIT 1', [$source, $plain, $plain . '.html', $source]);
-            if ($rule !== null) {
-                return $rule + ['target' => $rule['to_path']];
-            }
-        }
-        if ($exactOnly) {
-            return null;
-        }
-        // no exact rule: the other match types, in the order they were made (a few hundred at most)
-        foreach ($this->app->db()->all('SELECT * FROM {redirects} WHERE active = TRUE AND match_type <> \'exact\' ORDER BY redirect_id LIMIT 500') as $rule) {
-            foreach ($sources as $source) {
-                if (($target = \Talea\Core\RedirectRules::target($rule, $source)) !== null) {
-                    return $rule + ['target' => $target];
-                }
-            }
-        }
 
-        return null;
+        return \Talea\Core\RedirectRules::find($this->app->db(), $this->app->settings(), $this->app->languagePrefix, trim($path, '/'), $exactOnly);
     }
 
     /** Does a redirect rule of its own (a cancelled course, a changed address) lead away from this address? It wins over the collection's default for hidden items. */

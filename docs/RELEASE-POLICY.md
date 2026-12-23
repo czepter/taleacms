@@ -46,8 +46,8 @@ any of them is removed or changed outside a deprecation:
 - **Builder elements** and their content properties, so every saved page keeps rendering.
 - **The site export** (Administration → Import and export): an export can be imported into the same or any later release.
 - **Addresses of your content:** an update never changes the address of a page, news item, collection item or feed.
-  When you change the address of a page, news item or category yourself, Talea adds a redirect from the old one
-  (Redirects extension).
+  When you change the address of a page, news item, category, collection or collection item yourself, Talea adds a
+  redirect from the old one (Redirects extension).
 - **The image tags** (docs/RELEASING.md, "Image tags"): `X.Y.Z` never moves; `X.Y`, `X` and `latest` follow the newest stable release.
 
 ## What is not a contract

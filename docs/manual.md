@@ -326,6 +326,10 @@ previous version in the **Item history** (the last 20), one click brings it back
 product, an event or a question with an answer – and which fields fill the properties (price, job title, start…).
 Item pages then carry schema.org data next to your company details. An offer needs a price field and a currency.
 
+When you change the address of a collection or of an item, lists, forms and other things on the site that name it keep
+working. If the item pages were public, the old addresses redirect to the new ones (Redirects extension) and links on your
+site are updated; a redirect you made yourself is left as it is. Hidden items get no redirect.
+
 **In the admin menu:** every collection with *Show in the admin menu* (in its settings, on by default) has its own link in
 the main menu under the heading **Collections** – at most 8, by name – so its items are one click away from every screen;
 the others are in Content → Collections. Ctrl/⌘ K finds every collection by its name. The list of items filters by

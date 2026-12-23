@@ -27,6 +27,79 @@ final class RedirectRules
         return ['', $path];
     }
 
+    /**
+     * The stored rule that answers an address of a language version, with its expanded `target`; null when there is none, or when
+     * following it would circle (see circles()). `$exactOnly` skips the other match types.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function find(Db $db, Settings $settings, string $language, string $path, bool $exactOnly): ?array
+    {
+        $patterns = null;
+        $rule = self::first($db, $language, $path, $exactOnly, $patterns);
+
+        return $rule !== null && !self::circles($db, $settings, $language, $path, $rule, $patterns) ? $rule : null;
+    }
+
+    /** @param list<array<string, mixed>>|null $patterns the pattern rules, once read */
+    private static function first(Db $db, string $language, string $path, bool $exactOnly, ?array &$patterns): ?array
+    {
+        // a language version's redirects carry its prefix (en/old: /old may be another page's – with slugs per language, or from a
+        // Polylang or WPML import), so in a language version the prefixed form comes first; the form without it still answers
+        $sources = $language !== '' ? [$language . '/' . $path, $path] : [$path];
+        foreach ($sources as $source) {
+            $plain = (string) preg_replace('#\.html$#', '', $source);
+            $rule = $db->one('SELECT * FROM {redirects} WHERE from_path IN (?, ?, ?) AND active = TRUE AND match_type = \'exact\' ORDER BY from_path = ? DESC LIMIT 1', [$source, $plain, $plain . '.html', $source]);
+            if ($rule !== null) {
+                return $rule + ['target' => $rule['to_path']];
+            }
+        }
+        if ($exactOnly) {
+            return null;
+        }
+        // no exact rule: the other match types, in the order they were made (a few hundred at most)
+        $patterns ??= $db->all('SELECT * FROM {redirects} WHERE active = TRUE AND match_type <> \'exact\' ORDER BY redirect_id LIMIT 500');
+        foreach ($patterns as $rule) {
+            foreach ($sources as $source) {
+                if (($target = self::target($rule, $source)) !== null) {
+                    return $rule + ['target' => $target];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Would following the rule come back to an address already passed? Two rules a/ -> b/ and b/ -> a/ (a swap) are both
+     * useful, but an address neither has would circle forever: it gets the 404 page instead.
+     */
+    private static function circles(Db $db, Settings $settings, string $language, string $path, array $rule, ?array &$patterns): bool
+    {
+        $seen = [$language . '|' . $path => true];
+        for ($step = 0; $step < 20; $step++) {
+            if ((int) $rule['type'] >= 400 || preg_match('#^https?://#i', $rule['target'])) {
+                return false;
+            }
+            [$prefix, $path] = self::address($settings, (string) strtok($rule['target'], '?#'));
+            $language = $prefix !== '' ? $prefix : $language;
+            // an item's file, calendar entry or text version lives as long as its page (name.ics of a whole calendar has no page of its own)
+            $page = (string) preg_replace(str_contains($path, '/') ? '#(/latest|\.md|\.ics)$#' : '#\.md$#', '', $path);
+            if ($path === '' || \Talea\Admin\Modules\Redirects::leadsToContent($db, ($language !== '' ? $language . '/' : '') . $page, true)) {
+                return false;
+            }
+            if (isset($seen[$language . '|' . $path])) {
+                return true;
+            }
+            $seen[$language . '|' . $path] = true;
+            if (($rule = self::first($db, $language, $path, false, $patterns)) === null) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** The refusal message, null when the rule is fine. */
     public static function validate(string $from, string $to, string $match, int $type): ?string
     {

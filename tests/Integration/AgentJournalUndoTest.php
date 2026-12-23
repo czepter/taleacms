@@ -396,6 +396,34 @@ final class AgentJournalUndoTest extends DatabaseTestCase
         $this->assertSame(0, $result['restored']);
     }
 
+    /** A collection's and an item's address are named elsewhere (builds, fields, settings), which undo takes back, so a swap goes back too. */
+    #[DataProvider('swappable')]
+    public function testASwapOfTwoCollectionOrItemAddressesIsUndone(string $table): void
+    {
+        [$a, $b] = [self::unique('a'), self::unique('b')];
+        $parent = self::insert($this->db(), 'collections', []);
+        $values = fn (string $slug): array => ['slug' => $slug] + ($table === 'collection_items' ? ['collection_id' => $parent] : []);
+        $first = self::insert($this->db(), $table, $values($a));
+        $second = self::insert($this->db(), $table, $values($b));
+        $key = Db::PRIMARY_KEYS[$table];
+        $session = $this->claude(function (Db $db) use ($table, $key, $first, $second, $a, $b): void {
+            $db->update($table, ['slug' => $a . '-tmp'], [$key => $first]);
+            $db->update($table, ['slug' => $a], [$key => $second]);
+            $db->update($table, ['slug' => $b], [$key => $first]);
+        });
+
+        $result = $this->undo($session);
+
+        $this->assertSame([[], 2], [$result['conflicts'], $result['restored']]);
+        $this->assertSame([$a, $b], [$this->column($table, $first, 'slug'), $this->column($table, $second, 'slug')]);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function swappable(): array
+    {
+        return ['collections' => ['collections'], 'items of a collection' => ['collection_items']];
+    }
+
     /** @return array<string, array{0: string}> */
     public static function orphans(): array
     {

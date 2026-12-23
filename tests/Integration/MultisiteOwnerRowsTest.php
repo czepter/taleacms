@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace Talea\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use Talea\Builder\CollectionAddresses;
+use Talea\Builder\Collections;
 use Talea\Builder\Components;
+use Talea\Core\App;
+use Talea\Core\Request;
 use Talea\Core\LinkHealing;
 use Talea\Core\MediaHygiene;
 use Talea\Core\MediaUsage;
@@ -176,5 +180,23 @@ final class MultisiteOwnerRowsTest extends DatabaseTestCase
         $this->assertSame('/new', $url($own));
         $this->assertSame('/old', $url($shared), 'a shared component may link another site\'s addresses');
         $this->assertSame('/old', $url($other), 'another site\'s own component is not this site\'s to change');
+    }
+
+    public function testACollectionRenameChangesOnlyTheCurrentSitesOwnComponents(): void
+    {
+        $db = $this->db();
+        $build = '{"v":1,"children":[{"id":"a","type":"collection_list","content":{"collection":"old-shops"}}]}';
+        $now = date('Y-m-d H:i:s');
+        $own = Components::create($db, ['name' => 'Own list', 'properties' => '[]', 'build' => $build, 'updated_at' => $now]);
+        $shared = Components::create($db, ['name' => 'Shared list', 'properties' => '[]', 'build' => $build, 'updated_at' => $now], true);
+        $other = Components::create($db->forSite('tl2_'), ['name' => 'Other list', 'properties' => '[]', 'build' => $build, 'updated_at' => $now]);
+        $id = $db->insert('collections', ['name' => 'Shops', 'slug' => 'old-shops', 'fields' => '[]', 'updated_at' => $now]);
+        $app = new App(['db' => $this->dbConfig()], Request::fromGlobals());
+        (new \ReflectionProperty(App::class, 'db'))->setValue($app, $db);
+
+        CollectionAddresses::saveCollection($app, (array) Collections::byId($db, $id), ['slug' => 'new-shops']);
+
+        $named = fn (int $component): string => (string) json_decode((string) $db->value('SELECT build FROM {components} WHERE component_id = ?', [$component]), true)['children'][0]['content']['collection'];
+        $this->assertSame(['new-shops', 'old-shops', 'old-shops'], [$named($own), $named($shared), $named($other)]);
     }
 }
