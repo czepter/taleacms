@@ -52,7 +52,7 @@ final class UnreadableDataTest extends SiteTestCase
         $queue = "SELECT CONCAT(attempts, '|', CASE WHEN next_attempt IS NULL THEN 0 ELSE 1 END, '|', CASE WHEN delivered_at IS NULL THEN 0 ELSE 1 END) FROM tl_connector_queue WHERE action = 'gbp.hours'";
         $pending = function () use ($site): void {
             $site->exec('DELETE FROM tl_connector_queue');
-            $site->exec("INSERT INTO tl_connector_queue (action, payload, created_at, next_attempt) VALUES ('gbp.hours', '{}', NOW(), NOW())");
+            $site->exec("INSERT INTO tl_connector_queue (action, payload, created_at, next_attempt) VALUES ('gbp.hours', '{}', NOW(), NOW() - INTERVAL 1 SECOND)"); // a second ago: PostgreSQL keeps the fraction of NOW(), and the job, which compares whole seconds, would not find it due within the same second
             @unlink($this->fakeLog('google-business.log'));
         };
 
@@ -65,7 +65,7 @@ final class UnreadableDataTest extends SiteTestCase
         });
 
         // repaired, the waiting delivery goes out: with no exception at all the empty list removes those on Google
-        $site->exec("UPDATE tl_connector_queue SET next_attempt = NOW() WHERE action = 'gbp.hours'");
+        $site->exec("UPDATE tl_connector_queue SET next_attempt = NOW() - INTERVAL 1 SECOND WHERE action = 'gbp.hours'");
         $this->runJob('connectors');
         $this->assertStringContainsString('"specialHourPeriods":[]', $this->fakeLogContents('google-business.log'), 'a readable empty list is sent');
         $this->assertSame('2|0|1', $site->value($queue));
