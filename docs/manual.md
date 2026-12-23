@@ -489,6 +489,8 @@ Or connect the mailing service you already use in **Features → Newsletter**: B
 SmartEmailing, or any other service through a webhook (Make, Zapier, n8n). Enter the API key and the list; every confirmed
 subscriber is then added to the list, and an unsubscribed one removed from it. The transfer runs in the background and
 failed attempts are repeated; **Subscribers** shows the state of each address and can send all existing ones at once.
+After a change of the service or the list, nobody counts as added any more: send them with that button. Removals that were still waiting go to the
+service and list they were meant for.
 
 **Content → Newsletters** sends your latest news to confirmed subscribers straight from the site. There is no e-mail
 builder: one template follows your design system – colours, fonts, corner radius and logo – and holds a subject, a
