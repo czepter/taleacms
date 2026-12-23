@@ -18,8 +18,8 @@ use Talea\Front\FormMail;
  *    so one person can offer speed dates on weekday evenings and family shoots at weekends – all services share the person's
  *    one calendar, so appointments never overlap; without any hours, the site's opening hours from Core\Hours) and
  *    days off (tl_booking_off; a closed day in the site's hours exceptions is a day off for everyone).
- *  - Free times (free()) are pure: the ranges of the day minus days off, minus existing bookings with the buffer around
- *    them, never in the past, after the lead time and within the horizon – unit tested without a database.
+ *  - Free times (free()) are pure: the ranges of the day minus days off, minus existing bookings (BookingRules::collides(): each keeps
+ *    its own service's buffer after it, the new one's buffer must fit before it), never in the past, after the lead time and within the horizon – unit tested without a database.
  *  - Booking (book()) runs in a transaction that first locks the rows of the people concerned (SELECT … FOR UPDATE) and
  *    checks the slot again, so two visitors never get the same time. "Anyone" goes to the least-booked free person that day.
  *  - A booking is personal data: it follows the enquiry retention (purge(): deleted or anonymised after N months), Core\PersonalData
@@ -518,7 +518,7 @@ final class Booking
      * times; the day may change clocks (DST) – the slots are stepped on the real timeline and shown as wall-clock times.
      *
      * @param list<array{0: string, 1: string}> $ranges the person's hours of the day, "HH:MM" from and to
-     * @param list<array{0: string, 1: string}> $busy existing bookings, 'Y-m-d H:i:s' start and end (any day – others are ignored)
+     * @param list<array{0: string, 1: string, 2?: int}> $busy bookings: start, end (any day), their service's buffer (left out: $bufferMin)
      * @param list<array{0: string, 1: string}> $off blocked intervals (days off), 'Y-m-d H:i:s'
      * @param string $day YYYY-MM-DD
      * @param \DateTimeImmutable $now the moment of asking, in the site's time zone
@@ -535,12 +535,11 @@ final class Booking
             return [];
         }
         $at = fn (string $local): \DateTimeImmutable => new \DateTimeImmutable($local, $tz);
-        $blocked = [];
-        foreach ($busy as [$start, $end]) {
-            // the buffer of a service is kept free on both sides of an existing booking: after it (cleaning, notes) and
-            // before it (the new booking's own buffer must fit)
-            $blocked[] = [$at($start)->modify('-' . $bufferMin . ' minutes'), $at($end)->modify('+' . $bufferMin . ' minutes')];
+        $booked = [];
+        foreach ($busy as $b) {
+            $booked[] = [$at($b[0]), $at($b[1]), $b[2] ?? $bufferMin];
         }
+        $blocked = [];
         foreach ($off as [$start, $end]) {
             $blocked[] = [$at($start), $at($end)];
         }
@@ -555,6 +554,11 @@ final class Booking
                 $end = $t->modify('+' . $durationMin . ' minutes');
                 foreach ($blocked as [$bStart, $bEnd]) {
                     if ($t < $bEnd && $end > $bStart) {
+                        continue 2;
+                    }
+                }
+                foreach ($booked as [$bStart, $bEnd, $bBuffer]) {
+                    if (BookingRules::collides($t, $end, $bufferMin, $bStart, $bEnd, $bBuffer)) {
                         continue 2;
                     }
                 }
@@ -591,7 +595,7 @@ final class Booking
      * (or the site's), their bookings of every service and days off, the site's hours exceptions.
      *
      * @param list<array<string, mixed>> $members
-     * @return array{week: array<int, array<int, list<array{0: string, 1: string}>>>, site: array<string, list<array{0: string, 1: string}>>, exceptions: list<array<string, mixed>>, busy: array<int, list<array{0: string, 1: string}>>, off: array<int, list<array{0: string, 1: string}>>}
+     * @return array{week: array<int, array<int, list<array{0: string, 1: string}>>>, site: array<string, list<array{0: string, 1: string}>>, exceptions: list<array<string, mixed>>, busy: array<int, list<array{0: string, 1: string, 2: int}>>, off: array<int, list<array{0: string, 1: string}>>}
      */
     private static function calendar(App $app, array $members, int $serviceId, string $fromDay, string $toDay, int $exclude = 0): array
     {
@@ -607,9 +611,7 @@ final class Booking
         $in = implode(',', $ids);
         $from = $fromDay . ' 00:00:00';
         $to = date('Y-m-d 00:00:00', strtotime($toDay . ' +2 days'));
-        foreach ($db->all('SELECT staff_id, starts_at, ends_at FROM {bookings} WHERE staff_id IN (' . $in . ') AND (status IN (\'confirmed\', \'done\') OR (status = \'pending\' AND hold_until > NOW())) AND id <> ? AND ends_at > ? AND starts_at < ?', [$exclude, date('Y-m-d H:i:s', strtotime($from . ' -1 day')), $to]) as $b) {
-            $cal['busy'][(int) $b['staff_id']][] = [(string) $b['starts_at'], (string) $b['ends_at']];
-        }
+        $cal['busy'] = BookingRules::booked($db, $ids, $from, date('Y-m-d 00:00:00', strtotime($toDay . ' +1 day')), $exclude);
         foreach ($db->all('SELECT staff_id, off_from, off_to FROM {booking_off} WHERE (staff_id IS NULL OR staff_id IN (' . $in . ')) AND off_to > ? AND off_from < ?', [$from, $to]) as $o) {
             foreach ($o['staff_id'] === null ? $ids : [(int) $o['staff_id']] as $id) {
                 $cal['off'][$id][] = [(string) $o['off_from'], (string) $o['off_to']];
@@ -927,16 +929,10 @@ final class Booking
         return $token;
     }
 
-    /**
-     * Whether another booking occupies the person at that time (a pending one only while its hold lasts), with the service's
-     * buffer kept free on both sides – the rule free() applies when a visitor books, so accepting never squeezes out the buffer.
-     */
-    private static function occupied(Db $db, int $staffId, string $start, string $end, int $bufferMin, int $exclude): bool
+    /** Whether a reminder went out for the booking. @param array<string, mixed> $booking */
+    public static function reminderSent(array $booking): bool
     {
-        $buffer = max(0, $bufferMin);
-
-        return (int) $db->value("SELECT COUNT(*) FROM {bookings} WHERE staff_id = ? AND id <> ? AND (status IN ('confirmed', 'done') OR (status = 'pending' AND hold_until > NOW())) AND starts_at < ? AND ends_at > ?",
-            [$staffId, $exclude, date('Y-m-d H:i:s', strtotime($end . ' +' . $buffer . ' minutes')), date('Y-m-d H:i:s', strtotime($start . ' -' . $buffer . ' minutes'))]) > 0;
+        return $booking['reminded_at'] !== null && (string) $booking['reminded_at'] < (string) $booking['starts_at'];
     }
 
     /**
@@ -947,21 +943,35 @@ final class Booking
     {
         $db = $app->db();
         $passed = 'The time of this request has passed, so it can no longer be accepted – propose other times or decline the request.';
+        $answered = 'Only a booking waiting for confirmation can be accepted.';
         if ($booking['status'] !== 'pending') {
-            return 'Only a booking waiting for confirmation can be accepted.';
+            return $answered;
         }
-        if (BookingRequests::timePassed($booking)) {
-            return $passed;
+        $error = $db->transaction(function (Db $db) use ($app, $booking, $passed): ?string {
+            // the person's row is locked first, as in book(). Here with a write that changes nothing: SQLite has no FOR UPDATE, and
+            // a transaction there that read first fails with "database is locked" when another one commits meanwhile
+            $db->run('UPDATE {booking_staff} SET name = name WHERE id = ?', [(int) $booking['staff_id']]);
+            if (BookingRequests::timePassed($booking)) {
+                return $passed;
+            }
+            $buffer = (int) (self::service($db, (int) $booking['service_id'])['buffer_min'] ?? 0);
+            if (BookingRules::occupied($db, (int) $booking['staff_id'], (string) $booking['starts_at'], (string) $booking['ends_at'], $buffer, (int) $booking['id'])) {
+                return 'This time has been taken meanwhile – propose other times or decline the request.';
+            }
+            // the conditions again in the write itself: the request may have been answered, or its time may have come, since it was read
+            if ($db->run('UPDATE {bookings} SET status = \'confirmed\', hold_until = NULL, reminded_at = ? WHERE id = ? AND ' . BookingRequests::WAITING, [BookingRules::noReminder($app, (string) $booking['starts_at']), (int) $booking['id']])->rowCount() === 0) {
+                return '';
+            }
+            $db->delete('booking_proposals', ['booking_id' => (int) $booking['id']]);
+
+            return null;
+        });
+        if ($error === '') { // nothing written: asked after the transaction, which would still show the request as it was
+            return (self::find($db, (int) $booking['id'])['status'] ?? '') === 'pending' ? $passed : $answered;
         }
-        $buffer = (int) (self::service($db, (int) $booking['service_id'])['buffer_min'] ?? 0);
-        if (self::occupied($db, (int) $booking['staff_id'], (string) $booking['starts_at'], (string) $booking['ends_at'], $buffer, (int) $booking['id'])) {
-            return 'This time has been taken meanwhile – propose other times or decline the request.';
+        if ($error !== null) {
+            return $error;
         }
-        // the conditions again in the write itself: the request may have been answered, or its time may have come, since it was read
-        if ($db->run('UPDATE {bookings} SET status = \'confirmed\', hold_until = NULL WHERE id = ? AND ' . BookingRequests::WAITING, [(int) $booking['id']])->rowCount() === 0) {
-            return (self::find($db, (int) $booking['id'])['status'] ?? '') === 'pending' ? $passed : 'Only a booking waiting for confirmation can be accepted.';
-        }
-        $db->delete('booking_proposals', ['booking_id' => (int) $booking['id']]);
         $token = self::rotateToken($db, (int) $booking['id']);
         $booking = (self::find($db, (int) $booking['id']) ?? $booking) + ['token' => $token];
         ChangeLog::write($app, $by === 'claude' ? 'claude' : 'bookings', 'confirm', self::label($app->db(), $booking));
@@ -1078,7 +1088,7 @@ final class Booking
             if (!isset(self::availability($app, $service, (int) $booking['staff_id'], $day, null, true, (int) $booking['id'])[substr($proposal['starts_at'], 11, 5)])) {
                 return 'Sorry, this time has just been taken. Please choose another one.';
             }
-            $db->run("UPDATE {bookings} SET starts_at = ?, ends_at = ?, status = 'confirmed', hold_until = NULL WHERE id = ? AND status = 'pending'", [$proposal['starts_at'], $proposal['ends_at'], (int) $booking['id']]);
+            $db->run("UPDATE {bookings} SET starts_at = ?, ends_at = ?, status = 'confirmed', hold_until = NULL, reminded_at = ? WHERE id = ? AND status = 'pending'", [$proposal['starts_at'], $proposal['ends_at'], BookingRules::noReminder($app, $proposal['starts_at']), (int) $booking['id']]);
             $db->delete('booking_proposals', ['booking_id' => (int) $booking['id']]);
 
             return null;
@@ -1292,7 +1302,7 @@ final class Booking
 
     /**
      * The hourly reminder job (Core\Scheduler): confirmed bookings starting within the set hours, each reminded once
-     * (reminded_at). A booking made inside the window gets no reminder – the confirmation just arrived. Requests without an
+     * (reminded_at). A booking made or confirmed inside the window gets no reminder – the confirmation just arrived. Requests without an
      * answer are looked after also with the reminders switched off: remindHolds(), BookingRequests::closeExpired().
      */
     public static function remind(App $app): string

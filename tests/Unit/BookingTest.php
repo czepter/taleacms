@@ -49,4 +49,20 @@ final class BookingTest extends TestCase
             \Talea\Builder\Build::className('booking'), (bool) preg_match(\Talea\Builder\Build::ATTRIBUTE_PATTERN, 'data-booking'), (bool) preg_match(\Talea\Builder\Build::ATTRIBUTE_PATTERN, 'data-booking-x'), \Talea\Admin\Guide::MODULES['bookings'] ?? null,
             \Talea\Core\Settings::DEFAULTS['booking_lead_hours'], \Talea\Core\Settings::DEFAULTS['booking_horizon_days'], in_array('booking_services', \Talea\Core\SiteImport::TABLES, true)], '3.0 Booking: the tools are in the catalog with the right access, the job and the events exist, the element has an English name and its hook attribute is reserved');
     }
+
+    /** reminded_at at the start itself only says that no reminder is needed (the booking was confirmed shortly before it). */
+    public function testOnlyAReminderBeforeTheStartCountsAsSent(): void
+    {
+        $sent = fn (?string $at): bool => \Talea\Core\Booking::reminderSent(['starts_at' => '2026-11-10 10:00:00', 'reminded_at' => $at]);
+        $this->assertSame([false, false, true], [$sent(null), $sent('2026-11-10 10:00:00'), $sent('2026-11-09 10:00:00')]);
+    }
+
+    /** The buffer of an existing booking's own service is kept after it, the buffer of the new booking before it. */
+    public function testEachBookingKeepsItsOwnBuffer(): void
+    {
+        $now = new \DateTimeImmutable('2026-11-09 08:00', new \DateTimeZone('Europe/Prague'));
+        $free = fn (int $buffer, int $booked): array => \Talea\Core\Booking::free([['08:00', '13:00']], [['2026-11-10 10:00:00', '2026-11-10 10:30:00', $booked]], [], 30, $buffer, 30, '2026-11-10', $now, 0, 60);
+        $this->assertSame(['08:00', '08:30', '09:00', '09:30', '11:30', '12:00', '12:30'], $free(0, 60), 'a long buffer booked, none new: kept after the booking only');
+        $this->assertSame(['08:00', '08:30', '10:30', '11:00', '11:30', '12:00', '12:30'], $free(60, 0), 'none booked, a long buffer new: it must fit before the booking only');
+    }
 }

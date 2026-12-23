@@ -7609,6 +7609,7 @@ return [
     'not delivered' => 'nicht zugestellt',
     'not filled in' => 'nicht ausgefüllt',
     'not known – the site does not use https or has not been checked yet' => 'nicht bekannt – die Website nutzt kein https oder wurde noch nicht geprüft',
+    'not needed – the appointment was confirmed shortly before it' => 'nicht nötig – der Termin wurde erst kurz davor bestätigt',
     'not on any page yet' => 'noch auf keiner Seite',
     'not on for every account' => 'nicht bei jedem Konto aktiv',
     'not published' => 'nicht veröffentlicht',
