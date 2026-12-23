@@ -443,6 +443,7 @@ Odkaz platí %d dní.
     'If anything changes, please cancel here: %s. See you soon!' => 'Ak sa niečo zmení, zrušte prosím rezerváciu tu: %s. Do skorého videnia!',
     'If anything changes, please cancel here: %s. This helps us give the table to other guests. See you soon!' => 'Ak sa niečo zmení, zrušte prosím rezerváciu tu: %s. Pomôžete nám tak odovzdať stôl ďalším hosťom. Do skorého videnia!',
     'If you cannot come, cancel the appointment by %s with this link: %s' => 'Ak nemôžete prísť, zrušte termín do %s týmto odkazom: %s',
+    'If you cannot come, please contact us: %s' => 'Ak nemôžete prísť, kontaktujte nás, prosím: %s',
     'If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.' => 'Ak ste o odber nežiadali, e-mail ignorujte – bez potvrdenia vám nič posielať nebudeme.',
     'If you no longer want it, please tell us by replying to this e-mail.' => 'Ak oň už nemáte záujem, dajte nám prosím vedieť odpoveďou na tento e-mail.',
     'If you subscribe to our newsletter, we keep your e-mail address and the time of your consent. You confirm the subscription in an e-mail (double opt-in) and can unsubscribe with one click in every newsletter; after that we delete the address.' => 'Keď sa prihlásite na odber newslettera, uchovávame vašu e-mailovú adresu a čas súhlasu. Odber potvrdíte v e-maile (double opt-in) a odhlásiť sa môžete jedným kliknutím v každom newsletteri; adresu potom vymažeme.',

@@ -92,50 +92,107 @@ final class ReservationMails
         return self::inLanguage($app, $r, fn (): string => Messages::fill(Messages::text($app->settings(), $id, 'body', (string) ($r['language'] ?? '')), self::values($app, $r), $id));
     }
 
-    /** @param array<string, mixed> $r @param array<string, string> $extra */
-    private static function guest(App $app, array $r, string $id, array $extra = []): bool
+    /** What the guest's messages of a reservation carry while they wait in the queue (Mail::withdraw). @param array<string, mixed> $r */
+    private static function ref(array $r): string
+    {
+        return 'reservation:' . (int) $r['id'];
+    }
+
+    /** The same for the messages to the team. @param array<string, mixed> $r */
+    private static function teamRef(array $r): string
+    {
+        return 'reservation-team:' . (int) $r['id'];
+    }
+
+    /**
+     * Takes back what still waits in the queue about a reservation that was just answered, cancelled or withdrawn. Called before the mail about
+     * it. `$team` false = the notice to the team stays: after an acceptance no other message tells them of the table.
+     */
+    public static function withdraw(App $app, int $id, bool $team = true): void
+    {
+        Mail::withdraw($app->db(), self::ref(['id' => $id]), ...($team ? [self::teamRef(['id' => $id])] : []));
+    }
+
+    /** After an attempt to send, as in Booking: one that failed may have waited for the mail server while another request answered or cancelled the reservation. @param array<string, mixed> $r */
+    private static function sent(App $app, array $r, string $ref, bool $sent): bool
+    {
+        if (!$sent && $app->db()->value('SELECT status FROM {reservations} WHERE id = ?', [(int) $r['id']]) !== $r['status']) {
+            Mail::withdraw($app->db(), $ref);
+        }
+
+        return $sent;
+    }
+
+    /** A final word is not caught up after the table's time, unless it was given only then. @param array<string, mixed> $r @return array{expires?: int} */
+    private static function untilOver(array $r): array
+    {
+        $end = (int) strtotime((string) $r['ends_at']);
+
+        return $end > time() ? ['expires' => $end] : [];
+    }
+
+    /**
+     * @param array<string, mixed> $r
+     * @param array<string, string> $extra
+     * @param array{expires?: int, cancel_until?: int} $queue see Messages::send()
+     */
+    private static function guest(App $app, array $r, string $id, array $extra, array $queue): bool
     {
         if (trim((string) ($r['email'] ?? '')) === '') {
             return false;
         }
 
-        return self::inLanguage($app, $r, fn (): bool => Messages::send($app, $id, (string) ($r['language'] ?? ''), (string) $r['email'], $extra + self::values($app, $r)));
+        return self::sent($app, $r, self::ref($r), self::inLanguage($app, $r, fn (): bool => Messages::send($app, $id, (string) ($r['language'] ?? ''), (string) $r['email'], $extra + self::values($app, $r), [], $queue)));
+    }
+
+    /** A message that holds until the table's time, or until the reservation is cancelled or answered. @param array<string, mixed> $r @return array{ref: string, expires: int} */
+    private static function open(array $r): array
+    {
+        return ['ref' => self::ref($r), 'expires' => (int) strtotime((string) $r['starts_at'])];
+    }
+
+    /** A confirmed table: as open(), and the cancel link works until the deadline of the area. @param array<string, mixed> $r @return array{ref: string, expires: int, cancel_until: int} */
+    private static function cancellable(App $app, array $r): array
+    {
+        $area = Reservations::area($app->db(), (int) $r['area_id']);
+
+        return self::open($r) + ['cancel_until' => $area === null ? 0 : ReservationFlow::cancelDeadline(new \DateTimeImmutable((string) $r['starts_at']), (int) $area['cancel_hours'])->getTimestamp()];
     }
 
     /** Confirmed table: the cancel link and the calendar file. @param array<string, mixed> $r */
     public static function confirmation(App $app, array $r, string $token): bool
     {
-        return self::guest($app, $r, 'reservation_confirmation', ['cancel link' => self::link($app, 'cancel', $token), 'calendar link' => self::link($app, 'ics', $token)]);
+        return self::guest($app, $r, 'reservation_confirmation', ['cancel link' => self::link($app, 'cancel', $token), 'calendar link' => self::link($app, 'ics', $token)], self::cancellable($app, $r));
     }
 
     /** An open request was received: not confirmed, no calendar file, a link to withdraw it. @param array<string, mixed> $r */
     public static function requestReceived(App $app, array $r, string $token): bool
     {
-        return self::guest($app, $r, 'reservation_request', ['withdraw link' => self::link($app, 'cancel', $token)]);
+        return self::guest($app, $r, 'reservation_request', ['withdraw link' => self::link($app, 'cancel', $token)], self::open($r));
     }
 
     /** The restaurant accepted the request (the token is the renewed one, Reservations::renewToken). @param array<string, mixed> $r */
     public static function accepted(App $app, array $r, string $token): bool
     {
-        return self::guest($app, $r, 'reservation_accepted', ['cancel link' => self::link($app, 'cancel', $token), 'calendar link' => self::link($app, 'ics', $token)]);
+        return self::guest($app, $r, 'reservation_accepted', ['cancel link' => self::link($app, 'cancel', $token), 'calendar link' => self::link($app, 'ics', $token)], self::cancellable($app, $r));
     }
 
     /** @param array<string, mixed> $r */
     public static function declined(App $app, array $r): bool
     {
-        return self::guest($app, $r, 'reservation_declined', ['booking link' => self::bookingLink($app, $r)]);
+        return self::guest($app, $r, 'reservation_declined', ['booking link' => self::bookingLink($app, $r)], self::untilOver($r));
     }
 
     /** @param array<string, mixed> $r */
     public static function expired(App $app, array $r): bool
     {
-        return self::guest($app, $r, 'reservation_expired', ['booking link' => self::bookingLink($app, $r)]);
+        return self::guest($app, $r, 'reservation_expired', ['booking link' => self::bookingLink($app, $r)], self::open($r));
     }
 
     /** The team cancelled. @param array<string, mixed> $r */
     public static function cancelledByTeam(App $app, array $r): bool
     {
-        return self::guest($app, $r, 'reservation_cancelled', ['booking link' => self::bookingLink($app, $r)]);
+        return self::guest($app, $r, 'reservation_cancelled', ['booking link' => self::bookingLink($app, $r)], self::untilOver($r));
     }
 
     /**
@@ -157,7 +214,7 @@ final class ReservationMails
             return false;
         }
 
-        return Language::runWith(Language::defaults($s), function () use ($app, $r, $what, $to, $area): bool {
+        return self::sent($app, $r, self::teamRef($r), Language::runWith(Language::defaults($s), function () use ($app, $r, $what, $to, $area): bool {
             $start = new \DateTimeImmutable((string) $r['starts_at']);
             $when = format_date($start) . ' ' . $start->format('H:i');
             $people = self::people((int) $r['party_size']);
@@ -178,8 +235,9 @@ final class ReservationMails
                 default => t('New reservation: %s, %s', $when, $people),
             };
 
-            return Mail::send($app->settings(), $to, FormMail::subject($subject), $text, '', (string) $r['email'] !== '' ? ['Reply-To' => (string) $r['email']] : []);
-        });
+            return Mail::send($app->settings(), $to, FormMail::subject($subject), $text, '', (string) $r['email'] !== '' ? ['Reply-To' => (string) $r['email']] : [],
+                queue: self::untilOver($r) + (in_array($what, ['new', 'request'], true) ? ['ref' => self::teamRef($r)] : []));
+        }));
     }
 
     /**

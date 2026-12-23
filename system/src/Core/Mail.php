@@ -65,6 +65,12 @@ final class Mail
     /** How long until a failed send is retried (minutes); after the last attempt the message stays in the queue as failed. */
     private const array RETRY_DELAYS = [5, 30, 120, 720];
 
+    /** The 'error' of a queued message that was taken back because something newer overtook it (withdraw()): in the log, but no failure. */
+    public const string WITHDRAWN = 'not-sent:withdrawn';
+
+    /** The 'error' of a queued message whose time had passed when the mail server came back: in the log, but no failure. */
+    public const string EXPIRED = 'not-sent:expired';
+
     /**
      * Sends the message right away. When that fails (SMTP outage), it stores it in the queue and retries later - so
      * a registration confirmation or a new password is not lost. Every message has a log entry ("Settings → Mail").
@@ -73,11 +79,21 @@ final class Mail
      * @param array<string, string> $headers extra headers (e.g. List-Unsubscribe); 'Bcc' = hidden recipients separated by commas,
      *        they get the message without anyone seeing them (the header never goes out with it)
      * @param bool $queueOnFailure false = a one-off message that is not retried on error (test e-mail)
+     * @param array{ref?: string, expires?: int, late?: array{from: int, subject: string, text: string}} $queue what holds while the message waits
+     *        (kept in the JSON of tl_mail.body): 'ref' = what it is about, for withdraw(); 'expires' = the moment (Unix time) from which it is no longer
+     *        sent; 'late' = the subject and text that replace it once 'from' has passed
      */
-    public static function send(Settings $siteSettings, string $recipient, string $subject, string $text, string $html = '', array $headers = [], bool $queueOnFailure = true): bool
+    public static function send(Settings $siteSettings, string $recipient, string $subject, string $text, string $html = '', array $headers = [], bool $queueOnFailure = true, array $queue = []): bool
     {
         if ($html === '' && Language::isRtl(Language::code())) {
             $html = self::rightToLeft($text, Language::code()); // a plain message in Arabic reads from the right in every mail client
+            if (isset($queue['late'])) {
+                $queue['late']['html'] = self::rightToLeft($queue['late']['text'], Language::code());
+            }
+        }
+        if (isset($queue['late']) && time() > $queue['late']['from']) {
+            [$subject, $text, $html] = [$queue['late']['subject'], $queue['late']['text'], $queue['late']['html'] ?? ''];
+            unset($queue['late']);
         }
         // the server kept this request waiting already: the message is only queued, the background jobs try it later
         $parked = $queueOnFailure ? self::silence($siteSettings) : null;
@@ -94,7 +110,7 @@ final class Mail
             $id = $siteSettings->db()->insert('mail', [
                 'recipient' => mb_substr($recipient, 0, 190), 'subject' => mb_substr($subject, 0, 255), 'created_at' => date('Y-m-d H:i:s'), 'attempts' => $parked === null ? 1 : 0,
                 'sent_at' => $ok ? date('Y-m-d H:i:s') : null, 'error' => $parked !== null ? '' : mb_substr($ok ? $partial : $error, 0, 255), // a message that was not tried has no error yet
-                'body' => $ok || !$queueOnFailure ? null : json_encode(['to' => $recipient, 'text' => $text, 'html' => $html, 'headers' => $headers], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+                'body' => $ok || !$queueOnFailure ? null : json_encode(['to' => $recipient, 'text' => $text, 'html' => $html, 'headers' => $headers] + $queue, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
                 'next_attempt_at' => $ok || !$queueOnFailure ? null : date('Y-m-d H:i:s', time() + self::RETRY_DELAYS[0] * 60),
             ]);
             if ($refused) {
@@ -149,6 +165,30 @@ final class Mail
             ErrorReport::capture($e, 'warning', ['tags' => ['mail' => 'queue']]);
             self::send($siteSettings, $recipient, $subject, $text); // without the queue table (before a migration) right away
         }
+    }
+
+    /**
+     * Takes back the waiting messages about something ('ref' of send()): they are not sent any more and stay in the log as withdrawn. The reference
+     * is compared with the key of the decoded JSON, so nothing a customer typed into a name or a note can pass for one. Returns how many.
+     */
+    public static function withdraw(Db $db, string ...$refs): int
+    {
+        $count = 0;
+        foreach ($refs as $ref) {
+            foreach ($db->all('SELECT mail_id, body FROM {mail} WHERE sent_at IS NULL AND body LIKE ?', ['%"ref":"' . $ref . '"%']) as $row) {
+                if ((json_decode((string) $row['body'], true)['ref'] ?? null) === $ref) {
+                    $count += self::drop($db, (int) $row['mail_id'], self::WITHDRAWN);
+                }
+            }
+        }
+
+        return $count;
+    }
+
+    /** A waiting message leaves the queue without being sent: no attempt, no failure, the text is not kept. Returns 1, or 0 when it is gone already. */
+    private static function drop(Db $db, int $id, string $why): int
+    {
+        return $db->run('UPDATE {mail} SET body = NULL, next_attempt_at = NULL, error = ? WHERE mail_id = ? AND sent_at IS NULL AND body IS NOT NULL', [$why, $id])->rowCount();
     }
 
     /** A new request or cron run starts (App::boot): no server is silent yet. */
@@ -247,8 +287,9 @@ final class Mail
      * Another attempt at messages waiting in the queue, the oldest first; called from background tasks. Returns the number sent.
      *
      * @param list<int> $only just these messages (mail_id), when they are due; empty = whatever is due
+     * @param int|null $now the moment that 'expires' and 'late' of send() are compared with (tests), null = now
      */
-    public static function processQueue(Settings $siteSettings, int $maxCount = 10, array $only = []): int
+    public static function processQueue(Settings $siteSettings, int $maxCount = 10, array $only = [], ?int $now = null): int
     {
         if (self::silence($siteSettings) !== null) {
             return 0; // the server did not answer a moment ago in this request: nothing is claimed, no attempt is used up
@@ -261,11 +302,20 @@ final class Mail
                 break; // the attempt before waited for the server in vain: the rest keeps its attempts for the next run
             }
             $body = json_decode((string) $z['body'], true) ?: [];
-            $attempt = (int) $z['attempts'] + 1;
-            // claim the message first: a concurrent request (the background jobs, Mail::afterResponse) then does not send it a second time
-            if ($db->run('UPDATE {mail} SET attempts = ?, next_attempt_at = ? WHERE mail_id = ? AND attempts = ? AND sent_at IS NULL',
-                [$attempt, date('Y-m-d H:i:s', time() + (self::RETRY_DELAYS[$attempt - 1] ?? 0) * 60), $z['mail_id'], $z['attempts']])->rowCount() === 0) {
+            if (isset($body['expires']) && ($now ?? time()) >= (int) $body['expires']) {
+                self::drop($db, (int) $z['mail_id'], self::EXPIRED);
                 continue;
+            }
+            $attempt = (int) $z['attempts'] + 1;
+            // claim the message first: a concurrent request (the background jobs, Mail::afterResponse) then does not send it a second time – the last
+            // attempt has no next one, but stays claimed as long as a first one. One that was withdrawn since the list was read has no body any more
+            if ($db->run('UPDATE {mail} SET attempts = ?, next_attempt_at = ? WHERE mail_id = ? AND attempts = ? AND sent_at IS NULL AND body IS NOT NULL',
+                [$attempt, date('Y-m-d H:i:s', time() + (self::RETRY_DELAYS[$attempt - 1] ?? self::RETRY_DELAYS[0]) * 60), $z['mail_id'], $z['attempts']])->rowCount() === 0) {
+                continue;
+            }
+            if (isset($body['late']) && ($now ?? time()) > (int) $body['late']['from']) {
+                $body = $body['late'] + ['html' => ''] + $body;
+                $z['subject'] = (string) $body['subject'];
             }
             // 'to' keeps a list longer than the log column; messages queued before it have only the column
             if (self::deliver($siteSettings, (string) ($body['to'] ?? $z['recipient']), $z['subject'], (string) ($body['text'] ?? ''), (string) ($body['html'] ?? ''), (array) ($body['headers'] ?? []))) {
@@ -274,7 +324,7 @@ final class Mail
                     self::recordPartial($db, (string) $z['subject'], (int) $z['mail_id']);
                 }
                 $sent++;
-            } else {
+            } elseif ($db->value('SELECT body FROM {mail} WHERE mail_id = ?', [$z['mail_id']]) !== null) { // null = withdrawn during the attempt: nothing failed
                 $end = self::$refused || !isset(self::RETRY_DELAYS[$attempt - 1]);
                 $db->update('mail', ['error' => mb_substr(self::$error, 0, 255)] + ($end ? ['body' => null, 'next_attempt_at' => null] : []), ['mail_id' => $z['mail_id']]);
                 if ($end) {

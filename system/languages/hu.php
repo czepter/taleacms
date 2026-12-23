@@ -469,6 +469,7 @@ A link %d napig érvényes.
     'If anything changes, please cancel here: %s. This helps us give the table to other guests. See you soon!' => 'Ha bármi változik, kérjük, itt mondja le: %s. Így segít nekünk, hogy az asztalt más vendégeknek adhassuk. Hamarosan találkozunk!',
     'If this address can sign in, a link is on its way. It works once and for %d minutes.' => 'Ha ezzel a címmel be lehet jelentkezni, a link már úton van. Egyszer és %d percig használható.',
     'If you cannot come, cancel the appointment by %s with this link: %s' => 'Ha mégsem tud eljönni, kérjük, mondja le az időpontot eddig: %s, ezzel a linkkel: %s',
+    'If you cannot come, please contact us: %s' => 'Ha mégsem tud eljönni, kérjük, lépjen kapcsolatba velünk: %s',
     'If you did not ask for it, ignore this e-mail – nobody can sign in without the link.' => 'Ha nem Ön kérte, hagyja figyelmen kívül ezt az e-mailt – a link nélkül senki sem tud bejelentkezni.',
     'If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.' => 'Ha nem Ön kérte a feliratkozást, hagyja figyelmen kívül ezt az e-mailt – megerősítés nélkül semmit sem küldünk Önnek.',
     'If you no longer want it, please tell us by replying to this e-mail.' => 'Ha már nem kéri, kérjük, jelezze erre az e-mailre válaszolva.',

@@ -65,6 +65,7 @@ final class ReservationFlow
     {
         $result = Reservations::confirm($app, $id, $force, $by, $now);
         if (($result['result'] ?? '') === 'ok') {
+            ReservationMails::withdraw($app, $id, false);
             $token = Reservations::renewToken($app->db(), $id);
             ReservationMails::accepted($app, Reservations::find($app->db(), $id) ?? $result['reservation'], $token);
         }
@@ -78,6 +79,7 @@ final class ReservationFlow
         if (!Reservations::decline($app, $id, $by)) {
             return false;
         }
+        ReservationMails::withdraw($app, $id);
         if (($r = Reservations::find($app->db(), $id)) !== null) {
             ReservationMails::declined($app, $r);
         }
@@ -94,6 +96,7 @@ final class ReservationFlow
         if (!Reservations::cancel($app, $id, $by)) {
             return false;
         }
+        ReservationMails::withdraw($app, $id);
         if (($r = Reservations::find($app->db(), $id)) !== null) {
             ReservationMails::cancelledByTeam($app, $r);
         }
@@ -156,6 +159,7 @@ final class ReservationFlow
         if (!Reservations::cancel($app, $id, 'customer')) {
             return ['result' => 'invalid', 'field' => 'reservation', 'reason' => 'state', 'state' => 'cancelled'];
         }
+        ReservationMails::withdraw($app, $id);
         if (($r = Reservations::find($app->db(), $id)) !== null) {
             ReservationMails::notifyTeam($app, $r, 'cancelled');
         }
@@ -181,6 +185,7 @@ final class ReservationFlow
         if (!Reservations::withdraw($app, $id)) {
             return ['result' => 'invalid', 'field' => 'reservation', 'reason' => 'state', 'state' => 'cancelled'];
         }
+        ReservationMails::withdraw($app, $id);
         if (($r = Reservations::find($app->db(), $id)) !== null) {
             ReservationMails::notifyTeam($app, $r, 'withdrawn');
         }
@@ -219,6 +224,7 @@ final class ReservationFlow
             if ($db->run('UPDATE {reservations} SET expired_notified_at = ? WHERE id = ? AND expired_notified_at IS NULL', [$now->format('Y-m-d H:i:s'), $id])->rowCount() === 0) {
                 continue;
             }
+            ReservationMails::withdraw($app, $id);
             $r = Reservations::find($db, $id);
             if ($r !== null && (string) $r['email'] !== '' && (string) $r['starts_at'] > $now->format('Y-m-d H:i:s')) {
                 ReservationMails::expired($app, $r); // a mail that cannot be sent now is queued by Core\Mail

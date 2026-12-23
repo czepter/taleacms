@@ -469,6 +469,7 @@ The link works for %d days.
     'If anything changes, please cancel here: %s. This helps us give the table to other guests. See you soon!' => '如有变动，请在此取消：%s。这有助于我们把餐位留给其他客人。期待与您相见！',
     'If this address can sign in, a link is on its way. It works once and for %d minutes.' => '如果此地址可以登录，链接已在发送途中。该链接只能使用一次，%d 分钟内有效。',
     'If you cannot come, cancel the appointment by %s with this link: %s' => '如果您无法前来，请在 %s 之前通过此链接取消预约：%s',
+    'If you cannot come, please contact us: %s' => '如果您无法前来，请与我们联系：%s',
     'If you did not ask for it, ignore this e-mail – nobody can sign in without the link.' => '如果这不是您本人申请的，请忽略此邮件——没有该链接任何人都无法登录。',
     'If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.' => '如果您没有申请订阅，请忽略此邮件——未经确认，我们不会向您发送任何内容。',
     'If you no longer want it, please tell us by replying to this e-mail.' => '如果您不再需要，请回复此邮件告知我们。',

@@ -451,6 +451,7 @@ El enlace es válido %d días.
     'If anything changes, please cancel here: %s. See you soon!' => 'Si algo cambia, cancele aquí: %s. ¡Hasta pronto!',
     'If anything changes, please cancel here: %s. This helps us give the table to other guests. See you soon!' => 'Si algo cambia, cancele aquí: %s. Así podemos dar la mesa a otros clientes. ¡Hasta pronto!',
     'If you cannot come, cancel the appointment by %s with this link: %s' => 'Si no puede venir, cancele la cita antes del %s con este enlace: %s',
+    'If you cannot come, please contact us: %s' => 'Si no puede venir, contacte con nosotros: %s',
     'If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.' => 'Si no ha solicitado la suscripción, ignore este correo – sin su confirmación no le enviaremos nada.',
     'If you no longer want it, please tell us by replying to this e-mail.' => 'Si ya no la desea, díganoslo respondiendo a este correo electrónico.',
     'If you subscribe to our newsletter, we keep your e-mail address and the time of your consent. You confirm the subscription in an e-mail (double opt-in) and can unsubscribe with one click in every newsletter; after that we delete the address.' => 'Si te suscribes a nuestra newsletter, guardamos tu dirección de correo y el momento de tu consentimiento. Confirmas la suscripción por correo (doble opt-in) y puedes darte de baja con un clic en cada newsletter; después borramos la dirección.',

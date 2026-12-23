@@ -469,6 +469,7 @@ The link works for %d days.
     'If anything changes, please cancel here: %s. This helps us give the table to other guests. See you soon!' => 'إذا تغيّر أي شيء، يُرجى الإلغاء من هنا: %s. هذا يساعدنا على منح الطاولة لضيوف آخرين. نراكم قريبًا!',
     'If this address can sign in, a link is on its way. It works once and for %d minutes.' => 'إذا كان بإمكان هذا العنوان تسجيل الدخول، فالرابط في طريقه إليك. يعمل مرة واحدة ولمدة %d دقيقة.',
     'If you cannot come, cancel the appointment by %s with this link: %s' => 'إذا تعذّر حضورك، فألغِ الموعد قبل %s عبر هذا الرابط: %s',
+    'If you cannot come, please contact us: %s' => 'إذا تعذّر حضورك، يُرجى التواصل معنا: %s',
     'If you did not ask for it, ignore this e-mail – nobody can sign in without the link.' => 'إذا لم تطلبه، فتجاهل هذه الرسالة – لا يمكن لأحد تسجيل الدخول بدون الرابط.',
     'If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.' => 'إذا لم تطلب الاشتراك، تجاهل هذه الرسالة – فلن نرسل إليك شيئًا دون تأكيد.',
     'If you no longer want it, please tell us by replying to this e-mail.' => 'إذا لم تعد ترغب فيه، فأخبرنا بالرد على هذه الرسالة.',

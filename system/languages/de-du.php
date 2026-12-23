@@ -98,6 +98,7 @@ Der Link gilt %d Tage.
     'If anything changes, please cancel here: %s. See you soon!' => 'Wenn sich etwas ändert, storniere bitte hier: %s. Bis bald!',
     'If anything changes, please cancel here: %s. This helps us give the table to other guests. See you soon!' => 'Wenn sich etwas ändert, storniere bitte hier: %s. So hilfst du uns, den Tisch an andere Gäste zu vergeben. Bis bald!',
     'If you cannot come, cancel the appointment by %s with this link: %s' => 'Falls du nicht kommen kannst, storniere den Termin bis %s über diesen Link: %s',
+    'If you cannot come, please contact us: %s' => 'Falls du nicht kommen kannst, kontaktiere uns bitte: %s',
     'If you did not ask for it, ignore this e-mail – nobody can sign in without the link.' => 'Wenn du ihn nicht angefordert hast, ignoriere diese E-Mail – ohne den Link kann sich niemand anmelden.',
     'If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.' => 'Falls du kein Abonnement angefordert hast, ignoriere diese E-Mail – ohne Bestätigung senden wir dir nichts.',
     'If you no longer want it, please tell us by replying to this e-mail.' => 'Falls du ihn nicht mehr möchtest, antworte uns bitte auf diese E-Mail.',

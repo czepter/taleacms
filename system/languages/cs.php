@@ -1110,6 +1110,7 @@ Odkaz platí %d dní.
     'If such an account exists and has an e-mail address, we have sent it a link for setting a new password. It is valid for one hour.' => 'Pokud takový účet existuje a má vyplněný e-mail, poslali jsme na něj odkaz pro nastavení nového hesla. Platí hodinu.',
     'If this address can sign in, a link is on its way. It works once and for %d minutes.' => 'Pokud se s touto adresou lze přihlásit, odkaz je na cestě. Funguje jednou a %d minut.',
     'If you cannot come, cancel the appointment by %s with this link: %s' => 'Pokud nemůžete přijít, zrušte termín do %s tímto odkazem: %s',
+    'If you cannot come, please contact us: %s' => 'Pokud nemůžete přijít, kontaktujte nás prosím: %s',
     'If you did not ask for a new password, delete this e-mail – your password stays unchanged.' => 'Pokud jste o nové heslo nežádali, e-mail smažte – heslo zůstává beze změny.',
     'If you did not ask for it, ignore this e-mail – nobody can sign in without the link.' => 'Pokud jste o něj nežádali, tento e-mail ignorujte – bez odkazu se nikdo přihlásit nemůže.',
     'If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.' => 'Pokud jste o odběr nežádali, e-mail ignorujte – bez potvrzení vám nic posílat nebudeme.',
