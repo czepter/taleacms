@@ -469,6 +469,7 @@ The link works for %d days.
     'If anything changes, please cancel here: %s. This helps us give the table to other guests. See you soon!' => '如有變動，請在此取消：%s。這有助於我們把座位留給其他客人。期待與您相見！',
     'If this address can sign in, a link is on its way. It works once and for %d minutes.' => '如果此地址可以登入，連結已在寄送途中。連結僅能使用一次，有效時間為 %d 分鐘。',
     'If you cannot come, cancel the appointment by %s with this link: %s' => '如果您無法前來，請在 %s 前透過此連結取消預約：%s',
+    'If you cannot come, please contact us: %s' => '如果您無法前來，請與我們聯絡：%s',
     'If you did not ask for it, ignore this e-mail – nobody can sign in without the link.' => '如果您並未提出要求，請忽略此電子郵件 – 沒有這個連結，任何人都無法登入。',
     'If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.' => '如果您並未要求訂閱，請忽略此電子郵件 – 未經確認，我們不會寄送任何內容給您。',
     'If you no longer want it, please tell us by replying to this e-mail.' => '如果您不再需要，請回覆此郵件告知我們。',

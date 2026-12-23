@@ -469,6 +469,7 @@ O link é válido durante %d dias.
     'If anything changes, please cancel here: %s. This helps us give the table to other guests. See you soon!' => 'Se algo mudar, cancele aqui, por favor: %s. Assim podemos dar a mesa a outros clientes. Até breve!',
     'If this address can sign in, a link is on its way. It works once and for %d minutes.' => 'Se este endereço puder iniciar sessão, o link está a caminho. Funciona uma vez e durante %d minutos.',
     'If you cannot come, cancel the appointment by %s with this link: %s' => 'Se não puder comparecer, cancele a marcação até %s com este link: %s',
+    'If you cannot come, please contact us: %s' => 'Se não puder comparecer, contacte-nos: %s',
     'If you did not ask for it, ignore this e-mail – nobody can sign in without the link.' => 'Se não o pediu, ignore este e-mail – ninguém pode iniciar sessão sem o link.',
     'If you did not ask to subscribe, ignore this e-mail – without confirmation we will not send you anything.' => 'Se não pediu a subscrição, ignore este e-mail – sem confirmação não lhe enviaremos nada.',
     'If you no longer want it, please tell us by replying to this e-mail.' => 'Se já não a quiser, diga-nos respondendo a este e-mail.',

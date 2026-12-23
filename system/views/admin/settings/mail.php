@@ -105,6 +105,8 @@ $field('mail_reply_to_name', 'Name for replies', 'text', 'Optional – the name 
 	<td><?= e($z['subject']) ?></td>
 	<td><?php if ($z['sent_at'] !== null): ?><span class="badge badge-published"><?= e(t('sent')) ?></span><?= (int) $z['attempts'] > 1 ? ' ' . e(t('on attempt %s', (int) $z['attempts'])) : '' ?><?php if ($z['error'] !== ''): ?><br><small><?= e($z['error']) ?></small><?php endif ?>
 <?php elseif ($z['next_attempt_at'] !== null): ?><span class="badge badge-draft"><?= e(t('waiting for the next attempt')) ?></span> <?= e(format_date($z['next_attempt_at'], true)) ?><br><small><?= e($z['error']) ?></small>
+<?php elseif ($z['error'] === \Talea\Core\Mail::WITHDRAWN): ?><span class="badge badge-draft"><?= e(t('withdrawn')) ?></span><br><small><?= e(t('Overtaken by a cancellation or an answer before it could be sent. This is not an error.')) ?></small>
+<?php elseif ($z['error'] === \Talea\Core\Mail::EXPIRED): ?><span class="badge badge-draft"><?= e(t('no longer needed')) ?></span><br><small><?= e(t('Its time had passed before it could be sent. This is not an error.')) ?></small>
 <?php else: ?><span class="badge badge-draft"><?= e(t('not sent')) ?></span><br><small><?= e($z['error']) ?></small><?php endif ?></td>
 </tr>
 <?php endforeach ?>

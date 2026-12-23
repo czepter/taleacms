@@ -90,6 +90,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
     /** No mail server answers: every message waits in the queue. */
     private function outage(): void
     {
+        Mail::close(); // the open connection of an earlier delivery would still take messages
         $this->settings->set('smtp_port', '1');
     }
 
@@ -364,6 +365,18 @@ final class BookingMailOutageTest extends DatabaseTestCase
         $this->assertStringNotContainsStringIgnoringCase('cancel', $text);
         $this->assertStringContainsString('Service: Haircut', $text);
         $this->assertStringContainsString(self::CONTACT, $text);
+    }
+
+    public function testAnOwnTextThatLeadsToTheLinkOrDatesTheAppointmentWithIt(): void
+    {
+        $this->settings->set('smtp_port', (string) $this->port);
+        $booking = $this->booking(7200);
+        $this->settings->set('message_booking_confirmation_body', "See you soon!\r\n\r\nTo cancel, click here:\r\n\r\n{cancel link}\r\n\r\nYour appointment on {date} can be cancelled until {cancel deadline}.");
+        Booking::sendConfirmation($this->app, $booking);
+
+        $text = $this->delivered()[0]['text'];
+        $this->assertStringNotContainsStringIgnoringCase('cancel', $text);
+        $this->assertStringStartsWith("See you soon!\n\n" . format_date((string) $booking['starts_at'], true) . "\n\n" . self::CONTACT . "\n\nhttps://studio.test/_booking/ics/", $text);
     }
 
     /* ---------- table reservations ---------- */

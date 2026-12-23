@@ -906,6 +906,7 @@ final class Booking
         if ($db->run("UPDATE {bookings} SET status = 'cancelled', cancelled_at = NOW(), cancelled_by = ? WHERE id = ? AND status = 'confirmed'", [$by, (int) $booking['id']])->rowCount() === 0) {
             return false;
         }
+        Mail::withdraw($db, self::ref($booking), self::staffRef($booking));
         $booking = self::find($db, (int) $booking['id']) ?? $booking;
         Events::record($db, 'booking.cancelled', 'info', t('An appointment was cancelled: %s, %s', (string) ($booking['service'] ?? ''), self::when($booking['starts_at'], $booking['ends_at'])),
             ['booking' => (int) $booking['id'], 'by' => $by]);
@@ -972,6 +973,7 @@ final class Booking
         if ($error !== null) {
             return $error;
         }
+        Mail::withdraw($db, self::ref($booking)); // not the staff's notice: no other message tells them of the booking
         $token = self::rotateToken($db, (int) $booking['id']);
         $booking = (self::find($db, (int) $booking['id']) ?? $booking) + ['token' => $token];
         ChangeLog::write($app, $by === 'claude' ? 'claude' : 'bookings', 'confirm', self::label($app->db(), $booking));
@@ -990,6 +992,7 @@ final class Booking
             return false;
         }
         $db->delete('booking_proposals', ['booking_id' => (int) $booking['id']]);
+        Mail::withdraw($db, self::ref($booking), self::staffRef($booking));
         $booking = self::find($db, (int) $booking['id']) ?? $booking;
         ChangeLog::write($app, $by === 'claude' ? 'claude' : 'bookings', 'decline', self::label($app->db(), $booking));
         Events::record($db, 'booking.declined', 'info', t('An appointment request was declined: %s, %s', (string) ($booking['service'] ?? ''), self::when((string) $booking['starts_at'], (string) $booking['ends_at'])), ['booking' => (int) $booking['id'], 'by' => $by]);
@@ -1054,6 +1057,7 @@ final class Booking
         if (!$open) {
             return 'This request is no longer waiting for an answer.';
         }
+        Mail::withdraw($db, self::ref($booking)); // an earlier proposal too: its link stops working with the new token
         $token = self::rotateToken($db, (int) $booking['id']);
         $booking = (self::find($db, (int) $booking['id']) ?? $booking) + ['token' => $token];
         ChangeLog::write($app, $by === 'claude' ? 'claude' : 'bookings', 'propose', self::label($app->db(), $booking));
@@ -1096,6 +1100,7 @@ final class Booking
         if ($error !== null) {
             return $error;
         }
+        Mail::withdraw($db, self::ref($booking), self::staffRef($booking));
         $token = self::rotateToken($db, (int) $booking['id']);
         $booking = (self::find($db, (int) $booking['id']) ?? $booking) + ['token' => $token];
         Events::record($db, 'booking.confirmed', 'info', t('An appointment was accepted: %s, %s', (string) ($booking['service'] ?? ''), self::when((string) $booking['starts_at'], (string) $booking['ends_at'])), ['booking' => (int) $booking['id'], 'by' => 'customer']);
@@ -1118,6 +1123,41 @@ final class Booking
     }
 
     /* ---------- e-mails ---------- */
+
+    /** What the customer's messages of a booking carry while they wait in the queue (Mail::withdraw). @param array<string, mixed> $booking */
+    private static function ref(array $booking): string
+    {
+        return 'booking:' . (int) $booking['id'];
+    }
+
+    /** The same for the messages to the business. @param array<string, mixed> $booking */
+    private static function staffRef(array $booking): string
+    {
+        return 'booking-staff:' . (int) $booking['id'];
+    }
+
+    /** The final word on a booking (cancelled, declined): nothing overtakes it; not caught up after the appointment, unless it was given only then. @param array<string, mixed> $booking @return array{expires?: int} */
+    private static function untilOver(array $booking): array
+    {
+        $end = (int) strtotime((string) $booking['ends_at']);
+
+        return $end > time() ? ['expires' => $end] : [];
+    }
+
+    /**
+     * After an attempt to send: one that failed may have waited for the mail server while another request cancelled or answered
+     * the booking, which then found nothing to withdraw.
+     *
+     * @param array<string, mixed> $booking as it was when the message was written
+     */
+    private static function sent(App $app, array $booking, string $ref, bool $sent): bool
+    {
+        if (!$sent && $app->db()->value('SELECT status FROM {bookings} WHERE id = ?', [(int) $booking['id']]) !== $booking['status']) {
+            Mail::withdraw($app->db(), $ref);
+        }
+
+        return $sent;
+    }
 
     /** Runs a callback with the site texts in the customer's language version. @template T @param callable(): T $fn @return T */
     private static function inLanguage(App $app, array $booking, callable $fn): mixed
@@ -1162,19 +1202,25 @@ final class Booking
      * Only a name that passed FormMail::isName goes in; the holder's own `$extra` ({message}, links, times) is added by the caller.
      *
      * @param array<string, string> $extra
+     * @param array{expires?: int, cancel_until?: int} $queue see Messages::send()
+     * @param bool $open false = the final word (untilOver); true = holds until the booking is cancelled or answered, and until it starts when $queue says nothing else
      */
-    private static function mail(App $app, array $booking, string $id, array $extra = []): bool
+    private static function mail(App $app, array $booking, string $id, array $extra = [], array $queue = [], bool $open = true): bool
     {
         if (($booking['email'] ?? '') === '') {
             return false;
         }
 
-        return self::inLanguage($app, $booking, fn (): bool => Messages::send($app, $id, (string) ($booking['language'] ?? ''), (string) $booking['email'], $extra + [
+        if ($open) {
+            $queue += ['ref' => self::ref($booking), 'expires' => (int) strtotime((string) $booking['starts_at'])];
+        }
+
+        return self::sent($app, $booking, self::ref($booking), self::inLanguage($app, $booking, fn (): bool => Messages::send($app, $id, (string) ($booking['language'] ?? ''), (string) $booking['email'], $extra + [
             'name' => FormMail::isName(trim((string) $booking['name'])) ? trim((string) $booking['name']) : '',
             'appointment' => implode("\n", self::details($app, $booking)),
             'service' => (string) ($booking['service'] ?? ''),
             'date' => format_date((string) $booking['starts_at'], true),
-        ]));
+        ], [], $queue)));
     }
 
     /** The confirmation to the customer, in their language: the details, the .ics link and the cancel link with its deadline. */
@@ -1184,17 +1230,19 @@ final class Booking
             return false;
         }
 
+        $deadline = self::cancelDeadline($app->settings(), $booking);
+
         return self::mail($app, $booking, 'booking_confirmation', [
             'calendar link' => self::absolute($app, '_booking/ics/' . $booking['token']),
             'cancel link' => self::absolute($app, '_booking/cancel/' . $booking['token']),
-            'cancel deadline' => format_date(self::cancelDeadline($app->settings(), $booking), true),
-        ]);
+            'cancel deadline' => format_date($deadline, true),
+        ], ['cancel_until' => $deadline->getTimestamp()]);
     }
 
     /** The customer is told that the business cancelled. */
     private static function sendCancelled(App $app, array $booking): bool
     {
-        return self::mail($app, $booking, 'booking_cancelled');
+        return self::mail($app, $booking, 'booking_cancelled', [], self::untilOver($booking), false);
     }
 
     /** The reminder before the appointment, in the customer's language. */
@@ -1215,7 +1263,7 @@ final class Booking
             return false;
         }
 
-        return Language::runWith(Language::defaults($s), function () use ($app, $booking, $what, $recipient, $s): bool {
+        return self::sent($app, $booking, self::staffRef($booking), Language::runWith(Language::defaults($s), function () use ($app, $booking, $what, $recipient, $s): bool {
             $customer = [t('Customer') . ': ' . (string) $booking['name'], t('Email') . ': ' . (string) $booking['email'], t('Phone') . ': ' . ((string) $booking['phone'] !== '' ? (string) $booking['phone'] : '—')];
             if ((string) $booking['note'] !== '') {
                 $customer[] = t('Note') . ': ' . (string) $booking['note'];
@@ -1234,8 +1282,9 @@ final class Booking
                 $text .= "\n" . (BookingRequests::timePassed($booking) ? t('Its time has passed – propose other times or decline it there.') : t('Accept it, decline it or propose other times there.'));
             }
 
-            return Mail::send($s, $recipient, $subject, $text, '', (string) $booking['email'] !== '' ? ['Reply-To' => (string) $booking['email']] : []);
-        });
+            return Mail::send($s, $recipient, $subject, $text, '', (string) $booking['email'] !== '' ? ['Reply-To' => (string) $booking['email']] : [],
+                queue: self::untilOver($booking) + ($what === 'cancelled' ? [] : ['ref' => self::staffRef($booking)]));
+        }));
     }
 
     /** The thank-you after a request for a service that needs confirmation (the element shows it). */
@@ -1253,7 +1302,7 @@ final class Booking
     /** The decline to the customer, with the provider's personal message when there is one. */
     private static function sendDeclined(App $app, array $booking, string $message): bool
     {
-        return self::mail($app, $booking, 'booking_declined', ['message' => $message]);
+        return self::mail($app, $booking, 'booking_declined', ['message' => $message], self::untilOver($booking), false);
     }
 
     /**
@@ -1271,7 +1320,7 @@ final class Booking
             'times' => implode("\n", array_map(fn (array $p): string => '– ' . self::when($p['starts_at'], $p['ends_at']), $proposals)),
             'message' => $message,
             'choose link' => self::absolute($app, '_booking/choose/' . $booking['token']),
-        ]);
+        ], ['expires' => max(array_map(fn (array $p): int => (int) strtotime($p['starts_at']), $proposals))]);
     }
 
     /**
