@@ -234,7 +234,7 @@ trait LookTools
         }
         $db = $this->app->db();
         $page = $db->byPublicId('pages', (string) ($a['page'] ?? ''));
-        $json = $page === null || $page['deleted_at'] !== null ? null : ($page['build_draft'] ?? $page['build']);
+        $json = $page === null || $page['deleted_at'] !== null ? null : (\Talea\Builder\Publisher::currentDraft($page) ?? $page['build']);
         if ($json === null) {
             throw new \InvalidArgumentException('No such builder page – only a page built in the builder can be saved as a template.');
         }

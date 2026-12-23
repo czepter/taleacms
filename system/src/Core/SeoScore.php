@@ -24,7 +24,7 @@ final class SeoScore
         $outline = null; // only a build holds an outline element: text pages, news and items are not judged on it
         if ($kind === 'page') {
             $input = ContentCheck::pageInput($row);
-            $build = Build::fromJson($row['build_draft'] ?? $row['build'] ?? null);
+            $build = Build::fromJson(\Talea\Builder\Publisher::currentDraft($row) ?? $row['build'] ?? null);
             $outline = $build === null ? null : self::hasOutline($build['children'] ?? []);
         } elseif ($kind === 'news') {
             $input = ContentCheck::newsInput($row);

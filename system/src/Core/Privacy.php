@@ -556,8 +556,17 @@ final class Privacy
         [$build] = Build::sanitize(['v' => 1, 'children' => [Build::fresh('section', [], [array_replace(Build::fresh('heading', ['text' => $statement['title']]), ['tag' => 'h1']), Build::fresh('text', ['html' => $statement['html']])])]]);
         $record = ['title' => $statement['title'], 'build' => Build::toJson($build), 'text' => Build::asText($build), 'updated_at' => date('Y-m-d H:i:s')];
         $id = $s->int('accessibility_statement_page');
-        if ($id > 0 && $db->value('SELECT 1 FROM {pages} WHERE page_id = ? AND deleted_at IS NULL', [$id]) !== null) {
-            $db->update('pages', $record, ['page_id' => $id]);
+        $page = $id > 0 ? $db->one('SELECT * FROM {pages} WHERE page_id = ? AND deleted_at IS NULL', [$id]) : null;
+        if ($page !== null) {
+            // whatever the owner changed on the page stays in its text and build versions
+            if (trim((string) $page['text']) !== '' && ($page['text'] !== $record['text'] || $page['title'] !== $record['title'])) {
+                \Talea\Builder\Publisher::textVersion($db, $id, $app->auth()->id(), (string) $page['title'], (string) $page['text']);
+            }
+            if ($page['build'] !== null && $page['build'] !== $record['build']) {
+                \Talea\Builder\Publisher::keepBuild($app, ['page_id' => $id], (string) $page['build']);
+            }
+            // an untouched draft of the old text would replace the new statement on the next publish
+            $db->update('pages', $record + (\Talea\Builder\Publisher::untouched($page) ? ['build_draft' => null] : []), ['page_id' => $id]);
             \Talea\Admin\ChangeLog::write($app, 'pages', 'accessibility_statement', 'updated: ' . $statement['title']);
 
             return $id;

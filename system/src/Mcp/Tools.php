@@ -711,11 +711,11 @@ final class Tools
             if (!empty($a['copy_build'])) {
                 // a translation starts with a copy of the original's build (the draft, otherwise the published one) – the
                 // texts are then changed by edit_build by id
-                $original = ($data['translation_of'] ?? null) !== null ? $db->one('SELECT build, build_draft FROM {pages} WHERE page_id = ?', [$data['translation_of']]) : null;
+                $original = ($data['translation_of'] ?? null) !== null ? $db->one('SELECT * FROM {pages} WHERE page_id = ?', [$data['translation_of']]) : null;
                 if ($original === null) {
                     throw new \InvalidArgumentException('copy_build needs translation_of – the ID of the page in the default language – and the language of the translation.');
                 }
-                $data['build_draft'] = $original['build_draft'] ?? $original['build'];
+                $data['build_draft'] = \Talea\Builder\Publisher::currentDraft($original) ?? $original['build'];
             }
             if (($a['page_template'] ?? '') !== '') {
                 // one of the site's own templates (Save as template): its build with new element ids as the draft
@@ -732,7 +732,7 @@ final class Tools
         } else {
             $id = (int) $previous['page_id'];
             if (($data['title'] ?? $previous['title']) !== $previous['title'] || (string) ($data['text'] ?? $previous['text']) !== (string) $previous['text']) {
-                Pages::version($db, $id, $this->app->auth()->id(), $previous['title'], (string) $previous['text']); // the previous version into the history
+                \Talea\Builder\Publisher::textVersion($db, $id, $this->app->auth()->id(), $previous['title'], (string) $previous['text']); // the previous version into the history
             }
             $db->update('pages', $data, ['page_id' => $id]);
             if (isset($data['slug']) && $data['slug'] !== $previous['slug']) {
