@@ -222,7 +222,8 @@ final class Settings
         'tasks_last_run' => '0',       // when cron last called /tasks (newsletters are sent only while cron runs)
         'newsletter_hourly_limit' => '300', // newsletters: at most this many e-mails per hour (the SMTP relay's limit)
         'newsletter_footer' => 'You receive this e-mail because you subscribed to our newsletter.', // newsletters: why the e-mail arrived, in the footer next to the sender (a language version has its own: newsletter_footer_de…)
-        'data_cleanup' => '0',         // when the daily cleanup of personal data last ran (Core\Notifications)
+        'data_cleanup' => '0',         // when the daily cleanup of personal data last COMPLETED, every step without an error (Core\Notifications)
+        'data_cleanup_started' => '0', // when its last run started: a run that began and never completed is not started again for 50 minutes
         'ai_provider' => 'anthropic', // anthropic | openai | google | mistral (Core\Assistant::PROVIDERS)
         'ai_key' => '',              // API key of the AI assistant (never written back into the form)
         'ai_model' => '',              // empty = the newest model the provider lists (Core\Assistant::model())

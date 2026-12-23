@@ -768,11 +768,7 @@ final class Reservations
     /** Pending requests whose hold ran out become expired (their seats were free since the hold ended). Returns how many. */
     public static function closeExpired(Db $db, ?\DateTimeImmutable $now = null): int
     {
-        try {
-            return $db->run("UPDATE {reservations} SET status = 'expired' WHERE status = 'pending' AND hold_until <= " . ($now === null ? 'NOW()' : '?'), $now === null ? [] : [$now->format('Y-m-d H:i:s')])->rowCount();
-        } catch (\Throwable) {
-            return 0; // before the migration
-        }
+        return $db->run("UPDATE {reservations} SET status = 'expired' WHERE status = 'pending' AND hold_until <= " . ($now === null ? 'NOW()' : '?'), $now === null ? [] : [$now->format('Y-m-d H:i:s')])->rowCount();
     }
 
     /** @return array<string, mixed>|null the reservation with the name of its area */
@@ -818,15 +814,11 @@ final class Reservations
         if ($months <= 0) {
             return 0;
         }
-        try {
-            if ($s->get('enquiries_expiry') === 'anonymise') {
-                return $app->db()->run("UPDATE {reservations} SET name = '', email = '', phone = '', note = '', anonymised_at = NOW() WHERE anonymised_at IS NULL AND ends_at < NOW() - INTERVAL ? MONTH", [$months])->rowCount();
-            }
-
-            return $app->db()->run('DELETE FROM {reservations} WHERE ends_at < NOW() - INTERVAL ? MONTH', [$months])->rowCount();
-        } catch (\Throwable) {
-            return 0; // before the migration
+        if ($s->get('enquiries_expiry') === 'anonymise') {
+            return $app->db()->run("UPDATE {reservations} SET name = '', email = '', phone = '', note = '', anonymised_at = NOW() WHERE anonymised_at IS NULL AND ends_at < NOW() - INTERVAL ? MONTH", [$months])->rowCount();
         }
+
+        return $app->db()->run('DELETE FROM {reservations} WHERE ends_at < NOW() - INTERVAL ? MONTH', [$months])->rowCount();
     }
 
     /** Blanks the person in one reservation and keeps the row. */

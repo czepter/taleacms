@@ -1282,11 +1282,7 @@ final class Booking
     {
         $db = $app->db();
         $sent = 0;
-        try {
-            $rows = $db->all("SELECT id FROM {bookings} WHERE status = 'pending' AND hold_reminded_at IS NULL AND hold_until < NOW() AND ends_at > NOW() ORDER BY starts_at LIMIT 50");
-        } catch (\Throwable) {
-            return 0; // before the 3.3 migration
-        }
+        $rows = $db->all("SELECT id FROM {bookings} WHERE status = 'pending' AND hold_reminded_at IS NULL AND hold_until < NOW() AND ends_at > NOW() ORDER BY starts_at LIMIT 50");
         foreach ($rows as $r) {
             if ($db->run('UPDATE {bookings} SET hold_reminded_at = NOW() WHERE id = ? AND hold_reminded_at IS NULL', [(int) $r['id']])->rowCount() === 0) {
                 continue;
@@ -1319,11 +1315,7 @@ final class Booking
         }
         $db = $app->db();
         $sent = 0;
-        try {
-            $rows = $db->all("SELECT id FROM {bookings} WHERE status = 'confirmed' AND reminded_at IS NULL AND email <> '' AND starts_at > NOW() AND starts_at <= NOW() + INTERVAL ? HOUR AND created_at <= starts_at - INTERVAL ? HOUR ORDER BY starts_at LIMIT 50", [$hours, $hours]);
-        } catch (\Throwable) {
-            return 'skipped'; // before the 3.0 migration
-        }
+        $rows = $db->all("SELECT id FROM {bookings} WHERE status = 'confirmed' AND reminded_at IS NULL AND email <> '' AND starts_at > NOW() AND starts_at <= NOW() + INTERVAL ? HOUR AND created_at <= starts_at - INTERVAL ? HOUR ORDER BY starts_at LIMIT 50", [$hours, $hours]);
         foreach ($rows as $r) {
             // mark first: a failing mail server must not send the reminder again and again
             if ($db->run('UPDATE {bookings} SET reminded_at = NOW() WHERE id = ? AND reminded_at IS NULL', [(int) $r['id']])->rowCount() === 0) {
@@ -1351,15 +1343,11 @@ final class Booking
         if ($months <= 0) {
             return 0;
         }
-        try {
-            if ($s->get('enquiries_expiry') === 'anonymise') {
-                return $app->db()->run("UPDATE {bookings} SET name = '', email = '', phone = '', note = '', anonymised_at = NOW() WHERE anonymised_at IS NULL AND ends_at < NOW() - INTERVAL ? MONTH", [$months])->rowCount();
-            }
-
-            return $app->db()->run('DELETE FROM {bookings} WHERE ends_at < NOW() - INTERVAL ? MONTH', [$months])->rowCount();
-        } catch (\Throwable) {
-            return 0; // before the 3.0 migration
+        if ($s->get('enquiries_expiry') === 'anonymise') {
+            return $app->db()->run("UPDATE {bookings} SET name = '', email = '', phone = '', note = '', anonymised_at = NOW() WHERE anonymised_at IS NULL AND ends_at < NOW() - INTERVAL ? MONTH", [$months])->rowCount();
         }
+
+        return $app->db()->run('DELETE FROM {bookings} WHERE ends_at < NOW() - INTERVAL ? MONTH', [$months])->rowCount();
     }
 
     /** Blanks the person in one booking and keeps the row (the admin's Anonymise). */
