@@ -37,6 +37,17 @@ final class TwoFactorLoginTest extends SiteTestCase
         return [$browser->post('/admin.php', ['_csrf' => $csrf, 'step' => 'code', 'code' => $code])->status, $browser];
     }
 
+    /** Deletes the PHP session of this browser on the server, as a deploy does, and expects it to come back signed in. */
+    private function assertSignedInAfterTheSessionIsGone(Http $browser, string $message): void
+    {
+        $path = (string) ini_get('session.save_path');
+        $path = substr($path, (int) strrpos($path, ';') + (str_contains($path, ';') ? 1 : 0));
+        $file = ($path !== '' ? $path : sys_get_temp_dir()) . '/sess_' . ($browser->cookies()['talea'] ?? '');
+        $this->assertFileExists($file, 'the session of the browser is on disk');
+        unlink($file);
+        $this->assertStringContainsString('"csrf"', $browser->get('/admin.php?action=token')->body, $message);
+    }
+
     public function testAppCodeAndBackupCodes(): void
     {
         $site = $this->site();
@@ -70,6 +81,7 @@ final class TwoFactorLoginTest extends SiteTestCase
         $code = trim($site->php('echo Talea\Core\Totp::code("' . self::SECRET . '", intdiv(time(), 30));'));
         $this->assertSame(302, $browser->post('/admin.php', ['_csrf' => $csrf, 'step' => 'code', 'code' => $code])->status, 'the code completes the sign-in');
         $this->assertArrayHasKey('tl_remember', $browser->cookies(), 'the tick is kept across the code step');
+        $this->assertSignedInAfterTheSessionIsGone($browser, 'the sign-in with a code survives a lost session');
     }
 
     #[Depends('testAppCodeAndBackupCodes')]
@@ -148,6 +160,7 @@ final class TwoFactorLoginTest extends SiteTestCase
         $this->assertSame([200, true], [$signed->status, $signed->json()['ok'] ?? null], 'the verified passkey signs in without name, password or code');
         $this->assertArrayHasKey('tl_remember', $browser->cookies(), '"stay signed in" works with a passkey too');
         $this->assertSame(1, substr_count($browser->get('/admin.php?action=token')->body, '"csrf"'), 'the browser is signed in');
+        $this->assertSignedInAfterTheSessionIsGone($browser, 'the sign-in with a passkey alone survives a lost session');
         $this->assertSame(Passkey::rpId($site->base), (string) $site->value("SELECT rp_id FROM tl_user_passkeys WHERE name = 'test'"), 'a successful use rewrites the host of the key');
         $site->exec("DELETE FROM tl_user_passkeys WHERE name = 'test'");
         $site->exec("UPDATE tl_users SET failed_logins = 0 WHERE username = 'author'");
