@@ -36,6 +36,10 @@ final class Mail
      */
     public static string $partial = '';
 
+    /** Seconds to wait for the SMTP server to accept the connection, and for each of its replies (tests shorten them). */
+    public static float $connectTimeout = 10.0;
+    public static float $readTimeout = 15.0;
+
     /** The code of the last SMTP reply (0 = none yet). */
     private static int $code = 0;
 
@@ -127,6 +131,10 @@ final class Mail
             ErrorReport::capture($e, 'warning', ['tags' => ['mail' => 'queue']]);
             self::send($siteSettings, $recipient, $subject, $text); // without the queue table (before a migration) right away
         }
+    }
+
+    public static function forgetSilence(): void
+    {
     }
 
     /** After the page was sent (admin.php): delivers what later() queued in this request; what fails waits for a retry. */
@@ -412,11 +420,11 @@ final class Mail
         if (!preg_match('/^[a-z0-9.-]+$/i', $host)) {
             throw new \RuntimeException('The SMTP server address is not valid.');
         }
-        $connection = @stream_socket_client(($encryption === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port, $number, $error, 10);
+        $connection = @stream_socket_client(($encryption === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port, $number, $error, self::$connectTimeout);
         if ($connection === false) {
             throw new \RuntimeException(t('Could not connect to the SMTP server %s. Check the address, port and encryption; some hosts block outgoing SMTP.', "{$host}:{$port}" . ($error !== '' ? " ({$error})" : '')));
         }
-        stream_set_timeout($connection, 15);
+        stream_set_timeout($connection, (int) floor(self::$readTimeout), (int) (fmod(self::$readTimeout, 1.0) * 1_000_000));
         self::$connection = $connection;
         self::response([220]);
         $me = 'EHLO ' . (preg_replace('/[^a-z0-9.-]/i', '', (string) ($_SERVER['SERVER_NAME'] ?? '')) ?: 'localhost');
