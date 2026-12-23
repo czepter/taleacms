@@ -14,6 +14,7 @@ namespace Talea\Core;
 final class Auth
 {
     use AuthProof;
+    use AuthRemember;
 
     public const int AUTHOR = 0;
     public const int EDITOR = 1;
@@ -43,6 +44,7 @@ final class Auth
     /**
      * "Stay signed in": the cookie that brings a new session once the old one has ended (idle, absolute limit, closed browser).
      * Its sha256 is in user_remember_tokens; it lasts REMEMBER_DAYS from the sign-in and ends with a sign-out or a new password.
+     * The cookie is host-only; a handoff to another site of the owner gives that host its own, with the same expiry (AuthRemember).
      */
     public const string REMEMBER_COOKIE = 'tl_remember';
 
@@ -280,64 +282,8 @@ final class Auth
         $this->user = false;
         $this->issueDevice($idu);
         if ($remember) {
-            $token = bin2hex(random_bytes(32));
-            $expires = time() + self::REMEMBER_DAYS * 86400;
-            $this->db->insert('user_remember_tokens', ['user_id' => $idu, 'token_hash' => hash('sha256', $token), 'fingerprint' => $fingerprint,
-                'created_at' => date('Y-m-d H:i:s'), 'expires_at' => date('Y-m-d H:i:s', $expires)]);
-            if (random_int(1, 50) === 1) {
-                $this->db->run('DELETE FROM {user_remember_tokens} WHERE expires_at < NOW()');
-            }
-            $this->session->cookie(self::REMEMBER_COOKIE, $token, $expires);
+            $this->issueRemember($idu, $fingerprint, time() + self::REMEMBER_DAYS * 86400);
         }
-    }
-
-    /** The "stay signed in" cookie of this request when it has the right shape, '' otherwise. */
-    private static function rememberCookie(): string
-    {
-        $cookie = $_COOKIE[self::REMEMBER_COOKIE] ?? '';
-
-        return is_string($cookie) && preg_match('/^[a-f0-9]{64}$/', $cookie) === 1 ? $cookie : '';
-    }
-
-    /**
-     * A new session from the "stay signed in" cookie, when the old one has ended. The token stays the same until it expires
-     * (no rotation: two requests racing with one cookie would otherwise sign each other out); a blocked account, a changed
-     * password or an expired token ends it and drops the cookie. No second step is asked: it was passed when the cookie was set.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function restoreSignIn(): ?array
-    {
-        $cookie = self::rememberCookie();
-        if ($cookie === '') {
-            return null;
-        }
-        $token = $this->db->one('SELECT * FROM {user_remember_tokens} WHERE token_hash = ? AND expires_at > NOW()', [hash('sha256', $cookie)]);
-        $user = $token === null ? null : $this->db->one('SELECT * FROM {users} WHERE user_id = ? AND blocked = FALSE AND operator_user_id IS NULL', [$token['user_id']]);
-        if ($user === null || !hash_equals(self::passwordHash((string) $user['password'], (int) ($user['session_epoch'] ?? 0)), (string) $token['fingerprint'])) {
-            $this->forget();
-
-            return null;
-        }
-        $this->session->regenerate();
-        $this->startSignIn((int) $user['user_id'], (string) $user['password']);
-        $this->db->update('users', ['last_login_at' => date('Y-m-d H:i:s')], ['user_id' => $user['user_id']]);
-
-        return $user;
-    }
-
-    /** The sha256 of this browser's "stay signed in" cookie, '' without one. */
-    private static function rememberHash(): string
-    {
-        $cookie = self::rememberCookie();
-
-        return $cookie === '' ? '' : hash('sha256', $cookie);
-    }
-
-    /** How many other browsers of the account still have a valid "stay signed in" token. */
-    public function rememberedElsewhere(int $idu): int
-    {
-        return (int) $this->db->value('SELECT COUNT(*) FROM {user_remember_tokens} WHERE user_id = ? AND token_hash <> ? AND expires_at > NOW()', [$idu, self::rememberHash()]);
     }
 
     /**
@@ -371,18 +317,6 @@ final class Auth
         $db->run('UPDATE {users} SET session_epoch = session_epoch + 1 WHERE user_id = ?', [$idu]);
         $db->delete('user_remember_tokens', ['user_id' => $idu]);
         $db->delete('user_devices', ['user_id' => $idu]);
-    }
-
-    /** Ends the "stay signed in" token of this browser and drops its cookie. */
-    private function forget(): void
-    {
-        if (self::rememberHash() !== '') {
-            $this->db->delete('user_remember_tokens', ['token_hash' => self::rememberHash()]);
-        }
-        if (isset($_COOKIE[self::REMEMBER_COOKIE])) {
-            $this->session->cookie(self::REMEMBER_COOKIE, '', time() - 86400);
-            unset($_COOKIE[self::REMEMBER_COOKIE]);
-        }
     }
 
     /** Is a sign-in that started at $loginAt and was last used at $lastSeen still valid at $now? (3.3.3, N60) */
@@ -610,9 +544,10 @@ final class Auth
     /**
      * The sign-in of an administrator who came from another site of the owner with a handoff token (Core\Sites::claimHandoff): the
      * second site trusts the first one's sign-in, so no password and no second step is asked. A blocked account or one that is not an
-     * administrator is refused. A new session id, as for every sign-in.
+     * administrator is refused. A new session id, as for every sign-in. $grant: the "stay signed in" the browser has on the first site
+     * (rememberGrant there), which this host then gets too; an operator's row never does.
      */
-    public function signInFromHandoff(int $userId): bool
+    public function signInFromHandoff(int $userId, ?string $grant = null): bool
     {
         $user = $this->db->one('SELECT user_id, password, operator_user_id FROM {users} WHERE user_id = ? AND blocked = FALSE AND admin = ?', [$userId, self::ADMIN]);
         $fingerprint = ($user['operator_user_id'] ?? null) === null ? null : Owners::operatorFingerprint($this->db, (int) $user['operator_user_id']);
@@ -626,6 +561,8 @@ final class Auth
             $this->session->set('operator_fp', $fingerprint); // checked on every request (sessionUser)
             // an operator's row has no password or passkey of its own: the handoff is the proof (a normal handoff records none)
             $this->recordProof('handoff', $userId);
+        } elseif ($grant !== null) {
+            $this->takeRemember($userId, $grant);
         }
 
         return true;
