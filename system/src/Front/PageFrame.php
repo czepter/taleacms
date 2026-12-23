@@ -239,8 +239,11 @@ final class PageFrame
                 $build = $tried !== null ? \Talea\Builder\PartTemplates::build($type, $tried, Language::ofContent($this->app->settings(), $language), \Talea\Core\Extensions::enabled($this->app->settings()))
                     : \Talea\Builder\SiteParts::build($db, $type, $language, $preview === $type || $allDrafts, $variant);
             } catch (\Throwable $e) {
-                error_log('Site parts: ' . $e->getMessage()); // a site without the table (before migration) renders the parts from the layout
-                \Talea\Core\ErrorReport::capture($e, 'warning', ['tags' => ['part' => $type]]);
+                // a part that cannot be read is left to the layout
+                if (!Cache::lostRead($e, ['tags' => ['part' => $type]])) {
+                    error_log('Site parts: ' . $e->getMessage());
+                    \Talea\Core\ErrorReport::capture($e, 'warning', ['tags' => ['part' => $type]]);
+                }
 
                 return null;
             }
@@ -322,8 +325,10 @@ final class PageFrame
                 'collection' => $this->pageCollection, 'news' => $news, 'language' => Language::code(), 'today' => date('Y-m-d')]);
             $draft = $preview > 0 ? \Talea\Builder\Popups::byId($db, $preview) : null;
         } catch (\Throwable $e) {
-            error_log('Pop-ups: ' . $e->getMessage()); // site before migration
-            \Talea\Core\ErrorReport::capture($e, 'warning');
+            if (!Cache::lostRead($e)) {
+                error_log('Pop-ups: ' . $e->getMessage());
+                \Talea\Core\ErrorReport::capture($e, 'warning');
+            }
 
             return '';
         }

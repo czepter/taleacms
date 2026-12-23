@@ -359,7 +359,11 @@ final class GoogleBusiness
         }
         try {
             $rows = $db->all('SELECT review_id, author, stars, comment, reviewed_at, reply, replied_at FROM {google_reviews} ORDER BY reviewed_at IS NULL, reviewed_at DESC, review_id');
-        } catch (\Throwable) {
+        } catch (\PDOException $e) {
+            if (!Db::isMissing($e)) {
+                throw $e; // the element's catch leaves it out, and the page is not cached
+            }
+
             return []; // before the 2.13 migration
         }
 

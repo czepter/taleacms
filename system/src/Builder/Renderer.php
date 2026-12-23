@@ -60,8 +60,11 @@ final class Renderer
                 $html .= self::renderElement($p, $k);
             } catch (\Throwable $e) {
                 // "doctor": a broken element is left out on the site, the editor shows a message
-                error_log('Builder: element ' . ($p['id'] ?? '?') . ' – ' . $e->getMessage());
-                \Talea\Core\ErrorReport::capture($e, 'warning', ['tags' => ['element' => (string) ($p['type'] ?? '?')]]); // the type, never the content
+                $context = ['tags' => ['element' => (string) ($p['type'] ?? '?')]]; // the type, never the content
+                if (!\Talea\Front\Cache::lostRead($e, $context)) {
+                    error_log('Builder: element ' . ($p['id'] ?? '?') . ' – ' . $e->getMessage());
+                    \Talea\Core\ErrorReport::capture($e, 'warning', $context);
+                }
                 $html .= self::broken($p, $k);
             }
         }
