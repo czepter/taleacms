@@ -56,14 +56,38 @@ final class Cache
     /** @var array<string, true> the errors of this request's failed reads; not empty = its output is not stored */
     private static array $incomplete = [];
 
-    /** Something this request shows could not be read: nothing it produces is stored, and each distinct error is logged once. */
-    public static function incomplete(\Throwable $e): void
+    /**
+     * Something this request shows could not be read: nothing it produces is stored, and each distinct error is logged once.
+     *
+     * @param array<string, mixed> $context for ErrorReport::capture
+     */
+    public static function incomplete(\Throwable $e, array $context = []): void
     {
         $key = $e::class . '|' . $e->getMessage() . '|' . $e->getFile() . ':' . $e->getLine();
         if (!isset(self::$incomplete[$key])) {
             self::$incomplete[$key] = true;
-            ErrorReport::log($e, ErrorReport::capture($e, 'warning'));
+            ErrorReport::log($e, ErrorReport::capture($e, 'warning', $context));
         }
+    }
+
+    /**
+     * For a catch of \Throwable on the public site, which leaves out a part of the output: when a database error is behind it, the
+     * part may be back at the next request, so the request is not stored (and the error is logged here: true). Anything else is
+     * broken until somebody repairs it, so the page without it stays cacheable.
+     *
+     * @param array<string, mixed> $context for ErrorReport::capture
+     */
+    public static function lostRead(\Throwable $e, array $context = []): bool
+    {
+        for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof \PDOException) {
+                self::incomplete($e, $context);
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -197,7 +221,7 @@ final class Cache
             return $produce();
         }
         // the .html extension only because of clear() - any change in the administration deletes these files too
-        $file = self::folder() . '/source-' . sha1($app->request->basePath() . '|' . $key) . '.html';
+        $file = self::folder() . '/source-' . sha1(TALEA_VERSION . '|' . $app->request->basePath() . '|' . $key) . '.html';
         if (is_file($file) && filemtime($file) >= time() - self::LINK_LIFETIME && ($content = file_get_contents($file)) !== false && $content !== '') {
             return $content;
         }

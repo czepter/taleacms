@@ -8,6 +8,7 @@ use Talea\Core\App;
 use Talea\Core\Events;
 use Talea\Core\Response;
 use Talea\Core\Settings;
+use Talea\Front\Cache;
 
 /**
  * Add-ons (3.0): code from other developers in extensions/<slug>/, switched on by an administrator in Add-ons. Official add-ons
@@ -608,8 +609,8 @@ final class Registry
             try {
                 $result = $filter($value);
                 $value = is_string($result) ? $result : $value;
-            } catch (\Throwable) {
-                // keep the value as it was
+            } catch (\Throwable $e) {
+                Cache::lostRead($e); // keep the value as it was
             }
         }
 
@@ -641,7 +642,9 @@ final class Registry
                 $out = ($tokens[$m[1]])($attributes);
 
                 return is_string($out) ? $out : '';
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
+                Cache::lostRead($e);
+
                 return '';
             }
         }, $html);
