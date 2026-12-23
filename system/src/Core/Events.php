@@ -66,7 +66,7 @@ final class Events
         'addon.enabled' => 'An add-on from extensions/ was switched on (its slug and version).',
         'addon.failed' => 'An add-on threw an error while loading and was switched off (the error is in Add-ons).',
         'addon.uninstalled' => 'An add-on was uninstalled (its slug, and whether its data was deleted).',
-        'claude.session_undone' => 'A Claude session was undone (how many rows were restored, removed or left because they changed since).',
+        'claude.session_undone' => 'A Claude session was undone (how many rows were restored, removed or left as they are).',
         'personal_data.erased' => 'Everything about one e-mail address was erased on request (the counts only, never the address).',
         'agent_run.missed' => 'A scheduled Claude run was not picked up within 6 hours of its time (Scheduled runs) – the routine in Claude probably stopped.',
     ];

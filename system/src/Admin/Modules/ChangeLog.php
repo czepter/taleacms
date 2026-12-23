@@ -76,7 +76,7 @@ final class ChangeLog extends Module
         return $this->view('sessions', 'AI sessions', ['sessions' => $sessions, 'result' => is_array($result) ? $result : null]);
     }
 
-    /** Undo one session (POST): rows changed since by someone else are left alone unless "force" is ticked. */
+    /** Undo one session (POST), or once more the rows an undo left: rows changed since by someone else are left alone unless "force" is ticked. */
     protected function actionUndo(): Response
     {
         if (!$this->request->isPost()) {
