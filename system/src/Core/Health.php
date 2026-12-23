@@ -222,6 +222,8 @@ final class Health
         $unsent = Mail::failedSince($db, date('Y-m-d H:i:s', time() - 7 * 86400));
         $answer = $details && $unsent['error'] !== '' ? RemoteBackup::failureText($unsent['error'], $app->settings()->get('smtp_password'), $app->settings()->get('smtp_user')) : '';
         $partial = Mail::partialSince($db, date('Y-m-d H:i:s', time() - 7 * 86400));
+        $waiting = Mail::waiting($db); // failed twice, still retried: the queue only gives up after hours
+        $waitingAnswer = $details && $waiting['error'] !== '' ? RemoteBackup::failureText($waiting['error'], $app->settings()->get('smtp_password'), $app->settings()->get('smtp_user')) : '';
         $problems = array_filter([
             match (true) {
                 $unsent['count'] === 0 => '',
@@ -229,6 +231,11 @@ final class Health
                 default => t('%d message(s) of the last 7 days could not be sent, see Settings → Mail', $unsent['count']),
             },
             $partial === 0 ? '' : t('%d message(s) of the last 7 days did not reach every recipient, see Settings → Mail', $partial),
+            match (true) {
+                $waiting['count'] === 0 => '',
+                $waitingAnswer !== '' => t('%d message(s) failed to send and are still waiting to be retried, see Settings → Mail – last answer: %s', $waiting['count'], $waitingAnswer),
+                default => t('%d message(s) failed to send and are still waiting to be retried, see Settings → Mail', $waiting['count']),
+            },
         ]);
         $add(t('Operation'), t('Mail delivery'), ($smtp || function_exists('mail')) && $problems === [] ? 'ok' : 'warning', implode(' – ', [...$problems, $transport]));
 
