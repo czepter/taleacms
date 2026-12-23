@@ -572,7 +572,7 @@ final class Kernel
         // preview of the draft build for the editor: ?build=draft (only whoever can edit pages), &editor=1 adds markers
         // for selecting elements
         $draft = $this->wantsDraft() && $this->canSeeDraft('page:' . (int) $page['page_id']);
-        $build = \Talea\Builder\Build::fromJson($draft ? ($page['build_draft'] ?? $page['build']) : $page['build']);
+        $build = \Talea\Builder\Build::fromJson($draft ? (\Talea\Builder\Publisher::currentDraft($page) ?? $page['build']) : $page['build']);
         if ($build !== null) {
             $k = $this->frame->context();
             $k->draft = $draft;

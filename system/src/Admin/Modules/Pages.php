@@ -563,7 +563,7 @@ final class Pages extends Module
         }
         $text = \Talea\Core\Html::forUser($r->post('text'), $this->app->auth());
         if ($page['title'] !== $title || (string) $page['text'] !== $text) {
-            $this->saveVersion((int) $page['page_id'], $page['title'], (string) $page['text']); // an edit directly on the site goes to the history as in the admin
+            $this->keepText((int) $page['page_id'], $page['title'], (string) $page['text']); // an edit directly on the site goes to the history as in the admin
         }
         $this->db->update('pages', ['title' => $title, 'text' => $text, 'updated_at' => date('Y-m-d H:i:s')], ['page_id' => $page['page_id']]);
         \Talea\Core\SeoScore::refresh($this->app, 'page', (int) $page['page_id']);
@@ -609,7 +609,7 @@ final class Pages extends Module
             return $this->form(['page_id' => $id] + $data + ['copy_build' => $r->postBool('copy_build')] + ($previous ?? ['build' => null, 'build_draft' => null]), $errors);
         }
         if ($new) { // a translation of a builder page or a template opens in the builder
-            $original = $data['translation_of'] !== null && $r->postBool('copy_build') ? $this->db->one('SELECT build, build_draft FROM {pages} WHERE page_id = ?', [$data['translation_of']]) : null;
+            $original = $data['translation_of'] !== null && $r->postBool('copy_build') ? $this->loadPage((int) $data['translation_of']) : null;
             if ($original !== null && ($original['build_draft'] ?? $original['build']) !== null) {
                 // the translation of a builder page: the draft is a copy of the original's build and opens in the builder
                 $this->db->update('pages', ['build_draft' => $original['build_draft'] ?? $original['build']], ['page_id' => $id]);
@@ -733,7 +733,7 @@ final class Pages extends Module
         if ($id > 0) {
             $previous = $this->db->one('SELECT slug, visible, title, text, language FROM {pages} WHERE page_id = ?', [$id]);
             if ($previous !== null && ($previous['text'] !== ($data['text'] ?? $previous['text']) || $previous['title'] !== $data['title'])) {
-                $this->saveVersion($id, $previous['title'], (string) $previous['text']);
+                $this->keepText($id, $previous['title'], (string) $previous['text']);
             }
             $this->db->update('pages', $data, ['page_id' => $id]);
             if ($previous !== null && $previous['slug'] !== $data['slug']) {
@@ -783,7 +783,7 @@ final class Pages extends Module
     {
         $page = $this->loadPage($this->idParam('id', null, true));
         if ($page !== null && $page['build'] === null && $page['build_draft'] === null) {
-            $this->db->update('pages', ['build_draft' => Build::toJson(Build::fromText($page['title'], (string) $page['text']))], ['page_id' => $page['page_id']]);
+            $this->db->update('pages', ['build_draft' => Publisher::openedDraft($page)], ['page_id' => $page['page_id']]);
         }
 
         return $this->openBuilder();
@@ -843,7 +843,11 @@ final class Pages extends Module
             return $refusal;
         }
         if ($page !== null && $page['build'] !== null) {
-            $this->db->insert('build_revisions', ['page_id' => $page['page_id'], 'created_at' => date('Y-m-d H:i:s'), 'user_id' => $this->app->auth()->id(), 'build' => $page['build']]);
+            $target = ['page_id' => (int) $page['page_id']];
+            Publisher::keepBuild($this->app, $target, (string) $page['build']);
+            if ($page['build_draft'] !== null && $page['build_draft'] !== $page['build']) {
+                Publisher::keepBuild($this->app, $target, (string) $page['build_draft']); // unpublished changes are not lost either
+            }
             $this->db->update('pages', ['build' => null, 'build_draft' => null], ['page_id' => $page['page_id']]);
             \Talea\Core\SeoScore::refresh($this->app, 'page', (int) $page['page_id']);
         }
@@ -854,20 +858,16 @@ final class Pages extends Module
     /** @return array<string, mixed>|null */
     private function loadPage(int $id): ?array
     {
-        return $this->db->one('SELECT * FROM {pages} WHERE page_id = ? AND deleted_at IS NULL', [$id]);
+        $page = $this->db->one('SELECT * FROM {pages} WHERE page_id = ? AND deleted_at IS NULL', [$id]);
+
+        // whatever takes the draft up (editor, publishing, settings tabs, export) sees it following the page's text
+        return $page === null ? null : Publisher::followText($this->db, $page);
     }
 
-    /** The previous form of the page text to the history (the last 30 versions). */
-    private function saveVersion(int $ids, string $title, string $text): void
+    /** The page's title and text as they were, to its versions (Publisher::textVersion). */
+    private function keepText(int $id, string $title, string $text): void
     {
-        self::version($this->db, $ids, $this->app->auth()->id(), $title, $text);
-    }
-
-    /** The same for MCP and other inputs outside the module. */
-    public static function version(\Talea\Core\Db $db, int $ids, int $who, string $title, string $text): void
-    {
-        $db->insert('page_revisions', ['page_id' => $ids, 'created_at' => date('Y-m-d H:i:s'), 'user_id' => $who, 'title' => $title, 'text' => $text]);
-        $db->run('DELETE FROM {page_revisions} WHERE page_id = ? AND revision_id NOT IN (SELECT revision_id FROM (SELECT revision_id FROM {page_revisions} WHERE page_id = ? ORDER BY revision_id DESC LIMIT 30) t)', [$ids, $ids]);
+        Publisher::textVersion($this->db, $id, $this->app->auth()->id(), $title, $text);
     }
 
     /**
@@ -902,7 +902,7 @@ final class Pages extends Module
         if (($refusal = $this->requirePublishPermission($page)) !== null) {
             return $refusal;
         }
-        $this->saveVersion((int) $page['page_id'], $page['title'], (string) $page['text']);
+        $this->keepText((int) $page['page_id'], $page['title'], (string) $page['text']);
         $this->db->update('pages', ['title' => $version['title'], 'text' => $version['text'], 'updated_at' => date('Y-m-d H:i:s')], ['page_id' => $page['page_id']]);
         \Talea\Core\SeoScore::refresh($this->app, 'page', (int) $page['page_id']);
 
@@ -939,7 +939,7 @@ final class Pages extends Module
         if ($s === null) {
             return $this->error('Page does not exist.', 404);
         }
-        $build = Build::fromJson($s['build_draft'] ?? $s['build']);
+        $build = Build::fromJson(Publisher::withoutMarker($s['build_draft'] ?? $s['build']));
         $json = (string) json_encode(['format' => 'talea-page', 'version' => 2, 'title' => $s['title'], 'description' => $s['description'], 'text' => $s['text'],
             'build' => $build === null ? null : \Talea\Builder\PagePackage::toPublic($this->db, $build)] + \Talea\Builder\PagePackage::collect($this->db, $build ?? []), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
 

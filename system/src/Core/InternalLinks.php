@@ -60,7 +60,7 @@ final class InternalLinks
         $home = (int) $s->get('home_page');
         $additional = Language::additional($s);
         // ponytail: every page's content is read on each list view; a cache like orphans() once sites have thousands of pages
-        $pages = $app->db()->all('SELECT page_id, slug, language, visible, translation_of, text, build, build_draft FROM {pages} WHERE deleted_at IS NULL');
+        $pages = $app->db()->all('SELECT page_id, public_id, title, slug, language, visible, translation_of, text, build, build_draft FROM {pages} WHERE deleted_at IS NULL');
         $byPath = [];
         $counts = [];
         foreach ($pages as $p) {
@@ -72,7 +72,7 @@ final class InternalLinks
         foreach ($pages as $p) {
             $id = (int) $p['page_id'];
             $targets = [];
-            foreach (self::paths($app, (string) ($p['build'] ?? $p['build_draft'] ?? $p['text'])) as $path) {
+            foreach (self::paths($app, (string) ($p['build'] ?? \Talea\Builder\Publisher::currentDraft($p) ?? $p['text'])) as $path) {
                 if (isset($byPath[$path]) && $byPath[$path] !== $id) {
                     $targets[$byPath[$path]] = true;
                 }
