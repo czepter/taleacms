@@ -221,11 +221,16 @@ final class Health
         // set up is not delivered: what the queue gave up on in the last week
         $unsent = Mail::failedSince($db, date('Y-m-d H:i:s', time() - 7 * 86400));
         $answer = $details && $unsent['error'] !== '' ? RemoteBackup::failureText($unsent['error'], $app->settings()->get('smtp_password'), $app->settings()->get('smtp_user')) : '';
-        $add(t('Operation'), t('Mail delivery'), ($smtp || function_exists('mail')) && $unsent['count'] === 0 ? 'ok' : 'warning', match (true) {
-            $unsent['count'] === 0 => $transport,
-            $answer !== '' => t('%d message(s) of the last 7 days could not be sent, see Settings → Mail – last answer: %s', $unsent['count'], $answer) . ' – ' . $transport,
-            default => t('%d message(s) of the last 7 days could not be sent, see Settings → Mail', $unsent['count']) . ' – ' . $transport,
-        });
+        $partial = Mail::partialSince($db, date('Y-m-d H:i:s', time() - 7 * 86400));
+        $problems = array_filter([
+            match (true) {
+                $unsent['count'] === 0 => '',
+                $answer !== '' => t('%d message(s) of the last 7 days could not be sent, see Settings → Mail – last answer: %s', $unsent['count'], $answer),
+                default => t('%d message(s) of the last 7 days could not be sent, see Settings → Mail', $unsent['count']),
+            },
+            $partial === 0 ? '' : t('%d message(s) of the last 7 days did not reach every recipient, see Settings → Mail', $partial),
+        ]);
+        $add(t('Operation'), t('Mail delivery'), ($smtp || function_exists('mail')) && $problems === [] ? 'ok' : 'warning', implode(' – ', [...$problems, $transport]));
 
         // --- rows of switched-on add-ons (API 2, Extension\Api::healthRows), e.g. the domain watch
         return [...$k, ...\Talea\Extension\Registry::healthRows($app)];
