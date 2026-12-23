@@ -1394,6 +1394,201 @@ await step('builder (item template): a display condition by the value of a choic
   expect(JSON.stringify(find(saved.children, 'cs1').conditions) === JSON.stringify(picked), 'the saved draft lacks the condition: ' + JSON.stringify(find(saved.children, 'cs1').conditions));
 });
 
+// ---- saving: conflicts, shared classes, a new sign-in ----
+/** What the server holds, read as a fresh editor would get it. */
+const editorData = async (kind) => JSON.parse(/<script type="application\/json" id="builder-data">(.*?)<\/script>/s.exec(await (await context.request.get(`${BASE}/admin.php?module=pages&action=builder&id=${COMPOSE[kind]}`)).text())[1]);
+/** "Somebody else": another window of the browser posts straight to the server (without a version there is no check). */
+async function elsewhere(url, form) {
+  const { csrf } = await (await context.request.get(`${BASE}/admin.php?action=token`)).json();
+  const answer = await context.request.post(BASE + url, { form: { _csrf: csrf, ...form } });
+  expect(answer.ok(), `${url} answered ${answer.status()}`);
+}
+const headingOf = (build) => find(build.children, 'ch1').content.text;
+const setHeading = (value) => page.evaluate((v) => { const b = window.taleaBuilder; b.applyChange(() => { b.find('ch1').p.content.text = v; }); }, value);
+const statusText = () => page.locator('.bd-status').textContent();
+const conflictBox = () => page.locator('dialog[open]', { hasText: 'Concurrent edit' });
+const choose = async (name) => { await conflictBox().waitFor({ timeout: 8000 }); await conflictBox().getByRole('button', { name }).click(); };
+async function eventually(read, wanted, what, timeout = 8000) {
+  let value = await read();
+  for (const end = Date.now() + timeout; value !== wanted && Date.now() < end; value = await read()) { await page.waitForTimeout(200); }
+  expect(value === wanted, `${what}: ${JSON.stringify(value)} instead of ${JSON.stringify(wanted)}`);
+}
+async function clickPublish() {
+  await page.locator('button', { hasText: /^Publish$/ }).first().click();
+  const anyway = page.getByRole('button', { name: 'Publish anyway' });
+  await page.waitForTimeout(1200);
+  if (await anyway.count()) { await anyway.click(); }
+}
+
+await step('builder (conflict): "Overwrite with mine" after a conflict on Publish saves mine', async () => {
+  await openBuilder(page, 'conflict');
+  await setHeading('Mine');
+  await idle(page);
+  const theirs = (await editorData('conflict')).build;
+  find(theirs.children, 'ch1').content.text = 'Theirs';
+  await elsewhere(`/admin.php?module=pages&action=build_save&id=${COMPOSE.conflict}`, { build: JSON.stringify(theirs) });
+  await clickPublish();
+  await choose('Overwrite with mine');
+  await page.waitForTimeout(1500);
+  expect(headingOf((await editorData('conflict')).build) === 'Mine', `the status says “${await statusText()}”, but the draft holds “${headingOf((await editorData('conflict')).build)}”`);
+  expect(await statusText() === 'Draft saved', `the status says “${await statusText()}”`);
+  await clickPublish();
+  await eventually(async () => (await editorData('conflict')).changed, false, 'the draft was not published');
+});
+
+const CLASS = 'walk-shared';
+const classAction = (fields) => elsewhere(`/admin.php?module=pages&action=build_class&id=${COMPOSE.shared}`, { name: CLASS, style: '{}', css: '', ...fields });
+const classCss = () => page.locator('label.bd-field', { hasText: 'Extra declarations' }).locator('textarea');
+const serverCss = async () => (await editorData('shared')).classes[CLASS]?.css ?? null;
+const showClass = () => page.evaluate((name) => { const b = window.taleaBuilder; b.state.editedClass = name; b.redrawRight(); }, CLASS);
+/** The builder with the panel of the shared class open. */
+async function openClass(css) {
+  await classAction({ css });
+  await openBuilder(page, 'shared');
+  await showClass();
+  await classCss().waitFor({ timeout: 5000 });
+}
+
+await step('builder (conflict): a shared class somebody else changed is not overwritten unasked', async () => {
+  await openClass('color: red;');
+  await classAction({ css: 'color: blue;' });
+  await classCss().fill('color: red; order: 1;');
+  await conflictBox().waitFor({ timeout: 8000 });
+  expect(await serverCss() === 'color: blue;', 'the other change was overwritten before the choice');
+  await choose('Load newer');
+  await eventually(() => classCss().inputValue(), 'color: blue;', 'the newer version is not in the field');
+  await classAction({ css: 'color: green;' });
+  await classCss().fill('color: teal;');
+  await choose('Overwrite with mine');
+  await eventually(serverCss, 'color: teal;', 'mine was not saved');
+});
+
+await step('builder (conflict): quick saves of a shared class never conflict with themselves', async () => {
+  await openClass('color: red;');
+  await page.route(/build_class/, async (r) => { await new Promise((done) => setTimeout(done, 1200)); await r.continue().catch(() => {}); }); // unrouted meanwhile: already sent
+  await classCss().fill('color: navy;');
+  await page.waitForTimeout(800); // the first save is on its way
+  await classCss().fill('color: gray;');
+  await page.waitForTimeout(3500);
+  await page.unroute(/build_class/);
+  expect(!(await conflictBox().count()), 'the builder conflicts with its own save');
+  await eventually(serverCss, 'color: gray;', 'the second change was not saved');
+});
+
+await step('builder (conflict): an answer that brings newer classes keeps a shared class being typed', async () => {
+  await openClass('color: red;');
+  await page.route(/build_class/, async (r) => { await new Promise((done) => setTimeout(done, 3000)); await r.continue().catch(() => {}); }); // unrouted meanwhile: already sent
+  await classAction({ css: 'color: olive;' });
+  await classCss().fill('color: maroon;');
+  await page.locator('.bd-rail button[aria-label="Add elements and sections"]').click();
+  await Promise.all([page.waitForResponse(/build_section/), page.locator('.bd-library button').first().click()]); // its answer carries all classes
+  await page.waitForTimeout(200);
+  await showClass();
+  const shown = await classCss().inputValue();
+  await conflictBox().waitFor({ timeout: 10000 }).catch(() => {});
+  await page.unroute(/build_class/);
+  expect(shown === 'color: maroon;', `the typed text was replaced by “${shown}”`);
+  await choose('Overwrite with mine');
+  await eventually(serverCss, 'color: maroon;', 'mine was not saved');
+});
+
+await step('builder (conflict): deleting a changed shared class asks, typing into a deleted one too', async () => {
+  await openClass('color: red;');
+  await classAction({ css: 'color: blue;' });
+  const remove = async () => {
+    await page.getByRole('button', { name: 'Delete class' }).click();
+    await page.locator('dialog[open] .bd-btn-main', { hasText: 'Delete' }).click();
+  };
+  await remove();
+  await choose('Load newer');
+  await eventually(() => classCss().inputValue(), 'color: blue;', 'the newer version is not in the field');
+  expect(await serverCss() === 'color: blue;', 'the class somebody else changed was deleted');
+  await classAction({ delete: '1' });
+  await classCss().fill('color: teal;');
+  await choose('Load newer');
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.taleaBuilder.state.editedClass) === null && await serverCss() === null, 'the deleted class came back');
+});
+
+await step('builder (conflict): renaming a changed shared class asks, then renames with mine', async () => {
+  await openClass('color: red;');
+  await classCss().fill('color: navy;'); // still waiting to be sent: renaming sends it first
+  await classAction({ css: 'color: blue;' });
+  await page.locator('input[aria-label="New class name"]').fill('walk-renamed');
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await choose('Overwrite with mine');
+  await eventually(async () => (await editorData('shared')).classes['walk-renamed']?.css ?? null, 'color: navy;', 'not renamed with mine');
+  expect(await serverCss() === null, 'the old name stayed');
+  await page.waitForLoadState('networkidle');
+  await classAction({ name: 'walk-renamed', delete: '1' });
+});
+
+/** Ends the session and signs somebody in from another tab: the form token of the open builder is stale from here on. */
+async function signInElsewhere(user) {
+  await context.clearCookies();
+  const tab = await context.newPage();
+  watch(tab);
+  await tab.goto(`${BASE}/admin.php`, { waitUntil: 'networkidle' });
+  await tab.fill('input[name="username"]', user);
+  await tab.fill('input[name="password"]', PASSWORD);
+  await Promise.all([tab.waitForNavigation(), tab.press('input[name="password"]', 'Enter')]);
+  await tab.close();
+}
+
+await step('builder (conflict): after a new sign-in in another tab the change saves itself and Publish works at once', async () => {
+  await openBuilder(page, 'session');
+  await signInElsewhere('admin');
+  await setHeading('After the new sign-in');
+  await eventually(async () => headingOf((await editorData('session')).build), 'After the new sign-in', `the status says “${await statusText()}”`);
+  await eventually(statusText, 'Draft saved', 'the status');
+  await signInElsewhere('admin');
+  await clickPublish();
+  await eventually(async () => (await editorData('session')).changed, false, `not published, the status says “${await statusText()}”`);
+});
+
+await step('builder (conflict): nothing is saved or published under another account signed in meanwhile', async () => {
+  await elsewhere('/admin.php?module=users&action=save', { user_id: '0', name: 'Walk Editor', username: 'walk-editor', password: PASSWORD, admin: '1' });
+  await openBuilder(page, 'session');
+  const before = headingOf((await editorData('session')).build);
+  try {
+    await signInElsewhere('walk-editor');
+    await setHeading('Not under their name');
+    await page.waitForTimeout(2000);
+    await clickPublish();
+    await page.waitForTimeout(1000);
+    expect(headingOf((await editorData('session')).build) === before, 'saved under the other account');
+    expect(/Another account/.test(await statusText()), `the status says “${await statusText()}”`);
+  } finally {
+    await signInElsewhere('admin');
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event('focus'))); // the person comes back to the tab
+  await eventually(async () => headingOf((await editorData('session')).build), 'Not under their name', 'not saved after signing in again');
+});
+
+await step('builder (conflict): with the Style tab open the save settles and a warning goes once corrected', async () => {
+  await openBuilder(page, 'settle');
+  await pick(page, 'ch1');
+  await page.getByRole('tab', { name: 'Style' }).first().click();
+  let saves = 0;
+  const count = (q) => { if (q.url().includes('build_save')) { saves++; } };
+  page.on('request', count);
+  const settled = async (change, what) => {
+    saves = 0;
+    await page.evaluate(change);
+    await page.waitForTimeout(3000);
+    expect(saves === 1, `${saves} saves after ${what}`);
+  };
+  try {
+    await settled(() => { const b = window.taleaBuilder; b.applyChange(() => { b.find('ch1').p.content.text = 'Settle'; }); }, 'one change of the text');
+    await settled(() => { const b = window.taleaBuilder; b.applyChange(() => { b.find('ch1').p.style = { base: { text_align: 'nonsense' } }; }); }, 'a value the server refuses');
+    expect(await page.locator('#bd-panel-messages li').count() > 0, 'no warning for the refused value');
+    await settled(() => { const b = window.taleaBuilder; b.applyChange(() => { b.find('ch1').p.style = { base: { text_align: 'center' } }; }); }, 'the correction');
+    expect(await page.locator('#bd-panel-messages li').count() === 0, 'the warning stays after the correction');
+  } finally {
+    page.off('request', count);
+  }
+});
+
 await step('forms: a new form opens in the form builder, a page places it and gives its fields a width', async () => {
   await visit('/admin.php?module=forms&action=new');
   await page.fill('input[name="name"]', 'Browser form');

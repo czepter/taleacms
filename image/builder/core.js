@@ -14,7 +14,7 @@ export const root = document.getElementById('builder');
 export const D = JSON.parse(document.getElementById('builder-data').textContent);
 /* Text fields of a right-to-left page (Arabic) follow what is typed in them (dir="auto"); the builder itself stays left to right. */
 export const contentDir = D.direction === 'rtl' ? 'auto' : null;
-/** The form token; refreshToken() replaces it after a new sign-in (importers read the live binding). */
+/** The form token; query() replaces it after a new sign-in (importers read the live binding). */
 export let csrf = (document.querySelector('input[name="_csrf"]') || {}).value || '';
 export const TYPY = Object.fromEntries(D.schema.elements.map((p) => [p.type, p]));
 export const STYLE = D.schema.style;
@@ -88,7 +88,7 @@ export const errorMap = (e) => (e && typeof e === 'object' && !Array.isArray(e) 
 export const state = {
 	build: D.build && Array.isArray(D.build.children) ? D.build : { v: 1, children: [] },
 	selected: null, bp: 'base', elementState: '', leftTab: 'add', leftOpen: false, rightTab: 'content', undo: [], redo: [], lastKey: null, lastTime: 0,
-	changed: !!D.changed, saving: false, hidden: {}, timer: null, version: D.version || '', saved: '', retries: 0, signed_in: false, conflict: false, cleaned: null, errors: errorMap(D.errors), choiceOps: {}, collapsed: {}, openItems: {}, editedClass: null, draggedNode: null, dragging: null, editingCanvas: false, placing: null, zoom: '', pasteTimer: null, multi: [], gesture: false, keepEditing: false, refreshAfterGesture: false,
+	changed: !!D.changed, saving: false, hidden: {}, timer: null, version: D.version || '', saved: '', retries: 0, otherAccount: false, conflict: false, cleaned: null, errors: errorMap(D.errors), choiceOps: {}, collapsed: {}, openItems: {}, editedClass: null, draggedNode: null, dragging: null, editingCanvas: false, placing: null, zoom: '', pasteTimer: null, multi: [], gesture: false, keepEditing: false, refreshAfterGesture: false,
 };
 
 /*
@@ -152,25 +152,41 @@ export const text = (html) => { const d = inert.createElement('div'); d.innerHTM
 
 /**
  * A request to the admin. Never ends with an exception: returns the response JSON, or {ok: false, error, …} –
- * network (the connection failed), signed_in (a sign-in page came instead of JSON, or the form token expired).
+ * network (the connection failed), signed_in (the sign-in or the form token is not accepted), other (another account is signed in).
+ * A POST refused because of a new sign-in (another tab) is sent once more with the new token: the server did nothing with it.
  */
 export function query(address, data) {
+	if (!data) { return request(address, data); }
+	// after a lost sign-in somebody else may be signed in in this browser: asked before anything is sent
+	return (lostSignIn ? refreshToken() : Promise.resolve(true)).then((known) => (known === 'other' ? otherAccount()
+		: request(address, data).then((j) => (j.signed_in ? refreshToken().then((r) => (r === 'other' ? otherAccount() : r ? request(address, data) : j)) : j))))
+		.then((j) => { lostSignIn = !!j.signed_in; state.otherAccount = !!j.other; return j; });
+}
+let lostSignIn = false;
+const otherAccount = () => ({ ok: false, signed_in: true, other: true, error: T('Another account is signed in in this browser, so your changes are not saved. Sign in with your own account again – they stay here.') });
+function request(address, data) {
 	const f = new FormData();
 	f.append('_csrf', csrf);
 	for (const [k, v] of Object.entries(data || {})) { f.append(k, v); }
 	return fetch(address, { method: data ? 'POST' : 'GET', body: data ? f : undefined, credentials: 'same-origin' })
 		.then((r) => r.text().then((body) => {
-			try { const j = JSON.parse(body); if (j && typeof j === 'object') { j.status = r.status; return j; } } catch (e) { /* not JSON */ }
-			if (r.status < 500 && /<form/i.test(body)) {
+			// the refused form token or the sign-in page (Admin\Kernel)
+			if (r.headers.get('X-Talea-Refused')) {
 				return { ok: false, signed_in: true, status: r.status, error: T('Your session has expired. Sign in again in a new tab – your unsaved changes stay here and will save automatically.') };
 			}
+			try { const j = JSON.parse(body); if (j && typeof j === 'object') { j.status = r.status; return j; } } catch (e) { /* not JSON */ }
 			return { ok: false, status: r.status, error: T('The server returned an unexpected response.') + ' (' + r.status + ')' };
 		}))
 		.catch(() => ({ ok: false, network: true, error: T('Could not connect to the server.') }));
 }
-/** After a new sign-in (another tab) the session has a new form token – the editor fetches it. */
-export function refreshToken() {
-	return fetch(D.urls.admin + '/token', { credentials: 'same-origin' }).then((r) => r.json()).then((j) => { if (j.csrf) { csrf = j.csrf; return true; } return false; }).catch(() => false);
+/** Takes the form token of a new sign-in: true, false when nobody is signed in, 'other' when it is not the editor's account (its token is not taken). */
+function refreshToken() {
+	return fetch(D.urls.admin + '/token', { credentials: 'same-origin' }).then((r) => r.json()).then((j) => {
+		if (!j.csrf) { return false; }
+		if (j.user !== D.account) { return 'other'; }
+		csrf = j.csrf;
+		return true;
+	}).catch(() => false);
 }
 
 export function confirmAction(message, button) {
@@ -292,7 +308,6 @@ function saveNow() {
 		state.saving = false;
 		if (!j.ok) { return saveError(j); }
 		state.retries = 0;
-		state.signed_in = false;
 		state.saved = sent;
 		state.version = j.version || state.version;
 		state.errors = errorMap(j.errors);
@@ -311,14 +326,13 @@ function saveNow() {
 }
 function saveError(j) {
 	if (j.conflict) { state.conflict = true; conflictDialog(j); return false; }
-	if (j.status === 400 || j.status === 403 || j.status === 404) { setState(j.error || T('Saving failed.'), true); return false; }
+	if (!j.signed_in && (j.status === 400 || j.status === 403 || j.status === 404)) { setState(j.error || T('Saving failed.'), true); return false; }
 	// network, expired sign-in, server error: the changes stay in the editor and the save is retried
 	state.retries++;
-	state.signed_in = !!j.signed_in;
 	const after = Math.min(30, 3 * state.retries);
 	setState(j.error + ' ' + T('Changes are not saved yet, retrying in %s s.').replace('%s', after), true, j.signed_in ? { url: D.urls.admin, text: T("Sign in") } : null);
 	clearTimeout(state.timer);
-	state.timer = setTimeout(() => (state.signed_in ? refreshToken() : Promise.resolve()).then(save), after * 1000);
+	state.timer = setTimeout(save, after * 1000);
 	return false;
 }
 export function adoptSanitized() {
@@ -329,30 +343,39 @@ export function adoptSanitized() {
 	state.cleaned = null;
 	if (JSON.stringify(state.build) !== v.sent) { return; }
 	state.build = v.build;
-	state.saved = JSON.stringify(v.build);
 	redrawPanels();
+	state.saved = JSON.stringify(state.build); // after the redraw: the Style tab adds an empty style, which is no change to save
 }
-export function conflictDialog(j) {
+/** The two ways out of a draft conflict: the server's build, or this one sent over it. */
+const draftChoice = (j) => ({
+	explanation: T('Load the newer version (your changes since the last save will be lost – they stay in Undo), or overwrite it with yours.'),
+	newer: () => {
+		state.undo.push(JSON.stringify(state.build));
+		state.build = j.build; state.errors = errorMap(j.errors); state.saved = JSON.stringify(j.build); state.version = j.version; state.conflict = false; state.selected = null; state.changed = true;
+		setState(T('Newer version loaded')); redraw(); ui.refreshPreview();
+	},
+	mine: () => {
+		// the next save is based on the version on the server, so it overwrites it; it is sent even when it was saved before the
+		// other change (a conflict found by Publish)
+		state.conflict = false; state.version = j.version; state.saved = '';
+		return save();
+	},
+});
+/** Somebody else changed it meanwhile (the draft, or what `choice` covers): resolves with the result of the chosen way. */
+export function conflictDialog(j, choice = draftChoice(j)) {
 	setState(j.error, true);
-	const d = el('dialog', { class: 'bd-dialog' },
-		el('div', {}, el('h2', {}, T('Concurrent edit')), el('p', {}, j.error),
-			el('p', {}, T('Load the newer version (your changes since the last save will be lost – they stay in Undo), or overwrite it with yours.'))),
-		el('footer', {},
-			el('button', { type: 'button', class: 'bd-btn', onclick: () => {
-				d.close();
-				state.undo.push(JSON.stringify(state.build));
-				state.build = j.build; state.errors = errorMap(j.errors); state.saved = JSON.stringify(j.build); state.version = j.version; state.conflict = false; state.selected = null; state.changed = true;
-				setState(T('Newer version loaded')); redraw(); ui.refreshPreview();
-			} }, T('Load newer')),
-			el('button', { type: 'button', class: 'bd-btn bd-btn-main', onclick: () => {
-				d.close();
-				state.conflict = false; state.version = j.version; // the next save is based on the version on the server, so it overwrites it
-				save();
-			} }, T('Overwrite with mine'))));
-	d.addEventListener('cancel', (e) => e.preventDefault());
-	d.addEventListener('close', () => d.remove());
-	document.body.append(d);
-	d.showModal();
+	return new Promise((done) => {
+		const pick = (way) => () => { d.close(); done(way()); };
+		const d = el('dialog', { class: 'bd-dialog' },
+			el('div', {}, el('h2', {}, T('Concurrent edit')), el('p', {}, j.error), el('p', {}, choice.explanation)),
+			el('footer', {},
+				el('button', { type: 'button', class: 'bd-btn', onclick: pick(choice.newer) }, T('Load newer')),
+				el('button', { type: 'button', class: 'bd-btn bd-btn-main', onclick: pick(choice.mine) }, T('Overwrite with mine'))));
+		d.addEventListener('cancel', (e) => e.preventDefault());
+		d.addEventListener('close', () => d.remove());
+		document.body.append(d);
+		d.showModal();
+	});
 }
 
 /** Cancels a scheduled save and waits until the one already running finishes (returns a promise). */

@@ -6,6 +6,7 @@
  *   canvas.js     the canvas (the real page in an iframe), dropping on it, the clipboard
  *   panels.js     the top bar (with the tour) and the left panel (Add, Structure)
  *   inspector.js  the right panel: content, style, advanced, shared classes
+ *   class-save.js saving shared classes, with the protection against overwriting somebody else's change
  *   overlay.js, handles.js, keys.js, compose.js, media.js, background.js   direct manipulation on the canvas (docs/specs/visual-compose.md)
  *   structured.js the control of the schema.org element's data
  *   form-logic.js the rules and results of a form (its logic overlay)
@@ -14,7 +15,8 @@
  */
 import { D, T, TYPY, state, root, dom, ui, csrf, el, icon, on, find, contains, newElement, withNewIds, applyChange, writeStyle, selection, selectMany, toggleSelected,
 	selectedIds, topSelected, removeSelected, duplicateSelected, group, ungroup, nudge, placeElements, redrawPanels, redraw, setState, askName, labelText, query, save,
-	keys, rejectInvalid, refreshToken, adoptSanitized } from './core.js';
+	keys, rejectInvalid, adoptSanitized } from './core.js';
+import { unsavedClasses } from './class-save.js';
 import { previewSize, refreshPreview, markInPreview, showSpot, canvasSpot, dropAt, startPlacing, endPlacing, editOnCanvas, copy, pasteFromClipboard, onPaste,
 	previewDoc, previewScale, endGesture } from './canvas.js';
 import { createBar, redrawBar, redrawLeft, redrawTree, hint, tour, openAdd } from './panels.js';
@@ -56,11 +58,11 @@ const narrow = window.matchMedia('(max-width: 719px)').matches;
 try { if (!narrow && !localStorage.getItem('tl-bd-tour')) { setTimeout(() => tour(0), 800); } } catch (e) { /* private mode */ }
 state.saved = JSON.stringify(state.build);
 root.addEventListener('focusout', () => setTimeout(adoptSanitized, 0));
-window.addEventListener('focus', () => { if (state.retries && rejectInvalid()) { (state.signed_in ? refreshToken() : Promise.resolve()).then(save); } });
+window.addEventListener('focus', () => { if (state.retries && rejectInvalid()) { save(); } });
 // unsaved changes: the browser asks whether to really leave the page; if so, they are sent once more in the background (keepalive)
-window.addEventListener('beforeunload', (e) => { if (rejectInvalid() || state.saving) { save(); e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', (e) => { if (rejectInvalid() || state.saving || Object.keys(unsavedClasses).length) { save(); e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('pagehide', () => {
-	if (!rejectInvalid() || state.conflict) { return; }
+	if (!rejectInvalid() || state.conflict || state.otherAccount) { return; }
 	const f = new FormData();
 	f.append('_csrf', csrf); f.append('build', JSON.stringify(state.build)); f.append('version', state.version);
 	try { fetch(D.urls.save, { method: 'POST', body: f, credentials: 'same-origin', keepalive: true }); } catch (e) { /* over the keepalive limit – the warning has already been shown */ }

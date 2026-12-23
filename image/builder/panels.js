@@ -2,6 +2,7 @@
  * tour, publishing with the pre-publish check) and the left panel (Add: elements, my and ready-made sections, the AI; Structure: the tree). */
 import { T, D, TYPY, BP, state, root, dom, el, icon, text, query, confirmAction, find, contains, withNewIds, newElement, labelText, applyChange, back, forward, elementByPath, errorMap,
 	save, stopSaving, rejectInvalid, conflictDialog, selection, insert, move, redraw, redrawPanels, setState, recipientProblems } from './core.js';
+import { takeClasses } from './class-save.js';
 import { previewSize, refreshPreview, hiddenOnCanvas, showSpot, dropAt, endPlacing } from './canvas.js';
 
 /* ---------- top bar ---------- */
@@ -405,7 +406,7 @@ function aiSection() {
 			setState(T('The assistant is drafting a section…'));
 			query(D.urls.ai_section, { prompt: prompt }).then((j) => {
 				if (!j.ok) { setState(j.error || T('The assistant did not respond.'), true); return; }
-				D.classes = j.classes;
+				takeClasses(j.classes);
 				const v = state.selected && find(state.selected);
 				let upper = v; while (upper && upper.parent) { upper = find(upper.parent.id); }
 				applyChange(() => { state.build.children.splice(upper ? upper.i + 1 : state.build.children.length, 0, ...j.elements); });
@@ -535,7 +536,7 @@ function sectionButton(s) {
 	return (
 		el('button', { onmouseenter: (e) => showSectionPreview(e.currentTarget, s.key), onmouseleave: hideSectionPreview, onfocus: (e) => showSectionPreview(e.currentTarget, s.key), onblur: hideSectionPreview, type: 'button', draggable: 'true', ondragstart: (e) => startDrag(e, { section: s.key }), ondragend: endDrag, onclick: () => query(D.urls.section + (D.urls.section.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(s.key), { ok: 1 }).then((j) => {
 			if (!j.ok) { setState(j.error, true); return; }
-			D.classes = j.classes;
+			takeClasses(j.classes);
 			insert(j.element);
 		}) }, el('strong', {}, s.name), el('small', {}, s.description)));
 }
