@@ -72,7 +72,19 @@ trait BuilderTools
         $operationErrors = [];
         $build = \Talea\Builder\Edits::apply($this->targetBuild($target), is_array($a['operations'] ?? null) ? \Talea\Mcp\PublicIds::buildIn($this->app->db(), $a['operations']) : [], $operationErrors);
 
-        return $this->saveBuild($target, $build, !empty($a['publish'])) + ['operation_errors' => $operationErrors];
+        // a batch with a failed operation is saved as a draft and never published: visitors must not see a half-changed page
+        $held = !empty($a['publish']) && $operationErrors !== [];
+        $result = $this->saveBuild($target, $build, !empty($a['publish']) && !$held);
+        if ($held) {
+            $failed = count($operationErrors);
+            $result = [
+                'status' => 'draft – NOT published: ' . $failed . ' of ' . count((array) ($a['operations'] ?? [])) . ' operation(s) failed (' . implode(', ', array_keys($operationErrors)) . ')',
+                'published' => false,
+                'next' => 'The published version is unchanged. The operations that worked are saved in the draft; see operation_errors for the ' . $failed . ' that failed, fix them with edit_build, then call publish_build with the same target.',
+            ] + $result;
+        }
+
+        return $result + ['operation_errors' => $operationErrors];
     }
 
     /** build_from_html */
