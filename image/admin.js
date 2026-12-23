@@ -627,16 +627,6 @@
 			});
 		});
 	});
-	// a success message confirmed the save: unsaved copies of submitted forms (image/editor.js) are no longer needed
-	if (document.querySelector('.notice-ok')) {
-		try {
-			Object.keys(localStorage).filter(function (k) { return k.indexOf('talea-draft:') === 0; }).forEach(function (k) {
-				var d = JSON.parse(localStorage.getItem(k) || 'null');
-				if (d && d.submitted && Date.now() - d.submitted < 15 * 60 * 1000) { localStorage.removeItem(k); }
-			});
-		} catch (e) { /* storage unavailable */ }
-	}
-
 	// tooltips of charts and figures (data-tip): immediately on mouse hover, on keyboard focus and after a tap on a touch screen
 	var tip = null, tipTarget = null;
 	function showTip(el) {

@@ -106,6 +106,7 @@ builder, collections, forms, bookings and a connection to language models (MCP).
 - The site address is the setting `site_url`, not the Host header; absolute addresses come from `$app->request->origin()`.
 - Images: variants and WebP in `Core\Images::save()`, `srcset` in `Front\NewsRepository::prepare()`, dimensions in `Front\ImageHtml::complete()`.
   News lists do not load long texts (`Front\NewsRepository::LIST_COLUMNS`; a new column is added there too).
+- **Browser copy of unsaved news and pages** (`image/editor.js`, 14 days): localStorage key `talea-draft:<account public id>|<record>`, the account from `<html data-account>` as in `image/admin-account.js`, which also removes copies without an account and old ones, keeps another account's younger copy for its owner, and deletes the account's copies (every tab, event `talea:signed-out`) when it signs out on purpose. A copy is offered only to the account that wrote it.
 - Edit in place (`PageFrame::editInPlace()`): "Edit here" for signed-in people with the right; saves go through `save_text` in `Modules\News` and `Modules\Pages`.
 
 ## Builder and design system
