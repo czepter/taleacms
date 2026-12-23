@@ -454,10 +454,17 @@
 	document.querySelectorAll('form[data-autosave]').forEach(function (form) {
 		var state = form.querySelector('[data-autosave-state]'), timer = null, unsent = false;
 		var show = function (text) { if (state) { state.textContent = text; } };
+		var replacing = false; // the drafted reply is being replaced: a save must not put the old one back over it
 		var content = function () {
 			var data = new FormData(form);
 			data.append('autosave', '1'); // the server says nothing about kept text for a save the page watches itself
+			if (replacing) { data.delete('suggested_reply'); } // a missing field leaves the draft as the server holds it
 			return data;
+		};
+		// a change still waiting when the page goes: it goes out on its own, and outlives the page. The redirect is not followed: the
+		// detail it leads to would take the messages meant for the page the person opens next
+		var flush = function () {
+			if (timer !== null) { clearTimeout(timer); timer = null; fetch(form.action, { method: 'POST', body: content(), credentials: 'same-origin', keepalive: true, redirect: 'manual' }); }
 		};
 		var save = function () {
 			timer = null;
@@ -491,15 +498,12 @@
 			timer = setTimeout(save, delay);
 		};
 		form.classList.add('autosaving');
-		// a form that replaces the drafted reply (data-replaces-draft) goes out: a waiting save would put the old draft back over it
-		// after the page is left. The note that waited is kept by the browser (image/admin-account.js) and saved on the next page.
+		// a form that replaces the drafted reply (data-replaces-draft) goes out: what waits is saved without the old draft
 		window.addEventListener('submit', function (e) {
-			if (!e.defaultPrevented && e.target.hasAttribute('data-replaces-draft')) { clearTimeout(timer); timer = null; }
+			if (!e.defaultPrevented && e.target.hasAttribute('data-replaces-draft')) { replacing = true; flush(); }
 		});
-		// leaving the page while a change waits: it still goes out
-		window.addEventListener('pagehide', function () {
-			if (timer !== null) { clearTimeout(timer); timer = null; fetch(form.action, { method: 'POST', body: content(), credentials: 'same-origin', keepalive: true }); }
-		});
+		window.addEventListener('pageshow', function () { replacing = false; }); // back from the history: the draft is a field again
+		window.addEventListener('pagehide', flush);
 		document.addEventListener('change', function (e) { later(e, 200); });
 		document.addEventListener('input', function (e) { if (e.target.tagName === 'TEXTAREA') { later(e, 1200); } });
 	});

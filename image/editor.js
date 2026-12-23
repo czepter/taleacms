@@ -576,7 +576,12 @@
 		form.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(save, 1500); });
 		// on submit the copy is not deleted, only marked: when saving fails (expired sign-in, connection outage), the text remains to restore.
 		// It is deleted only after a confirmed save (success message, image/admin.js), or when it matches the saved content.
-		form.addEventListener('submit', function () { clearTimeout(timer); save(); try { var d = JSON.parse(localStorage.getItem(key) || 'null'); if (d) { d.submitted = Date.now(); localStorage.setItem(key, JSON.stringify(d)); } } catch (e) { /* nothing */ } });
+		form.addEventListener('submit', function () { clearTimeout(timer); save(); });
+		// marked at the window, after every listener that may hold the send back (image/admin-account.js while the sign-in has ended)
+		window.addEventListener('submit', function (e) {
+			if (e.target !== form || e.defaultPrevented) { return; }
+			try { var d = JSON.parse(localStorage.getItem(key) || 'null'); if (d) { d.submitted = Date.now(); localStorage.setItem(key, JSON.stringify(d)); } } catch (err) { /* nothing */ }
+		});
 
 		var storedForm = null;
 		try { storedForm = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { /* nothing */ }

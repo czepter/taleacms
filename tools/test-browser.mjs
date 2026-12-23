@@ -2113,6 +2113,48 @@ await step('admin (typed text) a colleague changed the note: their text is shown
   expect(await server('#note') === 'My unsent note', 'the restored note was not saved');
 });
 
+await step('admin (typed text) a saved reply keeps what was chosen in the last moment', async () => {
+  await signInAs('admin');
+  await visit(ENQUIRY);
+  const priority = await page.locator('input[name="priority"]:checked').getAttribute('value');
+  const other = priority === '2' ? '1' : '2';
+  await Promise.all([page.waitForNavigation(), page.evaluate((value) => { // all at once: the autosave is still waiting
+    const radio = document.querySelector(`input[name="priority"][value="${value}"]`);
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change', { bubbles: true }));
+    const draft = document.querySelector('#suggested-reply');
+    draft.value = 'Typed just before';
+    draft.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('form:has(#saved-reply) button[type="submit"]').click();
+    document.querySelector('dialog.confirmation [data-yes]')?.click();
+  }, other)]);
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(1500);
+  expect(await server('input[name="priority"]:checked') === other, 'the priority chosen just before is lost');
+  expect(await server('#suggested-reply') === 'Thank you for your message.', 'the saved reply did not win');
+});
+
+await step('admin (typed text) news editor: a held-back save does not mark the browser draft as sent', async () => {
+  await signInAs('admin');
+  await visit('/admin.php?module=news&action=new');
+  await page.fill('input[name="title"]', 'Draft kept in the browser');
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('talea-draft:news-new') || 'null'));
+  const save = page.locator('.save-bar button[value="stay"]');
+  await endSignIn();
+  await save.click();
+  await signedOutDialog('signed out');
+  const held = await stored();
+  expect(held !== null && held.fields.title === 'Draft kept in the browser', 'no copy in the browser');
+  expect(held.submitted === undefined, 'a held-back save is marked as sent');
+  await accountDialog().locator('[data-back]').click();
+  await signInAs('admin');
+  await page.evaluate(() => window.addEventListener('submit', () => sessionStorage.setItem('probe', localStorage.getItem('talea-draft:news-new'))));
+  await Promise.all([page.waitForNavigation(), save.click()]);
+  await page.waitForLoadState('networkidle');
+  const sent = JSON.parse(await page.evaluate(() => sessionStorage.getItem('probe')));
+  expect(typeof sent.submitted === 'number', 'a sent save is not marked');
+});
+
 page.setDefaultTimeout(30000);
 if (!ONLY) { await signInAs('admin'); } // the steps after this one are signed in
 
