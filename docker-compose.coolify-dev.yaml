@@ -3,6 +3,8 @@
 # Coolify: new resource -> Docker Compose (build pack), branch dev, compose file /docker-compose.coolify-dev.yaml.
 # Domains: web on port 8080, mailpit on port 8025. Coolify fills the SERVICE_* magic variables.
 # Set by hand: MAILPIT_UI_AUTH, one htpasswd line (user:hash) for the Mailpit inbox; without it the stack does not start.
+# Keep "expose": for an application, Coolify's proxy takes the target port from it. Both images expose more than one port, and
+# without it the proxy picks the wrong one (502).
 
 services:
   web:
@@ -11,6 +13,7 @@ services:
       target: production
     restart: unless-stopped
     mem_limit: 768m
+    expose: ["8080"]
     environment:
       - SERVICE_FQDN_WEB_8080
       - TALEA_SITE_URL=${SERVICE_URL_WEB}
@@ -70,6 +73,7 @@ services:
     image: axllent/mailpit:v1.35.1
     restart: unless-stopped
     mem_limit: 128m
+    expose: ["8025"]
     environment:
       - SERVICE_FQDN_MAILPIT_8025
       - MP_UI_AUTH=${MAILPIT_UI_AUTH:?}
