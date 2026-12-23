@@ -36,6 +36,19 @@ final class Mail
      */
     public static string $partial = '';
 
+    /**
+     * SMTP servers ("host:port") that kept this request waiting for nothing – no connection, no greeting, no reply within the time limit – with what
+     * went wrong. Another message in the same request is only queued instead of waiting the whole limit again; the next request or cron run asks
+     * again. Dropped by forgetSilence() when a request or a cron run starts (App::boot), so a process that serves several requests never carries it
+     * over, and keyed by server, so another site's mail server is not affected.
+     *
+     * @var array<string, string>
+     */
+    private static array $silent = [];
+
+    /** The last attempt ended in a timeout (it waited the whole limit), not in an answer: only that makes a server "silent". */
+    private static bool $timedOut = false;
+
     /** Seconds to wait for the SMTP server to accept the connection, and for each of its replies (tests shorten them). */
     public static float $connectTimeout = 10.0;
     public static float $readTimeout = 15.0;
@@ -66,15 +79,21 @@ final class Mail
         if ($html === '' && Language::isRtl(Language::code())) {
             $html = self::rightToLeft($text, Language::code()); // a plain message in Arabic reads from the right in every mail client
         }
-        $ok = self::deliver($siteSettings, $recipient, $subject, $text, $html, $headers);
+        // the server kept this request waiting already: the message is only queued, the background jobs try it later
+        $parked = $queueOnFailure ? self::silence($siteSettings) : null;
+        if ($parked !== null) {
+            [$ok, self::$error, self::$partial, self::$refused, self::$bounced] = [false, $parked, '', false, false];
+        } else {
+            $ok = self::deliver($siteSettings, $recipient, $subject, $text, $html, $headers);
+        }
         $error = self::$error;
         $partial = self::$partial;
         $refused = self::$refused && $queueOnFailure; // a refused test e-mail is answered on the spot, not in the problem log
         $queueOnFailure = $queueOnFailure && !self::$refused;
         try {
             $id = $siteSettings->db()->insert('mail', [
-                'recipient' => mb_substr($recipient, 0, 190), 'subject' => mb_substr($subject, 0, 255), 'created_at' => date('Y-m-d H:i:s'), 'attempts' => 1,
-                'sent_at' => $ok ? date('Y-m-d H:i:s') : null, 'error' => mb_substr($ok ? $partial : $error, 0, 255),
+                'recipient' => mb_substr($recipient, 0, 190), 'subject' => mb_substr($subject, 0, 255), 'created_at' => date('Y-m-d H:i:s'), 'attempts' => $parked === null ? 1 : 0,
+                'sent_at' => $ok ? date('Y-m-d H:i:s') : null, 'error' => $parked !== null ? '' : mb_substr($ok ? $partial : $error, 0, 255), // a message that was not tried has no error yet
                 'body' => $ok || !$queueOnFailure ? null : json_encode(['to' => $recipient, 'text' => $text, 'html' => $html, 'headers' => $headers], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
                 'next_attempt_at' => $ok || !$queueOnFailure ? null : date('Y-m-d H:i:s', time() + self::RETRY_DELAYS[0] * 60),
             ]);
@@ -133,8 +152,27 @@ final class Mail
         }
     }
 
+    /** A new request or cron run starts (App::boot): no server is silent yet. */
     public static function forgetSilence(): void
     {
+        self::$silent = [];
+    }
+
+    /** What the SMTP server of these settings did when it kept this request waiting in vain; null = no news, or the way out is not SMTP. */
+    private static function silence(Settings $siteSettings): ?string
+    {
+        return self::$silent === [] ? null : (self::$silent[self::server($siteSettings)] ?? null);
+    }
+
+    /** "host:port" of the site's SMTP server; '' when it sends with the server's mail() function. */
+    private static function server(Settings $siteSettings): string
+    {
+        return $siteSettings->get('mail_mode') === 'smtp' && $siteSettings->get('smtp_host') !== '' ? strtolower($siteSettings->get('smtp_host')) . ':' . self::port($siteSettings) : '';
+    }
+
+    private static function port(Settings $siteSettings): int
+    {
+        return $siteSettings->int('smtp_port') ?: ($siteSettings->get('smtp_encryption') === 'ssl' ? 465 : 587);
     }
 
     /** After the page was sent (admin.php): delivers what later() queued in this request; what fails waits for a retry. */
@@ -169,6 +207,21 @@ final class Mail
         return ['count' => $count, 'error' => is_array($data) && isset($data['mail']) ? (string) $db->value('SELECT error FROM {mail} WHERE mail_id = ?', [(int) $data['mail']]) : ''];
     }
 
+    /**
+     * Messages that failed at least twice and still wait for another try (a failed attempt is counted when the next one starts, so one that is
+     * being tried right now may show a little early). One failed attempt can be a hiccup – the warning waits for the second –, but a server
+     * that stays away for hours is reported long before the queue gives up (RETRY_DELAYS). How many, and what the mail server answered last.
+     *
+     * @return array{count: int, error: string}
+     */
+    public static function waiting(Db $db): array
+    {
+        $where = "sent_at IS NULL AND body IS NOT NULL AND attempts >= 2 AND error <> ''";
+        $count = (int) $db->value('SELECT COUNT(*) FROM {mail} WHERE ' . $where);
+
+        return ['count' => $count, 'error' => $count > 0 ? (string) $db->value('SELECT error FROM {mail} WHERE ' . $where . ' ORDER BY mail_id DESC LIMIT 1') : ''];
+    }
+
     /** Messages since $since that reached only some of their recipients (the event mail.recipient_refused, one per message). */
     public static function partialSince(Db $db, string $since): int
     {
@@ -184,9 +237,15 @@ final class Mail
     /** Another attempt at messages waiting in the queue; called from background tasks. Returns the number sent. */
     public static function processQueue(Settings $siteSettings, int $maxCount = 10): int
     {
+        if (self::silence($siteSettings) !== null) {
+            return 0; // the server did not answer a moment ago in this request: nothing is claimed, no attempt is used up
+        }
         $db = $siteSettings->db();
         $sent = 0;
         foreach ($db->all('SELECT * FROM {mail} WHERE sent_at IS NULL AND body IS NOT NULL AND next_attempt_at <= NOW() ORDER BY mail_id LIMIT ' . max(1, $maxCount)) as $z) {
+            if (self::silence($siteSettings) !== null) {
+                break; // the attempt before waited for the server in vain: the rest keeps its attempts for the next run
+            }
             $body = json_decode((string) $z['body'], true) ?: [];
             $attempt = (int) $z['attempts'] + 1;
             // claim the message first: a concurrent request (the background jobs, Mail::afterResponse) then does not send it a second time
@@ -235,6 +294,7 @@ final class Mail
         self::$refused = false;
         self::$bounced = false;
         self::$partial = '';
+        self::$timedOut = false;
         if (Demo::active()) {
             self::$error = 'Sending e-mail is switched off in the public demo.';
 
@@ -281,6 +341,9 @@ final class Mail
                 return true;
             } catch (\RuntimeException $e) {
                 self::$error = $e->getMessage();
+                if (self::$timedOut) {
+                    self::$silent[self::server($siteSettings)] = self::$error; // the next message of this request does not wait for it again
+                }
                 self::close();
 
                 return false;
@@ -416,12 +479,14 @@ final class Mail
     {
         $host = $siteSettings->get('smtp_host');
         $encryption = $siteSettings->get('smtp_encryption');
-        $port = $siteSettings->int('smtp_port') ?: ($encryption === 'ssl' ? 465 : 587);
+        $port = self::port($siteSettings);
         if (!preg_match('/^[a-z0-9.-]+$/i', $host)) {
             throw new \RuntimeException('The SMTP server address is not valid.');
         }
+        $started = hrtime(true);
         $connection = @stream_socket_client(($encryption === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port, $number, $error, self::$connectTimeout);
         if ($connection === false) {
+            self::$timedOut = (hrtime(true) - $started) / 1e9 >= self::$connectTimeout * 0.9; // a refusal comes at once, a silent host takes the whole limit
             throw new \RuntimeException(t('Could not connect to the SMTP server %s. Check the address, port and encryption; some hosts block outgoing SMTP.', "{$host}:{$port}" . ($error !== '' ? " ({$error})" : '')));
         }
         stream_set_timeout($connection, (int) floor(self::$readTimeout), (int) (fmod(self::$readTimeout, 1.0) * 1_000_000));
@@ -470,6 +535,7 @@ final class Mail
         do {
             $row = fgets(self::$connection, 1024);
             if ($row === false) {
+                self::$timedOut = (stream_get_meta_data(self::$connection)['timed_out'] ?? false) === true; // a closed connection is an answer of a kind, a timeout is not
                 throw new \RuntimeException('The SMTP server did not respond in time.');
             }
             $response .= $row;

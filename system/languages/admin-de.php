@@ -61,6 +61,8 @@ return [
     '%d job applications older than %d months were deleted, including the CVs.' => '%d Bewerbungen, die älter als %d Monate waren, wurden samt Lebensläufen gelöscht.',
     '%d locations loaded – choose one and save.' => '%d Standorte geladen – wählen Sie einen und speichern Sie.',
     '%d made, %d failed' => '%d erstellt, %d fehlgeschlagen',
+    '%d message(s) failed to send and are still waiting to be retried, see Settings → Mail' => '%d Nachricht(en) konnten nicht versendet werden und warten noch auf einen neuen Versuch, siehe Einstellungen → E-Mail',
+    '%d message(s) failed to send and are still waiting to be retried, see Settings → Mail – last answer: %s' => '%d Nachricht(en) konnten nicht versendet werden und warten noch auf einen neuen Versuch, siehe Einstellungen → E-Mail – letzte Antwort: %s',
     '%d message(s) of the last 7 days could not be sent, see Settings → Mail' => '%d Nachricht(en) der letzten 7 Tage konnten nicht versendet werden, siehe Einstellungen → E-Mail',
     '%d message(s) of the last 7 days could not be sent, see Settings → Mail – last answer: %s' => '%d Nachricht(en) der letzten 7 Tage konnten nicht versendet werden, siehe Einstellungen → E-Mail – letzte Antwort: %s',
     '%d message(s) of the last 7 days did not reach every recipient, see Settings → Mail' => '%d Nachricht(en) der letzten 7 Tage haben nicht alle Empfänger erreicht, siehe Einstellungen → E-Mail',
