@@ -793,6 +793,8 @@ return [
     'Announcement bar' => 'Ankündigungsleiste',
     'Anonymise' => 'Anonymisieren',
     'Anonymised' => 'Anonymisiert',
+    'Another account already uses this e-mail address.' => 'Diese E-Mail-Adresse verwendet bereits ein anderes Konto.',
+    'Another account already uses this e-mail address. Nothing was saved.' => 'Diese E-Mail-Adresse verwendet bereits ein anderes Konto. Es wurde nichts gespeichert.',
     'Another address (below)' => 'Andere Adresse (unten)',
     'Another experiment is running on this page and covers the same content. End it first.' => 'Auf dieser Seite läuft bereits ein anderes Experiment mit demselben Inhalt. Beenden Sie es zuerst.',
     'Another field of this form already has this technical name; it was removed.' => 'Ein anderes Feld dieses Formulars hat diesen technischen Namen bereits; er wurde entfernt.',

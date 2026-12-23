@@ -23,5 +23,6 @@ unset($headers['X-Talea-Form-Action']);
         . "frame-src 'self' https:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action {$formTargets}; frame-ancestors 'self'",
 ] + ($app->request->isHttps() ? ['Strict-Transport-Security' => 'max-age=15552000'] : [])))->send();
 Talea\Core\Webhook::afterResponse($app); // e.g. a just-published news item
+Talea\Admin\PasswordReset::afterResponse($app); // the reset links of this request, before the queue that sends them
 Talea\Core\Mail::afterResponse($app); // e.g. the password reset link – queued, so the answer's timing reveals no account (3.3.3)
 Talea\Core\SiteImport::afterResponse($app); // a running Talea import goes on in the background – last, it can take minutes
