@@ -420,9 +420,10 @@ final class Collections
      *
      * @param array{0: string, 1: string}|null $filter [field key, value]
      * @param array{0: string, 1: string, 2: string}|null $period [PERIODS key, start field, end field] (2.11)
+     * @param int $exceptId the item_id of an item to leave out (the one being shown), 0 = none
      * @return array{0: list<array<string, mixed>>, 1: int} [items, total]
      */
-    public static function items(Db $db, int $idk, string $language, int $count, string $sort = 'order', ?array $filter = null, int $pageNumber = 1, string $sortField = '', ?array $period = null): array
+    public static function items(Db $db, int $idk, string $language, int $count, string $sort = 'order', ?array $filter = null, int $pageNumber = 1, string $sortField = '', ?array $period = null, int $exceptId = 0): array
     {
         $field = fn (string $key): string => $db->dialect()->jsonExtract('data', '$.' . $key); // the key passed KEY_PATTERN
         $whereParts = 'collection_id = ? AND visible = TRUE AND language = ? AND ' . \Talea\Core\Members::notGated('item', 'item_id'); // gated items are never in a list (Core\Members)
@@ -435,14 +436,19 @@ final class Collections
             $whereParts .= ' AND ' . $condition[0];
             $params = [...$params, ...$condition[1]];
         }
+        if ($exceptId > 0) {
+            $whereParts .= ' AND item_id <> ?'; // in the shared conditions, so the total and the pages agree
+            $params[] = $exceptId;
+        }
         $byField = preg_match(self::KEY_PATTERN, $sortField) === 1;
+        // every order ends with the key: rows with equal values must not move between one page (LIMIT/OFFSET) and the next
         $order = match (true) {
-            $sort === 'name' => 'name',
+            $sort === 'name' => 'name, item_id',
             $sort === 'newest' => 'created_at DESC, item_id DESC',
             // numbers sort as numbers, everything else as text
-            $sort === 'field' && $byField => $db->dialect()->toNumber($field($sortField)) . ' ASC, ' . $field($sortField) . ' ASC, name',
-            $sort === 'field_descending' && $byField => $db->dialect()->toNumber($field($sortField)) . ' DESC, ' . $field($sortField) . ' DESC, name',
-            default => 'sort_order, name',
+            $sort === 'field' && $byField => $db->dialect()->toNumber($field($sortField)) . ' ASC, ' . $field($sortField) . ' ASC, name, item_id',
+            $sort === 'field_descending' && $byField => $db->dialect()->toNumber($field($sortField)) . ' DESC, ' . $field($sortField) . ' DESC, name, item_id',
+            default => 'sort_order, name, item_id',
         };
         $count = max(1, min(100, $count));
         $total = (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE ' . $whereParts, $params);
@@ -531,6 +537,9 @@ final class Collections
             'date' => [format_date((string) $item['created_at']), 'text'],
             'seo' => [(string) $item['slug'], 'text'],
         ];
+        if (isset($item['item_id'])) {
+            $h['_item_id'] = [(string) $item['item_id'], 'text']; // internal (no {{tag}} can name it): the lists tell the item and its rows by it
+        }
         foreach ($collection['fields'] as $p) {
             $value = (string) ($item['data'][$p['key']] ?? '');
             if ($p['type'] === 'item') {
