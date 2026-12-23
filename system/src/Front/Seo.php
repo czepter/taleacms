@@ -399,7 +399,7 @@ final class Seo
         // password, an unfinished language) prints none, and neither does a further page of a list (?page=2 has no counterpart)
         $defaults = \Talea\Core\Language::defaults($s);
         $hreflang = array_filter($meta['languages'] ?? [], fn (array $j): bool => $j['hreflang']);
-        if (!empty($meta['noindex']) || $this->app->request->getInt('page', 1) > 1 || !in_array(true, array_column($hreflang, 'active'), true)) {
+        if (!empty($meta['noindex']) || ($meta['page_number'] ?? 1) > 1 || !in_array(true, array_column($hreflang, 'active'), true)) {
             $hreflang = [];
         }
         foreach ($hreflang as $code => $j) {

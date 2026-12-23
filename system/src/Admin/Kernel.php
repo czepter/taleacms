@@ -295,7 +295,22 @@ final class Kernel
     {
     }
 
+    /** The request changes things: the page cache is cleared a second time once it is done. */
+    private bool $changes = false;
+
     public function handle(): Response
+    {
+        try {
+            return $this->respond();
+        } finally {
+            // a visitor may have cached the old page while the module was still saving (also when it failed halfway)
+            if ($this->changes) {
+                \Talea\Front\Cache::clear();
+            }
+        }
+    }
+
+    private function respond(): Response
     {
         $app = $this->app;
         $request = $app->request;
@@ -320,6 +335,7 @@ final class Kernel
         // every change in the admin invalidates the site page cache, except the editors' ongoing requests (DRAFT_ACTIONS)
         if ($request->isPost() && !in_array($request->get('action'), self::DRAFT_ACTIONS, true)) {
             \Talea\Front\Cache::clear();
+            $this->changes = true;
         }
         $action = $request->get('action');
         // site URL: older installs do not have it yet - it is written from the URL the signed-in administrator works on

@@ -37,6 +37,9 @@ final class PageFrame
     /** The requested listing page is past its end - the response is 404. */
     public bool $pastEnd = false;
 
+    /** A numbered list is shown: only then does ?page=N matter (canonical address, hreflang, page cache). */
+    public bool $paged = false;
+
     /** The "Edit here" link for the shown page or news item; page() prints it for a signed-in user allowed to. */
     public string $editHereUrl = '';
 
@@ -110,7 +113,8 @@ final class PageFrame
         $this->context()->languageList = $languages;
         $this->context()->colorScheme = $colorScheme;
         // canonical URL: the path without parameters, with the page number for pagination (page 2 is not a copy of page 1)
-        $listPageNumber = $this->app->request->getInt('page', 1);
+        $listPageNumber = $this->paged ? max(1, $this->app->request->getInt('page', 1)) : 1;
+        $meta['page_number'] = $listPageNumber;
         $canonicalUrl = $this->app->request->origin() . $this->app->url(ltrim($this->app->request->path(), '/')) . ($listPageNumber > 1 ? '?page=' . $listPageNumber : '');
         // %excerpt%: the start of the description the row ends up with; a description template fills a row without its own one
         $meta['title_vars']['excerpt'] = mb_substr((string) ($meta['description'] ?? ''), 0, 160);
@@ -185,7 +189,7 @@ final class PageFrame
         // elements with a display condition (date, sign-in) are assembled anew every time – the cache would show them as they
         // were at the moment of saving
         if ($status === 200 && empty($meta['noindex']) && $this->app->request->get('preview') === '' && !($this->context?->withoutCache ?? false)) {
-            Cache::save($this->app, $html, $newsItem === null ? null : (int) $newsItem['news_id']);
+            Cache::save($this->app, $html, $newsItem === null ? null : (int) $newsItem['news_id'], $this->paged);
         }
 
         if ($private) {
