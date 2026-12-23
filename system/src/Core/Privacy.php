@@ -90,6 +90,12 @@ final class Privacy
     private const array SET_BY = ['matomo_url' => 'matomo', 'meta_pixel_id' => 'facebook', 'google_ads_id' => 'google-ads', 'linkedin_partner_id' => 'linkedin',
         'tiktok_pixel_id' => 'tiktok', 'microsoft_uet_id' => 'microsoft-ads', 'pinterest_tag_id' => 'pinterest'];
 
+    /** Whether going from $current to $new months (cookies_log_months, 0 = without limit) deletes consent records sooner. */
+    public static function shortensConsentPeriod(int $current, int $new): bool
+    {
+        return $new > 0 && ($current === 0 || $new < $current);
+    }
+
     /** How long the cookie bar keeps the visitor's choice and its record id (views/front/cookies.php sets both). */
     public const int CONSENT_DAYS = 180;
 
