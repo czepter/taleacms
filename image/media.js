@@ -9,7 +9,8 @@
 	if (!screen) { return; }
 
 	var T = function (s) { return window.T ? window.T(s) : s; };
-	var CSRF = (document.querySelector('input[name="_csrf"]') || {}).value || '';
+	// read at each use: image/admin-account.js puts in the current token after a new sign-in
+	var csrf = function () { return (document.querySelector('input[name="_csrf"]') || {}).value || ''; };
 	var fmt = function (text) { var a = Array.prototype.slice.call(arguments, 1); return text.replace(/%[sd]/g, function () { return a.length ? a.shift() : ''; }); };
 
 	/* ---------- upload tray and drop to upload ---------- */
@@ -114,7 +115,7 @@
 		return new Promise(function (resolve) {
 			var xhr = new XMLHttpRequest(), data = new FormData();
 			item.xhr = xhr;
-			data.append('_csrf', CSRF);
+			data.append('_csrf', csrf());
 			data.append('folder_id', item.folder.id);
 			data.append('files[]', file);
 			xhr.open('POST', screen.getAttribute('data-upload-url'));
@@ -292,7 +293,7 @@
 		if (!dragging || !hover) { return; }
 		e.preventDefault();
 		var data = new FormData(), folder = dragging.folder;
-		data.append('_csrf', CSRF);
+		data.append('_csrf', csrf());
 		if (folder) {
 			data.append('folder_id', folder);
 			data.append('parent', hover.getAttribute('data-id'));

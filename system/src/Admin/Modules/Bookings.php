@@ -120,6 +120,9 @@ final class Bookings extends Module
             return $this->back();
         }
         $done = Booking::decline($this->app, $b, $this->request->post('message'), 'admin');
+        if ($done) {
+            $this->app->session->noteKept('saved', 'booking-decline:' . $this->publicId($id));
+        }
 
         return $this->back($done ? 'The request is declined and the customer was told by e-mail.' : 'Only a booking waiting for confirmation can be declined.', 'detail', ['id' => $this->publicId($id)], $done ? 'ok' : 'error');
     }
@@ -133,6 +136,9 @@ final class Bookings extends Module
             return $this->back();
         }
         $error = Booking::propose($this->app, $b, array_map('strval', $this->request->postList('slots')), $this->request->post('message'), 'admin');
+        if ($error === null) {
+            $this->app->session->noteKept('saved', 'booking-propose:' . $this->publicId($id));
+        }
 
         return $this->back($error ?? 'The other times were sent to the customer.', 'detail', ['id' => $this->publicId($id)], $error === null ? 'ok' : 'error');
     }

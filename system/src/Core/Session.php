@@ -93,6 +93,26 @@ final class Session
         $this->started = false;
     }
 
+    /**
+     * Said once to the next admin page: typed text the browser keeps for `record` was "saved", or "replaced" on purpose
+     * (image/admin-account.js).
+     */
+    public function noteKept(string $what, string $record): void
+    {
+        $this->start();
+        $_SESSION['_kept'][$what][] = $record;
+    }
+
+    /** @return array<string, list<string>> */
+    public function takeKept(): array
+    {
+        $this->start();
+        $kept = $_SESSION['_kept'] ?? [];
+        unset($_SESSION['_kept']);
+
+        return $kept;
+    }
+
     /** One-time message shown after a redirect. Type: "ok" | "error" | "info". */
     public function flash(string $type, string $message): void
     {

@@ -17,7 +17,8 @@
 	var ADMIN = SCRIPT.getAttribute('data-admin-url');
 	var MAX_FILE = parseInt(SCRIPT.getAttribute('data-max-file') || '0', 10); // the server's per-file limit in bytes (0 = no limit)
 	var MAX_SIDE = parseInt(SCRIPT.getAttribute('data-max-page') || '2560', 10);
-	var CSRF = (document.querySelector('input[name="_csrf"]') || {}).value || '';
+	// read at each use: image/admin-account.js puts in the current token after a new sign-in
+	var csrf = function () { return (document.querySelector('input[name="_csrf"]') || {}).value || ''; };
 	var GALLERY = ADMIN + '/media';
 	var NEWS_ID = (document.querySelector('form[data-draft] input[name="news_id"]') || {}).value || ''; // public id of the news item ('' = a new one)
 	var LANGUAGE = document.documentElement.lang || 'cs'; // date and time format by the page language
@@ -253,7 +254,7 @@
 
 	function send(files, folder) {
 		var data = new FormData();
-		data.append('_csrf', CSRF);
+		data.append('_csrf', csrf());
 		data.append('folder_id', folder || '0');
 		files.forEach(function (s) { data.append('files[]', s); });
 		return fetch(GALLERY + '/upload?format=json', { method: 'POST', body: data, credentials: 'same-origin' })
@@ -558,7 +559,7 @@
 			serverTimer = null;
 			if (!draftUrl || !lastData) { return; }
 			var fd = new FormData();
-			fd.append('_csrf', CSRF);
+			fd.append('_csrf', csrf());
 			fd.append('news_id', NEWS_ID);
 			fd.append('fields', JSON.stringify(lastData.fields));
 			fetch(draftUrl, { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -568,14 +569,19 @@
 		function discardOnServer() {
 			if (!draftUrl) { return; }
 			var fd = new FormData();
-			fd.append('_csrf', CSRF);
+			fd.append('_csrf', csrf());
 			fd.append('news_id', NEWS_ID);
 			fetch(draftUrl, { method: 'POST', body: fd, credentials: 'same-origin' }).catch(function () { /* nothing */ });
 		}
 		form.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(save, 1500); });
 		// on submit the copy is not deleted, only marked: when saving fails (expired sign-in, connection outage), the text remains to restore.
 		// It is deleted only after a confirmed save (success message, image/admin.js), or when it matches the saved content.
-		form.addEventListener('submit', function () { clearTimeout(timer); save(); try { var d = JSON.parse(localStorage.getItem(key) || 'null'); if (d) { d.submitted = Date.now(); localStorage.setItem(key, JSON.stringify(d)); } } catch (e) { /* nothing */ } });
+		form.addEventListener('submit', function () { clearTimeout(timer); save(); });
+		// marked at the window, after every listener that may hold the send back (image/admin-account.js while the sign-in has ended)
+		window.addEventListener('submit', function (e) {
+			if (e.target !== form || e.defaultPrevented) { return; }
+			try { var d = JSON.parse(localStorage.getItem(key) || 'null'); if (d) { d.submitted = Date.now(); localStorage.setItem(key, JSON.stringify(d)); } } catch (err) { /* nothing */ }
+		});
 
 		var storedForm = null;
 		try { storedForm = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { /* nothing */ }
