@@ -372,10 +372,11 @@ final class Experiments
             return new Response('', 204);
         }
         $antispam = new Antispam($db, $app->settings());
-        if ($antispam->count($request->ip(), 'experiment', 0, 60) >= 120) {
+        $visitor = Antispam::limitKey($request, $app->settings());
+        if ($antispam->count($visitor, 'experiment', 0, 60) >= 120) {
             return new Response('', 204);
         }
-        $antispam->write($request->ip(), 'experiment', 0);
+        $antispam->write($visitor, 'experiment', 0);
         if ($db->value("SELECT experiment_id FROM {experiments} WHERE experiment_id = ? AND status = 'running'", [$id]) === null) {
             return new Response('', 204);
         }

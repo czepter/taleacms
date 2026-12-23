@@ -159,10 +159,11 @@ final class NewsPages
         // search is the site's most expensive query and is not cached: at most 30 searches per minute from one address
         $antispam = new \Talea\Core\Antispam($this->app->db(), $this->app->settings());
         if ($valid) {
-            if ($antispam->count($this->app->request->ip(), 'search', 0, 1) >= 30) {
+            $visitor = \Talea\Core\Antispam::limitKey($this->app->request, $this->app->settings());
+            if ($antispam->count($visitor, 'search', 0, 1) >= 30) {
                 return new Response(t('Too many searches in a row. Please try again in a moment.'), 429, ['Content-Type' => 'text/plain; charset=utf-8', 'Retry-After' => '60']);
             }
-            $antispam->write($this->app->request->ip(), 'search', 0);
+            $antispam->write($visitor, 'search', 0);
         }
         $pageNumber = max(1, $this->app->request->getInt('page', 1));
         $search = new SiteSearch($this->app->db(), Extensions::isEnabled($this->app->settings(), 'news'));

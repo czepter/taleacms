@@ -39,10 +39,11 @@ final class Booking
     {
         $r = $this->app->request;
         $antispam = new Antispam($this->app->db(), $this->app->settings());
-        if ($antispam->count($r->ip(), 'booking_query', 0, 1) >= self::QUERY_LIMIT) {
+        $visitor = Antispam::limitKey($r, $this->app->settings());
+        if ($antispam->count($visitor, 'booking_query', 0, 1) >= self::QUERY_LIMIT) {
             return Response::json(['error' => 'limit'], 429);
         }
-        $antispam->write($r->ip(), 'booking_query', 0);
+        $antispam->write($visitor, 'booking_query', 0);
         $service = Bookings::service($this->app->db(), $this->app->db()->internalId('booking_services', $r->get('service')), true);
         $staffId = $this->app->db()->internalId('booking_staff', $r->get('staff')); // 0 = anyone
         if ($service === null) {
@@ -83,7 +84,8 @@ final class Booking
         if ($reason !== null) {
             return $redirect($reason === 'too_fast' ? 'too_fast' : 'verification');
         }
-        if ($antispam->count($r->ip(), 'booking', 0, 60) >= self::LIMIT) {
+        $visitor = Antispam::limitKey($r, $this->app->settings());
+        if ($antispam->count($visitor, 'booking', 0, 60) >= self::LIMIT) {
             return $redirect('limit');
         }
         if (!Captcha::accepted($this->app->settings(), Captcha::verify($this->app->settings(), $r))) {
@@ -103,7 +105,7 @@ final class Booking
         if ($booking === null) {
             return $redirect($error === 'taken' ? 'taken' : (string) $error);
         }
-        $antispam->write($r->ip(), 'booking', 0);
+        $antispam->write($visitor, 'booking', 0);
         Cache::clear(); // the free times on the page changed
         if ($booking['status'] === 'pending') { // a request still waiting for confirmation keeps its own message
             return $redirect('pending');
