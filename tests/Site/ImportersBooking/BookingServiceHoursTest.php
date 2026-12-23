@@ -32,7 +32,7 @@ final class BookingServiceHoursTest extends SiteTestCase
         $this->assertSame('1|7', $this->hourRows(), 'service hours: one row for the service, the general week stays');
         $this->assertStringContainsString('"service":"' . $shoot . '"', $this->bookingText('booking_availability', []), 'service hours: booking_availability lists them');
         $this->assertStringContainsString('not valid', $this->bookingRaw('save_booking_staff', ['id' => $site->publicId('booking_staff', self::$staff), 'service_hours' => [['service' => '00000000-0000-4000-8000-000000000000', 'hours' => []]]]), 'service hours: an unknown service is refused');
-        $this->assertStringContainsString('ranges', $this->bookingRaw('save_booking_staff', ['id' => $site->publicId('booking_staff', self::$staff), 'service_hours' => [['service' => $shoot, 'hours' => ['monday' => '17-9']]]]), 'service hours: wrong hours are refused');
+        $this->assertStringContainsString('ranges', $this->bookingRaw('save_booking_staff', ['id' => $site->publicId('booking_staff', self::$staff), 'service_hours' => [['service' => $shoot, 'hours' => ['monday' => '9-5']]]]), 'service hours: wrong hours are refused');
     }
 
     public function testTheServiceIsOfferedOnlyInItsHours(): void

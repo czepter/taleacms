@@ -6,6 +6,7 @@ namespace Talea\Admin\Modules;
 
 use Talea\Admin\Module;
 use Talea\Core\Booking;
+use Talea\Core\BookingRules;
 use Talea\Core\Hours;
 use Talea\Core\ReservationAreas;
 use Talea\Core\ReservationDay;
@@ -384,7 +385,7 @@ final class Reservations extends Module
     {
         return match (true) {
             $field === 'name' => t('Enter a name for the area.'),
-            $field === 'hours' && $reason === 'order' => t('A shift must end after it starts.'),
+            $field === 'hours' && $reason === 'order' => t('A shift must end after it starts, or run past midnight for no more than 18 hours in total.'),
             $field === 'hours' && $reason === 'overlap' => t('The shifts of one day must not overlap.'),
             $field === 'hours' => t('Enter the hours like 11:30-14:30, 17:00-22:00.'),
             $field === 'notify_email' => t('Enter a valid e-mail address, or leave it empty.'),
@@ -452,7 +453,7 @@ final class Reservations extends Module
         $offs = array_filter(ReservationAreas::offs($this->db, (string) $area['public_id']), fn (array $o): bool => $o['area'] === null || $o['area'] === $area['public_id']);
         for ($i = 0; $i < 21; $i++) {
             $day = $now->modify('+' . $i . ' days');
-            foreach (Tables::dayRanges($week, $site, $exceptions, $day) as [$from]) {
+            foreach (BookingRules::openedRanges($week, $site, $exceptions, $day) as [$from]) { // what opens on the day, not the end of last night
                 $start = new \DateTimeImmutable($day->format('Y-m-d') . ' ' . $from, $now->getTimezone());
                 $closed = false;
                 foreach ($offs as $o) {
