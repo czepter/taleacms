@@ -4975,6 +4975,7 @@ return [
     'Software and agencies' => 'Software und Agenturen',
     'Solution design' => 'Lösungsentwurf',
     'Someone changed this text too. It now reads:' => 'Auch diesen Text hat jemand geändert. Er lautet jetzt:',
+    'Someone else has changed this class in the meantime (or you changed it in another window).' => 'Jemand anderes hat diese Klasse in der Zwischenzeit geändert (oder Sie haben sie in einem anderen Fenster geändert).',
     'Someone else has edited this page in the meantime (or you opened it in another window).' => 'Jemand anderes hat diese Seite in der Zwischenzeit bearbeitet (oder Sie haben sie in einem anderen Fenster geöffnet).',
     'Something on this site already answers at these addresses (a page, news item, category, tag, collection item, redirect or system address), so they stay as they are. The imported page is at the address after the arrow; decide whether one of them should take the old address.' => 'Unter diesen Adressen antwortet auf dieser Website bereits etwas (eine Seite, ein Beitrag, eine Kategorie, ein Schlagwort, ein Sammlungseintrag, eine Weiterleitung oder eine Systemadresse), daher bleiben sie unverändert. Die importierte Seite liegt unter der Adresse nach dem Pfeil; entscheiden Sie, ob eine davon die alte Adresse übernehmen soll.',
     'Sort' => 'Sortierung',

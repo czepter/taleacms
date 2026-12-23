@@ -2,6 +2,7 @@
  * where when something is dropped or moved onto it, double-click editing on it, and the clipboard (also between Talea sites). */
 import { T, D, TYPY, state, dom, emit, el, query, find, contains, withNewIds, newElement, applyChange, keys, selection, toggleSelected, insert, placeElements,
 	redrawPanels, setState, elementCollection, setComponents, openComponent } from './core.js';
+import { takeClasses } from './class-save.js';
 
 /* ---------- canvas: the real page in an iframe, swapped without flicker ---------- */
 
@@ -211,7 +212,7 @@ export function dropAt(what, place) {
 	if (what.custom) { placeElement(withNewIds(what.custom)); return; }
 	query(D.urls.section + (D.urls.section.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(what.section), { ok: 1 }).then((j) => {
 		if (!j.ok) { setState(j.error, true); return; }
-		D.classes = j.classes;
+		takeClasses(j.classes);
 		placeElement(j.element);
 	});
 }
@@ -315,7 +316,7 @@ function pasteText(text) {
 	setState(own ? T('Inserting elements…') : T('Inserting elements from another site…'));
 	query(D.urls.paste, { clipboard: text }).then((j) => {
 		if (!j.ok) { setState(j.error || T('The elements could not be inserted.'), true); return; }
-		D.classes = j.classes;
+		takeClasses(j.classes);
 		setComponents(j.components);
 		insertAll(j.elements);
 		const notes = j.notes || [];

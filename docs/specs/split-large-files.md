@@ -136,6 +136,7 @@ All builder scripts become native ES modules (`<script type="module">`): no buil
 | `canvas.js` | canvas (iframe swap, preview sizing), dragging on the canvas, clipboard |
 | `panels.js` | top bar (with the tour) and left panel (Add, Structure) |
 | `inspector.js` | right panel: properties, advanced (tag, classes, anchor), shared class editing, style editing |
+| `class-save.js` | saving, renaming and deleting a shared class: in turn, from the version the editor started with, a change by somebody else is asked about |
 | `overlay.js`, `handles.js`, `keys.js`, `compose.js`, `structured.js` | today's `builder-overlay.js` … `builder-structured.js`, importing from `core.js` instead of reading `window.taleaBuilder` |
 | `form-logic.js` | the form calculator's logic overlay (rules, results, try it), imported by `inspector.js` like `structured.js` |
 
