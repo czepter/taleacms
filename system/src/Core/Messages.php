@@ -332,7 +332,7 @@ final class Messages
     {
         $s = $app->settings();
         $values += ['site name' => $s->get('site_name')];
-        // ponytail: the signature address is the setting site_url, else the origin of the request (as Core\Booking::signature)
+        // ponytail: the signature address is the setting site_url, else the origin of the request (as Core\BookingMails::absolute)
         $site = rtrim($s->get('site_url') !== '' ? $s->get('site_url') : $app->request->origin(), '/');
         $default = Language::defaults($s);
 

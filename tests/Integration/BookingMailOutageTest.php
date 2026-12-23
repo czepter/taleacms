@@ -6,6 +6,7 @@ namespace Talea\Tests\Integration;
 
 use Talea\Core\App;
 use Talea\Core\Booking;
+use Talea\Core\BookingMails;
 use Talea\Core\Mail;
 use Talea\Core\Request;
 use Talea\Core\ReservationAreas;
@@ -135,14 +136,14 @@ final class BookingMailOutageTest extends DatabaseTestCase
     /** @param array<string, mixed> $booking the messages a new request sends */
     private function requestMails(array $booking): void
     {
-        (new \ReflectionMethod(Booking::class, 'sendPending'))->invoke(null, $this->app, $booking);
-        (new \ReflectionMethod(Booking::class, 'notifyStaff'))->invoke(null, $this->app, $booking, 'pending');
+        BookingMails::sendPending($this->app, $booking);
+        BookingMails::notifyStaff($this->app, $booking, 'pending');
     }
 
     /** @param array<string, mixed> $booking */
     private function notifyNew(array $booking): void
     {
-        (new \ReflectionMethod(Booking::class, 'notifyStaff'))->invoke(null, $this->app, $booking, 'new');
+        BookingMails::notifyStaff($this->app, $booking, 'new');
     }
 
     /* ---------- overtaken by an answer ---------- */
@@ -150,7 +151,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
     public function testBookedDoesNotArriveAfterCancelled(): void
     {
         $booking = $this->booking(5 * 86_400);
-        Booking::sendConfirmation($this->app, $booking);
+        BookingMails::sendConfirmation($this->app, $booking);
         $this->notifyNew($booking);
         $this->assertTrue(Booking::cancel($this->app, $booking, 'admin'));
         $this->serverIsBack();
@@ -215,7 +216,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
         $other = $this->booking(6 * 86_400, 'confirmed', '","ref":"booking:' . $id . '","ref":"booking-staff:' . $id . '","x":"', '","ref":"booking:' . $id . '","x":"');
         $this->db()->run('UPDATE {bookings} SET id = ? WHERE id = ?', [$id * 10, $other['id']]);
         $other = (Booking::find($this->db(), $id * 10) ?? []) + ['token' => $other['token']];
-        Booking::sendConfirmation($this->app, $other);
+        BookingMails::sendConfirmation($this->app, $other);
         $this->notifyNew($other);
         Booking::cancel($this->app, $first, 'customer');
         $this->serverIsBack();
@@ -229,7 +230,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
         // the server let the confirmation wait; meanwhile the booking was cancelled in another request
         $booking = $this->booking(5 * 86_400);
         Booking::cancel($this->app, $booking, 'customer');
-        Booking::sendConfirmation($this->app, $booking);
+        BookingMails::sendConfirmation($this->app, $booking);
         $this->serverIsBack();
 
         $this->assertSame([], $this->subjects());
@@ -240,7 +241,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
     public function testNothingAboutAnAppointmentThatIsOver(): void
     {
         $booking = $this->booking(7200);
-        Booking::sendConfirmation($this->app, $booking);
+        BookingMails::sendConfirmation($this->app, $booking);
         $this->notifyNew($booking);
         Booking::remind($this->app);
         $this->assertSame(3, (int) $this->db()->value('SELECT COUNT(*) FROM {mail}'));
@@ -260,7 +261,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
     public function testWhatIsStillTrueIsCaughtUpOnce(): void
     {
         $booking = $this->booking(7200);
-        Booking::sendConfirmation($this->app, $booking);
+        BookingMails::sendConfirmation($this->app, $booking);
         $this->notifyNew($booking);
         Booking::remind($this->app);
         $this->serverIsBack(3600);
@@ -274,10 +275,10 @@ final class BookingMailOutageTest extends DatabaseTestCase
     {
         $since = date('Y-m-d H:i:s', time() - 60);
         $cancelled = $this->booking(5 * 86_400);
-        Booking::sendConfirmation($this->app, $cancelled);
+        BookingMails::sendConfirmation($this->app, $cancelled);
         $this->db()->run('UPDATE {mail} SET attempts = 3');
         Booking::cancel($this->app, $cancelled, 'customer');
-        Booking::sendConfirmation($this->app, $this->booking(7200));
+        BookingMails::sendConfirmation($this->app, $this->booking(7200));
         $this->serverIsBack(4 * 3600);
 
         $rows = $this->db()->all("SELECT * FROM {mail} WHERE recipient = 'guest@example.com' ORDER BY mail_id");
@@ -296,7 +297,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
     public function testAConfirmationAfterTheDeadlineNamesTheContact(): void
     {
         $this->settings->set('smtp_port', (string) $this->port);
-        Booking::sendConfirmation($this->app, $this->booking(7200));
+        BookingMails::sendConfirmation($this->app, $this->booking(7200));
 
         $text = $this->delivered()[0]['text'];
         $this->assertStringNotContainsString('_booking/cancel/', $text);
@@ -308,7 +309,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
 
     public function testAConfirmationWhoseDeadlinePassesInTheQueueNamesTheContact(): void
     {
-        Booking::sendConfirmation($this->app, $this->booking(86_400 + 3600));
+        BookingMails::sendConfirmation($this->app, $this->booking(86_400 + 3600));
         $this->serverIsBack(7200);
 
         $text = $this->delivered()[0]['text'];
@@ -319,7 +320,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
 
     public function testAConfirmationBeforeTheDeadlineKeepsTheLink(): void
     {
-        Booking::sendConfirmation($this->app, $this->booking(86_400 + 3600));
+        BookingMails::sendConfirmation($this->app, $this->booking(86_400 + 3600));
         $this->serverIsBack(1800);
 
         $text = $this->delivered()[0]['text'];
@@ -333,7 +334,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
         $this->settings->set('smtp_port', (string) $this->port);
         $this->settings->set('message_booking_confirmation_subject', 'Booked, free to cancel until {cancel deadline}');
         $this->settings->set('message_booking_confirmation_body', "Hi {name}!\n\n{appointment}\n\nPlans changed? You can cancel here:\n{ Cancel Link }\n\nFree of charge until {cancel deadline|the day before}.\n\nPlease ring at the side door.");
-        Booking::sendConfirmation($this->app, $this->booking(7200));
+        BookingMails::sendConfirmation($this->app, $this->booking(7200));
 
         [$message] = $this->delivered();
         $this->assertStringNotContainsStringIgnoringCase('cancel', $message['subject']);
@@ -348,7 +349,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
     {
         $this->settings->set('smtp_port', (string) $this->port);
         $this->settings->set('message_booking_confirmation_body', "See you soon!\n\n{appointment}");
-        Booking::sendConfirmation($this->app, $this->booking(7200));
+        BookingMails::sendConfirmation($this->app, $this->booking(7200));
 
         $text = $this->delivered()[0]['text'];
         $this->assertStringNotContainsString('_booking/cancel/', $text, 'a missing link is added at the end – not a closed one');
@@ -359,7 +360,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
     {
         $this->settings->set('smtp_port', (string) $this->port);
         $this->settings->set('message_booking_confirmation_body', "See you soon: {appointment}\nCancel until {cancel deadline}: {cancel link}");
-        Booking::sendConfirmation($this->app, $this->booking(7200));
+        BookingMails::sendConfirmation($this->app, $this->booking(7200));
 
         $text = $this->delivered()[0]['text'];
         $this->assertStringNotContainsStringIgnoringCase('cancel', $text);
@@ -372,7 +373,7 @@ final class BookingMailOutageTest extends DatabaseTestCase
         $this->settings->set('smtp_port', (string) $this->port);
         $booking = $this->booking(7200);
         $this->settings->set('message_booking_confirmation_body', "See you soon!\r\n\r\nTo cancel, click here:\r\n\r\n{cancel link}\r\n\r\nYour appointment on {date} can be cancelled until {cancel deadline}.");
-        Booking::sendConfirmation($this->app, $booking);
+        BookingMails::sendConfirmation($this->app, $booking);
 
         $text = $this->delivered()[0]['text'];
         $this->assertStringNotContainsStringIgnoringCase('cancel', $text);

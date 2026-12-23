@@ -22,7 +22,7 @@ final class FileSizeTest extends TestCase
     private const array CEILINGS = [
         'image/web.js' => 970,
         'system/src/Admin/Modules/Pages.php' => 1081,
-        'system/src/Core/Booking.php' => 1400,
+        'system/src/Core/Booking.php' => 1242,
         'system/src/Core/WpImport.php' => 1363,
         'system/src/Mcp/Tools.php' => 1240,
     ];
