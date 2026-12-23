@@ -139,6 +139,10 @@ final class SharedAcrossSitesTest extends SiteTestCase
             $site->exec('UPDATE tl_components SET build = ? WHERE name = ?', [$build, $name]);
         }
 
+        foreach (['Own with tile', 'Shared with tile'] as $name) {
+            $site->exec("INSERT INTO tl_build_revisions (part, created_at, build) SELECT CONCAT('component:', component_id), '2026-01-01 00:00:00', build FROM tl_components WHERE name = ?", [$name]);
+        }
+
         $usage = json_decode($this->firstPost('/admin.php?module=pages&action=build_class', ['name' => 'tile', 'usage' => '1'])->body, true)['usage'];
         $this->assertEqualsCanonicalizing(['component Own with tile', 'component Shared with tile'], array_values(array_filter($usage, fn (string $u): bool => str_contains($u, 'with tile'))), 'the places named are this site\'s own and the shared ones');
 
@@ -147,6 +151,9 @@ final class SharedAcrossSitesTest extends SiteTestCase
         $this->assertStringContainsString('"panel"', $classes('Own with tile'));
         $this->assertStringContainsString('"tile"', $classes('Shared with tile'), 'a shared component is not rewritten for one site');
         $this->assertStringContainsString('"tile"', $classes('Second with tile'), 'nor is another site\'s own');
+        $version = fn (string $name): string => (string) $site->value("SELECT r.build FROM tl_build_revisions r JOIN tl_components c ON r.part = CONCAT('component:', c.component_id) WHERE c.name = ?", [$name]);
+        $this->assertStringContainsString('"panel"', $version('Own with tile'), 'a version of this site\'s own component follows the rename');
+        $this->assertStringContainsString('"tile"', $version('Shared with tile'), 'a version of a shared component stays like the component');
     }
 
     public function testAFormCannotLiveInASharedComponent(): void
