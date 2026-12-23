@@ -158,7 +158,7 @@ final class Collections extends Module
             $data['schema_org'] = $schema === null ? null : (string) json_encode($schema, JSON_UNESCAPED_UNICODE);
         }
         if ($previous !== null) {
-            $this->db->update('collections', $data, ['collection_id' => $id]);
+            \Talea\Builder\CollectionAddresses::saveCollection($this->app, $previous, $data);
         } else {
             $id = $this->db->insert('collections', $data);
         }
@@ -583,7 +583,7 @@ final class Collections extends Module
         }
         if ($previous !== null) {
             KolekceObsahu::saveVersion($this->app, $previous, $row);
-            $this->db->update('collection_items', $row, ['item_id' => $idp]);
+            \Talea\Builder\CollectionAddresses::saveItem($this->app, $k, $previous, $row);
         } else {
             $idp = $this->db->insert('collection_items', $row + ['created_at' => date('Y-m-d H:i:s')]);
             \Talea\Core\Slug::fromId($this->db, 'collection_items', $idp); // a name with nothing to transliterate: item-<id>
@@ -645,7 +645,7 @@ final class Collections extends Module
             match ($action) {
                 'visible' => $this->db->update('collection_items', ['visible' => 1, 'publish_at' => null, 'updated_at' => $now], ['item_id' => $idp]),
                 'hide' => $this->db->update('collection_items', ['visible' => 0, 'updated_at' => $now], ['item_id' => $idp]),
-                'language' => $this->db->update('collection_items', ['language' => $language, 'updated_at' => $now], ['item_id' => $idp]),
+                'language' => \Talea\Builder\CollectionAddresses::saveItem($this->app, $k, $p, ['language' => $language, 'updated_at' => $now]),
                 default => self::trashItem($this->db, $idp, $idk),
             };
             \Talea\Admin\ChangeLog::write($this->app, 'collections', 'bulk ' . ['visible' => 'shown', 'hide' => 'hidden', 'language' => 'language ' . ($language ?: 'default'), 'trash' => 'moved to trash'][$action], mb_substr($k['slug'] . ': ' . $p['name'], 0, 80));
@@ -713,7 +713,7 @@ final class Collections extends Module
             unset($version['slug']);
         }
         KolekceObsahu::saveVersion($this->app, $item, $version);
-        $this->db->update('collection_items', $version + ['updated_at' => date('Y-m-d H:i:s')], ['item_id' => $idp]);
+        \Talea\Builder\CollectionAddresses::saveItem($this->app, (array) KolekceObsahu::byId($this->db, $idk), $item, $version + ['updated_at' => date('Y-m-d H:i:s')]);
         \Talea\Core\SeoScore::refresh($this->app, 'item', $idp);
         Notices::recordSave($this->app, (array) KolekceObsahu::byId($this->db, $idk), $item, $version, $idp);
         \Talea\Front\Cache::clear();
@@ -793,9 +793,11 @@ final class Collections extends Module
         return $moved;
     }
 
+    /** Back from the trash (admin and MCP): hidden and without a schedule, so only a person publishes it. */
     public static function restoreItem(\Talea\Core\Db $db, int $idp, int $idk): bool
     {
-        return $db->run('UPDATE {collection_items} SET deleted_at = NULL WHERE item_id = ? AND collection_id = ? AND deleted_at IS NOT NULL', [$idp, $idk])->rowCount() > 0;
+        // visible too: not everything that goes to the trash is hidden on the way (a form's draft answer, Core\FormLinks)
+        return $db->run('UPDATE {collection_items} SET deleted_at = NULL, publish_at = NULL, visible = FALSE WHERE item_id = ? AND collection_id = ? AND deleted_at IS NOT NULL', [$idp, $idk])->rowCount() > 0;
     }
 
     /** Items longer than 30 days in the trash are deleted permanently (job trash, with pages, news and enquiries). */

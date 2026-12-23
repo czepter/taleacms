@@ -295,7 +295,22 @@ final class Kernel
     {
     }
 
+    /** The request changes things: the page cache is cleared a second time once it is done. */
+    private bool $changes = false;
+
     public function handle(): Response
+    {
+        try {
+            return $this->respond();
+        } finally {
+            // a visitor may have cached the old page while the module was still saving (also when it failed halfway)
+            if ($this->changes) {
+                \Talea\Front\Cache::clear();
+            }
+        }
+    }
+
+    private function respond(): Response
     {
         $app = $this->app;
         $request = $app->request;
@@ -313,13 +328,14 @@ final class Kernel
         }
         if ($request->isPost() && !$app->session->csrfValid($request)) {
             return $this->page('Invalid request', $app->view->render('admin/error', ['app' => $app,
-                'text' => 'The form has expired. Go back, reload the page and submit it again.',
-            ]), 400);
+                'text' => 'Nothing was saved. Go back and copy what you wrote before you reload the page. Then send it again.',
+            ]), 400)->withHeader('X-Talea-Refused', 'form-token'); // nothing was done: a script may send it again with a new token
         }
 
         // every change in the admin invalidates the site page cache, except the editors' ongoing requests (DRAFT_ACTIONS)
         if ($request->isPost() && !in_array($request->get('action'), self::DRAFT_ACTIONS, true)) {
             \Talea\Front\Cache::clear();
+            $this->changes = true;
         }
         $action = $request->get('action');
         // site URL: older installs do not have it yet - it is written from the URL the signed-in administrator works on
@@ -343,7 +359,7 @@ final class Kernel
         // a password link opened in a browser that is signed in: the page ends that sign-in when the link is for another account
         $passwordLink = $action === 'password' && ($request->isPost() ? $request->post('token') : $request->get('token')) !== '';
         if ($app->auth()->user() === null || $passwordLink) {
-            return $action === 'password' ? (new PasswordReset($app))->handle() : $this->login();
+            return $action === 'password' ? (new PasswordReset($app))->handle() : $this->login()->withHeader('X-Talea-Refused', 'signed-out');
         }
         if ($action === 'logout' && $request->isPost()) {
             $app->auth()->logout();
@@ -394,7 +410,8 @@ final class Kernel
         }
         if ($action === 'token') {
             // after a new sign-in in another tab, the editor takes the valid form token here and continues saving
-            return Response::json(['csrf' => $app->session->csrfToken()]);
+            // with the account, so that an editor never goes on under somebody else's sign-in
+            return Response::json(['csrf' => $app->session->csrfToken(), 'user' => (string) $app->auth()->user()['public_id']]);
         }
         if ($action === 'proof' && $request->isPost()) {
             return $this->proof();

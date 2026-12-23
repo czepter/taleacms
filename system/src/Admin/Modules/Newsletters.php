@@ -152,11 +152,17 @@ final class Newsletters extends Module
 
     protected function actionUnschedule(): Response
     {
-        if ($this->request->isPost() && $this->app->auth()->canPublish()) {
-            Mailing::unschedule($this->app, $this->idParam());
+        $id = $this->idParam();
+        if (!$this->request->isPost() || !$this->app->auth()->canPublish()) {
+            return $this->back('Sending to subscribers needs the publishing permission.', 'edit', ['id' => $this->publicId($id)], 'error');
         }
-
-        return $this->back('Scheduling was cancelled – the newsletter is a draft again.', 'edit', ['id' => $this->request->post('id')]);
+        if (Mailing::unschedule($this->app, $id)) {
+            return $this->back('Scheduling was cancelled – the newsletter is a draft again.', 'edit', ['id' => $this->publicId($id)]);
+        }
+        // read after the failed update: cron may have started it a moment ago
+        return $this->back((Mailing::byId($this->db, $id)['status'] ?? '') === 'sending'
+            ? 'It is already being sent, so the schedule can no longer be cancelled. Pause it to stop it for now, or cancel it for good.'
+            : 'The newsletter is not in a state where this can be done.', 'edit', ['id' => $this->publicId($id)], 'error');
     }
 
     /** Stops a newsletter on its way until a person resumes it. */

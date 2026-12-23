@@ -139,6 +139,8 @@ final class Requests extends Module
             return $this->back('Write the reply first.', 'detail', ['id' => $this->publicId($id)], 'error');
         }
 
+        $this->app->session->noteKept('saved', 'request:' . $this->publicId($id));
+
         return $this->back('The reply is added – Claude reads it with the request.', 'detail', ['id' => $this->publicId($id)]);
     }
 

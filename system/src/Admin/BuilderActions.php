@@ -124,17 +124,19 @@ trait BuilderActions
         $schema = self::translateSchema($schema);
         Library::createClasses($this->db, ['card']); // card pattern in the Collection list
         $defaultLanguage = Language::defaults($app->settings());
+        $loadedBuild = Build::fromJson(Publisher::withoutMarker($target['draft'] ?? $target['build']));
         $data = [
             'page' => ['id' => $e['id'] ?? null, 'title' => $target['title'], 'url' => $e['url'], 'visible' => $e['visible'], 'published' => $target['build'] !== null, 'can_publish' => $app->auth()->canPublish(),
                 'headings' => (bool) ($e['headings'] ?? false), 'description' => (string) ($e['description'] ?? ''), 'image' => (string) ($e['image'] ?? ''), // check before publishing: the page should have one h1 and not skip levels
                 'news_wrapper' => $newsWrapper, // check before publishing: the news item's title is the one main heading
                 'form' => (bool) ($e['form'] ?? false)], // the form builder (Modules\Forms): the build is the form's fields alone
-            'build' => $loadedBuild = Build::fromJson($target['draft'] ?? $target['build']),
+            'build' => $loadedBuild,
             'errors' => $this->buildErrors($target, $loadedBuild), // the findings of the display conditions, the editor shows them at the elements
             // a form with no notification address of its own falls back on the site e-mail – the pre-publish check needs to know there is one
             'site_email' => \Talea\Core\Mail::addresses($app->settings()->get('site_email')) !== [],
             'changed' => $target['draft'] !== null && $target['draft'] !== $target['build'],
             'version' => self::computeBuildVersion($target['draft'] ?? $target['build']),
+            'account' => (string) ($app->auth()->user()['public_id'] ?? ''), // the token of another account signed in later is never taken
             'schema' => $schema,
             'structured' => \Talea\Builder\StructuredData::forEditor(),
             // rtl: the content fields follow the text of the page (the canvas has its own <html dir>), the editor itself stays left to right
@@ -473,6 +475,12 @@ trait BuilderActions
         if (($lock = \Talea\Core\LookFamily::classRefusal($this->db, $name)) !== null) {
             return Response::json(['ok' => false, 'error' => $lock], 403); // a class the parent of a look family hands down
         }
+        // saving, renaming and deleting start from the version the editor has (the same protection as the draft's)
+        $current = \Talea\Core\Look::classes($this->db, $this->app->settings(), true)[$name] ?? null;
+        if (($conflict = $this->versionConflict(self::computeClassVersion($current), fn (): array => ['classes' => $this->loadBuilderClasses(),
+            'error' => t('Someone else has changed this class in the meantime (or you changed it in another window).')])) !== null) {
+            return $conflict;
+        }
         if (($new = $this->request->post('new_name')) !== '') {
             // renaming: the class row and all builds that use it (pages, site parts, collection item templates, components, my sections)
             if (Build::isReservedClass($new)) {
@@ -626,23 +634,51 @@ trait BuilderActions
         return substr(md5((string) $json), 0, 16);
     }
 
+    /** The same for a shared class: its style and CSS, in whatever key order the database gives them; 'new' = there is no such class. */
+    private static function computeClassVersion(?array $class): string
+    {
+        if ($class === null) {
+            return 'new';
+        }
+        $sorted = function (mixed $value) use (&$sorted): mixed {
+            if (!is_array($value) && !$value instanceof \stdClass) {
+                return $value;
+            }
+            $value = (array) $value;
+            ksort($value);
+
+            return array_map($sorted, $value);
+        };
+
+        return self::computeBuildVersion((string) json_encode([$sorted($class['style']), $class['css']]));
+    }
+
     /**
      * Protection against overwriting someone else's changes: the editor sends the hash of the version it is based on. When
-     * the draft has changed in the meantime (another editor, Claude via MCP, a second tab), it is rejected and the editor
+     * the content has changed in the meantime (another editor, Claude via MCP, a second tab), it is rejected and the editor
      * offers to load the newer one, or to overwrite.
+     *
+     * @param \Closure(): array<string, mixed> $newer the message and what "load newer" needs
      */
-    private function checkVersionConflict(array $target): ?Response
+    private function versionConflict(string $current, \Closure $newer): ?Response
     {
         $version = $this->request->post('version');
-        $current = self::computeBuildVersion($target['draft'] ?? $target['build']);
         if ($version === '' || $this->request->post('overwrite') === '1' || hash_equals($current, $version)) {
             return null;
         }
 
-        $newer = Build::fromJson($target['draft'] ?? $target['build']);
+        return Response::json(['ok' => false, 'conflict' => true, 'version' => $current] + $newer(), 409);
+    }
 
-        return Response::json(['ok' => false, 'conflict' => true, 'version' => $current, 'build' => $newer, 'errors' => $this->buildErrors($target, $newer),
-            'error' => t('Someone else has edited this page in the meantime (or you opened it in another window).')], 409);
+    private function checkVersionConflict(array $target): ?Response
+    {
+        return $this->versionConflict(self::computeBuildVersion($target['draft'] ?? $target['build']), function () use ($target): array {
+            // the marker of a page text only opened (from_text) stays on the server; the version is that of the stored JSON, marker included
+            $newer = Build::fromJson(Publisher::withoutMarker($target['draft'] ?? $target['build']));
+
+            return ['build' => $newer, 'errors' => $this->buildErrors($target, $newer),
+                'error' => t('Someone else has edited this page in the meantime (or you opened it in another window).')];
+        });
     }
 
     /**
@@ -759,11 +795,11 @@ trait BuilderActions
         return Response::json(['ok' => true, 'text' => $text]);
     }
 
-    /** @return array<string, array{style: array<string, mixed>|\stdClass, css: string}> */
+    /** @return array<string, array{style: array<string, mixed>|\stdClass, css: string, version: string}> */
     protected function loadBuilderClasses(): array
     {
         // with the draft look: the builder works on what will be published
-        return array_map(fn (array $c): array => ['style' => $c['style'] ?: new \stdClass(), 'css' => $c['css']], \Talea\Core\Look::classes($this->db, $this->app->settings(), true));
+        return array_map(fn (array $c): array => ['style' => $c['style'] ?: new \stdClass(), 'css' => $c['css'], 'version' => self::computeClassVersion($c)], \Talea\Core\Look::classes($this->db, $this->app->settings(), true));
     }
 
     protected function contentLanguage(string $column): string

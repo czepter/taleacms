@@ -159,10 +159,11 @@ final class NewsPages
         // search is the site's most expensive query and is not cached: at most 30 searches per minute from one address
         $antispam = new \Talea\Core\Antispam($this->app->db(), $this->app->settings());
         if ($valid) {
-            if ($antispam->count($this->app->request->ip(), 'search', 0, 1) >= 30) {
+            $visitor = \Talea\Core\Antispam::limitKey($this->app->request, $this->app->settings());
+            if ($antispam->count($visitor, 'search', 0, 1) >= 30) {
                 return new Response(t('Too many searches in a row. Please try again in a moment.'), 429, ['Content-Type' => 'text/plain; charset=utf-8', 'Retry-After' => '60']);
             }
-            $antispam->write($this->app->request->ip(), 'search', 0);
+            $antispam->write($visitor, 'search', 0);
         }
         $pageNumber = max(1, $this->app->request->getInt('page', 1));
         $search = new SiteSearch($this->app->db(), Extensions::isEnabled($this->app->settings(), 'news'));
@@ -172,7 +173,7 @@ final class NewsPages
         }
         $perPage = $this->news->perPage();
         $results = $search->snippets(array_slice($found['results'], ($pageNumber - 1) * $perPage, $perPage), $q);
-        $this->frame->pastEnd = $pageNumber > 1 && $results === [];
+        [$this->frame->paged, $this->frame->pastEnd] = [true, $pageNumber > 1 && $results === []];
 
         return $this->frame->page(t('Search'), $this->frame->view->render('search', [
             'heading' => t('Search'),
@@ -248,7 +249,7 @@ final class NewsPages
      */
     private function listVariables(array $news, int $total, int $pageNumber, string $path, array $params = []): array
     {
-        $this->frame->pastEnd = $pageNumber > 1 && $news === [];
+        [$this->frame->paged, $this->frame->pastEnd] = [true, $pageNumber > 1 && $news === []];
 
         return [
             'news' => array_map(fn (array $n): array => ['intro' => PageFrame::authored((string) $n['intro'])] + $n, $news),

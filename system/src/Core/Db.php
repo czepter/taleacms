@@ -306,6 +306,14 @@ final class Db
         return $state === 'HY000' && in_array((int) ($e->errorInfo[1] ?? 0), [1364, 1366, 20], true);
     }
 
+    /** A refused row (isRefusedRow) because another row has the same value of a unique key. */
+    public static function isDuplicate(\PDOException $e): bool
+    {
+        return (int) ($e->errorInfo[1] ?? 0) === 1062 // MySQL / MariaDB
+            || (string) ($e->errorInfo[0] ?? $e->getCode()) === '23505' // PostgreSQL
+            || str_contains($e->getMessage(), 'UNIQUE constraint failed'); // SQLite
+    }
+
     /**
      * Takes a named lock (between processes) for at most $timeout seconds; false = somebody else holds it. Released with unlock() or
      * when the connection ends. The name is scoped to this database here (two installs on one MySQL server never wait for each other);
@@ -552,6 +560,31 @@ final class Db
             }
             throw $e;
         }
+    }
+
+    /**
+     * Inside transaction(): a refused row (isRefusedRow) takes back only what $fn wrote, and the transaction goes on (PostgreSQL
+     * would refuse everything after it). Any other error is left to the outer transaction: after a deadlock the savepoint is gone.
+     *
+     * @template T
+     * @param callable(self): T $fn
+     * @return T
+     */
+    public function savepoint(callable $fn): mixed
+    {
+        $this->pdo()->exec('SAVEPOINT talea_row');
+        try {
+            $result = $fn($this);
+        } catch (\PDOException $e) {
+            if (self::isRefusedRow($e)) {
+                $this->pdo()->exec('ROLLBACK TO SAVEPOINT talea_row');
+                $this->pdo()->exec('RELEASE SAVEPOINT talea_row');
+            }
+            throw $e;
+        }
+        $this->pdo()->exec('RELEASE SAVEPOINT talea_row');
+
+        return $result;
     }
 
     private function quoteName(string $name): string

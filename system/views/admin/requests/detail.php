@@ -41,7 +41,7 @@ $moves = Requests::TRANSITIONS[$r['status']] ?? [];
 <?php if ($m['links'] !== []): ?><br><span class="small-text"><?= e(t('Drafts:')) ?></span> <?php foreach ($m['links'] as $i => $l): ?><?= $i > 0 ? ' · ' : '' ?><?= $l['url'] !== '' ? '<a href="' . e($l['url']) . '" target="_blank" rel="noopener">' . e($l['label'] !== '' ? $l['label'] : $l['url']) . '</a>' : e($l['label']) ?><?php endforeach ?><?php endif ?></p>
 <?php endforeach ?>
 <?php endif ?>
-<form method="post" action="<?= e($module->url('reply')) ?>">
+<form method="post" action="<?= e($module->url('reply')) ?>" data-keep-text="request:<?= e($r['public_id']) ?>" data-keep-fields="text">
 	<?= $csrf ?><input type="hidden" name="id" value="<?= e($r['public_id']) ?>">
 	<div class="row"><label for="req-reply"><?= e(t('Reply')) ?></label><div><textarea class="textbox low" id="req-reply" name="text" rows="4" maxlength="<?= Requests::MAX_MESSAGE ?>" required></textarea>
 		<span class="help"><?= e(t('Claude reads the reply with the request the next time it works on the site.')) ?></span></div></div>

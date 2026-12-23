@@ -326,6 +326,10 @@ previous version in the **Item history** (the last 20), one click brings it back
 product, an event or a question with an answer – and which fields fill the properties (price, job title, start…).
 Item pages then carry schema.org data next to your company details. An offer needs a price field and a currency.
 
+When you change the address of a collection or of an item, lists, forms and other things on the site that name it keep
+working. If the item pages were public, the old addresses redirect to the new ones (Redirects extension) and links on your
+site are updated; a redirect you made yourself is left as it is. Hidden items get no redirect.
+
 **In the admin menu:** every collection with *Show in the admin menu* (in its settings, on by default) has its own link in
 the main menu under the heading **Collections** – at most 8, by name – so its items are one click away from every screen;
 the others are in Content → Collections. Ctrl/⌘ K finds every collection by its name. The list of items filters by
@@ -541,6 +545,10 @@ For an **imprint** (legal notice, Impressum) fill in the commercial register ent
 create a page from the **Imprint** template (Pages → New page) – the Company details element in *Imprint* mode lists all
 filled-in details of the operator.
 
+If the site cannot read its data (a database fault), it claims nothing it does not know: opening hours, “open now” and free
+booking or reservation times are left out rather than shown as usual, the page is not kept in the page cache, nothing is sent
+to Google, and the error is written to the error log (storage/log/errors.log).
+
 ## 9. News, SEO and languages
 
 **News** is the company blog: categories, tags, scheduled publishing, trash, version history. SEO takes care of itself
@@ -590,7 +598,8 @@ switcher** element to the footer (a dropdown that opens upwards) and turn off *L
 Administrators set up the AI under **Settings → AI**. Enable the **writing assistant** under **Features** – it uses your own key. Then choose a provider
 (Anthropic Claude, OpenAI, Google Gemini, Mistral), enter the API key and model under **Settings → AI → Your own AI key**. The **Instructions for the AI**
 and the **Guardrails for the AI** are on the same screen; the instructions (brand voice, words to use or avoid) hold for the writing assistant and for
-every Claude connection alike. The hourly limit of changes counts everything one person's Claude connections change together, and
+every Claude connection alike. The hourly limit of changes counts everything one person's Claude connections change together (stopping a
+newsletter – pausing it or taking back its schedule – always works and does not count), and
 each person's changes form their own sessions to undo (**Change log → AI sessions**), even when two colleagues name their connections alike.
 Connecting Claude is a screen of its own for everyone who signs in: **AI → Claude connection**.
 The assistant only suggests. Text goes to the provider only when you click an assistant button.
@@ -806,7 +815,9 @@ what it finds.
 open, the groups that are fine are folded with a tick. It also shows when the personal-data clean-up last ran (a warning after
 two days without a run), the errors of the last 24 hours and, apart, PHP notices about outdated functions, which never stop a page.
 **Mail delivery** turns to a warning when messages of the last 7 days could not be sent: it gives their number and what the
-mail server last answered.
+mail server last answered. It also counts messages that did not reach every recipient: when the server refuses some addresses of a
+message for good, the others still get it, the message counts as sent and is not sent again, and Settings → Mail → Recent messages
+names the refused addresses with the server's answer. A temporary refusal of any address retries the message to all of them.
 
 **Private files.** Once a day the site writes a harmless test file into `storage/` and `storage/backups/` and asks its own address for it, and for
 `config.php`. If the web server hands any of them out, System status shows an error (and an alert is recorded), because backups, exports and

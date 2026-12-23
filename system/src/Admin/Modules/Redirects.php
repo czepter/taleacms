@@ -10,8 +10,9 @@ use Talea\Core\RedirectRules;
 use Talea\Core\Response;
 
 /**
- * 301 redirects: old URL -> new. Created automatically when the slug of a page, news item or category changes,
- * manually useful after moving from another system. Used only when the site finds nothing for the URL. Every new
+ * 301 redirects: old URL -> new. Created automatically when the slug of a page, news item or category changes (add()),
+ * or when a public collection or collection item gets another address (moved() and Builder\CollectionAddresses),
+ * manually useful after moving from another system. Used only when the site finds nothing for the URL. A new
  * redirect also heals the site's own links to the old address (Core\LinkHealing).
  *
  * Since 2.14 the screen also has the setting that lets the daily job create the redirects the site is sure about
@@ -33,14 +34,52 @@ final class Redirects extends Module
         if ($z === '' || $z === trim($commandName, '/ ')) {
             return;
         }
-        // the new target URL also takes over older redirects, so that no chains form
-        $db->run("UPDATE {redirects} SET to_path = ? WHERE to_path = ? AND match_type = 'exact'", [$commandName, $z]);
+        self::retarget($db, $z, $commandName);
         $db->run("DELETE FROM {redirects} WHERE from_path = ? AND match_type = 'exact'", [trim($commandName, '/ ')]);
         // a row already there for the old address (switched off, 410, another match kind) becomes this plain 301
         $db->upsert('redirects', ['from_path' => mb_substr($z, 0, 255), 'to_path' => mb_substr($commandName, 0, 255), 'match_type' => 'exact', 'type' => 301, 'active' => true, 'created_at' => date('Y-m-d H:i:s')],
             ['from_path'], ['to_path', 'match_type', 'type', 'active']);
         // links on the site that still lead to the old address are rewritten, so visitors never meet the redirect (2.14)
         \Talea\Core\LinkHealing::heal($db, $z, $commandName);
+    }
+
+    /** The new target URL also takes over older redirects, so that no chains form. */
+    private static function retarget(Db $db, string $old, string $new): void
+    {
+        $db->run("UPDATE {redirects} SET to_path = ? WHERE to_path = ? AND match_type = 'exact'", [$new, $old]);
+    }
+
+    /**
+     * The redirect of an address inside a collection that moved on its own (Builder\CollectionAddresses): unlike add(), it
+     * never overwrites or removes a redirect somebody made by hand, and leaves an address that visible content uses alone.
+     */
+    public static function moved(Db $db, string $from, string $to, bool $heal = true): void
+    {
+        $from = trim($from, '/ ');
+        $to = trim($to, '/ ');
+        if ($from === '' || $from === $to || mb_strlen($from) > 255 || mb_strlen($to) > 255) {
+            return;
+        }
+        self::retarget($db, $from, $to);
+        // a redirect at the new address goes only when it points at itself now, or was an earlier move within this collection
+        $there = $db->one("SELECT * FROM {redirects} WHERE from_path = ? AND match_type = 'exact'", [$to]);
+        if ($there !== null) {
+            $settings = new \Talea\Core\Settings($db);
+            $collection = fn (string $path): string => explode('/', RedirectRules::address($settings, $path)[1])[0];
+            if ($there['to_path'] === $to || ((int) $there['type'] === 301 && $there['active'] && $there['auto_score'] === null && $collection((string) $there['to_path']) === $collection($to))) {
+                $db->delete('redirects', ['redirect_id' => $there['redirect_id']]);
+            }
+        }
+        if (self::leadsToContent($db, $from, true)) {
+            return;
+        }
+        if ($db->value('SELECT 1 FROM {redirects} WHERE from_path = ?', [$from]) !== null) {
+            return;
+        }
+        $db->insert('redirects', ['from_path' => $from, 'to_path' => $to, 'match_type' => 'exact', 'type' => 301, 'active' => true, 'created_at' => date('Y-m-d H:i:s')]);
+        if ($heal) {
+            \Talea\Core\LinkHealing::heal($db, $from, $to);
+        }
     }
 
     /**
@@ -57,17 +96,32 @@ final class Redirects extends Module
         return true;
     }
 
-    /** Does the path (an additional language prefix and a trailing .html allowed) lead to a visible page, a published news item, a category, a tag, a collection item, a redirect or a system address? */
+    /** Does the path lead to content or to an exact redirect? */
     private static function isLive(Db $db, string $path): bool
+    {
+        return self::answers($db, $path, false, true);
+    }
+
+    /**
+     * Does the path (an additional language prefix and a trailing .html allowed) lead to a visible page, a published news item, a
+     * category, a tag, a collection item or a system address? $strict looks in the default language only for a path without prefix.
+     */
+    public static function leadsToContent(Db $db, string $path, bool $strict = false): bool
+    {
+        return self::answers($db, $path, $strict, false);
+    }
+
+    private static function answers(Db $db, string $path, bool $strict, bool $redirects): bool
     {
         if (str_starts_with(trim($path, '/ '), '?')) {
             return false; // the numeric /?p=123 of the old site
         }
         // as Front\Kernel::redirectRule matches: `about.html` also answers /about, `de/about` answers /de/about
         [$language, $path] = RedirectRules::address(new \Talea\Core\Settings($db), $path);
-        // a prefixed path is looked up in its language version; the default language stays unscoped as before
-        [$sameLanguage, $languageParams] = $language === '' ? ['', []] : \Talea\Core\Slug::scope($language);
-        [$sameItemLanguage] = $language === '' ? [''] : \Talea\Core\Slug::scope($language, 'p.language');
+        // a prefixed path is looked up in its language version; the default language stays unscoped unless $strict
+        $all = $language === '' && !$strict;
+        [$sameLanguage, $languageParams] = $all ? ['', []] : \Talea\Core\Slug::scope($language);
+        [$sameItemLanguage] = $all ? [''] : \Talea\Core\Slug::scope($language, 'p.language');
         $s = explode('/', $path);
         $s[0] = $s[0] === \Talea\Core\Routes::newsSlug($db) ? 'news' : $s[0];
         if (in_array($s[0], \Talea\Front\Kernel::reservedSlugs(), true) && $s[0] !== 'news') {
@@ -82,7 +136,7 @@ final class Redirects extends Module
             $s[0] === 'news' && count($s) === 3 && $s[1] === 'tag' => $exists('SELECT 1 FROM {tags} WHERE slug = ?', [$s[2]]),
             $exists('SELECT 1 FROM {pages} WHERE slug = ? AND visible = TRUE AND deleted_at IS NULL' . $sameLanguage, [$path, ...$languageParams]) => true,
             count($s) === 2 && $exists('SELECT 1 FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.slug = ? AND k.detail = TRUE AND p.slug = ? AND p.visible = TRUE AND p.deleted_at IS NULL' . $sameItemLanguage, [...$s, ...$languageParams]) => true,
-            default => $exists("SELECT 1 FROM {redirects} WHERE from_path = ? AND active = TRUE AND match_type = 'exact'", [$path]),
+            default => $redirects && $exists("SELECT 1 FROM {redirects} WHERE from_path = ? AND active = TRUE AND match_type = 'exact'", [$path]),
         };
     }
 

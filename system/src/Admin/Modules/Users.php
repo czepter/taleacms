@@ -114,6 +114,10 @@ final class Users extends Module
         if ($invite && $data['email'] === '') {
             $errors['email'] = 'An invitation needs an e-mail.';
         }
+        // the own row keeps its address (above), so it is never refused
+        if (!isset($errors['email']) && Auth::emailTaken($this->db, $data['email'], $id, (string) ($before['email'] ?? ''))) {
+            $errors['email'] = 'Another account already uses this e-mail address.';
+        }
         if ($invite && $password === '') {
             // the invited user sets the password themselves from the link in the e-mail; until then they cannot sign in (nobody knows the random password)
             $data['password'] = password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT);

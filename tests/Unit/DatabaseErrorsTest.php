@@ -49,6 +49,7 @@ final class DatabaseErrorsTest extends TestCase
             'system/src/Install/Installer.php' => 'the connection test answers with the reason',
             'system/src/Core/Config.php' => 'no database reachable means not installed',
             'system/src/Admin/Modules/Addons.php' => 'the administrator is shown the error text of the failed add-on step',
+            'system/src/Front/Cache.php' => 'the one place of the public site: logged, a value that claims nothing, the request is not cached',
         ];
         $offenders = [];
         $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(TALEA_ROOT . '/system', \FilesystemIterator::SKIP_DOTS));

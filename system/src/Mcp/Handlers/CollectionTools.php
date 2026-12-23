@@ -148,7 +148,7 @@ trait CollectionTools
         if (array_key_exists('structured_data', $a)) {
             $changes['schema_org'] = self::collectionSchema($a['structured_data'], json_decode($changes['fields'] ?? '', true) ?: $collection['fields']);
         }
-        $db->update('collections', $changes, ['collection_id' => $collection['collection_id']]);
+        \Talea\Builder\CollectionAddresses::saveCollection($this->app, $collection, $changes);
         \Talea\Front\Cache::clear();
         $newVersion = (array) $db->one('SELECT * FROM {collections} WHERE collection_id = ?', [$collection['collection_id']]);
 
@@ -173,10 +173,16 @@ trait CollectionTools
         $k = $collection();
         $notices = Notices::count($db, $k); // an official notice board keeps its notices for good (2.11)
         $need($notices === 0, sprintf(Notices::REFUSAL_COLLECTION, $notices));
+        $items = (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE collection_id = ?', [$k['collection_id']]);
+        $templates = (int) $db->value('SELECT COUNT(*) FROM {collection_templates} WHERE collection_id = ?', [$k['collection_id']]);
+        if ($items + $templates > 0) {
+            $db->journal?->untracked('collections', $items . ' items and ' . $templates . ' templates were deleted for good with the collection');
+        }
         $db->delete('collections', ['collection_id' => $k['collection_id']]); // items and templates go with it (foreign keys)
         \Talea\Front\Cache::clear();
 
-        return ['deleted' => $k['slug']];
+        return ['deleted' => $k['slug'], 'items_deleted' => $items,
+            'note' => 'The items and templates cannot be brought back, also not by undo_agent_session, which restores only the collection itself.'];
     }
 
     /** list_collection_items */
@@ -330,7 +336,7 @@ trait CollectionTools
         }
         if ($previous !== null) {
             Collections::saveVersion($this->app, $previous, $row);
-            $db->update('collection_items', $row, ['item_id' => $previous['item_id']]);
+            \Talea\Builder\CollectionAddresses::saveItem($this->app, $collection, $previous, $row);
             $itemId = (int) $previous['item_id'];
         } else {
             $row += ['collection_id' => $collection['collection_id'], 'created_at' => date('Y-m-d H:i:s'), 'visible' => 0];
@@ -441,7 +447,7 @@ trait CollectionTools
             unset($version['slug']); // the address is taken by another item meanwhile
         }
         \Talea\Builder\Collections::saveVersion($this->app, $item, $version);
-        $db->update('collection_items', $version + ['updated_at' => date('Y-m-d H:i:s')], ['item_id' => $id]);
+        \Talea\Builder\CollectionAddresses::saveItem($this->app, $k, $item, $version + ['updated_at' => date('Y-m-d H:i:s')]);
         \Talea\Core\SeoScore::refresh($this->app, 'item', $id);
         Notices::recordSave($this->app, $k, $item, $version, $id);
         \Talea\Front\Cache::clear();

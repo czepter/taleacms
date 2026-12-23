@@ -35,7 +35,7 @@ foreach ($free as $slot) {
 		<dt><?= e(t('Service')) ?></dt><dd><?= e((string) ($b['service'] ?? '')) ?></dd>
 		<dt><?= e(t('Person')) ?></dt><dd><?= e((string) ($b['staff'] ?? '')) ?></dd>
 <?php if ($b['status'] === 'confirmed'): ?>
-		<dt><?= e(t('Reminder')) ?></dt><dd><?= $b['reminded_at'] !== null ? e(t('sent %s', format_date((string) $b['reminded_at'], true))) : e(t('not yet')) ?> · <?= e(t('the customer may cancel online until %s', format_date($deadline, true))) ?></dd>
+		<dt><?= e(t('Reminder')) ?></dt><dd><?= Booking::reminderSent($b) ? e(t('sent %s', format_date((string) $b['reminded_at'], true))) : e($b['reminded_at'] !== null ? t('not needed – the appointment was confirmed shortly before it') : t('not yet')) ?> · <?= e(t('the customer may cancel online until %s', format_date($deadline, true))) ?></dd>
 <?php endif ?>
 	</dl>
 <?php if ($passed): ?>
@@ -62,7 +62,7 @@ foreach ($free as $slot) {
 	</form>
 <?php endif ?>
 <?php if ((string) $b['email'] !== '' && $free !== []): ?>
-	<form class="answer-section answer-propose" method="post" action="<?= e($module->url('propose')) ?>" data-no-page-save><?= $csrf ?><?= $id ?>
+	<form class="answer-section answer-propose" method="post" action="<?= e($module->url('propose')) ?>" data-no-page-save data-keep-text="booking-propose:<?= e($b['public_id']) ?>" data-keep-fields="message"><?= $csrf ?><?= $id ?>
 <?php if ($proposals !== []): ?>
 		<p class="booking-proposed"><strong><?= e(t('Proposed to the customer')) ?>:</strong> <?= e(implode(' · ', array_map(fn (array $p): string => Booking::when($p['starts_at'], $p['ends_at']), $proposals))) ?></p>
 <?php endif ?>
@@ -90,7 +90,7 @@ foreach ($free as $slot) {
 		<p class="help"><?= e((string) $b['email'] === '' ? t('The customer left no e-mail address – call them, or decline the request.') : t('There are no free times in the next weeks to propose.')) ?></p>
 	</div>
 <?php endif ?>
-	<form class="answer-section answer-decline" method="post" action="<?= e($module->url('decline')) ?>" data-no-page-save data-confirm="<?= e(t('Decline the request? The customer will get an e-mail.')) ?>"><?= $csrf ?><?= $id ?>
+	<form class="answer-section answer-decline" method="post" action="<?= e($module->url('decline')) ?>" data-no-page-save data-keep-text="booking-decline:<?= e($b['public_id']) ?>" data-keep-fields="message" data-confirm="<?= e(t('Decline the request? The customer will get an e-mail.')) ?>"><?= $csrf ?><?= $id ?>
 		<p class="help"><?= e(t('Only the time does not suit?')) ?> <label class="answer-link" for="answer-propose"><?= e(t('Propose other times')) ?></label></p>
 		<div class="answer-field"><label for="decline-message"><?= e(t('Personal message (optional)')) ?></label><textarea class="textfield wide" id="decline-message" name="message" rows="3" maxlength="1000"></textarea></div>
 		<button class="btn btn-danger" type="submit"><?= e(t('Decline the request')) ?></button>

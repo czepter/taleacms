@@ -60,13 +60,22 @@ final class Renderer
                 $html .= self::renderElement($p, $k);
             } catch (\Throwable $e) {
                 // "doctor": a broken element is left out on the site, the editor shows a message
-                error_log('Builder: element ' . ($p['id'] ?? '?') . ' – ' . $e->getMessage());
-                \Talea\Core\ErrorReport::capture($e, 'warning', ['tags' => ['element' => (string) ($p['type'] ?? '?')]]); // the type, never the content
-                $html .= $k->editor ? '<div data-tl-id="' . e((string) ($p['id'] ?? '')) . '" style="padding:1rem;border:2px dashed #b3261e;color:#b3261e">' . e(t('This element could not be displayed.')) . '</div>' : '';
+                $context = ['tags' => ['element' => (string) ($p['type'] ?? '?')]]; // the type, never the content
+                if (!\Talea\Front\Cache::lostRead($e, $context)) {
+                    error_log('Builder: element ' . ($p['id'] ?? '?') . ' – ' . $e->getMessage());
+                    \Talea\Core\ErrorReport::capture($e, 'warning', $context);
+                }
+                $html .= self::broken($p, $k);
             }
         }
 
         return $html;
+    }
+
+    /** What stands for an element that could not be rendered: nothing on the site, a message in the editor. @param array<string, mixed> $p */
+    public static function broken(array $p, Context $k): string
+    {
+        return $k->editor ? '<div data-tl-id="' . e((string) ($p['id'] ?? '')) . '" style="padding:1rem;border:2px dashed #b3261e;color:#b3261e">' . e(t('This element could not be displayed.')) . '</div>' : '';
     }
 
     /**

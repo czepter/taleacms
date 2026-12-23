@@ -61,7 +61,8 @@ final class BrowserWalkTest extends TestCase
             $site->exec("INSERT INTO tl_pages (slug, title, text, in_menu, build) VALUES ('gallery-test', 'Gallery test', '', 0, ?)", [json_encode($build)]);
 
             // pages for the compose scenarios (direct manipulation on the canvas): two sections, a row of three columns, a row of two with a
-            // button in the first, and an image; the same build four times – for the mouse, the keyboard, touch and the editing steps (#232)
+            // button in the first, and an image; the same build for each scenario – the mouse, the keyboard, touch, the editing steps (#232) and
+            // the steps about conflicts and saving
             $section = fn (string $id, array $children): array => ['id' => $id, 'type' => 'section', 'tag' => 'section', 'content' => ['width' => 'content', 'background_video' => '', 'on_scroll' => '', 'text_at_top' => ''], 'style' => ['base' => ['padding_y' => 'm']], 'children' => $children];
             $paragraph = fn (string $id, string $text): array => ['id' => $id, 'type' => 'text', 'tag' => 'div', 'content' => ['html' => '<p>' . $text . '</p>']];
             $column = fn (string $id, array $children): array => ['id' => $id, 'type' => 'container', 'tag' => 'div', 'content' => ['link' => ''], 'children' => $children];
@@ -78,7 +79,7 @@ final class BrowserWalkTest extends TestCase
             ]];
             $site->exec("INSERT INTO tl_pages (slug, title, text, in_menu, build) VALUES ('compose-free', 'Compose free', '', 0, ?)", [json_encode($freeBuild)]);
             $composeIds = ['free' => (string) $site->value('SELECT public_id FROM tl_pages WHERE slug = ?', ['compose-free'])];
-            foreach (['mouse', 'keys', 'touch', 'editing'] as $kind) {
+            foreach (['mouse', 'keys', 'touch', 'editing', 'conflict', 'shared', 'session', 'settle'] as $kind) {
                 $site->exec("INSERT INTO tl_pages (slug, title, text, in_menu, build) VALUES (?, ?, '', 0, ?)", ["compose-$kind", "Compose $kind", json_encode($composeBuild)]);
                 $composeIds[$kind] = (string) $site->value('SELECT public_id FROM tl_pages WHERE slug = ?', ["compose-$kind"]);
             }
@@ -91,9 +92,16 @@ final class BrowserWalkTest extends TestCase
             $this->assertEmpty($saved['errors'] ?? null, json_encode($saved['errors'] ?? null));
             $choiceCollection = (string) $site->value('SELECT public_id FROM tl_collections WHERE slug = ?', ['job-openings']);
 
+            // forms and typed text across an ended sign-in: an enquiry with a drafted reply, saved replies and a second account
+            $site->exec("INSERT INTO tl_users (public_id, username, password, admin, name, email) VALUES ('7a1e5c04-1111-4c11-8111-000000000001', 'typed-other', ?, 1, 'Typed Other', '')", [password_hash($site->password, PASSWORD_DEFAULT)]);
+            $site->exec("INSERT INTO tl_enquiries (public_id, created_at, form, source, page, email, data, status, suggested_reply) VALUES ('7a1e5c04-1111-4c11-8111-000000000002', NOW(), 'Contact', 'page:1', '/contact', 'typed@example.com', ?, 1, 'Dear customer')",
+                ['[["Message","Can you do 40 windows by spring? We need a price."]]']);
+            $site->exec("INSERT INTO tl_saved_replies (public_id, language, name, body, position, created_at) VALUES ('7a1e5c04-1111-4c11-8111-000000000003', '', 'Thanks', 'Thank you for your message.', 1, NOW())");
+            $typedEnquiry = (string) $site->value('SELECT public_id FROM tl_enquiries WHERE email = ?', ['typed@example.com']);
+
             $project = dirname(__DIR__, 2);
             $process = proc_open(['node', $project . '/tools/test-browser.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
-                array_merge(getenv(), ['BASE' => $site->base, 'PASSWORD' => $site->password, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'COMPOSE_PAGES' => json_encode($composeIds), 'CHOICE_COLLECTION' => $choiceCollection]));
+                array_merge(getenv(), ['BASE' => $site->base, 'PASSWORD' => $site->password, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'COMPOSE_PAGES' => json_encode($composeIds), 'CHOICE_COLLECTION' => $choiceCollection, 'TYPED_ENQUIRY' => $typedEnquiry]));
             $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
             $exit = proc_close($process);
 

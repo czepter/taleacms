@@ -3,6 +3,7 @@
 import { T, D, TYPY, STYLE, BP, contentDir, state, dom, emit, el, icon, clone, newId, query, confirmAction, find, elementPath, elementByPath, labelText,
 	applyChange, save, selection, offset, duplicateSelected, removeSelected, redrawPanels, setState, askName, elementCollection, setComponents,
 	openComponent, recipientProblems } from './core.js';
+import { saveClass, renameClass, deleteClass } from './class-save.js';
 import { refreshPreview, startPlacing, endPlacing, copyDialog, pasteDialog } from './canvas.js';
 import { redrawLeft } from './panels.js';
 import { structuredField } from './structured.js';
@@ -797,28 +798,12 @@ function advancedPanel(panel, p, s) {
 
 /* ---------- editing a shared class ---------- */
 
-const classTimer = {};
-const classEdits = {};
 function classesPanel() {
 	const name = state.editedClass;
 	const record = D.classes[name] || (D.classes[name] = { style: {}, css: '' });
 	if (Array.isArray(record.style)) { record.style = {}; }
 	const cssError = el('small', { class: 'bd-error-field', role: 'alert' });
-	const saveClass = () => {
-		const edit = classEdits[name] = (classEdits[name] || 0) + 1;
-		D.classes[name] = record; // the panel redrawn for another state reads what was typed, also before it is saved
-		setState(T('Unsaved…'));
-		clearTimeout(classTimer[name]); // a timer for each class separately – switching to another class does not cancel saving the previous one
-		classTimer[name] = setTimeout(() => query(D.urls.class, { name: name, style: JSON.stringify(record.style), css: record.css }).then((j) => {
-			if (!j.ok) { setState(j.error, true); return; }
-			const local = D.classes[name];
-			D.classes = j.classes;
-			if (classEdits[name] !== edit) { D.classes[name] = local; } // typed on while this was saving: the newer text stays
-			cssError.textContent = j.errors ? Object.values(j.errors).join(' ') : '';
-			setState(j.errors ? T('Class saved with a warning') : T('Class saved – it applies on all pages'), !!j.errors);
-			refreshPreview();
-		}), 500);
-	};
+	const changed = () => saveClass(name, record, cssError);
 	const panel = el('div', { class: 'bd-panel' });
 	dom.right.replaceChildren(el('div', { class: 'bd-head-element' }, el('strong', {}, T('Class') + ' .' + name),
 		el('div', { class: 'bd-actions' }, el('button', { type: 'button', title: T('Back to element'), onclick: () => { state.editedClass = null; redrawRight(); } }, icon('close')))), panel);
@@ -828,7 +813,7 @@ function classesPanel() {
 		panel.append(el('p', { class: 'bd-empty', style: 'text-align:left;padding:0' }, T('Only an administrator edits a shared class – a change applies to the whole website at once. Set the look of a single element in its style.')));
 		return;
 	}
-	stylePanel(panel, record, 'class:' + name, saveClass);
+	stylePanel(panel, record, 'class:' + name, changed);
 	// custom CSS belongs to the state being edited: the base one to the class itself, the others to its style (Style::STATE_CSS)
 	const shown = currentState();
 	const css = el('textarea', { rows: 5, placeholder: 'transition: transform .2s;', oninput: (e) => {
@@ -839,7 +824,7 @@ function classesPanel() {
 			if (e.target.value.trim()) { own[shown] = e.target.value; } else { delete own[shown]; }
 			if (!Object.keys(own).length) { delete record.style.css; }
 		}
-		saveClass();
+		changed();
 	} });
 	css.value = shown === 'base' ? record.css || '' : (record.style.css || {})[shown] || '';
 	const whereParts = el('p', { class: 'bd-empty', style: 'text-align:left;padding:0' }, T('Checking where the class is used…'));
@@ -853,17 +838,13 @@ function classesPanel() {
 		panel.append(el('h3', {}, T('Rename')), el('span', { class: 'bd-field-row' }, newName, el('button', { type: 'button', class: 'bd-btn', onclick: () => {
 			const fresh = newName.value.trim().toLowerCase();
 			if (!fresh || fresh === name) { return; }
-			// first save unsaved changes, then rename in all builds and reload the editor
-			save().then((ok) => (ok ? query(D.urls.class, { name: name, new_name: fresh }) : null)).then((j) => {
-				if (!j) { return; }
-				if (!j.ok) { setState(j.error, true); return; }
-				window.location.reload();
-			});
+			// first save unsaved changes of the page
+			save().then((ok) => { if (ok) { renameClass(name, record, fresh, cssError); } });
 		} }, T('Rename'))));
 	}
 	if (!D.urls.delete_section) { return; }
 	panel.append(el('button', { type: 'button', class: 'bd-btn', onclick: () => confirmAction(T('Delete class .') + name + T('? Elements keep it in the structure, but it will lose its look.'), T("Delete")).then((yes) => {
 			if (!yes) { return; }
-			query(D.urls.class, { name: name, delete: '1' }).then((j) => { if (!j.ok) { setState(j.error, true); return; } D.classes = j.classes; state.editedClass = null; redrawRight(); refreshPreview(); });
+			deleteClass(name, record);
 		}) }, T('Delete class')));
 }

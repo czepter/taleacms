@@ -94,6 +94,8 @@ if ($actions !== '') {
 		<div class="item-label"><label for="<?= e($id) ?>"><?= e($field['label']) ?><?php if (!empty($field['required'])): ?> <span class="item-required"><span aria-hidden="true">*</span><span class="visually-hidden"><?= e(t('Required')) ?></span></span><?php endif ?></label><code class="item-key">{{<?= e($field['key']) ?>}}</code></div>
 		<div><?= match ($field['type']) {
         'lines' => '<textarea class="textbox low" id="' . e($id) . '" name="' . e($displayName) . '" rows="4"' . $hint() . $extra . $contentDir . '>' . e($h) . '</textarea>',
+        // one entry per line (Products::cleanParameters, cleanVariants): an <input> would drop the line breaks; no length limit, the save caps the lines
+        'parameters', 'variants' => '<textarea class="textbox low" id="' . e($id) . '" name="' . e($displayName) . '" rows="6"' . $hint() . $extra . $contentDir . '>' . e($h) . '</textarea>',
         'html' => '<textarea class="textbox" id="' . e($id) . '" name="' . e($displayName) . '" rows="10" data-editor' . $contentDir . '>' . e($h) . '</textarea>',
         'image' => '<input class="textfield wide" id="' . e($id) . '" name="' . e($displayName) . '" value="' . e($h) . '" maxlength="500"' . $extra . ' data-image>',
         'link' => '<input class="textfield wide" id="' . e($id) . '" name="' . e($displayName) . '" value="' . e($h) . '" maxlength="500"' . $hint('https://… ' . t('or') . '/page') . $extra . '>',

@@ -39,6 +39,12 @@ final class Collections
     /** @var array<string, array<string, array{0: string, 1: string}>> linked items for this request: "prefix|collection|language" => slug => [name, path] */
     private static array $linked = [];
 
+    /** An address changed in this request: the next linked() reads again. */
+    public static function forgetLinked(): void
+    {
+        self::$linked = [];
+    }
+
     /** Built-in values of every item – custom fields must not use them. */
     public const array BUILT_IN = ['name', 'url', 'date', 'seo'];
 

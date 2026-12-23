@@ -111,7 +111,7 @@ trait PageTools
             }
         }
         // content check of the saved version (2.14, Core\ContentCheck), read-only – the same list the editor shows
-        $builds = $this->app->db()->one('SELECT build, build_draft FROM {pages} WHERE page_id = ?', [(int) $page['page_id']]) ?? [];
+        $builds = $this->app->db()->one('SELECT public_id, build, build_draft FROM {pages} WHERE page_id = ?', [(int) $page['page_id']]) ?? [];
         $page['content_check'] = Language::runWith('en', fn (): array => \Talea\Core\ContentCheck::forPage($page + $builds), 'admin-');
 
         $page['seo_analysis'] = Language::runWith('en', fn (): array => \Talea\Core\ContentCheck::analyse(\Talea\Core\SeoScore::input($this->app, 'page', $this->app->db()->one('SELECT * FROM {pages} WHERE page_id = ?', [(int) $page['page_id']]))), 'admin-');
@@ -271,13 +271,13 @@ trait PageTools
         $type = (string) ($a['type'] ?? '');
         if ($type === 'page') {
             $need($auth->hasModule('pages'), 'Pages can be restored by editors and administrators.');
-            $ok = $db->run('UPDATE {pages} SET deleted_at = NULL WHERE page_id = ? AND deleted_at IS NOT NULL', [$id])->rowCount() > 0;
+            $ok = \Talea\Core\PageTrash::restore($db, $id);
         } elseif ($type === 'news') {
             $need($auth->hasModule('news'), 'News items can be restored only by users with the News section.');
             $ok = $db->run('UPDATE {news} SET deleted_at = NULL WHERE news_id = ? AND deleted_at IS NOT NULL' . ($auth->canPublish() ? '' : ' AND author_id = ' . (int) $auth->id()), [$id])->rowCount() > 0;
         } elseif ($type === 'collection_item') {
             $need($auth->hasModule('collections'), 'Collection items can be restored only by users with the Collections section.');
-            $ok = $db->run('UPDATE {collection_items} SET deleted_at = NULL WHERE item_id = ? AND deleted_at IS NOT NULL', [$id])->rowCount() > 0;
+            $ok = \Talea\Admin\Modules\Collections::restoreItem($db, $id, (int) $db->value('SELECT collection_id FROM {collection_items} WHERE item_id = ?', [$id]));
         } elseif ($type === 'enquiry') {
             $need($auth->hasModule('enquiries'), 'Enquiries can be restored only by users with the Enquiries section.');
             if (\Talea\Admin\Modules\Enquiries::restoreAndSync($this->app, [$id]) === 0) {

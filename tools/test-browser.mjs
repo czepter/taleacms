@@ -1394,6 +1394,223 @@ await step('builder (item template): a display condition by the value of a choic
   expect(JSON.stringify(find(saved.children, 'cs1').conditions) === JSON.stringify(picked), 'the saved draft lacks the condition: ' + JSON.stringify(find(saved.children, 'cs1').conditions));
 });
 
+// ---- saving: conflicts, shared classes, a new sign-in ----
+/** What the server holds, read as a fresh editor would get it. */
+const editorData = async (kind) => JSON.parse(/<script type="application\/json" id="builder-data">(.*?)<\/script>/s.exec(await (await context.request.get(`${BASE}/admin.php?module=pages&action=builder&id=${COMPOSE[kind]}`)).text())[1]);
+/** "Somebody else": another window of the browser posts straight to the server (without a version there is no check). */
+async function elsewhere(url, form) {
+  const { csrf } = await (await context.request.get(`${BASE}/admin.php?action=token`)).json();
+  const answer = await context.request.post(BASE + url, { form: { _csrf: csrf, ...form } });
+  expect(answer.ok(), `${url} answered ${answer.status()}`);
+}
+const headingOf = (build) => find(build.children, 'ch1').content.text;
+const setHeading = (value) => page.evaluate((v) => { const b = window.taleaBuilder; b.applyChange(() => { b.find('ch1').p.content.text = v; }); }, value);
+const statusText = () => page.locator('.bd-status').textContent();
+const conflictBox = () => page.locator('dialog[open]', { hasText: 'Concurrent edit' });
+const choose = async (name) => { await conflictBox().waitFor({ timeout: 8000 }); await conflictBox().getByRole('button', { name }).click(); };
+async function eventually(read, wanted, what, timeout = 8000) {
+  let value = await read();
+  for (const end = Date.now() + timeout; value !== wanted && Date.now() < end; value = await read()) { await page.waitForTimeout(200); }
+  expect(value === wanted, `${what}: ${JSON.stringify(value)} instead of ${JSON.stringify(wanted)}`);
+}
+async function clickPublish() {
+  await page.locator('button', { hasText: /^Publish$/ }).first().click();
+  const anyway = page.getByRole('button', { name: 'Publish anyway' });
+  await page.waitForTimeout(1200);
+  if (await anyway.count()) { await anyway.click(); }
+}
+
+await step('builder (conflict): "Overwrite with mine" after a conflict on Publish saves mine', async () => {
+  await openBuilder(page, 'conflict');
+  await setHeading('Mine');
+  await idle(page);
+  const theirs = (await editorData('conflict')).build;
+  find(theirs.children, 'ch1').content.text = 'Theirs';
+  await elsewhere(`/admin.php?module=pages&action=build_save&id=${COMPOSE.conflict}`, { build: JSON.stringify(theirs) });
+  await clickPublish();
+  await choose('Overwrite with mine');
+  await page.waitForTimeout(1500);
+  expect(headingOf((await editorData('conflict')).build) === 'Mine', `the status says “${await statusText()}”, but the draft holds “${headingOf((await editorData('conflict')).build)}”`);
+  expect(await statusText() === 'Draft saved', `the status says “${await statusText()}”`);
+  await clickPublish();
+  await eventually(async () => (await editorData('conflict')).changed, false, 'the draft was not published');
+});
+
+const CLASS = 'walk-shared';
+const classAction = (fields) => elsewhere(`/admin.php?module=pages&action=build_class&id=${COMPOSE.shared}`, { name: CLASS, style: '{}', css: '', ...fields });
+const classCss = () => page.locator('label.bd-field', { hasText: 'Extra declarations' }).locator('textarea');
+const serverCss = async () => (await editorData('shared')).classes[CLASS]?.css ?? null;
+const showClass = () => page.evaluate((name) => { const b = window.taleaBuilder; b.state.editedClass = name; b.redrawRight(); }, CLASS);
+/** The builder with the panel of the shared class open. */
+async function openClass(css) {
+  await classAction({ css });
+  await openBuilder(page, 'shared');
+  await showClass();
+  await classCss().waitFor({ timeout: 5000 });
+}
+
+await step('builder (conflict): a shared class somebody else changed is not overwritten unasked', async () => {
+  await openClass('color: red;');
+  await classAction({ css: 'color: blue;' });
+  await classCss().fill('color: red; order: 1;');
+  await conflictBox().waitFor({ timeout: 8000 });
+  expect(await serverCss() === 'color: blue;', 'the other change was overwritten before the choice');
+  await choose('Load newer');
+  await eventually(() => classCss().inputValue(), 'color: blue;', 'the newer version is not in the field');
+  await classAction({ css: 'color: green;' });
+  await classCss().fill('color: teal;');
+  await choose('Overwrite with mine');
+  await eventually(serverCss, 'color: teal;', 'mine was not saved');
+});
+
+await step('builder (conflict): quick saves of a shared class never conflict with themselves', async () => {
+  await openClass('color: red;');
+  await page.route(/build_class/, async (r) => { await new Promise((done) => setTimeout(done, 1200)); await r.continue().catch(() => {}); }); // unrouted meanwhile: already sent
+  await classCss().fill('color: navy;');
+  await page.waitForTimeout(800); // the first save is on its way
+  await classCss().fill('color: gray;');
+  await page.waitForTimeout(3500);
+  await page.unroute(/build_class/);
+  expect(!(await conflictBox().count()), 'the builder conflicts with its own save');
+  await eventually(serverCss, 'color: gray;', 'the second change was not saved');
+});
+
+await step('builder (conflict): an answer that brings newer classes keeps a shared class being typed', async () => {
+  await openClass('color: red;');
+  await page.route(/build_class/, async (r) => { await new Promise((done) => setTimeout(done, 3000)); await r.continue().catch(() => {}); }); // unrouted meanwhile: already sent
+  await classAction({ css: 'color: olive;' });
+  await classCss().fill('color: maroon;');
+  await page.locator('.bd-rail button[aria-label="Add elements and sections"]').click();
+  await Promise.all([page.waitForResponse(/build_section/), page.locator('.bd-library button').first().click()]); // its answer carries all classes
+  await page.waitForTimeout(200);
+  await showClass();
+  const shown = await classCss().inputValue();
+  await conflictBox().waitFor({ timeout: 10000 }).catch(() => {});
+  await page.unroute(/build_class/);
+  expect(shown === 'color: maroon;', `the typed text was replaced by “${shown}”`);
+  await choose('Overwrite with mine');
+  await eventually(serverCss, 'color: maroon;', 'mine was not saved');
+});
+
+await step('builder (conflict): deleting a changed shared class asks, typing into a deleted one too', async () => {
+  await openClass('color: red;');
+  await classAction({ css: 'color: blue;' });
+  const remove = async () => {
+    await page.getByRole('button', { name: 'Delete class' }).click();
+    await page.locator('dialog[open] .bd-btn-main', { hasText: 'Delete' }).click();
+  };
+  await remove();
+  await choose('Load newer');
+  await eventually(() => classCss().inputValue(), 'color: blue;', 'the newer version is not in the field');
+  expect(await serverCss() === 'color: blue;', 'the class somebody else changed was deleted');
+  await classAction({ delete: '1' });
+  await classCss().fill('color: teal;');
+  await choose('Load newer');
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.taleaBuilder.state.editedClass) === null && await serverCss() === null, 'the deleted class came back');
+});
+
+await step('builder (conflict): renaming a changed shared class asks, then renames with mine', async () => {
+  await openClass('color: red;');
+  await classCss().fill('color: navy;'); // still waiting to be sent: renaming sends it first
+  await classAction({ css: 'color: blue;' });
+  await page.locator('input[aria-label="New class name"]').fill('walk-renamed');
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await choose('Overwrite with mine');
+  await eventually(async () => (await editorData('shared')).classes['walk-renamed']?.css ?? null, 'color: navy;', 'not renamed with mine');
+  expect(await serverCss() === null, 'the old name stayed');
+  await page.waitForLoadState('networkidle');
+  await classAction({ name: 'walk-renamed', delete: '1' });
+});
+
+await step('builder (conflict): a conflict dialog closed by a second Esc comes back, for the draft and for a class', async () => {
+  const escape = async () => { for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(200); } };
+  await openBuilder(page, 'conflict');
+  const theirs = (await editorData('conflict')).build;
+  find(theirs.children, 'ch1').content.text = 'Theirs again';
+  await elsewhere(`/admin.php?module=pages&action=build_save&id=${COMPOSE.conflict}`, { build: JSON.stringify(theirs) });
+  await setHeading('Mine after Esc');
+  await conflictBox().waitFor({ timeout: 8000 });
+  await escape();
+  expect(await conflictBox().count() === 1, 'the draft conflict is gone without a choice: nothing is saved any more');
+  await choose('Overwrite with mine');
+  await eventually(async () => headingOf((await editorData('conflict')).build), 'Mine after Esc', 'the draft');
+  await openClass('color: red;');
+  await classAction({ css: 'color: blue;' });
+  await classCss().fill('color: teal;');
+  await conflictBox().waitFor({ timeout: 8000 });
+  await escape();
+  expect(await conflictBox().count() === 1, 'the class conflict is gone without a choice: the class is never saved again');
+  await choose('Overwrite with mine');
+  await eventually(serverCss, 'color: teal;', 'the class');
+});
+
+/** Ends the session and signs somebody in from another tab: the form token of the open builder is stale from here on. */
+async function signInElsewhere(user) {
+  await context.clearCookies();
+  const tab = await context.newPage();
+  watch(tab);
+  await tab.goto(`${BASE}/admin.php`, { waitUntil: 'networkidle' });
+  await tab.fill('input[name="username"]', user);
+  await tab.fill('input[name="password"]', PASSWORD);
+  await Promise.all([tab.waitForNavigation(), tab.press('input[name="password"]', 'Enter')]);
+  await tab.close();
+}
+
+await step('builder (conflict): after a new sign-in in another tab the change saves itself and Publish works at once', async () => {
+  await openBuilder(page, 'session');
+  await signInElsewhere('admin');
+  await setHeading('After the new sign-in');
+  await eventually(async () => headingOf((await editorData('session')).build), 'After the new sign-in', `the status says “${await statusText()}”`);
+  await eventually(statusText, 'Draft saved', 'the status');
+  await signInElsewhere('admin');
+  await clickPublish();
+  await eventually(async () => (await editorData('session')).changed, false, `not published, the status says “${await statusText()}”`);
+});
+
+await step('builder (conflict): nothing is saved or published under another account signed in meanwhile', async () => {
+  await elsewhere('/admin.php?module=users&action=save', { user_id: '0', name: 'Walk Editor', username: 'walk-editor', password: PASSWORD, admin: '1' });
+  await openBuilder(page, 'session');
+  const before = headingOf((await editorData('session')).build);
+  try {
+    await signInElsewhere('walk-editor');
+    await setHeading('Not under their name');
+    await page.waitForTimeout(2000);
+    await clickPublish();
+    await page.waitForTimeout(1000);
+    expect(headingOf((await editorData('session')).build) === before, 'saved under the other account');
+    expect(/Another account/.test(await statusText()), `the status says “${await statusText()}”`);
+  } finally {
+    await signInElsewhere('admin');
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event('focus'))); // the person comes back to the tab
+  await eventually(async () => headingOf((await editorData('session')).build), 'Not under their name', 'not saved after signing in again');
+});
+
+await step('builder (conflict): with the Style tab open the save settles and a warning goes once corrected', async () => {
+  await openBuilder(page, 'settle');
+  await pick(page, 'ch1');
+  await page.getByRole('tab', { name: 'Style' }).first().click();
+  let saves = 0;
+  const count = (q) => { if (q.url().includes('build_save')) { saves++; } };
+  page.on('request', count);
+  const settled = async (change, what) => {
+    saves = 0;
+    await page.evaluate(change);
+    await page.waitForTimeout(3000);
+    expect(saves === 1, `${saves} saves after ${what}`);
+  };
+  try {
+    await settled(() => { const b = window.taleaBuilder; b.applyChange(() => { b.find('ch1').p.content.text = 'Settle'; }); }, 'one change of the text');
+    await settled(() => { const b = window.taleaBuilder; b.applyChange(() => { b.find('ch1').p.style = { base: { text_align: 'nonsense' } }; }); }, 'a value the server refuses');
+    expect(await page.locator('#bd-panel-messages li').count() > 0, 'no warning for the refused value');
+    await settled(() => { const b = window.taleaBuilder; b.applyChange(() => { b.find('ch1').p.style = { base: { text_align: 'center' } }; }); }, 'the correction');
+    expect(await page.locator('#bd-panel-messages li').count() === 0, 'the warning stays after the correction');
+  } finally {
+    page.off('request', count);
+  }
+});
+
 await step('forms: a new form opens in the form builder, a page places it and gives its fields a width', async () => {
   await visit('/admin.php?module=forms&action=new');
   await page.fill('input[name="name"]', 'Browser form');
@@ -1658,6 +1875,295 @@ await step('booking: pick a day, the month stays drawn and the free times load',
   await page.locator('.tl-booking-times button').first().click();
   if (!(await page.locator('[data-selected]:visible').count())) { throw new Error('picking a time does not show the chosen time'); }
 });
+
+/* ---------- forms and typed text across an ended sign-in (image/admin-account.js) ---------- */
+
+const ENQUIRY = `/admin.php?module=enquiries&action=detail&id=${process.env.TYPED_ENQUIRY}`;
+const signInTab = async (ctx, user) => {
+  const tab = await ctx.newPage();
+  watch(tab);
+  await tab.goto(`${BASE}/admin.php`, { waitUntil: 'networkidle' });
+  await fillSignIn(tab, user);
+  return tab;
+};
+const fillSignIn = async (tab, user) => {
+  await tab.fill('input[name="username"]', user);
+  await tab.fill('input[name="password"]', PASSWORD);
+  await Promise.all([tab.waitForNavigation(), tab.press('input[name="password"]', 'Enter')]);
+};
+const endSignIn = () => context.clearCookies(); // the PHP session cookie goes: the server has forgotten this browser
+const signInAs = async (user) => { await endSignIn(); await (await signInTab(context, user)).close(); };
+const cameBack = () => page.evaluate(() => window.dispatchEvent(new Event('focus'))); // the person returns to the tab
+const kept = (p = page) => p.evaluate(() => [sessionStorage, localStorage].flatMap((s) => Object.keys(s).filter((k) => k.startsWith('talea-text:'))).length);
+const accountDialog = () => page.locator('dialog.account-check');
+const signedOutDialog = async (words) => {
+  await page.locator('dialog.account-check[open]').waitFor({ timeout: 5000 });
+  const text = await accountDialog().innerText();
+  expect(text.includes(words), `the dialog does not say "${words}": ${text}`);
+  // its accessible name, as the browser computes it, says the same (a screen reader announces it)
+  const named = await page.getByRole('alertdialog', { name: words }).count();
+  expect(named === 1, `no alertdialog whose accessible name says "${words}"`);
+};
+const companySave = () => page.locator('form:has(#company_name) .buttons [type="submit"]').first();
+const COMPANY = '/admin.php?module=settings&tab=company';
+const server = async (selector) => { // the value the server holds, read in a tab of its own so the page under test stays as it is
+  const tab = await context.newPage();
+  await tab.goto(BASE + ENQUIRY, { waitUntil: 'networkidle' });
+  const value = await tab.inputValue(selector);
+  await tab.close();
+  return value;
+};
+const colleagueWrites = async (note) => {
+  const other = await browser.newContext({ locale: 'en-GB' });
+  await (await signInTab(other, 'admin')).close();
+  const { csrf } = await (await other.request.get(`${BASE}/admin.php?action=token`)).json();
+  await other.request.post(`${BASE}/admin.php?module=enquiries&action=triage`, { form: { _csrf: csrf, id: process.env.TYPED_ENQUIRY, category: '', priority: '1', assigned_to: '0', note } });
+  await other.close();
+};
+page.on('dialog', (d) => d.accept()); // "leave the page?" while a test leaves a form with unsaved text
+page.setDefaultTimeout(8000);
+
+await step('admin (typed text) company data: the sign-in ended, Save keeps the text and says so', async () => {
+  await signInAs('admin');
+  await visit(COMPANY);
+  await page.fill('#company_name', 'Typed Company Ltd');
+  await endSignIn();
+  await companySave().click();
+  await signedOutDialog('signed out');
+  expect(await page.inputValue('#company_name') === 'Typed Company Ltd', 'the typed name is gone');
+  const link = accountDialog().locator('a[target="_blank"][rel~="noopener"]');
+  const [tab] = await Promise.all([context.waitForEvent('page'), link.click()]);
+  watch(tab);
+  await tab.waitForLoadState('networkidle');
+  await fillSignIn(tab, 'admin');
+  await tab.close();
+  await page.bringToFront();
+  await cameBack();
+  await accountDialog().waitFor({ state: 'hidden', timeout: 5000 });
+  await page.locator('.account-back').waitFor({ timeout: 5000 });
+  expect(await page.inputValue('#company_name') === 'Typed Company Ltd', 'the typed name is gone after the new sign-in');
+  let posts = 0;
+  const count = (r) => { if (r.method() === 'POST') { posts++; } };
+  page.on('request', count);
+  await Promise.all([page.waitForNavigation(), companySave().dblclick()]);
+  await page.waitForLoadState('networkidle');
+  page.off('request', count);
+  expect(posts === 1, `a double press sent ${posts} requests`);
+  await visit(COMPANY);
+  expect(await page.inputValue('#company_name') === 'Typed Company Ltd', 'the name was not stored');
+});
+
+await step('admin (typed text) offline token check submits as before, and an unchanged form is asked about after 15 minutes', async () => {
+  await signInAs('admin');
+  await visit(COMPANY);
+  await page.route('**/admin/token', (route) => route.abort());
+  await page.fill('#company_name', 'Offline Company Ltd');
+  await Promise.all([page.waitForNavigation(), companySave().click()]);
+  await page.unroute('**/admin/token');
+  await visit(COMPANY);
+  expect(await page.inputValue('#company_name') === 'Offline Company Ltd', 'a failed check blocked the save');
+  await page.evaluate(() => { const real = Date.now; Date.now = () => real() + 16 * 60 * 1000; });
+  await endSignIn();
+  await companySave().click();
+  await signedOutDialog('signed out');
+  await accountDialog().locator('[data-back]').click();
+});
+
+await step('admin (typed text) a form with a confirmation asks once', async () => {
+  await signInAs('admin');
+  await visit(ENQUIRY);
+  const fill = page.locator('form:has(#saved-reply) button[type="submit"]');
+  await page.locator('#saved-reply').selectOption({ index: 0 });
+  await page.fill('#suggested-reply', 'Something typed'); // makes the page's text differ, the form below stays unchanged
+  await page.evaluate(() => { const real = Date.now; Date.now = () => real() + 16 * 60 * 1000; });
+  await endSignIn();
+  await fill.click();
+  await page.locator('dialog.confirmation [data-yes]').evaluate((b) => b.click());
+  await signedOutDialog('signed out');
+  await accountDialog().locator('[data-back]').click();
+  await signInAs('admin');
+  await fill.click();
+  await Promise.all([page.waitForNavigation(), page.locator('dialog.confirmation [data-yes]').evaluate((b) => b.click())]);
+  await page.waitForLoadState('networkidle');
+  expect(await page.inputValue('#suggested-reply') === 'Thank you for your message.', 'the confirmed form did not go through');
+});
+
+await step('admin (typed text) another account signed in: nothing is sent', async () => {
+  await signInAs('admin');
+  await visit(COMPANY);
+  await page.fill('#company_name', 'Never Sent Ltd');
+  await endSignIn();
+  let posts = 0;
+  const count = (r) => { if (r.method() === 'POST') { posts++; } };
+  page.on('request', count);
+  await companySave().click();
+  await signedOutDialog('signed out');
+  await accountDialog().locator('[data-back]').click();
+  await signInAs('typed-other');
+  await companySave().click(); // the same dialog again: its name follows what it says now
+  await signedOutDialog('Another account');
+  page.off('request', count);
+  expect(posts === 0, 'the form was sent under another account');
+  expect(await page.inputValue('#company_name') === 'Never Sent Ltd', 'the typed name is gone');
+  await accountDialog().locator('[data-back]').click();
+  await signInAs('admin');
+});
+
+let REQUEST = '';
+await step('admin (typed text) a note and a reply survive another form of the same screen', async () => {
+  await signInAs('admin');
+  await visit('/admin.php?module=requests&action=new');
+  await page.fill('#req-title', 'Opening hours');
+  await page.fill('#req-text', 'Please add the opening hours to the contact page.');
+  await Promise.all([page.waitForNavigation(), page.locator('form:has(#req-text) .buttons [type="submit"]').click()]);
+  await visit('/admin.php?module=requests');
+  REQUEST = await page.locator('a[href*="/admin/requests/detail/"]').first().getAttribute('href');
+  expect(REQUEST !== null, 'no request');
+  await visit(ENQUIRY);
+  await page.fill('#note', 'Offered 40 windows');
+  await page.fill('#suggested-reply', 'Dear Sam, yes we can.');
+  await page.locator('[popovertarget="enquiry-menu"]').click(); // "Only create the link" sends another form and comes back here
+  await Promise.all([page.waitForNavigation(), page.locator('form:has(input[name="send"][value="0"]) button').click()]);
+  await page.waitForLoadState('networkidle');
+  expect(await page.inputValue('#note') === 'Offered 40 windows', 'the note is gone: ' + await page.inputValue('#note'));
+  expect(await page.inputValue('#suggested-reply') === 'Dear Sam, yes we can.', 'the drafted reply is gone');
+  await page.waitForTimeout(2000);
+  expect(await server('#note') === 'Offered 40 windows', 'the note was not saved');
+  await page.goto(new URL(REQUEST, BASE).href, { waitUntil: 'networkidle' });
+  await page.fill('#req-reply', 'Weekdays 9 to 17, please.');
+  await page.locator('#req-status').selectOption({ index: 1 });
+  await Promise.all([page.waitForNavigation(), page.locator('form:has(#req-status) button[type="submit"]').click()]);
+  await page.waitForLoadState('networkidle');
+  expect(await page.inputValue('#req-reply') === 'Weekdays 9 to 17, please.', 'the typed reply is gone');
+});
+
+await step('admin (typed text) kept text goes after saving, after sign-out in every tab and for another account', async () => {
+  await signInAs('admin');
+  await page.goto(new URL(REQUEST, BASE).href, { waitUntil: 'networkidle' });
+  await page.fill('#req-reply', 'Sent reply');
+  await Promise.all([page.waitForNavigation(), page.locator('form:has(#req-reply) button[type="submit"]').click()]);
+  await page.waitForLoadState('networkidle');
+  expect(await page.inputValue('#req-reply') === '' && await kept() === 0, 'the sent reply is still kept');
+  await page.fill('#req-reply', 'Second tab text');
+  const tab = await context.newPage();
+  watch(tab);
+  await tab.goto(new URL(REQUEST, BASE).href, { waitUntil: 'networkidle' });
+  await tab.fill('#req-reply', 'Second tab text');
+  expect(await kept(tab) > 0, 'nothing kept in the second tab');
+  await Promise.all([page.waitForNavigation(), page.locator('form[action$="logout"] button').click()]);
+  expect(await kept() === 0, 'the text stays after sign-out');
+  await tab.waitForTimeout(500);
+  expect(await kept(tab) === 0, 'the other tab keeps the text after sign-out');
+  await tab.fill('#req-reply', 'Typed after sign-out');
+  expect(await kept(tab) === 0, 'the signed-out tab keeps storing');
+  await tab.close();
+
+  await signInAs('admin');
+  await page.goto(new URL(REQUEST, BASE).href, { waitUntil: 'networkidle' });
+  await page.fill('#req-reply', 'Private words');
+  expect(await kept() > 0, 'nothing kept');
+  await signInAs('typed-other');
+  await visit('/admin.php');
+  expect(await kept() === 0, 'another account finds the text');
+  await signInAs('admin');
+  await page.goto(new URL(REQUEST, BASE).href, { waitUntil: 'networkidle' });
+  expect(await page.inputValue('#req-reply') === '', 'the text came back after another account');
+});
+
+await step('admin (typed text) a saved reply wins over the kept draft', async () => {
+  await signInAs('admin');
+  await visit(ENQUIRY);
+  await page.fill('#suggested-reply', 'Half a draft');
+  await page.locator('form:has(#saved-reply) button[type="submit"]').click();
+  await Promise.all([page.waitForNavigation(), page.locator('dialog.confirmation [data-yes]').evaluate((b) => b.click())]);
+  await page.waitForLoadState('networkidle');
+  expect(await page.inputValue('#suggested-reply') === 'Thank you for your message.', 'the saved reply did not win');
+  expect(await page.locator('.kept-text').count() === 0, 'the replaced draft is offered');
+  await page.waitForTimeout(1500);
+  expect(await server('#suggested-reply') === 'Thank you for your message.', 'the draft typed just before overwrote the saved reply afterwards');
+});
+
+await step('admin (typed text) the autosave says saved, and after a new sign-in saves what was typed', async () => {
+  await signInAs('admin');
+  await visit(ENQUIRY);
+  const state = page.locator('[data-autosave-state]');
+  await page.fill('#note', 'Autosaved note');
+  await page.waitForFunction(() => /Saved automatically/.test(document.querySelector('[data-autosave-state]').textContent), null, { timeout: 8000 });
+  await endSignIn();
+  await page.fill('#note', 'Written while signed out');
+  await page.waitForFunction(() => /signed out/i.test(document.querySelector('[data-autosave-state]').textContent), null, { timeout: 8000 });
+  expect(await page.inputValue('#note') === 'Written while signed out', 'the text is gone');
+  await (await signInTab(context, 'admin')).close();
+  await page.bringToFront();
+  await cameBack();
+  await page.waitForFunction(() => /Saved automatically/.test(document.querySelector('[data-autosave-state]').textContent), null, { timeout: 8000 });
+  expect((await state.textContent()) !== '' && await server('#note') === 'Written while signed out', 'the note was not saved');
+  expect(await kept() === 0, 'the saved note is still kept');
+});
+
+await step('admin (typed text) a colleague changed the note: their text is shown and mine is offered', async () => {
+  await signInAs('admin');
+  await visit(ENQUIRY);
+  await endSignIn();
+  await page.fill('#note', 'My unsent note');
+  await page.waitForFunction(() => /signed out/i.test(document.querySelector('[data-autosave-state]').textContent), null, { timeout: 8000 });
+  await colleagueWrites('Colleague note');
+  await signInAs('admin');
+  await visit(ENQUIRY);
+  expect(await page.inputValue('#note') === 'Colleague note', 'the colleague\'s note was overwritten on screen');
+  await page.locator('.kept-text').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(2000);
+  expect(await server('#note') === 'Colleague note', 'the colleague\'s note was overwritten');
+  await page.locator('.kept-text button', { hasText: 'Restore it' }).click();
+  expect(await page.inputValue('#note') === 'My unsent note', 'Restore it did not bring my text back');
+  await page.waitForFunction(() => /Saved automatically/.test(document.querySelector('[data-autosave-state]').textContent), null, { timeout: 8000 });
+  expect(await server('#note') === 'My unsent note', 'the restored note was not saved');
+});
+
+await step('admin (typed text) a saved reply keeps what was chosen in the last moment', async () => {
+  await signInAs('admin');
+  await visit(ENQUIRY);
+  const priority = await page.locator('input[name="priority"]:checked').getAttribute('value');
+  const other = priority === '2' ? '1' : '2';
+  await Promise.all([page.waitForNavigation(), page.evaluate((value) => { // all at once: the autosave is still waiting
+    const radio = document.querySelector(`input[name="priority"][value="${value}"]`);
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change', { bubbles: true }));
+    const draft = document.querySelector('#suggested-reply');
+    draft.value = 'Typed just before';
+    draft.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('form:has(#saved-reply) button[type="submit"]').click();
+    document.querySelector('dialog.confirmation [data-yes]')?.click();
+  }, other)]);
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(1500);
+  expect(await server('input[name="priority"]:checked') === other, 'the priority chosen just before is lost');
+  expect(await server('#suggested-reply') === 'Thank you for your message.', 'the saved reply did not win');
+});
+
+await step('admin (typed text) news editor: a held-back save does not mark the browser draft as sent', async () => {
+  await signInAs('admin');
+  await visit('/admin.php?module=news&action=new');
+  await page.fill('input[name="title"]', 'Draft kept in the browser');
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('talea-draft:news-new') || 'null'));
+  const save = page.locator('.save-bar button[value="stay"]');
+  await endSignIn();
+  await save.click();
+  await signedOutDialog('signed out');
+  const held = await stored();
+  expect(held !== null && held.fields.title === 'Draft kept in the browser', 'no copy in the browser');
+  expect(held.submitted === undefined, 'a held-back save is marked as sent');
+  await accountDialog().locator('[data-back]').click();
+  await signInAs('admin');
+  await page.evaluate(() => window.addEventListener('submit', () => sessionStorage.setItem('probe', localStorage.getItem('talea-draft:news-new'))));
+  await Promise.all([page.waitForNavigation(), save.click()]);
+  await page.waitForLoadState('networkidle');
+  const sent = JSON.parse(await page.evaluate(() => sessionStorage.getItem('probe')));
+  expect(typeof sent.submitted === 'number', 'a sent save is not marked');
+});
+
+page.setDefaultTimeout(30000);
+if (!ONLY) { await signInAs('admin'); } // the steps after this one are signed in
 
 // German texts are among the longest: the administration in German once more, every screen without content that spills out (the last
 // step, as the steps before find buttons by their English names)

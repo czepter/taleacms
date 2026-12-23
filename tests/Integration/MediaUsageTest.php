@@ -6,9 +6,11 @@ namespace Talea\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\CoversClass;
 use Talea\Core\AgentJournal;
+use Talea\Core\App;
 use Talea\Core\MediaHygiene;
 use Talea\Core\MediaStaging;
 use Talea\Core\MediaUsage;
+use Talea\Core\Request;
 use Talea\Tests\Support\DatabaseTestCase;
 
 /** Media has no trash: a file any stored content names is in use (Core\MediaUsage), so the clean-up never proposes it. */
@@ -303,6 +305,39 @@ final class MediaUsageTest extends DatabaseTestCase
         $this->assertEqualsCanonicalizing([$inCategory['id'], $inBuild['id']], array_keys(MediaUsage::inOlderVersions($db, $ids)), 'the row of a file names only itself');
         $db->run('UPDATE {agent_sessions} SET undone_at = ?', [$now]);
         $this->assertSame([], MediaUsage::inOlderVersions($db, $ids), 'an undone session cannot be undone again');
+    }
+
+    public function testTheUndoOfARowLeftByAnUndoStillNamesItsFile(): void
+    {
+        $db = $this->db();
+        $left = $this->file('left-row');
+        $back = $this->file('put-back');
+        $pages = [];
+        foreach (['left' => $left, 'back' => $back] as $name => $file) {
+            $pages[$name] = $db->insert('pages', ['title' => $name, 'slug' => 'undo-' . $name, 'description' => '', 'text' => '', 'build' => self::build($file['path'])]);
+        }
+        $db->journal = AgentJournal::start($db, 'Claude', 'update_page', true);
+        try {
+            foreach ($pages as $page) {
+                $db->update('pages', ['build' => '{}'], ['page_id' => $page]);
+            }
+        } finally {
+            $db->journal = null;
+        }
+        $db->update('pages', ['title' => 'Person'], ['page_id' => $pages['left']]);
+        $db->pdo()->commit(); // undo has a transaction of its own
+        $app = new App(['db' => $this->dbConfig()], Request::fromGlobals());
+        (new \ReflectionProperty(App::class, 'db'))->setValue($app, $db);
+        try {
+            AgentJournal::undo($app, (int) $db->value('SELECT MAX(id) FROM {agent_sessions}'));
+            $db->update('pages', ['build' => null], ['page_id' => $pages['back']]);
+            $this->assertSame([$left['id'] => true], MediaUsage::inOlderVersions($db, [$left['id'], $back['id']]), 'only the row still left can come back');
+        } finally {
+            $db->run('DELETE FROM {agent_sessions}');
+            $db->run('DELETE FROM {pages} WHERE page_id IN (?, ?)', array_values($pages));
+            $db->run('DELETE FROM {media} WHERE media_id IN (?, ?)', [$left['id'], $back['id']]);
+            $db->pdo()->beginTransaction();
+        }
     }
 
     public function testAWaitingFileAPublishedFormOrMenuUsesGoesPublic(): void

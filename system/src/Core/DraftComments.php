@@ -145,12 +145,12 @@ final class DraftComments
     /** Rate limit of one address on one draft (Core\Antispam keeps only a hash of the address). */
     public static function tooMany(App $app, int $pageId): bool
     {
-        return (new Antispam($app->db(), $app->settings()))->count($app->request->ip(), 'comment', $pageId, 10) >= self::LIMIT;
+        return (new Antispam($app->db(), $app->settings()))->count(Antispam::limitKey($app->request, $app->settings()), 'comment', $pageId, 10) >= self::LIMIT;
     }
 
     public static function count(App $app, int $pageId): void
     {
-        (new Antispam($app->db(), $app->settings()))->write($app->request->ip(), 'comment', $pageId);
+        (new Antispam($app->db(), $app->settings()))->write(Antispam::limitKey($app->request, $app->settings()), 'comment', $pageId);
     }
 
     /**

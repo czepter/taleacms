@@ -792,18 +792,25 @@ final class Transfer extends Module
         return $this->view('talea', 'Import from Talea', ['state' => $state, 'siteContent' => SiteImport::siteContent($this->db)]);
     }
 
-    /** Confirmation in the preview: the import starts in the background (the first batch backs up the database and empties the content). */
+    /**
+     * Confirmation in the preview: the import starts in the background (the first batch backs up the database and empties the content).
+     * Also "Continue" of a stopped import, which was confirmed before.
+     */
     protected function actionTaleaRun(): Response
     {
         $file = $this->request->post('file');
         $state = SiteImport::path($file) === null ? null : SiteImport::loadState($file);
-        if (!$this->request->isPost() || $state === null || $state['phase'] !== 'preview' || !$this->request->postBool('confirmation')) {
+        $resume = $state !== null && ($state['error'] ?? '') !== '' && in_array($state['phase'], ['data', 'media'], true);
+        if (!$this->request->isPost() || $state === null || (!$resume && ($state['phase'] !== 'preview' || !$this->request->postBool('confirmation')))) {
             return $this->back('Confirm that the content of this site will be replaced.', $state === null ? '' : 'talea', $state === null ? [] : ['file' => $file], 'error');
         }
         if (($refusal = \Talea\Core\Sites::importRefusal($this->db)) !== null) {
             return $this->back(t($refusal), 'talea', ['file' => $file], 'error');
         }
-        if (!SiteImport::siteContent($this->db)['empty']) {
+        if ($resume && ($refusal = SiteImport::resumeRefusal($this->db, $state)) !== null) {
+            return $this->back($refusal, 'talea', ['file' => $file], 'error');
+        }
+        if (!($resume && $state['emptied']) && !SiteImport::siteContent($this->db)['empty']) {
             return $this->back('The site already has its own content. A Talea export can be imported only into a new, empty site.', 'talea', ['file' => $file], 'error');
         }
         if (($refusal = $this->refuseUnproven('talea', ['file' => $file])) !== null) {

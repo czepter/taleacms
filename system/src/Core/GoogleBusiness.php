@@ -240,7 +240,12 @@ final class GoogleBusiness
             return ''; // disconnected or the location unset in the meantime: nothing to deliver any more
         }
         if ($action === 'gbp.hours') {
-            $body = ['regularHours' => self::regularHours(Hours::week($app->settings())), 'specialHours' => self::specialHours(Hours::exceptions($db), new \DateTimeImmutable('today'))];
+            $exceptions = Hours::exceptionsForPage($db);
+            if ($exceptions === null) {
+                // an empty list would delete the holidays on Google: the delivery waits in the queue
+                return 'The exceptions to the opening hours could not be read; nothing was sent.';
+            }
+            $body = ['regularHours' => self::regularHours(Hours::week($app->settings())), 'specialHours' => self::specialHours($exceptions, new \DateTimeImmutable('today'))];
             if (!Hours::understood($app->settings())) {
                 unset($body['regularHours']); // unreadable is not "closed all week": the listing keeps the hours it has
             }
@@ -354,7 +359,11 @@ final class GoogleBusiness
         }
         try {
             $rows = $db->all('SELECT review_id, author, stars, comment, reviewed_at, reply, replied_at FROM {google_reviews} ORDER BY reviewed_at IS NULL, reviewed_at DESC, review_id');
-        } catch (\Throwable) {
+        } catch (\PDOException $e) {
+            if (!Db::isMissing($e)) {
+                throw $e; // the element's catch leaves it out, and the page is not cached
+            }
+
             return []; // before the 2.13 migration
         }
 

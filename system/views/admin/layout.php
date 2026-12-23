@@ -84,7 +84,8 @@ if ($username !== null) {
 }
 ?>
 <!doctype html>
-<html lang="<?= e(Talea\Core\Language::code()) ?>" data-timezone="<?= e(date_default_timezone_get()) ?>" data-admin-url="<?= e($app->url('admin.php')) ?>">
+<html lang="<?= e(Talea\Core\Language::code()) ?>" data-timezone="<?= e(date_default_timezone_get()) ?>" data-admin-url="<?= e($app->url('admin.php')) ?>"<?php if ($username !== null): // image/admin-account.js: whose page this is, and which kept text the last request dealt with
+?> data-account="<?= e((string) $username['public_id']) ?>"<?php foreach ($app->session->takeKept() as $what => $records): ?> data-kept-<?= e($what) ?>="<?= e(implode(' ', $records)) ?>"<?php endforeach; endif ?>>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -329,5 +330,6 @@ $userName = $username['name'] ?: $username['username'];
 <script src="<?= e($app->url('image/admin-forms.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
 <script src="<?= e($app->url('image/editor.js')) ?>?v=<?= e(TALEA_VERSION) ?>" data-admin-url="<?= e($app->url('admin.php')) ?>" data-max-file="<?= Talea\Core\Files::limit() ?>" data-max-file-text="<?= e(Talea\Core\Files::limitText()) ?>" data-max-page="<?= Talea\Core\Images::MAX_SIDE ?>" defer></script>
 <script src="<?= e($app->url('image/picker.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
+<script src="<?= e($app->url('image/admin-account.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
 </body>
 </html>

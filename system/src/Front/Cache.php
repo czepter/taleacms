@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Front;
 
 use Talea\Core\App;
+use Talea\Core\ErrorReport;
 use Talea\Core\Response;
 
 /**
@@ -12,7 +13,7 @@ use Talea\Core\Response;
  * A page from the cache costs one database query instead of dozens. Any change clears the cache, and so does a new day (texts that
  * depend on the date: the opening-hours notice, the year in the footer); five minutes after the last change the background jobs
  * build the most important pages again (maintain()), so the first visitor does not wait. Nothing personal is cached: signed-in
- * administration users, previews.
+ * administration users, previews. Nothing is stored of a request that could not read all it shows (incomplete()).
  */
 final class Cache
 {
@@ -24,11 +25,13 @@ final class Cache
     /** The install prefix (the first owner's site 1 and the folder above): clearAll() needs it to tell the owners' folders apart. */
     private static string $installPrefix = 'tl_';
 
-    /** Set by App for every request/process. */
+    /** Set by App for every request/process, before it reads any setting: what it builds can be no newer than this. */
     public static function useInstall(string $prefix): void
     {
         self::$installPrefix = $prefix;
+        self::$noted[self::folder()] = self::generation();
     }
+
     /** Only a safety net: a change and a new day clear the cache anyway. */
     private const int LINK_LIFETIME = 86400;
 
@@ -38,14 +41,75 @@ final class Cache
     /** At most this many addresses of the sitemap are warmed, the most important first (its priority). */
     private const int WARM_PAGES = 300;
 
-    /** Content of the generation file when this request started: a page built across a clear() is not saved. */
-    private static ?string $generation = null;
+    /** @var array<string, string> folder => its generation when the App was built: a page built across a clear() is not saved */
+    private static array $noted = [];
 
     /** Ad and campaign tracking parameters: they do not change the page, so the cache should not be bypassed for them. */
     private const string TRACKING_PARAMS = '/^(utm_[a-z]+|fbclid|gclid|gbraid|wbraid|msclkid|dclid|tl_[a-z]+|_ga|_gl|yclid|igshid|ref)$/';
 
     /** @var resource|null lock of the page this request is regenerating right now */
     private static $lock = null;
+
+    /** The file of that lock: the page that is then saved may go to another one. */
+    private static string $lockFile = '';
+
+    /** @var array<string, true> the errors of this request's failed reads; not empty = its output is not stored */
+    private static array $incomplete = [];
+
+    /**
+     * Something this request shows could not be read: nothing it produces is stored, and each distinct error is logged once.
+     *
+     * @param array<string, mixed> $context for ErrorReport::capture
+     */
+    public static function incomplete(\Throwable $e, array $context = []): void
+    {
+        $key = $e::class . '|' . $e->getMessage() . '|' . $e->getFile() . ':' . $e->getLine();
+        if (!isset(self::$incomplete[$key])) {
+            self::$incomplete[$key] = true;
+            ErrorReport::log($e, ErrorReport::capture($e, 'warning', $context));
+        }
+    }
+
+    /**
+     * For a catch of \Throwable on the public site, which leaves out a part of the output: when a database error is behind it, the
+     * part may be back at the next request, so the request is not stored (and the error is logged here: true). Anything else is
+     * broken until somebody repairs it, so the page without it stays cacheable.
+     *
+     * @param array<string, mixed> $context for ErrorReport::capture
+     */
+    public static function lostRead(\Throwable $e, array $context = []): bool
+    {
+        for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof \PDOException) {
+                self::incomplete($e, $context);
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * For what the public site reads: a database error gives $otherwise (which must claim nothing) and the request is not stored.
+     * The administration and MCP read without it, so they get the error.
+     *
+     * @template T
+     * @template F
+     * @param callable(): T $read
+     * @param F $otherwise
+     * @return T|F
+     */
+    public static function readable(callable $read, mixed $otherwise = null): mixed
+    {
+        try {
+            return $read();
+        } catch (\PDOException $e) {
+            self::incomplete($e);
+
+            return $otherwise;
+        }
+    }
 
     /** A further site's pages go to their own folder (storage/cache/pages-tl2_), so clearing one site never empties another. */
     public static function useSite(?string $prefix): void
@@ -67,11 +131,19 @@ final class Cache
 
     public static function load(App $app): ?Response
     {
-        $file = self::file($app);
+        $number = max(1, $app->request->getInt('page', 1));
+        $file = self::file($app, $number);
         if ($file === null) {
             return null;
         }
-        self::$generation = self::generation();
+        // only a list reads the number and has a file per number; any other page has the file of page 1, whose header says so
+        if ($number > 1 && !is_file($file)) {
+            $first = (string) self::file($app, 1);
+            $header = json_decode(explode("\n", (string) @file_get_contents($first), 2)[0], true);
+            if (($header['paged'] ?? null) === false) {
+                $file = $first;
+            }
+        }
         if (!is_file($file)) {
             return null;
         }
@@ -82,6 +154,7 @@ final class Cache
             $lock = @fopen($file . '.lock', 'c');
             if ($lock === false || flock($lock, LOCK_EX | LOCK_NB)) {
                 self::$lock = $lock ?: null; // held until save() or the end of the request
+                self::$lockFile = $file . '.lock';
 
                 return null;
             }
@@ -108,24 +181,22 @@ final class Cache
         return new Response($html, 200, $headers);
     }
 
-    public static function save(App $app, string $html, ?int $idc): void
+    /** $paged: the page reads ?page=N (PageFrame::$paged); one that does not is stored once, as page 1. */
+    public static function save(App $app, string $html, ?int $idc, bool $paged = false): void
     {
-        $file = self::file($app);
+        $file = self::file($app, $paged ? max(1, $app->request->getInt('page', 1)) : 1);
         if ($file === null) {
             return;
         }
         if (!is_dir(self::folder())) {
             @mkdir(self::folder(), 0775, true);
         }
-        // a change was saved while this page was being built: it may show the old state, and nothing would replace it for a day
-        if (self::$generation === null || self::$generation === self::generation()) {
-            @file_put_contents($file, json_encode(['news_id' => $idc]) . "\n" . $html, LOCK_EX);
-        }
+        self::store($file, json_encode(['news_id' => $idc, 'paged' => $paged]) . "\n" . $html, self::$noted[self::folder()] ?? null);
         if (self::$lock !== null) {
             flock(self::$lock, LOCK_UN);
             fclose(self::$lock);
             self::$lock = null;
-            @unlink($file . '.lock');
+            @unlink(self::$lockFile);
         }
         if (random_int(1, 100) === 1) {
             // occasional cleanup: otherwise expired files would disappear only on a change in the administration
@@ -150,20 +221,43 @@ final class Cache
             return $produce();
         }
         // the .html extension only because of clear() - any change in the administration deletes these files too
-        $file = self::folder() . '/source-' . sha1($app->request->basePath() . '|' . $key) . '.html';
+        $file = self::folder() . '/source-' . sha1(TALEA_VERSION . '|' . $app->request->basePath() . '|' . $key) . '.html';
         if (is_file($file) && filemtime($file) >= time() - self::LINK_LIFETIME && ($content = file_get_contents($file)) !== false && $content !== '') {
             return $content;
         }
-        $generation = self::generation();
+        $generation = self::$noted[self::folder()] ?? self::generation();
         $content = $produce();
         if (!is_dir(self::folder())) {
             @mkdir(self::folder(), 0775, true);
         }
-        if ($generation === self::generation()) {
-            @file_put_contents($file, $content, LOCK_EX);
-        }
+        self::store($file, $content, $generation);
 
         return $content;
+    }
+
+    /**
+     * A change saved while the content was being built: it may show the old state, and nothing would replace it for a day, so it is
+     * not stored. Checked again after writing, for a clear() between the check and the write. $generation null = never noted.
+     */
+    private static function store(string $file, string $content, ?string $generation): void
+    {
+        if (self::$incomplete !== [] || self::isCleared($generation)) {
+            return;
+        }
+        @file_put_contents($file, $content, LOCK_EX);
+        if (self::isCleared($generation)) {
+            @unlink($file);
+        }
+    }
+
+    /**
+     * Whether clear() ran since this generation was noted.
+     *
+     * @phpstan-impure another request may clear the cache at any moment
+     */
+    private static function isCleared(?string $generation): bool
+    {
+        return $generation !== null && $generation !== self::generation();
     }
 
     public static function clear(): void
@@ -193,14 +287,15 @@ final class Cache
 
     private static function clearFolder(string $folder): void
     {
-        foreach (array_merge(glob($folder . '/*.html') ?: [], glob($folder . '/*.lock') ?: []) as $file) {
-            @unlink($file);
-        }
-        // a new generation: its day empties the cache at midnight, its time starts the warm-up delay (maintain())
+        // a new generation: its day empties the cache at midnight, its time starts the warm-up delay (maintain()). Written before
+        // the files go, so that a page being saved meanwhile sees it (store())
         if (!is_dir($folder)) {
             @mkdir($folder, 0775, true);
         }
         @file_put_contents($folder . '/generation', date('Y-m-d') . ' ' . bin2hex(random_bytes(8)), LOCK_EX);
+        foreach (array_merge(glob($folder . '/*.html') ?: [], glob($folder . '/*.lock') ?: []) as $file) {
+            @unlink($file);
+        }
     }
 
     /**
@@ -275,8 +370,8 @@ final class Cache
         return (string) @file_get_contents(self::folder() . '/generation');
     }
 
-    /** Cache file for this request, or null when it should not be cached. */
-    private static function file(App $app): ?string
+    /** Cache file for page $number of this request's address, or null when it should not be cached. */
+    private static function file(App $app, int $number): ?string
     {
         $r = $app->request;
         $s = $app->settings();
@@ -293,6 +388,6 @@ final class Cache
             }
         }
 
-        return self::folder() . '/' . md5(TALEA_VERSION . '|' . $r->origin() . '|' . \Talea\Core\Language::code() . '|' . $r->path() . '|' . $r->getInt('page', 1)) . '.html';
+        return self::folder() . '/' . md5(TALEA_VERSION . '|' . $r->origin() . '|' . \Talea\Core\Language::code() . '|' . $r->path() . '|' . $number) . '.html';
     }
 }
