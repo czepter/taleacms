@@ -293,7 +293,7 @@ final class Server
                 $db->journal = null;
             }
             if ($tools->isWriteTool($name)) {
-                ChangeLog::write($this->app, 'claude', $name, mb_substr((string) ($given['title'] ?? $given['name'] ?? $given['template'] ?? $given['id'] ?? ''), 0, 200), $reason);
+                ChangeLog::write($this->app, 'claude', \Talea\Core\Guardrails::onlyStops($name, $given) ? \Talea\Core\Guardrails::STOP_ACTION : $name, mb_substr((string) ($given['title'] ?? $given['name'] ?? $given['template'] ?? $given['id'] ?? ''), 0, 200), $reason);
                 \Talea\Front\Cache::clear();
                 if (!$this->app->auth()->draftsOnly()) {
                     \Talea\Core\MediaStaging::promotePublished($db); // files waiting for approval that published content now uses (#150)

@@ -16,6 +16,8 @@ namespace Talea\Core;
  *  - claude_protected_pages: pages Claude must not change – neither their settings nor their build, draft or published.
  *
  * Every refusal says why, so Claude can tell the user instead of trying another way.
+ *
+ * One exception: a call that only stops a mailing (onlyStops) is held by none of these limits, because a sent e-mail cannot be taken back.
  */
 final class Guardrails
 {
@@ -33,6 +35,28 @@ final class Guardrails
 
     /** The other build targets: with one of them the `id` does not name a page. */
     private const array OTHER_TARGETS = ['part', 'popup', 'component', 'collection'];
+
+    /** The change log action of a call that only stops a mailing (Mcp\Server writes it); the hourly limit does not count it. */
+    public const string STOP_ACTION = 'stop_newsletter';
+
+    /**
+     * Does this call only stop a mailing: pause_newsletter, or send_newsletter that takes the schedule back and asks for nothing else?
+     * Anything that also says when, to whom or how many (or a parameter nobody knows) is treated like sending.
+     *
+     * @param array<string, mixed> $arguments
+     */
+    public static function onlyStops(string $tool, array $arguments): bool
+    {
+        if ($tool === 'pause_newsletter') {
+            return true;
+        }
+        if ($tool !== 'send_newsletter' || empty($arguments['unschedule'])) {
+            return false;
+        }
+        unset($arguments['id'], $arguments['unschedule'], $arguments['reason'], $arguments['confirmation'], $arguments['site']);
+
+        return array_filter($arguments, fn (mixed $value): bool => $value !== null) === [];
+    }
 
     /** The pages protected in the setting ("12, 15 18" – any separators). @return list<int> */
     public static function protectedPages(Settings $settings): array
@@ -119,7 +143,7 @@ final class Guardrails
      */
     public static function refusal(App $app, string $tool, string $access, array $arguments): ?string
     {
-        if ($access === 'read') {
+        if ($access === 'read' || self::onlyStops($tool, $arguments)) {
             return null;
         }
         $settings = $app->settings();
@@ -137,7 +161,7 @@ final class Guardrails
             return 'Page ' . $page . ' is protected from changes by Claude (Settings → AI → Guardrails for the AI). Suggest the change to the user instead.';
         }
         $limit = $settings->int('claude_change_limit');
-        if ($limit > 0 && (int) $app->db()->value("SELECT COUNT(*) FROM {change_log} WHERE module = 'claude' AND via <> '' AND user_id = ? AND created_at > NOW() - INTERVAL 1 HOUR", [$app->auth()->id()]) >= $limit) {
+        if ($limit > 0 && (int) $app->db()->value("SELECT COUNT(*) FROM {change_log} WHERE module = 'claude' AND via <> '' AND action <> ? AND user_id = ? AND created_at > NOW() - INTERVAL 1 HOUR", [self::STOP_ACTION, $app->auth()->id()]) >= $limit) {
             return 'Your Claude connections reached the limit of ' . $limit . ' changes an hour that the site owner set (Settings → AI → Guardrails for the AI). Stop here and tell the user what is done and what is left.';
         }
 

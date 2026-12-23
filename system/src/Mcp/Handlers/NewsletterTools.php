@@ -106,7 +106,12 @@ trait NewsletterTools
             throw new \DomainException('Sending to subscribers needs the publishing permission.');
         }
         if (!empty($a['unschedule'])) {
-            $mailing::unschedule($this->app, (int) $n['id']);
+            if (!$mailing::unschedule($this->app, (int) $n['id'])) {
+                $status = (string) ($mailing::byId($db, (int) $n['id'])['status'] ?? ''); // read now: cron may have started it a moment ago
+                throw new \DomainException($status === 'sending'
+                    ? 'It is already being sent, so the schedule can no longer be cancelled: stop it with pause_newsletter; a person cancels it in Newsletters in the administration.'
+                    : 'The newsletter is not scheduled (it is ' . $status . ').');
+            }
         } else {
             // the confirmation binds who it goes to and how many: the user was told both (list_newsletters, draft_newsletter)
             if ((string) ($a['audience'] ?? '') === '' || !is_int($a['recipients'] ?? null)) {

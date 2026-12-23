@@ -27,8 +27,9 @@ final class Confirmation
 
     /**
      * tool => [when a call acts, what it does]. Conditions: confirm = confirm is true; guest_mail = confirm is true and an address of a guest is given and not switched off (create_reservation); send = send is not empty;
-     * newsletter_send = a newsletter that goes out: not taking a scheduled one back, and with the audience and the number of subscribers the
-     * user was shown (a call without them is refused by the tool and needs no code); registration_action = a known action; always = every call.
+     * newsletter_send = a newsletter that goes out: with the audience and the number of subscribers the user was shown (a call without them is
+     * refused by the tool and needs no code); a call with unschedule needs none only when that is all it does (Core\Guardrails::onlyStops) –
+     * mixed with anything else it is treated like sending; registration_action = a known action; always = every call.
      *
      * @var array<string, array{0: string, 1: 'email'|'erase'}>
      */
@@ -71,7 +72,9 @@ final class Confirmation
             'confirm' => ($arguments['confirm'] ?? null) === true,
             'guest_mail' => ($arguments['confirm'] ?? null) === true && trim((string) ($arguments['email'] ?? '')) !== '' && ($arguments['notify_guest'] ?? true) !== false,
             'send' => !empty($arguments['send']),
-            'newsletter_send' => empty($arguments['unschedule']) && is_string($arguments['audience'] ?? null) && $arguments['audience'] !== '' && is_int($arguments['recipients'] ?? null),
+            'newsletter_send' => empty($arguments['unschedule'])
+                ? is_string($arguments['audience'] ?? null) && $arguments['audience'] !== '' && is_int($arguments['recipients'] ?? null)
+                : !\Talea\Core\Guardrails::onlyStops('send_newsletter', $arguments),
             'registration_action' => in_array($arguments['action'] ?? null, self::REGISTRATION_ACTIONS, true),
             'always' => true,
             default => true,

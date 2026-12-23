@@ -20,7 +20,10 @@ final class ConfirmationTest extends TestCase
         $this->assertTrue(Confirmation::needed('send_newsletter', ['audience' => 'de', 'recipients' => 0, 'at' => '2099-01-01 08:00']));
         $this->assertFalse(Confirmation::needed('send_newsletter', ['id' => 3]), 'without the audience and the number the tool refuses it and needs no code');
         $this->assertFalse(Confirmation::needed('send_newsletter', ['audience' => 'all', 'recipients' => '12']), 'the number must be a number');
-        $this->assertFalse(Confirmation::needed('send_newsletter', ['audience' => 'all', 'recipients' => 12, 'unschedule' => true]));
+        $this->assertFalse(Confirmation::needed('send_newsletter', ['id' => 3, 'unschedule' => true]), 'only taking the schedule back');
+        $this->assertFalse(Confirmation::needed('send_newsletter', ['id' => 3, 'unschedule' => true, 'at' => null, 'reason' => 'typo']));
+        $this->assertTrue(Confirmation::needed('send_newsletter', ['audience' => 'all', 'recipients' => 12, 'unschedule' => true]), 'mixed with sending: treated like sending');
+        $this->assertTrue(Confirmation::needed('send_newsletter', ['id' => 3, 'unschedule' => true, 'at' => '']));
         $this->assertTrue(Confirmation::needed('create_form_link', ['send' => true]));
         $this->assertFalse(Confirmation::needed('create_form_link', []));
         $this->assertTrue(Confirmation::needed('create_reservation', ['confirm' => true, 'email' => 'guest@example.com']), 'a reservation that e-mails the guest');

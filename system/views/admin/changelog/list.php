@@ -24,7 +24,7 @@ $action = ['save' => 'save', 'delete' => 'deletion', 'delete_permanently' => 'de
     // Claude's (MCP) writes by tool
     'restore_build_version' => 'version restored', 'discard_draft' => 'draft discarded', 'create_collection' => 'collection created', 'update_collection' => 'collection changed', 'save_collection_item' => 'collection item saved', 'save_popup' => 'pop-up saved', 'build_from_html' => 'build changed', 'save_build' => 'build changed',
     'edit_build' => 'build changed', 'insert_section' => 'build changed', 'save_classes' => 'shared classes changed', 'upload_file' => 'file uploaded', 'update_settings' => 'settings changed', 'save_redirect' => 'redirects changed', 'trash_page' => 'page moved to trash', 'publish_build' => 'published',
-    'update_design_system' => 'design system changed', 'create_page' => 'page created', 'update_page' => 'page changed', 'create_news' => 'news item created', 'update_news' => 'news item changed', 'create_category' => 'category created', 'save_menu' => 'menu changed', 'save_part_variant' => 'variant saved', 'save_order' => 'order saved'];
+    'update_design_system' => 'design system changed', 'create_page' => 'page created', 'update_page' => 'page changed', 'create_news' => 'news item created', 'update_news' => 'news item changed', 'create_category' => 'category created', 'save_menu' => 'menu changed', 'save_part_variant' => 'variant saved', 'save_order' => 'order saved', 'stop_newsletter' => 'mailing stopped'];
 ?>
 <p class="navigation-row"><a class="navigation" href="<?= e($module->url('sessions')) ?>"><?= e(t('AI sessions')) ?></a> – <?= e(t('undo everything one Claude session changed')) ?></p>
 <form method="get" action="<?= e($app->url('admin.php')) ?>" class="center small-text">

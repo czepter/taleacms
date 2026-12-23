@@ -12,6 +12,7 @@ namespace Talea\Core;
  *  - resume   `paused` → `sending`: only a person (the administration); the brake starts counting afresh.
  *  - cancel   `sending` or `paused` → `cancelled`: what was not sent is dropped for good; only a person.
  *  - brake    5 of the last 50 e-mails failed at the mail server: the send pauses itself and the author gets an e-mail.
+ *  - switching the Newsletter feature off pauses it too (Core\Mailing).
  */
 final class MailingControl
 {
@@ -81,15 +82,21 @@ final class MailingControl
         }
         $db = $app->db();
         $n = (array) Mailing::byId($db, $id);
-        $s = $app->settings();
-        $to = (string) ($n['author'] !== null ? $db->value('SELECT email FROM {users} WHERE user_id = ?', [(int) $n['author']]) : '');
-        $to = filter_var($to, FILTER_VALIDATE_EMAIL) !== false ? $to : (string) $s->get('site_email');
         Events::record($db, 'mail.newsletter_paused', 'error', mb_substr(t('The newsletter “%s” paused itself: %d of the last %d e-mails failed at the mail server.', (string) $n['subject'], self::BRAKE_FAILURES, self::BRAKE_WINDOW), 0, 255), ['newsletter' => $id]);
+        self::tellAuthor($app, $n, t('Newsletter paused: %s', (string) $n['subject']),
+            t('Hello,') . "\n\n" . t('your newsletter “%s” paused itself: at least %d of the last %d e-mails could not be handed to the mail server (%s).', (string) $n['subject'], self::BRAKE_FAILURES, self::BRAKE_WINDOW, mb_substr(Mail::$error, 0, 160)) . "\n\n"
+            . t('Nothing more goes out until you resume it. Check the mail settings (Settings → Mail) and the status of your mail service, then open the newsletter and choose Resume – or cancel it.') . "\n"
+            . Mailing::absolute($app, 'admin.php?module=newsletters&action=edit&id=' . $n['public_id']) . "\n");
+    }
+
+    /** An e-mail about a newsletter to its author, or to the site e-mail when the author has no usable address. @param array<string, mixed> $n */
+    public static function tellAuthor(App $app, array $n, string $subject, string $text): void
+    {
+        $s = $app->settings();
+        $to = (string) ($n['author'] !== null ? $app->db()->value('SELECT email FROM {users} WHERE user_id = ?', [(int) $n['author']]) : '');
+        $to = filter_var($to, FILTER_VALIDATE_EMAIL) !== false ? $to : (string) $s->get('site_email');
         if ($to !== '') {
-            Mail::send($s, $to, t('Newsletter paused: %s', (string) $n['subject']),
-                t('Hello,') . "\n\n" . t('your newsletter “%s” paused itself: at least %d of the last %d e-mails could not be handed to the mail server (%s).', (string) $n['subject'], self::BRAKE_FAILURES, self::BRAKE_WINDOW, mb_substr(Mail::$error, 0, 160)) . "\n\n"
-                . t('Nothing more goes out until you resume it. Check the mail settings (Settings → Mail) and the status of your mail service, then open the newsletter and choose Resume – or cancel it.') . "\n"
-                . Mailing::absolute($app, 'admin.php?module=newsletters&action=edit&id=' . $n['public_id']) . "\n");
+            Mail::send($s, $to, $subject, $text);
         }
     }
 }
