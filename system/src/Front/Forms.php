@@ -28,6 +28,15 @@ final class Forms
     /** How many messages one IP address can send in 10 minutes. */
     private const int LIMIT = 5;
 
+    /**
+     * The same submission within this time is a repeat (a double click, a POST sent again): it gets the first answer and nothing
+     * else happens. A second one waits this long for the first to be stored. Typed text shorter than this alone does not say
+     * who sent it.
+     */
+    private const int REPEAT_MINUTES = 10;
+    private const int REPEAT_WAIT = 10;
+    private const int REPEAT_TEXT = 30;
+
     /** The result code on the page for the state a course registration got. */
     private const array RESULTS = ['confirmed' => 'registered', 'waiting' => 'request', 'waitlisted' => 'waitlisted'];
 
@@ -51,6 +60,9 @@ final class Forms
 
         return [$landing, $campaign, preg_match('/^[a-z0-9.-]{3,100}$/', $referrer) ? $referrer : ''];
     }
+
+    /** This request kept the memory of its submission; it goes again when something after it fails. */
+    private bool $remembered = false;
 
     public function __construct(private readonly App $app)
     {
@@ -93,7 +105,129 @@ final class Forms
             return Response::redirect($back, 303);
         }
         $redirectUri = fn (string $result, int $field = -1): Response => Response::redirect($back . '?form=' . rawurlencode($element['id']) . '&result=' . $result . ($field >= 0 ? '&field=' . $field : '') . '#' . Form::anchor($element), 303);
+        $antispam = new Antispam($this->app->db(), $this->app->settings());
+        $fingerprint = $this->fingerprint($antispam, $element, $source, $back);
+        if ($fingerprint === '') {
+            return $this->accept($antispam, $element, $source, $posted, $back, $redirectUri, '');
+        }
+        // the second click waits until the first is stored; a lock it cannot get does not stop it – rather twice than lost
+        $db = $this->app->db();
+        $lock = $db->prefix . 'form-' . $fingerprint;
+        $locked = $db->lock($lock, self::REPEAT_WAIT);
+        try {
+            // before every check: the first one used up the personal link, took the last seat or filled the limit
+            $first = $antispam->recall($fingerprint, 'form_sent', self::REPEAT_MINUTES);
+            if ($first !== null) {
+                return $this->answer($element, $back, $redirectUri, $first, FormLogic::evaluate($element['content'], $this->answers($element['content']['fields'])));
+            }
 
+            return $this->accept($antispam, $element, $source, $posted, $back, $redirectUri, $fingerprint);
+        } catch (\Throwable $e) {
+            if ($this->remembered) {
+                $antispam->forget($fingerprint, 'form_sent'); // the visitor saw an error: sending it again is processed again
+            }
+            throw $e;
+        } finally {
+            if ($locked) {
+                $db->unlock($lock);
+            }
+        }
+    }
+
+    /**
+     * What this submission is, to recognise a repeat of it: a keyed hash of the form, the place, the visitor and every answer
+     * (not the signed time of the page, so the same content from a reloaded page is still a repeat). '' = not recognisable:
+     * choices, numbers and short texts alone may be the same from two people behind one address – rather an enquiry twice
+     * than one lost.
+     *
+     * @param array<string, mixed> $element
+     */
+    private function fingerprint(Antispam $antispam, array $element, string $source, string $back): string
+    {
+        $r = $this->app->request;
+        $link = ($element['content']['access'] ?? 'open') === 'link' ? $r->post('link') : '';
+        $recognisable = $link !== '';
+        $typed = 0;
+        $answers = [];
+        foreach ($element['content']['fields'] as $i => $f) {
+            if ($f['type'] === 'step' || $f['type'] === 'estimate') {
+                continue;
+            }
+            $name = Form::fieldName($f, $i);
+            if ($f['type'] === 'file') {
+                $file = $_FILES[$name] ?? [];
+                $tmp = is_string($file['tmp_name'] ?? null) ? $file['tmp_name'] : '';
+                $uploaded = $tmp !== '' && is_uploaded_file($tmp);
+                $answers[] = [$file['name'] ?? '', $file['error'] ?? UPLOAD_ERR_NO_FILE, $uploaded ? hash_file('sha256', $tmp) : ''];
+                $recognisable = $recognisable || $uploaded;
+                continue;
+            }
+            $answers[] = in_array($f['type'], ['checkboxes', 'timerange'], true) ? $r->postList($name) : $r->post($name);
+            $recognisable = $recognisable || (in_array($f['type'], ['email', 'tel'], true) && $r->post($name) !== '');
+            $typed += in_array($f['type'], ['text', 'textarea'], true) ? mb_strlen($r->post($name)) : 0;
+        }
+        if (!$recognisable && $typed < self::REPEAT_TEXT) {
+            return '';
+        }
+
+        return hash_hmac('sha256', serialize([$source, $element['id'], $back, Language::siteColumn(), Antispam::limitKey($r, $this->app->settings()), $link,
+            $r->post('save_draft'), $r->post('seats'), $answers]), $antispam->key());
+    }
+
+    /**
+     * The answers as sent, by field position, for the rules and the estimate (FormLogic).
+     *
+     * @param list<array<string, mixed>> $fields
+     * @return array<int, string|list<string>>
+     */
+    private function answers(array $fields): array
+    {
+        $r = $this->app->request;
+        $answers = [];
+        foreach ($fields as $i => $f) {
+            $answers[$i] = match ($f['type']) {
+                'checkboxes' => array_values(array_intersect(Form::options($f), $r->postList(Form::fieldName($f, $i)))),
+                // a time range arrives as two times; both empty = no answer, anything else is checked in accept()
+                'timerange' => ($times = array_map('trim', $r->postList(Form::fieldName($f, $i)))) === [] || implode('', $times) === '' ? '' : implode('-', $times),
+                default => trim($r->post(Form::fieldName($f, $i))),
+            };
+        }
+
+        return $answers;
+    }
+
+    /**
+     * Where a stored submission sends the visitor, the first time and when it comes again. $enquiry 0 = a collection item.
+     *
+     * @param array<string, mixed> $element
+     * @param array<string, mixed> $calculation FormLogic::evaluate
+     */
+    private function answer(array $element, string $back, \Closure $redirectUri, int $enquiry = 0, array $calculation = []): Response
+    {
+        if ($enquiry > 0) {
+            $stored = $this->app->db()->one('SELECT public_id, seat_state FROM {enquiries} WHERE enquiry_id = ? AND deleted_at IS NULL', [$enquiry]);
+            if (!empty($stored['seat_state'])) {
+                return $redirectUri(self::RESULTS[$stored['seat_state']] ?? 'ok'); // a repeated course registration
+            }
+            if (!empty($calculation['after_contact'])) {
+                // the result shows at the form by a signed link; the thank-you page does not apply
+                return $stored === null ? $redirectUri('ok')
+                    : Response::redirect(FormResult::url($this->app, $back, $element, (string) $stored['public_id'], $calculation['variant']), 303);
+            }
+        }
+        $thankYouUrl = self::thankYouPage($this->app->request, (string) ($element['content']['thank_you_page'] ?? ''), (string) $element['content']['name']);
+
+        return $thankYouUrl !== null ? Response::redirect($thankYouUrl, 303) : $redirectUri('ok');
+    }
+
+    /**
+     * Checks a submission, stores it and sends what follows from it.
+     *
+     * @param array<string, mixed> $element
+     */
+    private function accept(Antispam $antispam, array $element, string $source, string $posted, string $back, \Closure $redirectUri, string $fingerprint): Response
+    {
+        $r = $this->app->request;
         $link = null; // a form for personal links is sent only with the token of a link made for this very form (Core\FormLinks)
         if (($element['content']['access'] ?? 'open') === 'link') {
             $formId = (int) ($element['form_id'] ?? 0); // a form that is no record (written inside a page) has no links: it refuses everyone
@@ -118,7 +252,6 @@ final class Forms
                 return $redirectUri('saved');
             }
         }
-        $antispam = new Antispam($this->app->db(), $this->app->settings());
         $reason = $antispam->reason($r, 'form|' . $posted . '|' . $element['id']);
         if ($reason === 'robot') {
             return $redirectUri('ok'); // the robot does not learn that it failed
@@ -155,15 +288,7 @@ final class Forms
         // multi-step forms and calculators (2.12): a field whose condition is not met is neither checked nor sent, and the
         // estimate is computed here from the answers – never taken from the browser
         $fields = $element['content']['fields'];
-        $answers = [];
-        foreach ($fields as $i => $f) {
-            $answers[$i] = match ($f['type']) {
-                'checkboxes' => array_values(array_intersect(Form::options($f), $r->postList(Form::fieldName($f, $i)))),
-                // a time range arrives as two times; both empty = no answer, anything else is checked in the loop below
-                'timerange' => ($times = array_map('trim', $r->postList(Form::fieldName($f, $i)))) === [] || implode('', $times) === '' ? '' : implode('-', $times),
-                default => trim($r->post(Form::fieldName($f, $i))),
-            };
-        }
+        $answers = $this->answers($fields);
         $calculation = FormLogic::evaluate($element['content'], $answers);
         $visible = $calculation['visible'];
         $types = []; // the type of every $data entry, for the mapping to a CRM or a sheet (2.13, Core\EnquiryDelivery)
@@ -281,7 +406,7 @@ final class Forms
         }
         $consent = implode("\n", $ticked);
         if (($element['content']['destination'] ?? 'enquiry') === 'collection') {
-            return $this->addToCollection($element, $data, $uploads, $redirectUri, $link, $consent);
+            return $this->addToCollection($antispam, $element, $data, $uploads, $back, $redirectUri, $fingerprint, $link, $consent);
         }
         // a gated download (2.11, Core\Documents): the enquiry records which file the visitor got
         $gatedFile = $email !== '' ? \Talea\Core\Documents::gatedFile($element['content']) : '';
@@ -327,6 +452,8 @@ final class Forms
             $seats = max(1, min($rules['max_seats'], $rules['capacity'] > 0 ? $rules['capacity'] : PHP_INT_MAX, (int) $r->post('seats')));
             $lock = Registrations::lockFor($db, (int) $item['item_id']);
             if (!$db->lock($lock, 5)) {
+                self::removeAttachments($data);
+
                 return $redirectUri('busy');
             }
             $answer = null;
@@ -356,8 +483,15 @@ final class Forms
                 Registrations::send([$late]);
             }
             if ($answer !== null) {
+                self::removeAttachments($data); // nothing is stored, so no file either
+
                 return $redirectUri($answer);
             }
+        }
+        // remembered before the spam check, the mail and the rest, which may take longer than a second click waits; a course
+        // registration with an address has its own answer for the same person (Registrations::verdict)
+        if ($course === null || $email === '') {
+            $this->remember($antispam, $fingerprint, $idp);
         }
         if ($link !== null) {
             \Talea\Core\FormLinks::finish($db, $link, 0, $consent);
@@ -406,13 +540,24 @@ final class Forms
         if ($course !== null) {
             return $redirectUri(self::RESULTS[$seatState] ?? 'ok'); // the page says which
         }
-        if ($calculation['after_contact']) {
-            // the result shows at the form by a signed link; the thank-you page does not apply
-            return Response::redirect(FormResult::url($this->app, $back, $element, $db->publicId('enquiries', $idp), $calculation['variant']), 303);
-        }
-        $thankYouUrl = self::thankYouPage($r, (string) ($element['content']['thank_you_page'] ?? ''), (string) $element['content']['name']);
 
-        return $thankYouUrl !== null ? Response::redirect($thankYouUrl, 303) : $redirectUri('ok');
+        return $this->answer($element, $back, $redirectUri, $idp, $calculation);
+    }
+
+    private function remember(Antispam $antispam, string $fingerprint, int $enquiry): void
+    {
+        if ($fingerprint !== '') {
+            $antispam->remember($fingerprint, 'form_sent', $enquiry);
+            $this->remembered = true;
+        }
+    }
+
+    /** Takes back the files stored for an enquiry that was not stored after all. @param list<array<int|string, mixed>> $data */
+    private static function removeAttachments(array $data): void
+    {
+        foreach (array_column($data, 2) as $path) {
+            @unlink(TALEA_ROOT . '/storage/attachments/' . $path);
+        }
     }
 
     /**
@@ -443,7 +588,7 @@ final class Forms
      * @param list<array<int|string, mixed>> $data
      * @param array<string, array{0: string, 1: string}> $uploads
      */
-    private function addToCollection(array $element, array $data, array $uploads, \Closure $redirectUri, ?array $link = null, string $consent = ''): Response
+    private function addToCollection(Antispam $antispam, array $element, array $data, array $uploads, string $back, \Closure $redirectUri, string $fingerprint, ?array $link = null, string $consent = ''): Response
     {
         $saved = \Talea\Core\CollectionSubmission::save($this->app, $element['content'], $data, $uploads, Language::siteColumn(), (int) ($element['form_id'] ?? 0),
             $link !== null ? \Talea\Core\FormLinks::fixed($link) : []);
@@ -457,6 +602,7 @@ final class Forms
             // nothing is stored; the page asks to check the answers (the field that does not fit is marked)
             return str_starts_with($saved, 'field:') ? $redirectUri('field', (int) substr($saved, 6)) : $redirectUri('field');
         }
+        $this->remember($antispam, $fingerprint, 0);
         if ($link !== null) {
             \Talea\Core\FormLinks::finish($this->app->db(), $link, $saved, $consent);
         }
@@ -470,9 +616,8 @@ final class Forms
             Mail::send($siteSettings, implode(', ', $to), t('%s: %s', $element['content']['name'], $siteSettings->get('site_name')),
                 t("A new submission is waiting for your review. Nothing is published until you do.\n\n%s", $url), '', $bcc !== [] ? ['Bcc' => implode(', ', $bcc)] : []);
         }
-        $thankYouUrl = self::thankYouPage($this->app->request, (string) ($element['content']['thank_you_page'] ?? ''), (string) $element['content']['name']);
 
-        return $thankYouUrl !== null ? Response::redirect($thankYouUrl, 303) : $redirectUri('ok');
+        return $this->answer($element, $back, $redirectUri);
     }
 
     /**
