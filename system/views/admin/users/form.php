@@ -16,6 +16,7 @@
  * @var bool $manual  access to sections is set manually (differs from the default for the role)
  * @var list<array<string, mixed>> $customRoles  roles from Users → Roles
  * @var list<array<string, mixed>> $connections  the user's Claude connections (Core\SecurityHygiene::connections)
+ * @var string $hadAccess  'admin' = an administrator now, 'every' = holds every section now, '' = neither (or a new person)
  */
 $error = fn (string $field): string => isset($errors[$field]) ? '<span class="error-field" role="alert">' . e(t($errors[$field])) . '</span>' : '';
 $role = [
@@ -67,14 +68,14 @@ $role = [
 <div class="cards-options cards-options-text">
 <?php foreach ($role as $value => [$name, $description]): ?>
 	<label class="card-option">
-		<input type="radio" name="admin" value="<?= $value ?>"<?= (int) $author['admin'] === $value && empty($author['role']) ? ' checked' : '' ?><?= $isSelf ? ' disabled' : '' ?>>
+		<input type="radio" name="admin" value="<?= $value ?>" data-every="<?= Talea\Admin\Modules\Users::everySection(Talea\Admin\Modules\Users::defaultModules($value)) ? '1' : '0' ?>"<?= (int) $author['admin'] === $value && empty($author['role']) ? ' checked' : '' ?><?= $isSelf ? ' disabled' : '' ?>>
 		<strong><?= e(t($name)) ?></strong>
 		<span><?= e(t($description)) ?></span>
 	</label>
 <?php endforeach ?>
 <?php foreach ($customRoles as $customRole): ?>
 	<label class="card-option">
-		<input type="radio" name="admin" value="r<?= (int) $customRole['role_id'] ?>"<?= (int) ($author['role'] ?? 0) === (int) $customRole['role_id'] ? ' checked' : '' ?><?= $isSelf ? ' disabled' : '' ?>>
+		<input type="radio" name="admin" value="r<?= (int) $customRole['role_id'] ?>" data-every="<?= Talea\Admin\Modules\Users::everySection(array_filter(explode(',', (string) $customRole['modules']))) ? '1' : '0' ?>"<?= (int) ($author['role'] ?? 0) === (int) $customRole['role_id'] ? ' checked' : '' ?><?= $isSelf ? ' disabled' : '' ?>>
 		<strong><?= e($customRole['name']) ?></strong>
 		<span><?= e($customRole['description'] !== '' ? $customRole['description'] : t('Custom role')) ?></span>
 	</label>
@@ -137,8 +138,9 @@ $role = [
 <?php endif ?>
 </details>
 <?php if (!$isSelf): ?>
-<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'user-confirm', 'error' => isset($errors['current_password']) ? t($errors['current_password']) : null,
-    'help' => t('Needed when you set a password, change the e-mail, reset two-factor sign-in, make someone an administrator or give every section – unless you signed in less than 10 minutes ago.')]) ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'user-confirm', 'error' => $errors['current_password'] ?? null, 'title' => t('Confirm the change'), 'text' => t('This action is especially protected.'),
+    // the same reasons as Users::sensitiveChanges: a new password, a new e-mail address or a reset of two-factor sign-in for a person who exists, a new administrator, every section
+    'rules' => ['data-reauth-grants' => $hadAccess] + ($author['user_id'] ? ['data-reauth' => 'password totp_reset email'] : [])]) ?>
 <?php endif ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t($author['user_id'] ? 'Save' : 'Add user')) ?>"></p>
 </form>

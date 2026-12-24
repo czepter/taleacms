@@ -122,7 +122,7 @@ $phase = [
 <p class="notice"><?= e(t('The PHP zip extension is missing on the server, so the export contains data only (JSON). Download the media/ folder over FTP.')) ?></p>
 <?php endif ?>
 <form class="form" method="post" action="<?= e($module->url('export')) ?>"><?= $csrf ?>
-<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'export-proof', 'help' => t('Needed to import or export a site – unless you signed in less than 10 minutes ago.')]) ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'export-proof', 'watch' => [], 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'), 'button' => t('Create export')]) ?>
 <p><button class="btn" type="submit"><?= e(t('Create export')) ?></button></p></form>
 <?php if ($exports !== []): ?>
 <div class="tab-wrap">

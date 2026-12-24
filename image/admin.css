@@ -1315,6 +1315,12 @@ form.center.small-text .btn {
 	font-weight: 400;
 	color: var(--text-weak);
 }
+/* the confirmation dialog of a protected change: the label above the field, the field as wide as the dialog, the reason under it */
+.form dialog.reauth .row { display: block; margin: 0 0 16px; padding: 0; }
+.form dialog.reauth .row > label { display: block; margin: 0 0 6px; padding: 0; }
+.form dialog.reauth .row > div { display: block; }
+.form dialog.reauth .row .textfield { box-sizing: border-box; width: 100%; max-width: none; }
+.form dialog.reauth .row > div > * + * { margin-top: 8px; }
 .form .error-field {
 	display: block;
 	margin-top: 4px;

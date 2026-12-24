@@ -299,6 +299,14 @@ final class ClientFilesTest extends SiteTestCase
         $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tlb_pages WHERE slug = 'after-backup'"), 'the content is as it was');
         $this->assertStringContainsString('Nothing was restored', $stale->get('/admin.php?module=sites&action=files', $this->host())->body, 'and the page says so');
 
+        // the page the person comes back to has the dialog of the form that was refused open, with the reason at the field; the other dialog stays shut
+        $this->post($stale, '/admin.php?module=sites&action=backup_restore', ['file' => $backup, 'reauth_dialog' => 'restore-proof'], '/admin.php?module=sites&action=files');
+        $again = $stale->get('/admin.php?module=sites&action=files', $this->host())->body;
+        $this->assertMatchesRegularExpression('/<dialog class="confirmation reauth" id="restore-proof-dialog"[^>]* open /', $again, 'the refused restore opens its dialog');
+        $this->assertDoesNotMatchRegularExpression('/id="export-proof-dialog"[^>]* open /', $again);
+        $this->assertStringContainsString('<span class="error-field" role="alert">Confirm the change with your password or your passkey.</span>', $again, 'the reason stands at the field');
+        $this->assertStringContainsString('data-reauth-submit', $again, 'only the restore buttons ask, a download does not');
+
         $exports = count(glob($folder . '/export-*') ?: []);
         $this->post($stale, '/admin.php?module=sites&action=export_create', [], '/admin.php?module=sites&action=files');
         $this->assertCount($exports, glob($folder . '/export-*') ?: [], 'no export without proof');
@@ -316,6 +324,10 @@ final class ClientFilesTest extends SiteTestCase
         $this->assertSame(200, $r->status, 'the form comes back');
         $this->assertStringContainsString('Nothing was imported', $r->body);
         $this->assertStringContainsString('value="Stale import"', $r->body, 'with what was typed');
+        $this->assertStringContainsString('id="import-proof-dialog"', $r->body, 'the import asks in a dialog');
+        $this->assertStringNotContainsString('name="current_password" size="30" autocomplete="current-password" data-reauth-input></div></div>' . "\n" . '<p class="buttons">', $r->body);
+        $again = $stale->upload('/admin.php?module=owners&action=import', ['_csrf' => $form->csrf(), 'name' => 'Stale import', 'to' => self::$betaOwner, 'reauth_dialog' => 'import-proof'], ['file' => self::$archive]);
+        $this->assertMatchesRegularExpression('/id="import-proof-dialog"[^>]* open /', $again->body, 'a refused import opens its dialog again');
         $this->assertSame($sites, (int) $site->value('SELECT COUNT(*) FROM tlb_sites'), 'no site was made');
     }
 }

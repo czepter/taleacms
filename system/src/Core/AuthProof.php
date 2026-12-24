@@ -101,6 +101,17 @@ trait AuthProof
      */
     public function requireFresh(Request $request): ?string
     {
+        $refusal = $this->freshRefusal($request);
+        if ($refusal !== null) {
+            $this->noteRefusal($request, $refusal);
+        }
+
+        return $refusal;
+    }
+
+    /** What requireFresh decides: null = proven, else the untranslated reason. */
+    private function freshRefusal(Request $request): ?string
+    {
         $user = $this->user();
         if ($user !== null && $this->passkeyOnly($user)) {
             // a passkey-only account never proves itself with the password: a passkey, a backup code, or the operator's handoff
@@ -112,6 +123,38 @@ trait AuthProof
         $typed = $request->postRaw('current_password');
 
         return $typed === '' ? 'Confirm the change with your password or your passkey.' : $this->confirmPassword($typed);
+    }
+
+    /** How long the page that follows a refusal still opens the confirmation dialog again (seconds). */
+    private const int REFUSAL_SECONDS = 120;
+
+    /**
+     * Remembers that a form was refused for want of a proof and which dialog of the form asked for it (the hidden field reauth_dialog of
+     * views/admin/reauth_dialog), so the page that shows the form again opens that dialog with the reason instead of leaving the person
+     * with a message and no field. It only tells the page what to show: the proof itself is still decided by requireFresh.
+     */
+    private function noteRefusal(Request $request, string $reason): void
+    {
+        if ($request->post('reauth_dialog') !== '') {
+            $this->session->set('proof_refusal', ['at' => time(), 'dialog' => $request->post('reauth_dialog'), 'action' => $request->get('action'), 'reason' => $reason]);
+        }
+    }
+
+    /**
+     * The reason the last refusal gave for the dialog $id (once, and only on the page that follows it): null = none. A dialog that belongs
+     * to one action of its form names it, so another button of the same form (restoring a backup next to the settings) does not open it.
+     *
+     * @return string|null the untranslated reason
+     */
+    public function refusalFor(string $id, string $action = ''): ?string
+    {
+        $refusal = $this->session->get('proof_refusal');
+        if (!is_array($refusal) || ($refusal['dialog'] ?? '') !== $id || ($action !== '' && ($refusal['action'] ?? '') !== $action)) {
+            return null;
+        }
+        $this->session->set('proof_refusal', null);
+
+        return time() - (int) ($refusal['at'] ?? 0) < self::REFUSAL_SECONDS ? (string) ($refusal['reason'] ?? '') : null;
     }
 
     /**

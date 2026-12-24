@@ -206,7 +206,7 @@ class Settings extends Module
 
         $invalid = $this->app->session->get('settings_invalid');
         $this->app->session->set('settings_invalid', null);
-        $invalid = is_array($invalid) && ($invalid['tab'] ?? '') === $tab ? $invalid : ['fields' => [], 'values' => []];
+        $invalid = is_array($invalid) && ($invalid['tab'] ?? '') === $tab ? $invalid : ['fields' => [], 'values' => [], 'proof' => []];
         $models = $tab === 'ai' ? $this->assistantModels() : ['list' => [], 'time' => 0, 'error' => ''];
 
         return $this->view('list', static::IDENT === 'settings' ? (self::TABS[$tab] ?? 'Settings') : 'Settings', [
@@ -216,6 +216,7 @@ class Settings extends Module
             'connecting' => $this->request->get('connect') === '1',
             'connected' => $this->request->get('connected') === '1',
             'invalidFields' => $invalid['fields'],
+            'proofFields' => $invalid['proof'] ?? [], // refused for want of a proof: the confirmation asks again while they stand in the form
             'values' => $invalid['values'] + $values,
             'checks' => $tab === 'health' ? Health::checks($this->app, true) : [],
             'remoteStatus' => RemoteBackup::cleanStatus($settings, $settings->get('remote_backup_status')),

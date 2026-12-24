@@ -10,6 +10,7 @@ use Talea\Core\Response;
 /**
  * What a save of settings did not apply, kept for the form (used by Admin\Modules\Settings): the fields are highlighted and show what the
  * person typed when the tab opens again (the session key settings_invalid, read by Settings::actionList), and the message names them.
+ * The ones refused for want of a proof are told apart ('proof'): the confirmation dialog of the tab asks again for as long as they stand there.
  */
 trait SettingsKept
 {
@@ -19,11 +20,12 @@ trait SettingsKept
      * @param list<string> $fields
      * @param array<string, string> $values
      */
-    private function retain(string $tab, array $fields, array $values): void
+    private function retain(string $tab, array $fields, array $values, bool $forProof = false): void
     {
         $kept = $this->app->session->get('settings_invalid');
-        $kept = is_array($kept) && ($kept['tab'] ?? '') === $tab ? $kept : ['tab' => $tab, 'fields' => [], 'values' => []];
-        $this->app->session->set('settings_invalid', ['tab' => $tab, 'fields' => [...$kept['fields'], ...$fields], 'values' => $values + $kept['values']]);
+        $kept = is_array($kept) && ($kept['tab'] ?? '') === $tab ? $kept : ['tab' => $tab, 'fields' => [], 'values' => [], 'proof' => []];
+        $this->app->session->set('settings_invalid', ['tab' => $tab, 'fields' => [...$kept['fields'], ...$fields], 'values' => $values + $kept['values'],
+            'proof' => [...($kept['proof'] ?? []), ...($forProof ? $fields : [])]]);
     }
 
     /**
@@ -45,7 +47,7 @@ trait SettingsKept
             }
         }
         SensitiveSettings::restore($settings, $keys, $before, $stored);
-        $this->retain($tab, $keys, $typed);
+        $this->retain($tab, $keys, $typed, forProof: true);
     }
 
     /** Invalid values: a message with the field names as the user sees them, and the entered values back into the highlighted fields. */

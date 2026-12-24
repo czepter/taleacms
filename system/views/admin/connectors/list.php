@@ -64,7 +64,7 @@
 	<div class="row"><label for="c-<?= e($key . '-' . $name) ?>"><?= e(t($label)) ?></label><div><input class="textfield wide" id="c-<?= e($key . '-' . $name) ?>" name="config[<?= e($name) ?>]" value="<?= e($config[$name] ?? '') ?>" maxlength="500"><?php if ($hint !== ''): ?> <span class="help"><?= e(t($hint)) ?></span><?php endif ?></div></div>
 <?php endif ?>
 <?php endforeach ?>
-	<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'save-' . $key, 'help' => t('Needed to change a connection – unless you signed in less than 10 minutes ago.')]) ?>
+	<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'save-' . $key, 'watch' => [], 'title' => t('Confirm the change'), 'text' => t('These settings are especially protected.')]) ?>
 	<p class="buttons"><button class="navigation" type="submit"><?= e(t('Save')) ?></button></p>
 </form>
 </details>
@@ -82,7 +82,7 @@
 <div class="buttons">
 <?php if ($class::AUTH === 'oauth' && !$st['connected'] && $st['has_app']): ?>
 	<form class="form" method="post" action="<?= e($module->url('connect')) ?>"><?= $csrf ?><input type="hidden" name="service" value="<?= e($key) ?>">
-	<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'connect-' . $key, 'help' => t('Needed to change a connection – unless you signed in less than 10 minutes ago.')]) ?>
+	<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'connect-' . $key, 'watch' => [], 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'), 'button' => t('Connect %s', $class::NAME)]) ?>
 	<button class="btn" type="submit"><?= e(t('Connect %s', $class::NAME)) ?></button></form>
 <?php endif ?>
 <?php if ($key === Talea\Connectors\Google::KEY && $st['connected']): ?>

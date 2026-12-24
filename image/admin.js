@@ -221,6 +221,17 @@
 		if (region) { region.addEventListener('change', fill); }
 	});
 
+	// Settings → Mail: a change of the security moves the port that belongs to it – SSL/TLS 465, STARTTLS 587 – while the port field is
+	// empty or holds the other standard one. An own port (2525) stays and "none" leaves the port alone. Only the person's change counts:
+	// nothing moves when the page opens, so a saved combination is shown as it was saved.
+	document.querySelectorAll('select#smtp_encryption').forEach(function (security) {
+		var port = security.form.querySelector('#smtp_port'), standard = { tls: '587', ssl: '465' };
+		if (!port) { return; }
+		security.addEventListener('change', function () {
+			if (standard[security.value] && (port.value === '' || port.value === '587' || port.value === '465')) { port.value = standard[security.value]; }
+		});
+	});
+
 	// General: a form with data-switch="field" shows only rows whose data-for contains the selected value of the field
 	document.querySelectorAll('form[data-switch]').forEach(function (form) {
 		var fieldName = form.getAttribute('data-switch');

@@ -443,7 +443,14 @@ final class Users extends Module
             'hasSites' => $this->request->isPost() ? $this->request->postList('sites') : ($id > 0 && \Talea\Core\Sites::enabled() ? array_map(fn (array $r): string => (string) $this->db->publicId('sites', (int) $r['site_id']), $this->db->all('SELECT site_id FROM {user_sites} WHERE user_id = ?', [$id])) : []),
             'author' => $author,
             'hasTwoStep' => $id > 0 && $this->app->auth()->hasTwoStep(['user_id' => $id, 'totp_secret' => $author['totp_secret'] ?? '']),
-            'customRoles' => $this->db->all('SELECT role_id, name, description FROM {role} ORDER BY name'),
+            'customRoles' => $this->db->all('SELECT role_id, name, description, modules FROM {role} ORDER BY name'),
+            // what the person holds in the database now: the proof is asked for when a save makes them an administrator or gives every section (sensitiveChanges)
+            'hadAccess' => match (true) {
+                $id === 0 => '',
+                (int) ($this->db->value('SELECT admin FROM {users} WHERE user_id = ?', [$id]) ?? 0) === Auth::ADMIN => 'admin',
+                self::everySection(array_column($this->db->all('SELECT module FROM {user_permissions} WHERE user_id = ?', [$id]), 'module')) => 'every',
+                default => '',
+            },
             'summary' => $summary,
             'errors' => $errors,
             // the user's Claude connections (Core\SecurityHygiene): the administrator revokes what is not needed any more
