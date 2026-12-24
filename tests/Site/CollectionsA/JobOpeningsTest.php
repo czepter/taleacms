@@ -38,6 +38,7 @@ final class JobOpeningsTest extends SiteTestCase
 
         // the collection currency: salaries are published only with it
         $this->site()->exec("UPDATE tl_collections SET schema_org = JSON_SET(schema_org, '\$.currency', 'CZK') WHERE collection_id = " . self::$idk);
+        $this->mcpText('update_settings', ['settings' => ['company_country' => 'CZ']]); // the place carries the company country: since TALEA-145 only one that was chosen
         $tomorrow = $this->siteDate('tomorrow');
         $this->mcpText('save_collection_item', ['collection' => 'job-openings', 'name' => 'Carpenter', 'slug' => 'carpenter', 'values' => [
             'location' => 'Brno', 'employment_type' => 'full-time', 'salary_min' => '35000', 'salary_max' => '45000', 'salary_unit' => 'per month', 'description' => '<p>Custom furniture making.</p>', 'remote' => 'remote'],

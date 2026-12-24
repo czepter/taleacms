@@ -185,7 +185,7 @@ if ($k['collection_id'] > 0) {
 				</select></div></div>
 <?php endforeach ?>
 				<div class="row" data-for="Service Product Event JobPosting"><label for="schema-currency"><?= e(t('Currency of the price')) ?></label><div><input class="textfield" id="schema-currency" name="schema[currency]" value="<?= e($schema['currency']) ?>" maxlength="3" size="5" placeholder="EUR">
-					<span class="help"><?= e(t('A three-letter code (EUR, CZK, USD). Without it the price is not passed on.')) ?></span></div></div>
+					<span class="help"><?= e(t('A three-letter code (EUR, CHF, USD). Without it the price is not passed on.')) ?></span></div></div>
 			</section>
 		</div>
 <?php endif ?>

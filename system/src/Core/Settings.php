@@ -29,7 +29,7 @@ final class Settings
         'company_street' => '',
         'company_city' => '',
         'company_postcode' => '',
-        'company_country' => 'CZ',
+        'company_country' => '',               // two-letter code of the company's country; empty = none (nothing is assumed, nothing is named in the structured data)
         'company_phone' => '',
         'company_email' => '',          // the company's public contact e-mail (Company details element, schema.org); the site e-mail is not published
         'company_hours' => '',         // opening hours by lines: "Mon–Fri 8:00–17:00" (Front\Company::openingHoursLines)

@@ -10,8 +10,8 @@
 <fieldset>
 <legend><?= e(t('Addresses')) ?></legend>
 <?php
-$field('webhook_enquiries', 'New enquiry webhook', 'url', 'Address every new form enquiry goes to: form name, filled-in fields and the sender’s e-mail address.', 'placeholder="https://"');
-$field('webhook_url', 'Webhook after publishing news', 'url', 'Address at Make, Zapier, IFTTT or n8n. It receives the title, teaser, link and image of every published news item.', 'placeholder="https://"');
+$field('webhook_enquiries', 'New enquiry webhook', 'url', 'Address that every new form enquiry except spam goes to: form name, filled-in fields and the sender’s e-mail address.', 'placeholder="https://"');
+$field('webhook_url', 'Webhook after publishing news', 'url', 'Address at Make, Zapier, IFTTT or n8n. It receives the title, teaser, link and image of newly published news. Protected news and news blocked for search engines are not sent.', 'placeholder="https://"');
 ?>
 </fieldset>
 <fieldset>

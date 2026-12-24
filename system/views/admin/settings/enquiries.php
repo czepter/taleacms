@@ -38,7 +38,7 @@ $rows = array_values(array_map(fn (string $key, array $kind): array => ['key' =>
 <div class="row"><label for="enquiries_months"><?= e(t('Delete enquiries older than')) ?></label><div><input class="textfield" type="number" id="enquiries_months" name="enquiries_months" value="<?= e($values['enquiries_months'] ?? '') ?>" min="0" max="120" size="4"<?= in_array('enquiries_months', $invalidFields, true) ? ' aria-invalid="true"' : '' ?>> <?= e(t('months')) ?>
 <span class="help"><?= e(t('Also applies to bookings and reservations. 0 = never delete.')) ?></span></div></div>
 <div class="row"><span class="caption"><?= e(t('After that period')) ?></span><div class="options">
-<?php foreach (['delete' => 'delete, including attachments', 'anonymise' => 'anonymise: name, contact details, message and attachments are removed, the rest stays for statistics'] as $key => $labelText): ?>
+<?php foreach (['delete' => 'delete, including attachments', 'anonymise' => 'anonymise: all details, notes and attachments are removed. Date, form, kind and status stay for statistics'] as $key => $labelText): ?>
 	<label><input type="radio" name="enquiries_expiry" value="<?= $key ?>"<?= $expiry === $key ? ' checked' : '' ?>> <?= e(t($labelText)) ?></label>
 <?php endforeach ?>
 </div></div>
