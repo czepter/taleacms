@@ -20,7 +20,7 @@ $isNew = $s === [];
 <fieldset><legend><?= e(t('What is booked')) ?></legend>
 <div class="row"><label for="name"><?= e(t('Name')) ?></label><div><input class="textfield wide" id="name" name="name" required maxlength="150" value="<?= e((string) ($s['name'] ?? '')) ?>" placeholder="<?= e(t('e.g. Haircut')) ?>"></div></div>
 <div class="row"><label for="description"><?= e(t('Description')) ?></label><div><input class="textfield wide" id="description" name="description" maxlength="500" value="<?= e((string) ($s['description'] ?? '')) ?>"></div></div>
-<div class="row"><label for="price_text"><?= e(t('Price')) ?></label><div><input class="textfield" id="price_text" name="price_text" maxlength="60" value="<?= e((string) ($s['price_text'] ?? '')) ?>" placeholder="<?= e(t('e.g. from 450 CZK')) ?>"><span class="help"><?= e(t('Shown as typed. Talea takes no payments, the customer pays on the spot.')) ?></span></div></div>
+<div class="row"><label for="price_text"><?= e(t('Price')) ?></label><div><input class="textfield" id="price_text" name="price_text" maxlength="60" value="<?= e((string) ($s['price_text'] ?? '')) ?>" placeholder="<?= e(t('e.g. from 45 EUR')) ?>"><span class="help"><?= e(t('Shown as typed. Talea takes no payments, the customer pays on the spot.')) ?></span></div></div>
 </fieldset>
 <fieldset><legend><?= e(t('Appointment')) ?></legend>
 <div class="row"><label for="duration_min"><?= e(t('Duration')) ?></label><div><input class="textfield short" type="number" id="duration_min" name="duration_min" min="5" max="480" step="5" required value="<?= (int) ($s['duration_min'] ?? 30) ?>"> <?= e(t('minutes')) ?>
