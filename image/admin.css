@@ -1319,6 +1319,7 @@ form.center.small-text .btn {
 .form dialog.reauth .row { display: block; margin: 0 0 16px; padding: 0; }
 .form dialog.reauth .row > label { display: block; margin: 0 0 6px; padding: 0; }
 .form dialog.reauth .row > div { display: block; }
+.form dialog.reauth .reauth-detail { font-weight: 400; overflow-wrap: anywhere; }
 .form dialog.reauth .row .textfield { box-sizing: border-box; width: 100%; max-width: none; }
 .form dialog.reauth .row > div > * + * { margin-top: 8px; }
 .form .error-field {

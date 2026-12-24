@@ -154,7 +154,7 @@ if ($show('head_code')) $field('head_code', 'Custom code in the head', 'code', '
 <?php endif ?>
 <?php if (array_intersect($fields, Talea\Admin\SensitiveSettings::CODE) !== []): ?>
 <?php $protected = array_values(array_intersect($fields, Talea\Admin\SensitiveSettings::CODE)); ?>
-<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'analytics-proof', 'action' => 'save', 'watch' => $protected, 'unsaved' => array_values(array_intersect($protected, $proofFields ?? [])), 'title' => t('Confirm the change'), 'text' => t('These settings are especially protected.')]) ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'analytics-proof', 'action' => 'save', 'submitter' => ':not([formaction])', 'watch' => $protected, 'unsaved' => array_values(array_intersect($protected, $proofFields ?? [])), 'title' => t('Confirm the change'), 'text' => t('These settings are especially protected.')]) ?>
 <?php endif ?>
 <p class="buttons">
 	<button class="btn" type="submit"><?= e(t($connecting ? 'Connect' : 'Save settings')) ?></button>

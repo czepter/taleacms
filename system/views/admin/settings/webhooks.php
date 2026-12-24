@@ -20,7 +20,7 @@ $field('webhook_url', 'Webhook after publishing news', 'url', 'Address at Make, 
 	<label for="webhook_secret"><?= e(t('Signing secret')) ?></label>
 	<div><input class="textfield wide code" type="text" id="webhook_secret" value="<?= e($webhookSecret) ?>" readonly autocomplete="off" spellcheck="false">
 	<span class="help"><?= e(t('Every call carries the headers X-Talea-Timestamp and X-Talea-Signature (sha256=HMAC-SHA256 of “timestamp.body” with this secret). A receiver that checks the signature knows the call came from your site and was not changed. Keep the secret private.')) ?></span>
-	<button class="navigation" type="submit" formaction="<?= e($module->url('new_webhook_secret')) ?>" data-confirm="<?= e(t('Create a new secret? Receivers that check the signature will reject calls until you give them the new one.')) ?>"><?= e(t('Create a new secret')) ?></button></div>
+	<button class="navigation" type="submit" form="webhook-secret-form" formaction="<?= e($module->url('new_webhook_secret')) ?>" data-confirm="<?= e(t('Create a new secret? Receivers that check the signature will reject calls until you give them the new one.')) ?>"><?= e(t('Create a new secret')) ?></button></div>
 </div>
 <details class="advanced">
 <summary><?= e(t('How to check the signature')) ?></summary>

@@ -138,7 +138,7 @@ $role = [
 <?php endif ?>
 </details>
 <?php if (!$isSelf): ?>
-<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'user-confirm', 'error' => $errors['current_password'] ?? null, 'title' => t('Confirm the change'), 'text' => t('This action is especially protected.'),
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'user-confirm', 'error' => $errors['current_password'] ?? null, 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'),
     // the same reasons as Users::sensitiveChanges: a new password, a new e-mail address or a reset of two-factor sign-in for a person who exists, a new administrator, every section
     'rules' => ['data-reauth-grants' => $hadAccess] + ($author['user_id'] ? ['data-reauth' => 'password totp_reset email'] : [])]) ?>
 <?php endif ?>

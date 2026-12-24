@@ -337,7 +337,7 @@ final class Kernel
             \Talea\Front\Cache::clear();
             $this->changes = true;
         }
-        $action = $request->get('action');
+        $action = $request->get('action'); $app->auth()->ageRefusal($request); // a refused proof is shown by the next page only
         // site URL: older installs do not have it yet - it is written from the URL the signed-in administrator works on
         if ($app->settings()->get('site_url') === '' && $app->auth()->isAdmin()) {
             $app->settings()->set('site_url', $request->origin());

@@ -125,6 +125,8 @@ trait AuthProof
         return $typed === '' ? 'Confirm the change with your password or your passkey.' : $this->confirmPassword($typed);
     }
 
+    private string $refusedItem = '';
+
     /** How long the page that follows a refusal still opens the confirmation dialog again (seconds). */
     private const int REFUSAL_SECONDS = 120;
 
@@ -136,7 +138,8 @@ trait AuthProof
     private function noteRefusal(Request $request, string $reason): void
     {
         if ($request->post('reauth_dialog') !== '') {
-            $this->session->set('proof_refusal', ['at' => time(), 'dialog' => $request->post('reauth_dialog'), 'action' => $request->get('action'), 'reason' => $reason]);
+            // the file a restore names is remembered with it: the dialog that opens again confirms that file and no other (views/admin/reauth_dialog, "carry")
+            $this->session->set('proof_refusal', ['at' => time(), 'dialog' => $request->post('reauth_dialog'), 'action' => $request->get('action'), 'reason' => $reason, 'item' => $request->post('file')]);
         }
     }
 
@@ -153,8 +156,31 @@ trait AuthProof
             return null;
         }
         $this->session->set('proof_refusal', null);
+        $this->refusedItem = (string) ($refusal['item'] ?? '');
 
         return time() - (int) ($refusal['at'] ?? 0) < self::REFUSAL_SECONDS ? (string) ($refusal['reason'] ?? '') : null;
+    }
+
+    /**
+     * Called at the start of every admin request: a remembered refusal belongs to the page that answers it, never to a later one. The first
+     * page request after it may show it (and then uses it up); the next request, whatever page it is, forgets it. A POST does not count
+     * (a form that answers its own send shows the reason itself and uses it up the same way), and neither does a background fetch of a
+     * script (token, counts, status: the browser says `Sec-Fetch-Dest: empty` or the like); a client that sends no such header counts as a page.
+     */
+    public function ageRefusal(Request $request): void
+    {
+        $refusal = $this->session->get('proof_refusal');
+        $destination = strtolower((string) ($request->serverValues()['HTTP_SEC_FETCH_DEST'] ?? ''));
+        if (!is_array($refusal) || $request->isPost() || ($destination !== '' && !in_array($destination, ['document', 'iframe', 'frame'], true))) {
+            return;
+        }
+        $this->session->set('proof_refusal', ($refusal['armed'] ?? false) === true ? null : $refusal + ['armed' => true]);
+    }
+
+    /** The file the refusal that refusalFor() just handed out was about ('' = none): what the dialog that opens again has to confirm. */
+    public function refusalItem(): string
+    {
+        return $this->refusedItem;
     }
 
     /**

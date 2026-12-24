@@ -50,6 +50,6 @@ $error = fn (string $field): string => isset($errors[$field]) ? '<span class="er
 <p class="small-text"><?= e(t('Saving also changes the permissions of these users:')) ?> <?= e(implode(', ', array_map(fn (array $u): string => $u['name'] !== '' ? $u['name'] : $u['username'], $members))) ?></p>
 <?php endif ?>
 <?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'role-confirm', 'rules' => ['data-reauth-every' => 'modules[]'] + ($hadEverySection ? ['data-reauth-had' => '1'] : []),
-    'error' => $errors['current_password'] ?? null, 'title' => t('Confirm the change'), 'text' => t('This action is especially protected.')]) ?>
+    'error' => $errors['current_password'] ?? null, 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.')]) ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Save')) ?>"></p>
 </form>
