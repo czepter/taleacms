@@ -22,6 +22,18 @@ final class CompanyTest extends SiteTestCase
         ];
     }
 
+    /** TALEA-145: a site that never saved a country has none – the form is empty and the structured data name no country */
+    public function testAFreshSiteHasNoCountry(): void
+    {
+        $form = $this->assertPage('/admin.php?module=business', 200, 'name="company_country"', message: 'settings/company');
+        $this->assertSame(1, preg_match('/<input[^>]*name="company_country"[^>]*>/', $form->body, $input), 'the country field');
+        $this->assertStringContainsString('value=""', $input[0], 'the field is empty, not CZ');
+        $this->assertSame('', $this->site()->settingValue('company_country'), 'nothing is stored for the country');
+
+        $this->site()->clearPageCache();
+        $this->assertStringNotContainsString('addressCountry', $this->site()->client()->get('/')->body, 'the structured data of the home page name no country');
+    }
+
     public function testTheSettingsScreenOffersTheOpeningHours(): void
     {
         $this->assertPage('/admin.php?module=business', 200, 'name="company_hours"', message: 'settings/company');
@@ -106,6 +118,29 @@ final class CompanyTest extends SiteTestCase
         // the language changes and the stored names are no longer understood: Business details says so
         $this->site()->exec("UPDATE tl_settings SET value = 'en' WHERE name = 'site_language'");
         $this->assertPage('/admin.php?module=business', 200, 'does not understand the day names', message: 'unreadable hours are named');
+        $this->adminPost('/admin.php?module=settings&action=save', $this->company('Mon-Fri 8-17'), '/admin.php?module=business');
+    }
+
+    /** TALEA-145: the country can be cleared again; a chosen one – Czech included – is kept and printed like every other */
+    #[Depends('testOpeningHoursInTheSiteLanguage')]
+    public function testTheCountryCanBeClearedAndACzechOneIsKeptAndShown(): void
+    {
+        $this->adminPost('/admin.php?module=settings&action=save', ['company_country' => ''] + $this->company('Mon-Fri 8-17'), '/admin.php?module=business');
+        $this->assertSame('', $this->site()->settingValue('company_country'), 'an empty country is saved as empty');
+        $this->site()->clearPageCache();
+        $this->assertStringNotContainsString('addressCountry', $this->site()->client()->get('/')->body, 'no country in the structured data after clearing it');
+        $this->assertStringNotContainsString('London<br>', $this->site()->client()->get('/contact')->body, 'no country line in the address');
+
+        $this->adminPost('/admin.php?module=settings&action=save', ['company_country' => 'CZ'] + $this->company('Mon-Fri 8-17'), '/admin.php?module=business');
+        $this->assertSame('CZ', $this->site()->settingValue('company_country'), 'CZ is saved when it is chosen');
+        $this->site()->clearPageCache();
+        $this->assertStringContainsString('"addressCountry":"CZ"', $this->site()->client()->get('/')->body, 'CZ in the structured data');
+        $this->assertStringContainsString('SW1A 1AA London<br>CZ', $this->site()->client()->get('/contact')->body, 'the address shows CZ like any other country');
+
+        $result = $this->site()->mcpResult('update_settings', ['settings' => ['company_country' => '']]);
+        $this->assertSame([], (array) ($result['errors'] ?? []), 'a Claude connection may clear the country as well');
+        $this->assertSame('', $this->site()->settingValue('company_country'));
+
         $this->adminPost('/admin.php?module=settings&action=save', $this->company('Mon-Fri 8-17'), '/admin.php?module=business');
     }
 }

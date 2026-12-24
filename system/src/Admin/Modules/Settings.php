@@ -72,7 +72,7 @@ class Settings extends Module
         'redirects' => ['redirect_auto' => 'flag', 'redirect_auto_threshold' => 'number:50:100'],
         'company' => [
             'company_name' => 'text', 'company_type' => 'choice:' . self::COMPANY_TYPES, 'company_id' => 'pattern:/^((?=.*\d)[A-Za-z0-9 .\/-]{1,24})?$/', 'company_register' => 'text', 'company_representative' => 'text', 'company_vat_id' => 'pattern:/^([A-Z]{2}[A-Z0-9]{6,12})?$/',
-            'company_street' => 'text', 'company_city' => 'text', 'company_postcode' => 'pattern:/^[A-Z0-9 -]{0,10}$/i', 'company_country' => 'pattern:/^[A-Z]{2}$/',
+            'company_street' => 'text', 'company_city' => 'text', 'company_postcode' => 'pattern:/^[A-Z0-9 -]{0,10}$/i', 'company_country' => 'pattern:/^([A-Z]{2})?$/',
             'company_phone' => 'pattern:/^[+()\d\s\/.-]{0,30}$/', 'company_email' => 'email', 'company_hours' => 'hours', 'company_map' => 'url', 'company_gps' => 'pattern:/^(-?\d{1,2}(\.\d+)?,\s*-?\d{1,3}(\.\d+)?)?$/',
         ],
         // who can see the site (docs/specs/settings-ux.md 5.1); the host names of a site are managed through Modules\Sites

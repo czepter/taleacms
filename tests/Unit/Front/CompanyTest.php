@@ -68,4 +68,52 @@ final class CompanyTest extends TestCase
         $this->assertSame([true, true, true, true], $links(['@type' => 'Organization'] + $person), 'CollectionSchema: an organisation hires, employs, has branches and provides');
         $this->assertSame([false, false, false, true], $links($person), 'CollectionSchema: a person has no job postings, worksFor or parentOrganization – but still provides a service');
     }
+
+    /** @param array<string, string> $values */
+    private function settings(array $values): \Talea\Core\Settings
+    {
+        $settings = (new \ReflectionClass(\Talea\Core\Settings::class))->newInstanceWithoutConstructor();
+        (new \ReflectionProperty(\Talea\Core\Settings::class, 'values'))->setValue($settings, $values);
+
+        return $settings;
+    }
+
+    /** TALEA-145: without an entry the company has no country – not the Czech Republic */
+    public function testWithoutAnEntryTheCompanyHasNoCountry(): void
+    {
+        $settings = $this->settings([]);
+        $this->assertSame('', \Talea\Core\Settings::DEFAULTS['company_country'], 'the default is empty');
+        $this->assertSame('', $settings->get('company_country'), 'a site that never saved the company details has no country');
+        $this->assertSame([], \Talea\Front\Company::address($settings), 'no country in the address lines');
+
+        $node = \Talea\Front\Company::schema($settings, 'https://example.com/', fn (string $u): string => $u);
+        $this->assertArrayNotHasKey('address', $node, 'a PostalAddress without any entry is left out');
+
+        $withStreet = \Talea\Front\Company::schema($this->settings(['company_street' => '12 Long Street', 'company_city' => 'London']), 'https://example.com/', fn (string $u): string => $u);
+        $this->assertSame(['@type' => 'PostalAddress', 'streetAddress' => '12 Long Street', 'addressLocality' => 'London'], $withStreet['address'], 'the structured data name no country');
+    }
+
+    /** TALEA-145: a country somebody chose is kept and shown like every other one – Czech included */
+    public function testAChosenCountryIsShownLikeAnyOther(): void
+    {
+        foreach (['CZ', 'DE', 'GB'] as $country) {
+            $settings = $this->settings(['company_street' => 'Street 1', 'company_postcode' => '11000', 'company_city' => 'Town', 'company_country' => $country]);
+            $this->assertSame(['Street 1', '11000 Town', $country], \Talea\Front\Company::address($settings), $country . ' in the address lines');
+            $node = \Talea\Front\Company::schema($settings, 'https://example.com/', fn (string $u): string => $u);
+            $this->assertSame($country, $node['address']['addressCountry'], $country . ' in the structured data');
+        }
+    }
+
+    /** TALEA-145: the form (and MCP) may save an empty country, so the field can be cleared again */
+    public function testTheCountryFieldAcceptsAnEmptyValue(): void
+    {
+        $fields = (new \ReflectionClassConstant(\Talea\Admin\Modules\Settings::class, 'FIELDS'))->getValue();
+        $type = $fields['company']['company_country'];
+        $this->assertSame('', \Talea\Admin\SettingValues::sanitize($type, '', false), 'empty is saved as empty');
+        $this->assertSame('CZ', \Talea\Admin\SettingValues::sanitize($type, 'CZ', false), 'CZ is saved when chosen');
+        $this->assertSame('DE', \Talea\Admin\SettingValues::sanitize($type, 'DE', false));
+        $this->assertNull(\Talea\Admin\SettingValues::sanitize($type, 'Germany', false), 'a name is not a code');
+        $this->assertNull(\Talea\Admin\SettingValues::sanitize($type, 'D', false), 'one letter is not a code');
+        $this->assertNull(\Talea\Admin\SettingValues::sanitize($type, 'de', false), 'lower case stays refused, as before');
+    }
 }

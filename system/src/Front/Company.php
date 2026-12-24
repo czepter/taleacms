@@ -68,13 +68,13 @@ final class Company
         'pl' => 'zamkniete|nieczynne', 'sk' => 'zatvorene|zavrete',
     ];
 
-    /** Address in lines (street; postcode and city; country, only when it is not Czech). @return list<string> */
+    /** Address in lines (street; postcode and city; country, when there is one). @return list<string> */
     public static function address(Settings $s): array
     {
         return array_values(array_filter([
             $s->get('company_street'),
             trim($s->get('company_postcode') . ' ' . $s->get('company_city')),
-            $s->get('company_country') !== '' && $s->get('company_country') !== 'CZ' ? $s->get('company_country') : '',
+            $s->get('company_country'),
         ], fn (string $r): bool => $r !== ''));
     }
 
