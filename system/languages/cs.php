@@ -827,7 +827,6 @@ return [
     'Enlarge photo: %s' => 'Zvětšit fotku: %s',
     'Enquiries' => 'Poptávky',
     'Enquiries and retention' => 'Poptávky a doba uchování',
-    'Enquiries contain personal data – they should not be kept longer than necessary. 0 = keep forever.' => 'Poptávky obsahují osobní údaje – nemají ležet déle, než je potřeba. 0 = nemazat.',
     'Enquiries deleted: %d.' => 'Smazáno poptávek: %d.',
     'Enquiries older than the given number of months will be permanently deleted right away – including attachments. Save anyway?' => 'Poptávky starší než zadaný počet měsíců se hned natrvalo smažou – i s přílohami. Opravdu uložit?',
     'Enquiries resolved: %d.' => 'Vyřízeno poptávek: %d.',

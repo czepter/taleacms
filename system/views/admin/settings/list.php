@@ -21,7 +21,6 @@
  * @var string $service  the analytics tab: '' = overview, 'connect' = the wizard's first step, else a page or service (Admin\AnalyticsServices)
  * @var bool $connecting  the analytics tab: a service's page as the wizard's second step
  * @var bool $connected  the analytics tab: the wizard's last step
- * @var array{0: string, 1: int}|null $retentionSuggestion  the enquiries tab: [country, months] job applications are usually kept there
  */
 use Talea\Admin\Modules\Settings;
 
