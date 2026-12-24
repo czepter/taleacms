@@ -14,7 +14,7 @@
 <form method="post" action="<?= e($module->url('backup_create')) ?>"><?= $csrf ?><p><button class="btn" type="submit"><?= e(t('Create backup now')) ?></button></p></form>
 <?php if ($backups !== []): ?>
 <form method="post" action="<?= e($module->url('backup_restore')) ?>"><?= $csrf ?>
-<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'restore-proof', 'watch' => [], 'submitter' => '[data-reauth-submit]', 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'), 'button' => t('Restore')]) ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'restore-proof', 'watch' => [], 'submitter' => '[data-reauth-submit]', 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'), 'button' => t('Restore'), 'carry' => ['name' => 'file', 'allowed' => array_column($backups, 'file')]]) ?>
 <div class="tab-wrap"><table class="listing">
 <thead><tr><th scope="col"><?= e(t('File')) ?></th><th scope="col"><?= e(t('Created')) ?></th><th scope="col"><?= e(t('Size')) ?></th><th scope="col"><?= e(t('Actions')) ?></th></tr></thead>
 <tbody>

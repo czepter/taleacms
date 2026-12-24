@@ -71,6 +71,11 @@
 	// the page of a browser without scripts) is shown as a modal, with the focus in the field.
 	var reauthChanged = function (field) {
 		if (field.type === 'checkbox' || field.type === 'radio') { return field.checked !== field.defaultChecked; }
+		if (field.tagName === 'SELECT' && !field.multiple) {
+			// a list that names no default option shows its first one: that is what the page was printed with
+			var was = Array.prototype.findIndex.call(field.options, function (o) { return o.defaultSelected; });
+			return field.selectedIndex !== (was < 0 ? 0 : was);
+		}
 		if (field.tagName === 'SELECT') { return Array.prototype.some.call(field.options, function (o) { return o.selected !== o.defaultSelected; }); }
 		return field.value !== field.defaultValue;
 	};
@@ -105,16 +110,18 @@
 		var input = d.querySelector('[data-reauth-input]');
 		if (input) { input.focus(); }
 	});
+	// Enter in the password field confirms with the button of the dialog – never with the default button of the form, which is the
+	// first submit button in the document (a "Save settings" button, or the Restore button of the first backup)
+	document.addEventListener('keydown', function (e) {
+		if (e.key !== 'Enter' || !e.target.matches || !e.target.matches('dialog.reauth [data-reauth-input]')) { return; }
+		var proceed = e.target.closest('dialog').querySelector('button[type="submit"]');
+		if (proceed) { e.preventDefault(); proceed.click(); }
+	});
 	document.addEventListener('submit', function (e) {
+		if (e.defaultPrevented) { return; } // another question (data-confirm) comes first and sends the form again when it is answered
 		var dialog = e.target.querySelector('dialog.reauth');
 		var password = dialog && dialog.querySelector('[data-reauth-input]');
 		if (!password) { return; }
-		// the confirmed submit from inside the dialog: the pressed button of the form is sent along
-		if (e.submitter && dialog.contains(e.submitter) && dialog.pressed && dialog.pressed.name) {
-			var hidden = document.createElement('input');
-			hidden.type = 'hidden'; hidden.name = dialog.pressed.name; hidden.value = dialog.pressed.value;
-			e.target.appendChild(hidden);
-		}
 		// confirmed with a passkey already (image/passkeys.js): nothing to type
 		if (e.target.elements.passkey_confirmed) { return; }
 		var fresh = Number(dialog.getAttribute('data-fresh') || 0);
@@ -129,7 +136,14 @@
 			password.reportValidity();
 			password.addEventListener('input', function () { password.required = false; }, { once: true });
 		}
-		if (!e.submitter || !dialog.contains(e.submitter)) { dialog.pressed = e.submitter || null; }
+		// the button of the dialog sends what the pressed button would have sent: its own action and its name and value (the file to restore)
+		if (!e.submitter || !dialog.contains(e.submitter)) {
+			var proceed = dialog.querySelector('button[type="submit"]'), pressed = e.submitter || null;
+			['formaction', 'name', 'value'].forEach(function (a) {
+				var has = pressed && pressed.hasAttribute(a) && (a !== 'value' || pressed.hasAttribute('name')); // a value alone is sent by nobody
+				if (proceed && has) { proceed.setAttribute(a, pressed.getAttribute(a)); } else if (proceed) { proceed.removeAttribute(a); }
+			});
+		}
 		var value = dialog.querySelector('[data-reauth-value]'), names = reauthWords(dialog, 'data-reauth'), field = names.length ? e.target.elements[names[0]] : null;
 		if (value && field) { value.textContent = field.value; }
 		if (!dialog.open) { dialog.showModal(); }

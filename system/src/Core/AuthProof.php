@@ -125,6 +125,8 @@ trait AuthProof
         return $typed === '' ? 'Confirm the change with your password or your passkey.' : $this->confirmPassword($typed);
     }
 
+    private string $refusedItem = '';
+
     /** How long the page that follows a refusal still opens the confirmation dialog again (seconds). */
     private const int REFUSAL_SECONDS = 120;
 
@@ -136,7 +138,8 @@ trait AuthProof
     private function noteRefusal(Request $request, string $reason): void
     {
         if ($request->post('reauth_dialog') !== '') {
-            $this->session->set('proof_refusal', ['at' => time(), 'dialog' => $request->post('reauth_dialog'), 'action' => $request->get('action'), 'reason' => $reason]);
+            // the file a restore names is remembered with it: the dialog that opens again confirms that file and no other (views/admin/reauth_dialog, "carry")
+            $this->session->set('proof_refusal', ['at' => time(), 'dialog' => $request->post('reauth_dialog'), 'action' => $request->get('action'), 'reason' => $reason, 'item' => $request->post('file')]);
         }
     }
 
@@ -153,8 +156,15 @@ trait AuthProof
             return null;
         }
         $this->session->set('proof_refusal', null);
+        $this->refusedItem = (string) ($refusal['item'] ?? '');
 
         return time() - (int) ($refusal['at'] ?? 0) < self::REFUSAL_SECONDS ? (string) ($refusal['reason'] ?? '') : null;
+    }
+
+    /** The file the refusal that refusalFor() just handed out was about ('' = none): what the dialog that opens again has to confirm. */
+    public function refusalItem(): string
+    {
+        return $this->refusedItem;
     }
 
     /**

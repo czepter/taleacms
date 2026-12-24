@@ -1,7 +1,7 @@
 // Talea – the confirmation dialog of protected changes, in Chrome (run by tests/Browser/BrowserWalkTest.php::testProtectedChangesAskInADialog,
 // TALEA-148). The server decides alone; this walk is about the dialog: it opens when the form is sent and only then, it never leads into a
 // dead end after a wrong password, nothing the person chose is lost by opening it, and a browser without scripts can still confirm.
-// Env: BASE, PASSWORD, CHROME, NODE_PATH, MODE (settings | sites | users), ARCHIVE (a file to choose, MODE=sites), SHOTS (a folder for screenshots).
+// Env: BASE, PASSWORD, CHROME, NODE_PATH, MODE (settings | sites | users | actions), ARCHIVE (a file to choose, MODE=sites), SHOTS (a folder for screenshots).
 // Fails on any script or console error.
 import { createRequire } from 'node:module';
 
@@ -248,8 +248,182 @@ async function users() {
   await page.context().close();
 }
 
+async function actions() {
+  const BACKUPS = '/admin.php?module=settings&tab=backups';
+  const HOOKS = '/admin.php?module=settings&tab=webhooks';
+  const ask = (page) => page.locator('dialog.confirmation:not(.reauth)[open]');
+  const proofOpen = (page, id) => page.locator(`#${id}-dialog`).evaluate((d) => d.open && d.matches(':modal'));
+  const focusInField = (page, id) => page.locator(`#${id}-password`).evaluate((f) => document.activeElement === f);
+  const restoreButton = (page, n) => page.locator('button[data-confirm][name="file"]:has-text("Restore")').nth(n);
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const typeHost = async (page, value) => { await page.evaluate(() => { document.querySelector('#backup_host').closest('details').open = true; }); await page.fill('#backup_host', value); };
+
+  // ---- restoring a backup
+  {
+    const page = await open({ stale: true });
+    await visit(page, BACKUPS);
+    for (let i = 0; i < 2; i += 1) { // two backups: the second row is the one that must be restored, never the first
+      await Promise.all([page.waitForNavigation(), page.locator('button:has-text("Create backup now")').click()]);
+      await pause(1100);
+    }
+    await visit(page, BACKUPS);
+    await typeHost(page, 'unsaved.example'); // a protected setting typed and not saved: a restore must never save it
+    const file = await restoreButton(page, 1).getAttribute('value');
+    const buttons = await page.locator('button[data-confirm][name="file"]:has-text("Restore")').count();
+    check(buttons >= 2 && file !== null, 'two backups are listed');
+
+    // the question first, then the dialog
+    await restoreButton(page, 1).click();
+    check(await ask(page).count() === 1 && !(await page.locator('#restore-proof-dialog').evaluate((d) => d.open)), 'Restore: the question comes first, the dialog not yet');
+    await ask(page).locator('[data-yes]').click();
+    check(await proofOpen(page, 'restore-proof'), 'Restore: then the dialog opens');
+    check(await focusInField(page, 'restore-proof'), 'Restore: with the focus in the password field');
+    check((await page.locator('#restore-proof-dialog h2').innerText()) === 'Confirm the action', 'Restore: the title');
+    check((await page.locator('#restore-proof-dialog .reauth-text').innerText()) === 'This action is especially protected.', 'Restore: the text');
+    check((await page.locator('#restore-proof-dialog button.btn').innerText()) === 'Restore', 'Restore: the button says what it does');
+    await shot(page, 'restore-open');
+    const url = page.url();
+    await page.keyboard.press('Escape');
+    check(!(await proofOpen(page, 'restore-proof').catch(() => false)) && page.url() === url, 'Esc: nothing happens');
+    check(await page.inputValue('#backup_host') === 'unsaved.example', 'Esc: what was typed stays');
+
+    // a wrong password: Enter in the field sends the restore, not "Save settings"
+    await restoreButton(page, 1).click();
+    await ask(page).locator('[data-yes]').click();
+    await page.fill('#restore-proof-password', 'not-the-password');
+    await Promise.all([page.waitForNavigation(), page.press('#restore-proof-password', 'Enter')]);
+    const body = await page.locator('body').innerText();
+    check(body.includes('Nothing was restored') && !body.includes('Settings saved'), 'wrong password: the answer is about the restore');
+    check(await proofOpen(page, 'restore-proof'), 'wrong password: the dialog is open again after the load');
+    check(await focusInField(page, 'restore-proof'), 'wrong password: with the focus in the field');
+    check((await page.locator('#restore-proof-dialog .error-field').innerText()) === 'The password is not correct.', 'wrong password: the reason is at the field');
+    check((await page.locator('#restore-proof-dialog').innerText()).includes(file), 'wrong password: the dialog names the file');
+    check(await page.inputValue('#backup_host') === '', 'wrong password: no setting was saved on the way');
+    await shot(page, 'restore-wrong');
+    await page.keyboard.press('Escape');
+    check(await page.locator('#settings-proof-dialog').evaluate((d) => !d.open), 'wrong password: the dialog of the settings stays shut');
+
+    // asking again by the button works, and so does confirming the refused one with the right password
+    await restoreButton(page, 1).click();
+    await ask(page).locator('[data-yes]').click();
+    check(await proofOpen(page, 'restore-proof'), 'after Esc the next click asks again');
+    await page.fill('#restore-proof-password', PASSWORD);
+    await Promise.all([page.waitForNavigation(), page.press('#restore-proof-password', 'Enter')]);
+    const restored = await page.locator('body').innerText();
+    check(restored.includes('The database has been restored') && restored.includes('The state before the restore is saved'), 'the right password restores (after a safety backup)');
+    check(await page.locator('#restore-proof-dialog').evaluate((d) => !d.open), 'and the dialog stays shut');
+    await page.context().close();
+  }
+
+  // ---- the other buttons of the form do not ask; "Save settings" asks as before
+  {
+    const page = await open({ stale: true });
+    await visit(page, BACKUPS);
+    // nothing changed: a list that names no default option shows its first one, and that is no change
+    await Promise.all([page.waitForNavigation(), page.locator('p.buttons input.btn[type="submit"]').click()]);
+    check(await page.locator('dialog[open]').count() === 0 && (await page.locator('body').innerText()).includes('Settings saved'), '"Save settings" with nothing changed asks nothing');
+    await typeHost(page, 'typed.example');
+    await page.locator('p.buttons input.btn[type="submit"]').click();
+    check(await proofOpen(page, 'settings-proof'), '"Save settings" asks in the dialog of the settings');
+    await shot(page, 'restore-save');
+    await page.keyboard.press('Escape');
+    const download = page.waitForEvent('download', { timeout: 5000 }).catch(() => null);
+    await page.locator('button:has-text("Download"):not(:has-text("media"))').first().click();
+    check(await page.locator('#restore-proof-dialog').evaluate((d) => !d.open) && await page.locator('#settings-proof-dialog').evaluate((d) => !d.open), 'Download does not ask');
+    await download;
+    await visit(page, BACKUPS); // a download keeps the form busy for a while (image/admin.js): the next button is a fresh page
+    await Promise.all([page.waitForNavigation(), page.locator('button:has-text("Create backup now")').click()]);
+    check(await page.locator('dialog[open]').count() === 0, '"Create backup now" does not ask');
+    await page.context().close();
+  }
+
+  // ---- phone and dark, from the keyboard
+  for (const [name, options] of [['phone', { viewport: { width: 390, height: 800 } }], ['dark', { colorScheme: 'dark' }]]) {
+    const page = await open({ stale: true, ...options });
+    await visit(page, BACKUPS);
+    await restoreButton(page, 0).focus();
+    await page.keyboard.press('Enter');
+    await ask(page).locator('[data-yes]').focus();
+    await page.keyboard.press('Enter');
+    check(await proofOpen(page, 'restore-proof') && await focusInField(page, 'restore-proof'), `${name}: from the keyboard the dialog opens with the focus in the field`);
+    const box = await page.locator('#restore-proof-dialog').boundingBox();
+    check(box !== null && box.x >= 0 && box.x + box.width <= (options.viewport?.width ?? 1280), `${name}: the dialog fits the width of the window`);
+    await shot(page, `restore-${name}`);
+    await page.context().close();
+  }
+
+  // ---- without scripts the field sits on the page and one send restores that backup
+  {
+    const page = await open({ stale: true, javaScript: false });
+    await visit(page, BACKUPS);
+    check(await page.locator('#restore-proof-plain-password').count() === 1, 'without scripts the password field is on the page');
+    await page.fill('#restore-proof-plain-password', PASSWORD);
+    await Promise.all([page.waitForNavigation(), restoreButton(page, 0).click()]);
+    check((await page.locator('body').innerText()).includes('The database has been restored'), 'without scripts the password restores the backup');
+    await page.context().close();
+  }
+
+  // ---- the signing secret of the webhooks
+  {
+    const page = await open({ stale: true });
+    await visit(page, HOOKS);
+    await page.fill('#webhook_url', 'https://unsaved.example/hook');
+    const secret = await page.inputValue('#webhook_secret');
+    const button = page.locator('button[data-confirm]:has-text("Create a new secret")');
+    await button.click();
+    check(await ask(page).count() === 1 && !(await page.locator('#webhook-secret-proof-dialog').evaluate((d) => d.open)), 'Secret: the question comes first');
+    await ask(page).locator('[data-yes]').click();
+    check(await proofOpen(page, 'webhook-secret-proof') && await focusInField(page, 'webhook-secret-proof'), 'Secret: then the dialog opens with the focus in the field');
+    check((await page.locator('#webhook-secret-proof-dialog h2').innerText()) === 'Confirm the action', 'Secret: the title');
+    await page.keyboard.press('Escape');
+    check(await page.inputValue('#webhook_secret') === secret && await page.inputValue('#webhook_url') === 'https://unsaved.example/hook', 'Esc: nothing happens, what was typed stays');
+
+    await button.click();
+    await ask(page).locator('[data-yes]').click();
+    await page.fill('#webhook-secret-proof-password', 'not-the-password');
+    await Promise.all([page.waitForNavigation(), page.press('#webhook-secret-proof-password', 'Enter')]);
+    check((await page.locator('body').innerText()).includes('The secret was not changed') && await page.inputValue('#webhook_secret') === secret, 'wrong password: the secret stays and the page says so');
+    check(await proofOpen(page, 'webhook-secret-proof') && await focusInField(page, 'webhook-secret-proof'), 'wrong password: the dialog is open again with the focus in the field');
+    check((await page.locator('#webhook-secret-proof-dialog .error-field').innerText()) === 'The password is not correct.', 'wrong password: the reason is at the field');
+    check(await page.inputValue('#webhook_url') === '', 'wrong password: no setting was saved on the way');
+    await page.fill('#webhook-secret-proof-password', PASSWORD);
+    await Promise.all([page.waitForNavigation(), page.press('#webhook-secret-proof-password', 'Enter')]);
+    check(await page.inputValue('#webhook_secret') !== secret && (await page.locator('body').innerText()).includes('A new secret has been created'), 'the right password renews the secret');
+    await shot(page, 'secret-done');
+    await page.context().close();
+  }
+  {
+    const page = await open({ stale: true });
+    await visit(page, HOOKS);
+    await page.fill('#webhook_url', 'https://typed.example/hook');
+    await page.locator('p.buttons input.btn[type="submit"]').click();
+    check(await proofOpen(page, 'settings-proof'), '"Save settings" asks in the dialog of the settings');
+    await page.context().close();
+  }
+  {
+    const page = await open({ stale: true, javaScript: false });
+    await visit(page, HOOKS);
+    const secret = await page.inputValue('#webhook_secret');
+    await page.fill('#webhook-secret-proof-plain-password', PASSWORD);
+    await Promise.all([page.waitForNavigation(), page.locator('button[data-confirm]:has-text("Create a new secret")').click()]);
+    check(await page.inputValue('#webhook_secret') !== secret, 'without scripts the password renews the secret');
+    await page.context().close();
+  }
+  {
+    // a sign-in with the password just now is not asked, the question stays
+    const page = await open();
+    await visit(page, HOOKS);
+    const secret = await page.inputValue('#webhook_secret');
+    await page.locator('button[data-confirm]:has-text("Create a new secret")').click();
+    await ask(page).locator('[data-yes]').click();
+    await page.waitForLoadState('networkidle');
+    check(await page.inputValue('#webhook_secret') !== secret, 'someone who just signed in is not asked');
+    await page.context().close();
+  }
+}
+
 try {
-  await ({ settings, sites, users }[MODE] ?? settings)();
+  await ({ settings, sites, users, actions }[MODE] ?? settings)();
 } catch (e) {
   failures.push(`the walk stopped: ${e.message.split('\n').slice(0, 4).join(' ')}`);
 } finally {

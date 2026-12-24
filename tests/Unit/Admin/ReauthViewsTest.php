@@ -19,7 +19,7 @@ final class ReauthViewsTest extends TestCase
     private const array DIALOG_PAGES = [
         'connectors/list.php', 'transfer/list.php', 'transfer/preview.php', 'transfer/source-preview.php', 'transfer/talea.php', 'transfer/web.php',
         'owners/import.php', 'sites/form.php', 'sites/files.php', 'roles/form.php', 'users/form.php', 'pages/form.php',
-        'settings/list.php', 'settings/general.php', 'settings/analytics.php',
+        'settings/list.php', 'settings/general.php', 'settings/analytics.php', 'settings/backups_restore.php', 'settings/webhooks_secret.php',
     ];
 
     public function testTheFixedPasswordFieldIsOnlyWhereThePersonConfirmsTheirOwnAccount(): void
@@ -42,6 +42,18 @@ final class ReauthViewsTest extends TestCase
             $this->assertStringNotContainsString('name="current_password"', $source, $page . ' has no password field of its own');
             preg_match_all("/'admin\\/reauth_dialog', \\[[^\\n]*?'id' => ([^,]+),/", $source, $ids);
             $this->assertSame(count($ids[1]), count(array_unique($ids[1])), $page . ': every dialog has an id of its own');
+        }
+    }
+
+    /** Restoring a backup and renewing the webhook secret ask for the proof: their buttons send a form of their own, never the settings form. */
+    public function testTheButtonsThatNeedTheProofSendTheFormOfTheirOwnDialog(): void
+    {
+        $backups = (string) file_get_contents(self::VIEWS . '/settings/backups.php');
+        $this->assertMatchesRegularExpression('/<button[^\n]*form="restore-form"[^\n]*restore_backup/', $backups);
+        $webhooks = (string) file_get_contents(self::VIEWS . '/settings/webhooks.php');
+        $this->assertMatchesRegularExpression('/<button[^\n]*form="webhook-secret-form"[^\n]*new_webhook_secret/', $webhooks);
+        foreach (['settings/list.php', 'settings/general.php', 'settings/analytics.php'] as $page) {
+            $this->assertStringContainsString("'submitter' => ':not([formaction])'", (string) file_get_contents(self::VIEWS . '/' . $page), $page . ': the settings dialog asks for Save only, never for another action of the form');
         }
     }
 

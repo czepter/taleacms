@@ -304,6 +304,8 @@ final class ClientFilesTest extends SiteTestCase
         $again = $stale->get('/admin.php?module=sites&action=files', $this->host())->body;
         $this->assertMatchesRegularExpression('/<dialog class="confirmation reauth" id="restore-proof-dialog"[^>]* open /', $again, 'the refused restore opens its dialog');
         $this->assertDoesNotMatchRegularExpression('/id="export-proof-dialog"[^>]* open /', $again);
+        $this->assertMatchesRegularExpression('/<p class="reauth-detail"><code>' . preg_quote($backup, '/') . '<\/code><\/p>/', $again, 'the dialog names the file');
+        $this->assertMatchesRegularExpression('/<button class="btn" type="submit" name="file" value="' . preg_quote($backup, '/') . '">Restore<\/button>/', $again, 'and its button restores that file and no other');
         $this->assertStringContainsString('<span class="error-field" role="alert">Confirm the change with your password or your passkey.</span>', $again, 'the reason stands at the field');
         $this->assertStringContainsString('data-reauth-submit', $again, 'only the restore buttons ask, a download does not');
 

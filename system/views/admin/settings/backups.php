@@ -50,6 +50,8 @@ $field('backup_region', 'Region (S3 only)', 'text', 'For example eu-central-1. F
 <p class="help"><?= e(t('This install has several sites: a restore puts back every site of the install, not only this one.')) ?></p>
 <?php endif ?>
 <?php if ($backups !== []): ?>
+<?php /* the Restore buttons send the form of views/admin/settings/backups_restore.php (its own dialog); a disabled first button keeps Enter in its password field from picking the first backup */ ?>
+<button type="submit" form="restore-form" class="default-sending" tabindex="-1" aria-hidden="true" disabled><?= e(t('Restore')) ?></button>
 <div class="tab-wrap">
 <table class="listing">
 <thead><tr><th scope="col"><?= e(t('File')) ?></th><th scope="col"><?= e(t('Created')) ?></th><th scope="col"><?= e(t('Size')) ?></th><th scope="col"><?= e(t('Actions')) ?></th></tr></thead>
@@ -59,7 +61,7 @@ $field('backup_region', 'Region (S3 only)', 'text', 'For example eu-central-1. F
 	<td><?= e($z['file']) ?></td>
 	<td class="number"><?= e(format_date((new DateTimeImmutable())->setTimestamp((int) $z['time']), true)) ?></td>
 	<td class="number"><?= format_count($z['size'] / 1024) ?> kB</td>
-	<td class="actions"><button class="navigation" type="submit" formaction="<?= e($module->url('download_backup')) ?>" name="file" value="<?= e($z['file']) ?>"><?= e(t('Download')) ?></button> · <button class="navigation" type="submit" formaction="<?= e($module->url('restore_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(Talea\Core\RestoreGuard::confirmText(Talea\Core\RestoreGuard::lostSince($app->db(), (int) $z['time']), (int) $z['time'])) ?>"><?= e(t('Restore')) ?></button> · <button class="navigation danger" type="submit" formaction="<?= e($module->url('delete_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Delete backup?')) ?>"><?= e(t('Delete')) ?></button></td>
+	<td class="actions"><button class="navigation" type="submit" formaction="<?= e($module->url('download_backup')) ?>" name="file" value="<?= e($z['file']) ?>"><?= e(t('Download')) ?></button> · <button class="navigation" type="submit" form="restore-form" formaction="<?= e($module->url('restore_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(Talea\Core\RestoreGuard::confirmText(Talea\Core\RestoreGuard::lostSince($app->db(), (int) $z['time']), (int) $z['time'])) ?>"><?= e(t('Restore')) ?></button> · <button class="navigation danger" type="submit" formaction="<?= e($module->url('delete_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Delete backup?')) ?>"><?= e(t('Delete')) ?></button></td>
 </tr>
 <?php endforeach ?>
 </tbody>

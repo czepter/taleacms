@@ -262,6 +262,22 @@ final class BrowserWalkTest extends TestCase
         }
     }
 
+    /** Restoring a backup and renewing the webhook secret, two buttons of the settings forms, confirm in a dialog of their own (TALEA-148). */
+    public function testRestoreAndNewWebhookSecretAskInADialogOfTheirOwn(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en']);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            $this->reauthWalk($site, $chrome, $modules, 'actions');
+        } finally {
+            $site->close();
+        }
+    }
+
     /** The user form asks only for what the server would ask for (new password, e-mail, 2FA reset, administrator, every section). */
     public function testTheUserFormAsksForProofOnlyWhereTheServerDoes(): void
     {

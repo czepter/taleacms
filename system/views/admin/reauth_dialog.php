@@ -22,12 +22,24 @@
  * @var string|null $action  the action of the form this dialog belongs to, when a form has buttons for other actions (see Auth::refusalFor)
  * @var string|null $submitter  a CSS selector: only the buttons that match it ask (a form with other buttons, such as a download)
  * @var array<string, string>|null $rules  further rules of when to ask, as data attributes of the dialog (image/admin-forms.js)
+ * @var array{name: string, allowed: list<string>}|null $carry  a form whose buttons name what they act on (the file of a restore): when the dialog comes back
+ *     open after a refusal, the button that confirms names the file that was refused – only if it is one of $allowed – and the dialog
+ *     says which; a file that cannot be carried on safely brings no open dialog, only the message of the refusal
  */
 $fresh = $app->auth()->freshSeconds();
 // why the last attempt was refused: the reason that came with the call (a form shown again in the same request) or the one the server
 // remembered for this dialog (the page that follows a refusal). A wrong password reads the same everywhere in the dialog: short, at the field.
 $reason = ($error ?? null) ?? $app->auth()->refusalFor($id, $action ?? '') ?? '';
 $error = $reason === '' ? null : ($reason === 'The current password is not correct.' ? t('The password is not correct.') : t($reason));
+$carried = null;
+if ($error !== null && !empty($carry)) {
+    $item = $app->auth()->refusalItem();
+    if (in_array($item, $carry['allowed'], true)) {
+        $carried = $item;
+    } else {
+        $error = null; // which file it was cannot be told for sure: no open dialog, the next click on the button asks again
+    }
+}
 $attributes = isset($watch) ? ['data-reauth' => implode(' ', $watch)] : []; // no list at all: only the rules below decide
 if (!empty($unsaved)) {
     $attributes['data-reauth-unsaved'] = implode(' ', $unsaved);
@@ -46,8 +58,11 @@ if ($fresh > 0) {
 	<input type="hidden" name="reauth_dialog" value="<?= e($id) ?>">
 	<h2 id="<?= e($id) ?>-title"><?= e($title) ?></h2>
 	<p class="reauth-text" id="<?= e($id) ?>-text"><?= e($text) ?></p>
+<?php if ($carried !== null): ?>
+	<p class="reauth-detail"><code><?= e($carried) ?></code></p>
+<?php endif ?>
 	<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => $id, 'error' => $error]) ?>
-	<div><button class="btn" type="submit"><?= e($button ?? t('Save')) ?></button> <button class="navigation" type="button" commandfor="<?= e($id) ?>-dialog" command="close"><?= e(t('Cancel')) ?></button></div>
+	<div><button class="btn" type="submit"<?= $carried !== null ? ' name="' . e($carry['name']) . '" value="' . e($carried) . '"' : '' ?>><?= e($button ?? t('Save')) ?></button> <button class="navigation" type="button" commandfor="<?= e($id) ?>-dialog" command="close"><?= e(t('Cancel')) ?></button></div>
 </dialog>
 <?php if ($error === null): ?>
 <noscript><?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => $id . '-plain', 'error' => null]) ?></noscript>
