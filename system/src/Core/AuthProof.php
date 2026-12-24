@@ -161,6 +161,20 @@ trait AuthProof
         return time() - (int) ($refusal['at'] ?? 0) < self::REFUSAL_SECONDS ? (string) ($refusal['reason'] ?? '') : null;
     }
 
+    /**
+     * Called at the start of every admin request: a remembered refusal belongs to the page that answers it, never to a later one. The first
+     * page request after it may show it (and then uses it up); the next request, whatever page it is, forgets it. A POST does not count
+     * (a form that answers its own send shows the reason itself and uses it up the same way).
+     */
+    public function ageRefusal(Request $request): void
+    {
+        $refusal = $this->session->get('proof_refusal');
+        if (!is_array($refusal) || $request->isPost()) {
+            return;
+        }
+        $this->session->set('proof_refusal', ($refusal['armed'] ?? false) === true ? null : $refusal + ['armed' => true]);
+    }
+
     /** The file the refusal that refusalFor() just handed out was about ('' = none): what the dialog that opens again has to confirm. */
     public function refusalItem(): string
     {

@@ -29,7 +29,8 @@
 $fresh = $app->auth()->freshSeconds();
 // why the last attempt was refused: the reason that came with the call (a form shown again in the same request) or the one the server
 // remembered for this dialog (the page that follows a refusal). A wrong password reads the same everywhere in the dialog: short, at the field.
-$reason = ($error ?? null) ?? $app->auth()->refusalFor($id, $action ?? '') ?? '';
+$remembered = $app->auth()->refusalFor($id, $action ?? ''); // always asked, so that what the server remembered is used up here even when the page brings the reason itself
+$reason = ($error ?? null) ?? $remembered ?? '';
 $error = $reason === '' ? null : ($reason === 'The current password is not correct.' ? t('The password is not correct.') : t($reason));
 $carried = null;
 if ($error !== null && !empty($carry)) {

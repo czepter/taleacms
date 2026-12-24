@@ -278,6 +278,22 @@ final class BrowserWalkTest extends TestCase
         }
     }
 
+    /** An empty confirmation followed by Esc or Cancel never blocks the next save (TALEA-160): Mail on desktop and phone, and the Bing connector. */
+    public function testAnEmptyConfirmationNeverBlocksTheNextSave(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en']);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            $this->reauthWalk($site, $chrome, $modules, 'emptyconfirm');
+        } finally {
+            $site->close();
+        }
+    }
+
     /** The user form asks only for what the server would ask for (new password, e-mail, 2FA reset, administrator, every section). */
     public function testTheUserFormAsksForProofOnlyWhereTheServerDoes(): void
     {

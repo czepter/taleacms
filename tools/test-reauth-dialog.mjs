@@ -1,7 +1,7 @@
 // Talea – the confirmation dialog of protected changes, in Chrome (run by tests/Browser/BrowserWalkTest.php::testProtectedChangesAskInADialog,
 // TALEA-148). The server decides alone; this walk is about the dialog: it opens when the form is sent and only then, it never leads into a
 // dead end after a wrong password, nothing the person chose is lost by opening it, and a browser without scripts can still confirm.
-// Env: BASE, PASSWORD, CHROME, NODE_PATH, MODE (settings | sites | users | actions), ARCHIVE (a file to choose, MODE=sites), SHOTS (a folder for screenshots).
+// Env: BASE, PASSWORD, CHROME, NODE_PATH, MODE (settings | sites | users | actions | emptyconfirm), ARCHIVE (a file to choose, MODE=sites), SHOTS (a folder for screenshots).
 // Fails on any script or console error.
 import { createRequire } from 'node:module';
 
@@ -422,8 +422,43 @@ async function actions() {
   }
 }
 
+/** TALEA-160: confirming with an empty password and then leaving the dialog must never block the next save. */
+async function emptyconfirm() {
+  const ask = async (page, id, send, what) => {
+    const dialog = page.locator(`#${id}-dialog`);
+    for (const [leave, how] of [['Escape', 'Esc'], ['Cancel', 'Cancel']]) {
+      await send.click();
+      check(await dialog.evaluate((d) => d.open && d.matches(':modal')), `${what}: the dialog opens`);
+      await dialog.locator('button.btn').click(); // "Save" with nothing typed: the browser says the field is needed
+      check(await dialog.evaluate((d) => d.open) && await page.locator(`#${id}-password`).evaluate((f) => f.matches(':invalid')), `${what}: an empty confirmation keeps the dialog open and the field asks for it`);
+      if (leave === 'Escape') { await page.keyboard.press('Escape'); } else { await dialog.locator('button.navigation').click(); }
+      check(await dialog.evaluate((d) => !d.open), `${what}: ${how} closes the dialog`);
+      check(await page.locator(`#${id}-password`).evaluate((f) => !f.required && !f.matches(':invalid')), `${what}: the field is not required any more`);
+      await send.click();
+      check(await dialog.evaluate((d) => d.open && d.matches(':modal')), `${what}: after ${how} the next save opens the dialog again`);
+      await page.keyboard.press('Escape');
+    }
+  };
+  for (const [name, options] of [['desktop', {}], ['phone', { viewport: { width: 390, height: 800 } }]]) {
+    const page = await open({ stale: true, ...options });
+    await visit(page, '/admin.php?module=settings&tab=mail');
+    await page.check('input[name="mail_mode"][value="smtp"]');
+    await page.fill('#smtp_host', 'smtp.empty.example');
+    await ask(page, 'settings-proof', page.locator('form.form p.buttons input.btn[type="submit"]'), `Mail, ${name}`);
+    await shot(page, `empty-${name}`);
+    await page.context().close();
+  }
+  {
+    const page = await open({ stale: true });
+    await visit(page, '/admin.php?module=connectors');
+    await page.evaluate(() => { document.querySelector('#save-bing-dialog').closest('details').open = true; });
+    await ask(page, 'save-bing', page.locator('form:has(#save-bing-dialog) p.buttons button[type="submit"]'), 'Bing');
+    await page.context().close();
+  }
+}
+
 try {
-  await ({ settings, sites, users, actions }[MODE] ?? settings)();
+  await ({ settings, sites, users, actions, emptyconfirm }[MODE] ?? settings)();
 } catch (e) {
   failures.push(`the walk stopped: ${e.message.split('\n').slice(0, 4).join(' ')}`);
 } finally {
