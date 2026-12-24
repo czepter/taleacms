@@ -133,10 +133,12 @@
 		// confirmed with nothing typed: the browser says so at the field instead of sending an empty password (and stops saying it once typed)
 		if (dialog.open) {
 			// the field is required only while the dialog is open: a field that is required and hidden would stop every later send of the form
-			var release = function () { password.required = false; password.removeEventListener('input', release); dialog.removeEventListener('close', release); };
+			// Esc is answered by 'cancel' in the same step, the Cancel button by the queued 'close'
+			var release = function () { password.required = false; ['input', 'cancel', 'close'].forEach(function (n) { (n === 'input' ? password : dialog).removeEventListener(n, release); }); };
 			password.required = true;
 			password.reportValidity();
 			password.addEventListener('input', release);
+			dialog.addEventListener('cancel', release);
 			dialog.addEventListener('close', release);
 		}
 		// the button of the dialog sends what the pressed button would have sent: its own action and its name and value (the file to restore)

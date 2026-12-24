@@ -164,12 +164,14 @@ trait AuthProof
     /**
      * Called at the start of every admin request: a remembered refusal belongs to the page that answers it, never to a later one. The first
      * page request after it may show it (and then uses it up); the next request, whatever page it is, forgets it. A POST does not count
-     * (a form that answers its own send shows the reason itself and uses it up the same way).
+     * (a form that answers its own send shows the reason itself and uses it up the same way), and neither does a background fetch of a
+     * script (token, counts, status: the browser says `Sec-Fetch-Dest: empty` or the like); a client that sends no such header counts as a page.
      */
     public function ageRefusal(Request $request): void
     {
         $refusal = $this->session->get('proof_refusal');
-        if (!is_array($refusal) || $request->isPost()) {
+        $destination = strtolower((string) ($request->serverValues()['HTTP_SEC_FETCH_DEST'] ?? ''));
+        if (!is_array($refusal) || $request->isPost() || ($destination !== '' && !in_array($destination, ['document', 'iframe', 'frame'], true))) {
             return;
         }
         $this->session->set('proof_refusal', ($refusal['armed'] ?? false) === true ? null : $refusal + ['armed' => true]);

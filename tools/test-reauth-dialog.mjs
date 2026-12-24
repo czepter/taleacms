@@ -198,9 +198,15 @@ async function users() {
   const send = (page) => page.locator('form.form p.buttons input.btn[type="submit"]');
   /** Sends the form and says whether the dialog opened (it is closed again, nothing is saved either way: the password stays empty). */
   const asks = async (page, what, expected) => {
+    if (!expected) {
+      // no question means the form is sent: the page changes, so wait for that instead of reading a page that is on its way out
+      await Promise.all([page.waitForNavigation(), send(page).click()]);
+      check(await dialog(page).count() === 0 || await dialog(page).evaluate((d) => !d.open), `${what}: the dialog stays shut`);
+      return false;
+    }
     await send(page).click();
     const open = await dialog(page).evaluate((d) => d.open);
-    check(open === expected, `${what}: the dialog ${expected ? 'opens' : 'stays shut'}`);
+    check(open === expected, `${what}: the dialog opens`);
     if (open) { await page.keyboard.press('Escape'); }
     return open;
   };
@@ -433,11 +439,22 @@ async function emptyconfirm() {
       check(await dialog.evaluate((d) => d.open) && await page.locator(`#${id}-password`).evaluate((f) => f.matches(':invalid')), `${what}: an empty confirmation keeps the dialog open and the field asks for it`);
       if (leave === 'Escape') { await page.keyboard.press('Escape'); } else { await dialog.locator('button.navigation').click(); }
       check(await dialog.evaluate((d) => !d.open), `${what}: ${how} closes the dialog`);
-      check(await page.locator(`#${id}-password`).evaluate((f) => !f.required && !f.matches(':invalid')), `${what}: the field is not required any more`);
+      // the dialog's close event is queued after the dialog is shut: wait for the state itself, never for a pause
+      const released = await page.waitForFunction((field) => { const f = document.getElementById(field); return !f.required && !f.matches(':invalid'); }, `${id}-password`, { timeout: 5000 }).then(() => true, () => false);
+      check(released, `${what}: the field is not required any more`);
       await send.click();
       check(await dialog.evaluate((d) => d.open && d.matches(':modal')), `${what}: after ${how} the next save opens the dialog again`);
       await page.keyboard.press('Escape');
     }
+    // Esc asks the dialog to close before anything is queued: the field must be free in that very step, not only when the queued close event runs
+    await send.click();
+    await dialog.locator('button.btn').click();
+    const atOnce = await dialog.evaluate((d, field) => {
+      const f = document.getElementById(field);
+      if (typeof d.requestClose === 'function') { d.requestClose(); } else if (d.dispatchEvent(new Event('cancel', { cancelable: true }))) { d.close(); }
+      return !f.required;
+    }, `${id}-password`);
+    check(atOnce, `${what}: the field is free as soon as Esc asks the dialog to close`);
   };
   for (const [name, options] of [['desktop', {}], ['phone', { viewport: { width: 390, height: 800 } }]]) {
     const page = await open({ stale: true, ...options });

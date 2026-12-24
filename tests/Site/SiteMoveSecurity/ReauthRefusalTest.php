@@ -86,6 +86,22 @@ final class ReauthRefusalTest extends SiteTestCase
         $this->assertFalse($this->open($stale->get('/admin.php?module=settings&tab=mail')->body, 'settings-proof'), 'and the one after it does not');
     }
 
+    public function testABackgroundRequestDoesNotUseUpTheRefusalBeforeThePageShowsIt(): void
+    {
+        $stale = $this->stale();
+        $page = $stale->get('/admin.php?module=settings&tab=mail');
+        $stale->post(BrowserForm::action($page->body, '/settings/save'), BrowserForm::fields($page->body, '/settings/save', ['mail_mode' => 'smtp', 'smtp_host' => 'smtp.tab.example', 'current_password' => 'not-the-password']));
+        // another tab asks for the token and the counts in the background (a script's fetch: Sec-Fetch-Dest "empty") ...
+        foreach (['/admin.php?action=token', '/admin.php?action=waiting', '/admin.php?action=token'] as $path) {
+            $stale->get($path, ['Sec-Fetch-Dest: empty', 'Sec-Fetch-Mode: cors', 'Sec-Fetch-Site: same-origin']);
+        }
+        // ... and the page the person was sent to still shows the reason
+        $shown = $stale->get('/admin.php?module=settings&tab=mail', ['Sec-Fetch-Dest: document', 'Sec-Fetch-Mode: navigate', 'Sec-Fetch-Site: same-origin'])->body;
+        $this->assertTrue($this->open($shown, 'settings-proof'), 'the refusal survives background requests');
+        // a real page view after it still ends it
+        $this->assertFalse($this->open($stale->get('/admin.php?module=settings&tab=mail', ['Sec-Fetch-Dest: document'])->body, 'settings-proof'));
+    }
+
     /* ---------- the right password meets a field error ---------- */
 
     public function testTheRightPasswordShowsTheFieldErrorAndNoPasswordError(): void
