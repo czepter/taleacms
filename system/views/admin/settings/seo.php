@@ -40,11 +40,11 @@ $field('verification_bing', 'Bing', 'text', 'The content value from the msvalida
 <summary><?= e(t('Advanced')) ?></summary>
 <?php
 $field('schema_org', 'schema.org structured data', 'flag');
-$field('indexnow', 'Report new, changed and removed pages to search engines (IndexNow)', 'flag', 'Pages, news items and collection items that go public, change or go away are reported every few minutes, so search engines do not wait for their next visit.');
+$field('indexnow', 'Report new, changed and removed pages to search engines (IndexNow)', 'flag', 'Reports new, changed and removed pages to search engines every few minutes.');
 $field('llms_txt', 'llms.txt file', 'flag', 'A guide to the site for language models.');
 $field('markdown_versions', 'Plain-text versions (.md)', 'flag', 'Every page, news item and collection item also as plain text without navigation – for language models and AI search engines.');
 $field('robots_extra', 'Custom robots.txt rules', 'lines', '', 'spellcheck="false"');
-$field('security_contact', 'Security contact', 'text', 'An e-mail address or an https:// page where people report security problems of this site. It is published at /.well-known/security.txt (RFC 9116); empty = no file.', 'spellcheck="false"');
+$field('security_contact', 'Security contact', 'text', 'E-mail address or https:// page for reports of security vulnerabilities. Appears in /.well-known/security.txt. Empty = no file.', 'spellcheck="false"');
 ?>
 <p class="help"><?= e(t('What the system generates:')) ?> <a href="<?= e($siteUrl) ?>robots.txt" target="_blank" rel="noopener"><?= e(t('robots.txt')) ?></a> · <a href="<?= e($siteUrl) ?>sitemap.xml" target="_blank" rel="noopener"><?= e(t('sitemap.xml')) ?></a> · <a href="<?= e($siteUrl) ?>llms.txt" target="_blank" rel="noopener"><?= e(t('llms.txt')) ?></a> · <a href="<?= e($siteUrl) ?>rss.xml" target="_blank" rel="noopener"><?= e(t('rss.xml')) ?></a> · <a href="<?= e($siteUrl) ?>feed.json" target="_blank" rel="noopener"><?= e(t('feed.json')) ?></a></p>
 </details>

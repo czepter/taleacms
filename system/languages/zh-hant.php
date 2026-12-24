@@ -1208,7 +1208,6 @@ The link works for %d days.
     'Where should we send your estimate?' => '我們應將估價寄到哪裡？',
     'Where to find us' => '如何找到我們',
     'Where to find us and how to get in touch.' => '我們的位置和聯絡方式。',
-    'Where to send every new enquiry from a form (CRM, Make, Zapier, n8n, Slack). It receives the form name, the filled-in fields and the sender\'s e-mail.' => '表單每則新洽詢的傳送目的地（CRM、Make、Zapier、n8n、Slack）。會收到表單名稱、已填寫的欄位和寄件人的電子郵件。',
     'Where would you like to sit?' => '您想坐在哪裡？',
     'Where:' => '地點：',
     'Who has access to the data' => '誰可以存取資料',

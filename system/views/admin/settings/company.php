@@ -7,7 +7,7 @@
 use Talea\Front\Company;
 
 ?>
-<p class="notice"><?= e(t('Fill these in once and the site uses them everywhere: in the footer and on the contact page (the Company details element in the builder) and for Google, maps and AI assistants – so they answer correctly when you are open and where to find you.')) ?></p>
+<p class="notice"><?= e(t('These details appear in the footer, on the contact page and in the data for search engines.')) ?></p>
 <fieldset>
 <legend><?= e(t('Company')) ?></legend>
 <div class="row">
@@ -54,8 +54,8 @@ $field('company_email', 'Public email', 'email', 'Contact for visitors and searc
 <p class="notice notice-warning"><?= e(t(Talea\Core\Hours::NOT_UNDERSTOOD)) ?></p>
 <?php endif ?>
 <?php
-$field('company_hours', 'Opening hours', 'lines', 'One day or range of days per line: “Mo–Fr 8:00–17:00”, “Sa 9–12”, “Su closed”, lunch break “Tu 8–12, 13–17”. Day names in English or in the site’s language. Empty = no opening hours.', 'rows="5" spellcheck="false"');
-$field('company_map', 'Map link', 'url', 'Link to the place on Mapy.cz or Google Maps – the Company details element turns it into a “Show on map” link.');
+$field('company_hours', 'Opening hours', 'lines', 'One line per day or range of days: “Mo–Fr 8:00–17:00”, “Tu 8–12, 13–17”, “Su closed”. Empty = no opening hours.', 'rows="5" spellcheck="false"');
+$field('company_map', 'Map link', 'url', 'Link to the place, for example on Google Maps. It appears as “Show on map”.');
 $field('company_gps', 'Coordinates (optional)', 'text', 'Latitude and longitude, e.g. 50.0875, 14.4213 – a more precise location for maps and search engines.', 'maxlength="40"');
 ?>
 </fieldset>

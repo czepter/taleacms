@@ -1136,7 +1136,6 @@ Odkaz platí %d dní.
     'Where should we send your estimate?' => 'Kam máme poslať váš odhad?',
     'Where to find us' => 'Kde nás nájdete',
     'Where to find us and how to get in touch.' => 'Kde nás nájdete a ako sa s nami spojiť.',
-    'Where to send every new enquiry from a form (CRM, Make, Zapier, n8n, Slack). It receives the form name, the filled-in fields and the sender\'s e-mail.' => 'Kam poslať každý nový dopyt z formulára (CRM, Make, Zapier, n8n, Slack). Dostane názov formulára, vyplnené polia a e-mail odosielateľa.',
     'Where would you like to sit?' => 'Kde by ste chceli sedieť?',
     'Where:' => 'Kde:',
     'Who has access to the data' => 'Kto má k údajom prístup',

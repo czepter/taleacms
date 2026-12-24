@@ -1,10 +1,10 @@
 <?php /** The "Mail" tab: from where and how the site sends e-mails. For the variables and the $field function see list.php. */ ?>
-<p class="notice"><?= e(t('The site sends password reset links and system notifications, and enquiries from forms. With your own SMTP server, messages go out from a verified mailbox and do not end up in spam.')) ?></p>
+<p class="notice"><?= e(t('The site sends links for new passwords, notifications and enquiries from forms. Through your own SMTP server they end up in spam less often.')) ?></p>
 <fieldset>
 <legend><?= e(t('Sending method')) ?></legend>
 <div class="cards-options">
 	<label class="card-option"><input type="radio" name="mail_mode" value="mail"<?= $values['mail_mode'] !== 'smtp' ? ' checked' : '' ?> data-toggle="smtp:0"><strong><?= e(t('Hosting server')) ?></strong><span><?= e(t('The mail() function. Nothing to set up, but with some hosts messages end up in spam.')) ?></span></label>
-	<label class="card-option"><input type="radio" name="mail_mode" value="smtp"<?= $values['mail_mode'] === 'smtp' ? ' checked' : '' ?> data-toggle="smtp:1"><strong><?= e(t('Custom SMTP server')) ?></strong><span><?= e(t('A mailbox at your host, Google Workspace, Seznam, or a service such as Brevo, Mailgun, Amazon SES… Recommended for newsletters.')) ?></span></label>
+	<label class="card-option"><input type="radio" name="mail_mode" value="smtp"<?= $values['mail_mode'] === 'smtp' ? ' checked' : '' ?> data-toggle="smtp:1"><strong><?= e(t('Custom SMTP server')) ?></strong><span><?= e(t('A mailbox at your host, Google Workspace or a service such as Brevo, Mailgun or Amazon SES. Recommended for newsletters.')) ?></span></label>
 </div>
 </fieldset>
 <fieldset data-section="smtp"<?= $values['mail_mode'] === 'smtp' ? '' : ' hidden' ?>>
@@ -45,7 +45,7 @@ $sesRegion = Talea\Core\MailServices::region($values['smtp_host']) ?: Talea\Core
 </div>
 <?php endforeach ?>
 <?php
-$field('smtp_host', 'Server address', 'text', 'For example smtp.gmail.com, smtp.seznam.cz, smtp-relay.brevo.com or smtp.vasedomena.cz.', 'maxlength="120" placeholder="smtp.example.com" autocomplete="off"');
+$field('smtp_host', 'Server address', 'text', 'For example smtp.gmail.com or smtp-relay.brevo.com.', 'maxlength="120" placeholder="smtp.example.com" autocomplete="off"');
 ?>
 <div class="row">
 	<label for="smtp_encryption"><?= e(t('Security')) ?></label>
@@ -62,7 +62,7 @@ $field('smtp_user', 'User name', 'text', 'Usually the full e-mail address of the
 <div class="row">
 	<label for="smtp_password"><?= e(t('Password')) ?></label>
 	<div><input class="textfield wide" type="password" id="smtp_password" name="smtp_password" value="" autocomplete="new-password" placeholder="<?= $values['smtp_password'] !== '' ? e(t('password is saved – enter a new one only to change it')) : '' ?>">
-	<span class="help"><?= e(t('For Gmail and Seznam use an “app password”, not your account password. The password is stored only on your site and is never displayed back.')) ?></span>
+	<span class="help"><?= e(t('For Gmail you need an app password, not your account password. It is stored only on your site and never displayed again.')) ?></span>
 <?php if ($values['smtp_password'] !== ''): ?>
 	<label><input type="checkbox" name="smtp_password_delete" value="1"> <?= e(t('Remove saved password')) ?></label>
 <?php endif ?>
@@ -70,7 +70,7 @@ $field('smtp_user', 'User name', 'text', 'Usually the full e-mail address of the
 </div>
 <?php
 $field('newsletter_hourly_limit', 'Newsletters: e-mails per hour', 'number', 'Newsletters go out in batches while cron runs. Keep to the sending limit of your SMTP service – free plans often allow only a few hundred e-mails a day.', 'min="10" max="100000"');
-$field('newsletter_footer', 'Newsletters: why the reader gets the e-mail', 'lines', 'Printed in the footer of every newsletter, under the sender (company name, address, company ID and register entry from Business details) and above the unsubscribe and privacy policy links.');
+$field('newsletter_footer', 'Newsletters: why the reader gets the e-mail', 'lines', 'Appears in the footer of every newsletter.');
 ?>
 <?php if (($additionalLanguages = Talea\Core\Language::additional($app->settings())) !== []): ?>
 <details class="advanced"<?= array_filter($additionalLanguages, fn (string $l): bool => ($values['newsletter_footer_' . $l] ?? '') !== '') !== [] ? ' open' : '' ?>>
@@ -92,7 +92,7 @@ $field('mail_reply_to_name', 'Name for replies', 'text', 'Optional – the name 
 ?>
 </details>
 <p class="navigation-row"><button class="navigation" type="submit" formaction="<?= e($module->url('test_mail')) ?>"><?= e(t('Send a test e-mail to the site address')) ?></button> <span class="small-text"><?= e(t('Save the settings first – the test uses the saved values.')) ?></span></p>
-<p class="help"><?= e(t('The monthly report – its e-mail, the recipients and the archive to print or download – is under Settings → Reports.')) ?> <a href="<?= e($module->url('', ['tab' => 'reports'])) ?>"><?= e(t('Reports')) ?></a></p>
+<p class="help"><?= Talea\Admin\MenuPaths::links($app->url('admin.php'), t('You find the monthly report under Settings → Reports.'), ['settings']) ?></p>
 <?php if (!empty($mail)): ?>
 <h2><?= e(t('Recent messages')) ?></h2>
 <div class="tab-wrap"><table class="listing">

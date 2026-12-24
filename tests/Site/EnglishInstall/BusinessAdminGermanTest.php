@@ -25,6 +25,9 @@ final class BusinessAdminGermanTest extends SiteTestCase
         }
         $this->assertStringContainsString('Einstellungen', (string) $last?->body, 'German admin: the settings screen is in German');
         $this->assertStringContainsString('So funktioniert es', (string) $last?->body, 'German admin: the guide link is in German');
+        $mail = $this->site()->admin()->get('/admin.php?module=settings&tab=mail')->body;
+        $this->assertStringContainsString('Den Monatsbericht finden Sie unter', $mail, 'TALEA-149: the mail settings point to the monthly report (formal)');
+        $this->assertMatchesRegularExpression('~<a href="[^"]*/settings\?tab=reports">Einstellungen → Berichte</a>~u', $mail, 'TALEA-149: the German menu path is the link');
     }
 
     #[Depends('testFormalGermanAdmin')]
@@ -41,6 +44,8 @@ final class BusinessAdminGermanTest extends SiteTestCase
         $this->assertStringContainsString('admin-de-du.js', (string) $last?->body, 'informal German admin: the script overlay admin-de-du.js is loaded');
         $mail = $this->site()->admin()->get('/admin.php?module=settings&tab=mail')->body;
         $this->assertDoesNotMatchRegularExpression('/(Geben|Wählen|Tragen|Speichern|Verwenden|Prüfen|Klicken) Sie /', $mail, 'informal German admin: a formal imperative (Sie) is still in the mail settings');
+        $this->assertStringContainsString('Den Monatsbericht findest du unter', $mail, 'TALEA-149: the mail settings point to the monthly report (informal)');
+        $this->assertDoesNotMatchRegularExpression('/Seznam|\.cz\b/i', $mail . $this->site()->admin()->get('/admin.php?module=settings&tab=analytics')->body, 'TALEA-149: no Czech examples in the mail and analytics settings');
     }
 
     #[Depends('testInformalGermanAdmin')]

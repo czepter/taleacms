@@ -6,12 +6,12 @@
  * @var list<array<string, mixed>> $deliveries
  */
 ?>
-<p class="notice"><?= e(t('A webhook sends data to another service the moment something happens on the site – a new enquiry to a CRM or Slack, a published news item to Make, Zapier or n8n, which then share it on social networks.')) ?></p>
+<p class="notice"><?= e(t('Sends data to another service, for example new enquiries to a CRM or published news to Zapier.')) ?></p>
 <fieldset>
 <legend><?= e(t('Addresses')) ?></legend>
 <?php
-$field('webhook_enquiries', 'New enquiry webhook', 'url', 'Where to send every new enquiry from a form (CRM, Make, Zapier, n8n, Slack). It receives the form name, the filled-in fields and the sender\'s e-mail.', 'placeholder="https://"');
-$field('webhook_url', 'Webhook after publishing news', 'url', 'An address from Make, Zapier, IFTTT or n8n. When a news item is published, the system sends it the title, lead, address and image – the service then shares it on Facebook, X, Mastodon, Slack and so on.', 'placeholder="https://"');
+$field('webhook_enquiries', 'New enquiry webhook', 'url', 'Address every new form enquiry goes to: form name, filled-in fields and the sender’s e-mail address.', 'placeholder="https://"');
+$field('webhook_url', 'Webhook after publishing news', 'url', 'Address at Make, Zapier, IFTTT or n8n. It receives the title, teaser, link and image of every published news item.', 'placeholder="https://"');
 ?>
 </fieldset>
 <fieldset>

@@ -32,6 +32,7 @@ final class MonthlyReportTest extends SiteTestCase
         $this->assertStringContainsString('/admin/settings/report_preview', $reports->body, 'Settings -> Reports has the preview button');
         $this->assertStringContainsString('/admin/settings/report_send', $reports->body, 'Settings -> Reports has the send button');
         $this->assertStringNotContainsString('name="report_recipients"', $site->admin()->get('/admin.php?module=settings&tab=mail')->body, '#161: the report fields moved from Settings -> Mail to Settings -> Reports');
+        $this->assertMatchesRegularExpression('~<a href="[^"]*/settings\?tab=reports">Settings → Reports</a>~', $site->admin()->get('/admin.php?module=settings&tab=mail')->body, 'TALEA-149: Settings -> Mail points to the monthly report with the menu path as the link');
 
         $preview = $this->assertPage('/admin.php?module=settings&action=report_preview', 200, $site->settingValue('site_name'), message: 'the preview is the e-mail of the last month with the site name');
         $this->assertStringContainsString('max-width:600px', $preview->body, 'the preview is an inline-styled e-mail');

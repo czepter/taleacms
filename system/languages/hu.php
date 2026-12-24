@@ -1208,7 +1208,6 @@ A link %d napig érvényes.
     'Where should we send your estimate?' => 'Hová küldjük a becslését?',
     'Where to find us' => 'Hol talál meg minket',
     'Where to find us and how to get in touch.' => 'Hol talál meg minket, és hogyan veheti fel velünk a kapcsolatot.',
-    'Where to send every new enquiry from a form (CRM, Make, Zapier, n8n, Slack). It receives the form name, the filled-in fields and the sender\'s e-mail.' => 'Hová kerüljön minden új megkeresés egy űrlapról (CRM, Make, Zapier, n8n, Slack). Megkapja az űrlap nevét, a kitöltött mezőket és a feladó e-mail-címét.',
     'Where would you like to sit?' => 'Hol szeretne ülni?',
     'Where:' => 'Helyszín:',
     'Who has access to the data' => 'Ki fér hozzá az adatokhoz',
