@@ -43,7 +43,7 @@ $field('backup_region', 'Region (S3 only)', 'text', 'For example eu-central-1. F
 <?php endif ?>
 <p class="help"><?= e(t('Save the settings, then click “Create backup now” – the copy uploads right away and you will see whether the connection works.')) ?></p>
 </details>
-<?php $field('auto_backups', 'Automatic backups', 'flag', 'Every day something changed on the site, otherwise once a week – while an administrator works in the administration or cron runs. The last 10 backups are kept.'); ?>
+<?php $field('auto_backups', 'Automatic backups', 'flag', 'Daily if something has changed, otherwise weekly. Runs through cron, and depending on the server also on visits to the website. The last 10 are kept.'); ?>
 <p class="help"><?= e(t('Backups older than %d days are removed as well (the newest one always stays), so data you erase does not linger in them for long.', Talea\Core\Backup::MAX_AGE_DAYS)) ?></p>
 <p><button class="btn" type="submit" formaction="<?= e($module->url('backup')) ?>"><?= e(t('Create backup now')) ?></button></p>
 <?php if ($backups !== [] && Talea\Core\Sites::enabled() && count(Talea\Core\Sites::all($app->db())) > 1): ?>

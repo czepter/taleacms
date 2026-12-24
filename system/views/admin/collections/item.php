@@ -108,7 +108,7 @@ if ($actions !== '') {
         // a value written as formatted text before shows as lines
         'gallery' => '<textarea class="textbox low" id="' . e($id) . '" name="' . e($displayName) . '" rows="6" data-gallery>' . e((string) Talea\Builder\Collections::cleanGallery($h)) . '</textarea>'
             . ' <span class="help gallery-help">' . e(t('One photo per line: path | description')) . '</span>',
-        'location' => '<input class="textfield" id="' . e($id) . '" name="' . e($displayName) . '" value="' . e($h) . '" maxlength="40"' . $hint('50.0875, 14.4214') . $extra . ' inputmode="decimal">',
+        'location' => '<input class="textfield" id="' . e($id) . '" name="' . e($displayName) . '" value="' . e($h) . '" maxlength="40"' . $hint('52.5200, 13.4050') . $extra . ' inputmode="decimal">',
         'radio' => '<select id="' . e($id) . '" name="' . e($displayName) . '"' . $extra . '><option value="">–</option>' . implode('', array_map(fn (string $option): string => '<option value="' . e($option) . '"' . ($option === $h ? ' selected' : '') . '>' . e(t($option)) . '</option>',
             (array) ($field['options'] ?? []))) . '</select>',
         'item' => '<select id="' . e($id) . '" name="' . e($displayName) . '"' . $extra . '><option value="">–</option>' . implode('', array_map(fn (string $slug, string $name): string => '<option value="' . e($slug) . '"' . ($slug === $h ? ' selected' : '') . '>' . e($name) . '</option>',
