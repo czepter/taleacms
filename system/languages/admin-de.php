@@ -4495,6 +4495,7 @@ return [
     'SEO score' => 'SEO-Wert',
     'SMTP server reply to %s: %s' => 'Antwort des SMTP-Servers auf %s: %s',
     'SPF record' => 'SPF-Eintrag',
+    'SSL/TLS – port 465' => 'SSL/TLS – Port 465',
     'STARTTLS – port 587 (most common)' => 'STARTTLS – Port 587 (am häufigsten)',
     'Salary' => 'Gehalt',
     'Salary from' => 'Gehalt von',

@@ -220,6 +220,29 @@ final class BrowserWalkTest extends TestCase
         }
     }
 
+    /**
+     * The port of the own SMTP server follows the security (tools/test-smtp-port.mjs, TALEA-150): SSL/TLS moves 587 to 465 and STARTTLS
+     * 465 to 587 while the port is empty or one of the two standard ones; an own port and "none" leave it alone; a saved combination is
+     * shown as saved.
+     */
+    public function testSmtpPortFollowsTheSecurity(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en']);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            $process = proc_open(['node', dirname(__DIR__, 2) . '/tools/test-smtp-port.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__, 2),
+                array_merge(getenv(), ['BASE' => $site->base, 'PASSWORD' => $site->password, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules']));
+            $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+            $this->assertSame(0, proc_close($process), $output);
+        } finally {
+            $site->close();
+        }
+    }
+
     /** Enter in the public booking form (tools/test-booking-enter.mjs), with and without the script, never puts name or e-mail into an address */
     public function testEnterInTheBookingFormNeverPutsContactDataInTheAddress(): void
     {
