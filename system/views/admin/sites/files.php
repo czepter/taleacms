@@ -14,7 +14,7 @@
 <form method="post" action="<?= e($module->url('backup_create')) ?>"><?= $csrf ?><p><button class="btn" type="submit"><?= e(t('Create backup now')) ?></button></p></form>
 <?php if ($backups !== []): ?>
 <form method="post" action="<?= e($module->url('backup_restore')) ?>"><?= $csrf ?>
-<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'restore-proof', 'help' => t('Needed to restore a backup – unless you signed in less than 10 minutes ago.')]) ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'restore-proof', 'watch' => [], 'submitter' => '[data-reauth-submit]', 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'), 'button' => t('Restore')]) ?>
 <div class="tab-wrap"><table class="listing">
 <thead><tr><th scope="col"><?= e(t('File')) ?></th><th scope="col"><?= e(t('Created')) ?></th><th scope="col"><?= e(t('Size')) ?></th><th scope="col"><?= e(t('Actions')) ?></th></tr></thead>
 <tbody>
@@ -23,7 +23,7 @@
 	<td><?= e($z['file']) ?></td>
 	<td class="number"><?= e(format_date((new DateTimeImmutable())->setTimestamp((int) $z['time']), true)) ?></td>
 	<td class="number"><?= format_count($z['size'] / 1024) ?> kB</td>
-	<td class="actions"><button class="navigation" type="submit" formaction="<?= e($module->url('backup_download')) ?>" name="file" value="<?= e($z['file']) ?>"><?= e(t('Download')) ?></button> · <button class="navigation" type="submit" formaction="<?= e($module->url('backup_restore')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Restore all your sites from this backup? Everything added since it was created (pages, news, enquiries, settings) will be lost. The current state is saved to a new backup first.')) ?>"><?= e(t('Restore')) ?></button> · <button class="navigation danger" type="submit" formaction="<?= e($module->url('backup_delete')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Delete backup?')) ?>"><?= e(t('Delete')) ?></button></td>
+	<td class="actions"><button class="navigation" type="submit" formaction="<?= e($module->url('backup_download')) ?>" name="file" value="<?= e($z['file']) ?>"><?= e(t('Download')) ?></button> · <button class="navigation" type="submit" formaction="<?= e($module->url('backup_restore')) ?>" name="file" value="<?= e($z['file']) ?>" data-reauth-submit data-confirm="<?= e(t('Restore all your sites from this backup? Everything added since it was created (pages, news, enquiries, settings) will be lost. The current state is saved to a new backup first.')) ?>"><?= e(t('Restore')) ?></button> · <button class="navigation danger" type="submit" formaction="<?= e($module->url('backup_delete')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Delete backup?')) ?>"><?= e(t('Delete')) ?></button></td>
 </tr>
 <?php endforeach ?>
 </tbody>
@@ -33,7 +33,7 @@
 <h2><?= e(t('Exports')) ?></h2>
 <p class="help"><?= e(t('An export of this site in an open format: pages, news, collections, look and the uploaded files. Another Talea imports it as a new site. The last 3 exports are kept.')) ?></p>
 <form class="form" method="post" action="<?= e($module->url('export_create')) ?>"><?= $csrf ?>
-<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'export-proof', 'help' => t('Needed to import or export a site – unless you signed in less than 10 minutes ago.')]) ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'export-proof', 'watch' => [], 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'), 'button' => t('Export this site')]) ?>
 <p><button class="btn" type="submit"><?= e(t('Export this site')) ?></button></p></form>
 <?php if ($exports !== []): ?>
 <form method="post" action="<?= e($module->url('export_delete')) ?>"><?= $csrf ?>

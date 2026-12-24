@@ -132,10 +132,20 @@ final class SensitiveSettings
      */
     public static function changed(Settings $settings, array $before): array
     {
-        // a browser posts code with CRLF line endings: code that only differs in them is not a change
-        $plain = static fn (string $value): string => str_replace("\r\n", "\n", $value);
+        return array_values(array_filter(array_keys($before), static fn (string $key): bool => self::comparable($key, $settings->get($key)) !== self::comparable($key, $before[$key])));
+    }
 
-        return array_values(array_filter(array_keys($before), static fn (string $key): bool => $plain($settings->get($key)) !== $plain($before[$key])));
+    /**
+     * A value as it counts in the comparison of changed(): what a form sends for "nothing chosen" is not a change.
+     * A browser posts code with CRLF line endings, so code that only differs in them is the same code. The mail service of the
+     * Mail tab is '' until the tab is saved for the first time, and the form always sends a choice – "other" for a server that is no
+     * mail service – which changes nothing about where mail goes (MailServices::server() returns null for it).
+     */
+    private static function comparable(string $key, string $value): string
+    {
+        $value = str_replace("\r\n", "\n", $value);
+
+        return $key === \Talea\Core\MailServices::SETTING && $value === \Talea\Core\MailServices::OTHER ? '' : $value;
     }
 
     /**

@@ -105,7 +105,7 @@ final class BrowserWalkTest extends TestCase
 
             $project = dirname(__DIR__, 2);
             $process = proc_open(['node', $project . '/tools/test-browser.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
-                array_merge(getenv(), ['BASE' => $site->base, 'PASSWORD' => $site->password, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'COMPOSE_PAGES' => json_encode($composeIds), 'CHOICE_COLLECTION' => $choiceCollection, 'TYPED_ENQUIRY' => $typedEnquiry]));
+                array_merge(getenv(), ['BASE' => $more['BASE'] ?? $site->base, 'PASSWORD' => $site->password, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'COMPOSE_PAGES' => json_encode($composeIds), 'CHOICE_COLLECTION' => $choiceCollection, 'TYPED_ENQUIRY' => $typedEnquiry]));
             $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
             $exit = proc_close($process);
 
@@ -241,6 +241,72 @@ final class BrowserWalkTest extends TestCase
         } finally {
             $site->close();
         }
+    }
+
+    /**
+     * The confirmation dialog of protected changes (tools/test-reauth-dialog.mjs, TALEA-148): it opens when the form is sent, never leads into
+     * a dead end after a wrong password, keeps everything that was typed, and a browser without scripts can still confirm.
+     */
+    public function testProtectedChangesAskInADialog(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en']);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            $this->reauthWalk($site, $chrome, $modules, 'settings');
+        } finally {
+            $site->close();
+        }
+    }
+
+    /** The user form asks only for what the server would ask for (new password, e-mail, 2FA reset, administrator, every section). */
+    public function testTheUserFormAsksForProofOnlyWhereTheServerDoes(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en']);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            $site->exec("INSERT INTO tl_users (username, password, name, email, admin, totp_secret, last_login_at, confirmed_at) VALUES ('plain-author', ?, 'Plain author', 'plain@example.test', 0, 'JBSWY3DPEHPK3PXP', NOW(), NOW())", [password_hash($site->password, PASSWORD_DEFAULT)]);
+            $this->reauthWalk($site, $chrome, $modules, 'users');
+        } finally {
+            $site->close();
+        }
+    }
+
+    /** Import, export and restore of a site (several owners): the dialog opens on the send, a chosen file stays, a download does not ask. */
+    public function testSiteImportExportAndRestoreAskInADialog(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['env' => ['TALEA_MULTISITE' => '1', 'TALEA_BACKGROUND' => '0', 'TALEA_OWNERS' => '1', 'TALEA_SECRET_KEY' => 'browser-walk-secret-key-0123456789', 'TALEA_TRUSTED_PROXIES' => '127.0.0.1']]);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        $archive = tempnam(sys_get_temp_dir(), 'talea-archive-');
+        try {
+            // the installed template knows no sites yet: the migration registers the host of site 1
+            $this->assertStringContainsString('exit:0', (string) shell_exec('cd ' . escapeshellarg($site->root) . ' && TALEA_MULTISITE=1 TALEA_OWNERS=1 ' . escapeshellarg(PHP_BINARY) . ' bin/migrate 2>&1; echo "exit:$?"'));
+            file_put_contents($archive, '{"format":"talea-site","version":1}');
+            $this->reauthWalk($site, $chrome, $modules, 'sites', ['ARCHIVE' => $archive]);
+        } finally {
+            @unlink($archive);
+            $site->close();
+        }
+    }
+
+    /** @param array<string, string> $more */
+    private function reauthWalk(Site $site, string $chrome, string $modules, string $mode, array $more = []): void
+    {
+        $process = proc_open(['node', dirname(__DIR__, 2) . '/tools/test-reauth-dialog.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__, 2),
+            array_merge(getenv(), ['BASE' => $site->base, 'PASSWORD' => $site->password, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'MODE' => $mode, 'SHOTS' => getenv('SHOTS') ?: ''], $more));
+        $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+        $this->assertSame(0, proc_close($process), $output);
     }
 
     /** Enter in the public booking form (tools/test-booking-enter.mjs), with and without the script, never puts name or e-mail into an address */

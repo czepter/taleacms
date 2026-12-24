@@ -15,6 +15,11 @@ final class ConfirmationTextsTest extends TestCase
     /** English source => German (Sie); the du overlay says the same, where it speaks to the reader it has its own line. */
     private const array TEXTS = [
         'SSL/TLS – port 465' => 'SSL/TLS – Port 465',
+        'Confirm the change' => 'Änderung bestätigen',
+        'These settings are especially protected.' => 'Diese Einstellungen sind besonders geschützt.',
+        'Confirm the action' => 'Aktion bestätigen',
+        'This action is especially protected.' => 'Diese Aktion ist besonders geschützt.',
+        'The password is not correct.' => 'Das Passwort stimmt nicht.',
     ];
 
     public function testTheTextsAreTranslated(): void

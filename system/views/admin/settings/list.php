@@ -56,7 +56,8 @@ $saveConfirm = $tab === 'enquiries' ? ' data-confirm="' . e(t('Enquiries older t
 <input type="hidden" name="tab" value="<?= e($tab) ?>">
 <?php require __DIR__ . '/' . $tab . '.php'; ?>
 <?php if (!in_array($tab, ['analytics', 'general'], true) && Talea\Admin\SensitiveSettings::among(array_keys($values)) !== []): // code, connections, webhooks, backups and the address: the analytics pages and General place the row themselves ?>
-<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'settings-proof', 'watch' => Talea\Admin\SensitiveSettings::among(array_keys($values)), 'title' => t('Confirm these settings'), 'text' => t('These settings decide what runs on your site, where data and mail go, where the backups are kept or how people sign in. Confirm with your current password to save them.')]) ?>
+<?php $protected = Talea\Admin\SensitiveSettings::among(array_keys($values)); ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'settings-proof', 'action' => 'save', 'watch' => $protected, 'unsaved' => array_values(array_intersect($protected, $proofFields ?? [])), 'title' => t('Confirm the change'), 'text' => t('These settings are especially protected.')]) ?>
 <?php endif ?>
 <?php if (!in_array($tab, ['health', 'console', 'analytics'], true)): // the analytics pages bring their own buttons ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Save settings')) ?>"<?= $saveConfirm ?>></p>

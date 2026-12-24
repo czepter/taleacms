@@ -153,7 +153,8 @@ if ($show('head_code')) $field('head_code', 'Custom code in the head', 'code', '
 	<a href="<?= e($siteUrl . 'image/gtm-talea.json') ?>" download><?= e(t('Download a container template with these triggers')) ?></a></p>
 <?php endif ?>
 <?php if (array_intersect($fields, Talea\Admin\SensitiveSettings::CODE) !== []): ?>
-<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'analytics-proof', 'watch' => array_values(array_intersect($fields, Talea\Admin\SensitiveSettings::CODE)), 'title' => t('Confirm these settings'), 'text' => t('These settings decide what runs on your site, where data and mail go, where the backups are kept or how people sign in. Confirm with your current password to save them.')]) ?>
+<?php $protected = array_values(array_intersect($fields, Talea\Admin\SensitiveSettings::CODE)); ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'analytics-proof', 'action' => 'save', 'watch' => $protected, 'unsaved' => array_values(array_intersect($protected, $proofFields ?? [])), 'title' => t('Confirm the change'), 'text' => t('These settings are especially protected.')]) ?>
 <?php endif ?>
 <p class="buttons">
 	<button class="btn" type="submit"><?= e(t($connecting ? 'Connect' : 'Save settings')) ?></button>

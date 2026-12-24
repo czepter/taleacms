@@ -24,7 +24,8 @@ $field('site_email', 'Site email', 'email', 'System notifications are sent to it
 	</select><span class="help"><?= e(t('Anyone who must have it and has not turned it on yet can only reach My account after signing in until they set it up.')) ?></span></div>
 </div>
 <?php $field('passkey_only', 'Passkey-only sign-in', 'flag', 'Accounts with a passkey sign in only with it, or with the password and a backup code. Accounts without a passkey are not affected.'); ?>
-<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'weaken-confirm', 'watch' => ['site_url', 'redirect_to_site_url', 'require_2fa', 'passkey_only'], 'title' => t('Confirm these settings'), 'text' => t('These settings decide what runs on your site, where data and mail go, where the backups are kept or how people sign in. Confirm with your current password to save them.')]) ?>
+<?php $protected = ['site_url', 'redirect_to_site_url', 'require_2fa', 'passkey_only']; ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'weaken-confirm', 'action' => 'save', 'watch' => $protected, 'unsaved' => array_values(array_intersect($protected, $proofFields ?? [])), 'title' => t('Confirm the change'), 'text' => t('These settings are especially protected.')]) ?>
 <?php $autoSuspend = explode(',', $values['auto_suspend'] ?? ''); ?>
 <div class="row">
 	<span class="caption"><?= e(t('Suspend automatically')) ?></span>

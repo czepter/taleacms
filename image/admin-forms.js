@@ -57,26 +57,57 @@
 		show();
 	});
 
-	// An action that needs the current password: the password field waits in <dialog data-reauth="<fields>"> inside the form, which opens
-	// when one of those fields (names, separated by spaces) was changed (the e-mail in My account, the code of a page) and the password is
-	// still empty; data-reauth="" opens it whenever the password is empty (a new token, turning on two-factor sign-in); [data-reauth-value]
-	// shows the new value. data-fresh="<seconds>" is how long the proof of the session still counts (views/admin/reauth_dialog): while it does,
-	// nothing is asked. The button that sent the form is kept for the confirmed submit; a dialog that comes open with the page (a refused
-	// confirmation) is shown as a modal.
+	// An action that needs the current password: the confirmation waits in <dialog class="reauth"> inside the form (views/admin/reauth_dialog)
+	// and opens when the form is sent – never before – while the proof of the session has run out (data-fresh="<seconds>" is how long it
+	// still counts; while it does, nothing is asked). The server decides alone; the dialog only gives it the proof, so what it watches is
+	// the same rule as the server's:
+	//   data-reauth="a b"      the form asks when one of these fields differs from the page as it was loaded; data-reauth="" asks on every send
+	//   data-reauth-unsaved    fields whose values the server refused: they stand in the form unsaved, so every further save asks again
+	//   data-reauth-submitter  a selector: only the buttons that match it ask (a form with a download button next to the restore button)
+	//   data-reauth-when="f=v"  the form asks only while the chosen option of the field f is v (a new site from a file)
+	//   data-reauth-every="n" data-reauth-had="1"   a role form: asks when every box of that name is ticked, unless it was so before
+	//   data-reauth-grants="admin|every|"           a user form: asks when the person becomes an administrator or gets every section
+	// The button that sent the form is kept for the confirmed send. A dialog that comes open with the page (a refused confirmation, or
+	// the page of a browser without scripts) is shown as a modal, with the focus in the field.
 	var reauthChanged = function (field) {
 		if (field.type === 'checkbox' || field.type === 'radio') { return field.checked !== field.defaultChecked; }
 		if (field.tagName === 'SELECT') { return Array.prototype.some.call(field.options, function (o) { return o.selected !== o.defaultSelected; }); }
 		return field.value !== field.defaultValue;
 	};
-	document.querySelectorAll('dialog[data-reauth][open]').forEach(function (d) {
+	var reauthWords = function (dialog, name) { return (dialog.getAttribute(name) || '').split(/\s+/).filter(Boolean); };
+	var reauthAll = function (form, name) {
+		var boxes = form.querySelectorAll('[name="' + name + '"]');
+		return boxes.length > 0 && Array.prototype.every.call(boxes, function (box) { return box.checked; });
+	};
+	// the same rule as Users::sensitiveChanges for a new administrator or every section (the other reasons are fields: data-reauth)
+	var reauthGrants = function (form, dialog) {
+		var had = dialog.getAttribute('data-reauth-grants'), role = form.querySelector('[name="admin"]:checked');
+		if (!role) { return false; }
+		if (role.value === '2') { return had !== 'admin'; }
+		var manual = form.querySelector('[name="manual"]');
+		var every = role.value.charAt(0) !== 'r' && manual && manual.checked ? reauthAll(form, 'modules[]') : role.getAttribute('data-every') === '1';
+		return every && had !== 'every';
+	};
+	var reauthAsks = function (form, dialog) {
+		var attr = dialog.getAttribute('data-reauth');
+		if (attr === '') { return true; }
+		var names = attr === null ? [] : reauthWords(dialog, 'data-reauth'), unsaved = reauthWords(dialog, 'data-reauth-unsaved');
+		if (names.some(function (n) { return unsaved.indexOf(n) !== -1 || Array.prototype.some.call(form.querySelectorAll('[name="' + n + '"]'), reauthChanged); })) { return true; }
+		var when = (dialog.getAttribute('data-reauth-when') || '').split('=');
+		var chosen = when.length === 2 ? form.querySelector('[name="' + when[0] + '"]:checked') : null;
+		if (chosen && chosen.value === when[1]) { return true; }
+		if (dialog.hasAttribute('data-reauth-every') && !dialog.hasAttribute('data-reauth-had') && reauthAll(form, dialog.getAttribute('data-reauth-every'))) { return true; }
+		return dialog.hasAttribute('data-reauth-grants') && reauthGrants(form, dialog);
+	};
+	document.querySelectorAll('dialog.reauth[open]').forEach(function (d) {
 		d.close();
 		d.showModal();
 		var input = d.querySelector('[data-reauth-input]');
 		if (input) { input.focus(); }
 	});
 	document.addEventListener('submit', function (e) {
-		var dialog = e.target.querySelector('dialog[data-reauth]');
-		var names = dialog ? dialog.getAttribute('data-reauth').split(/\s+/).filter(Boolean) : [], password = dialog && dialog.querySelector('[data-reauth-input]');
+		var dialog = e.target.querySelector('dialog.reauth');
+		var password = dialog && dialog.querySelector('[data-reauth-input]');
 		if (!password) { return; }
 		// the confirmed submit from inside the dialog: the pressed button of the form is sent along
 		if (e.submitter && dialog.contains(e.submitter) && dialog.pressed && dialog.pressed.name) {
@@ -88,10 +119,18 @@
 		if (e.target.elements.passkey_confirmed) { return; }
 		var fresh = Number(dialog.getAttribute('data-fresh') || 0);
 		if (password.value !== '' || (fresh > 0 && performance.now() / 1000 < fresh)) { return; }
-		if (names.length && !names.some(function (n) { return Array.prototype.some.call(e.target.querySelectorAll('[name="' + n + '"]'), reauthChanged); })) { return; }
+		var only = dialog.getAttribute('data-reauth-submitter');
+		if (only && !(e.submitter && e.submitter.matches(only))) { return; }
+		if (!reauthAsks(e.target, dialog)) { return; }
 		e.preventDefault();
-		dialog.pressed = e.submitter && !dialog.contains(e.submitter) ? e.submitter : null;
-		var value = dialog.querySelector('[data-reauth-value]'), field = names.length ? e.target.elements[names[0]] : null;
+		// confirmed with nothing typed: the browser says so at the field instead of sending an empty password (and stops saying it once typed)
+		if (dialog.open) {
+			password.required = true;
+			password.reportValidity();
+			password.addEventListener('input', function () { password.required = false; }, { once: true });
+		}
+		if (!e.submitter || !dialog.contains(e.submitter)) { dialog.pressed = e.submitter || null; }
+		var value = dialog.querySelector('[data-reauth-value]'), names = reauthWords(dialog, 'data-reauth'), field = names.length ? e.target.elements[names[0]] : null;
 		if (value && field) { value.textContent = field.value; }
 		if (!dialog.open) { dialog.showModal(); }
 		password.focus();
