@@ -7,7 +7,7 @@ if (Talea\Core\SiteUrl::locked($app->db())) {
     // the server sets the address (TALEA_SITE_URL, applied when the site starts): shown, not saved
     $field('site_url', 'Site address', 'url', 'Set by the server (TALEA_SITE_URL). It is applied when the site starts: change it in the hosting and restart the site.', 'readonly');
 } else {
-    $field('site_url', 'Site address', 'url', 'For example https://www.example.com, without a trailing slash. Links in e-mails, RSS, the sitemap and notifications are built from it. Change it after moving to another domain.', 'required placeholder="https://"');
+    $field('site_url', 'Site address', 'url', 'For example https://www.example.com, without a trailing slash. Change it here after moving to another domain.', 'required placeholder="https://"');
 }
 if (in_array('site_url', $invalidFields, true) && !Talea\Core\SiteUrl::locked($app->db())) {
     echo '<div class="row"><span class="caption"></span><div><label><input type="checkbox" name="site_url_confirm" value="1"> ', e(t('Change the host name anyway')), '</label></div></div>';
@@ -23,7 +23,7 @@ $field('site_email', 'Site email', 'email', 'System notifications are sent to it
 <?php endforeach ?>
 	</select><span class="help"><?= e(t('Anyone who must have it and has not turned it on yet can only reach My account after signing in until they set it up.')) ?></span></div>
 </div>
-<?php $field('passkey_only', 'Passkey-only sign-in', 'flag', 'Every account that has a passkey for this site signs in only with it, or with the password and a backup code. It applies to an account only once it has a passkey for this site, so nobody is locked out.'); ?>
+<?php $field('passkey_only', 'Passkey-only sign-in', 'flag', 'Accounts with a passkey sign in only with it, or with the password and a backup code. Accounts without a passkey are not affected.'); ?>
 <?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'weaken-confirm', 'watch' => ['site_url', 'redirect_to_site_url', 'require_2fa', 'passkey_only'], 'title' => t('Confirm these settings'), 'text' => t('These settings decide what runs on your site, where data and mail go, where the backups are kept or how people sign in. Confirm with your current password to save them.')]) ?>
 <?php $autoSuspend = explode(',', $values['auto_suspend'] ?? ''); ?>
 <div class="row">
@@ -31,7 +31,7 @@ $field('site_email', 'Site email', 'email', 'System notifications are sent to it
 	<div class="options">
 		<label><input type="checkbox" name="auto_suspend[]" value="<?= e(Talea\Core\SecurityHygiene::SUSPEND_ACCOUNTS) ?>"<?= in_array(Talea\Core\SecurityHygiene::SUSPEND_ACCOUNTS, $autoSuspend, true) ? ' checked' : '' ?>> <?= e(t('block accounts nobody has used for %d days (never the last administrator)', Talea\Core\SecurityHygiene::ACCOUNT_DAYS)) ?></label><br>
 		<label><input type="checkbox" name="auto_suspend[]" value="<?= e(Talea\Core\SecurityHygiene::SUSPEND_CONNECTIONS) ?>"<?= in_array(Talea\Core\SecurityHygiene::SUSPEND_CONNECTIONS, $autoSuspend, true) ? ' checked' : '' ?>> <?= e(t('revoke Claude connections nobody has used for %d days', Talea\Core\SecurityHygiene::CONNECTION_DAYS)) ?></label>
-		<span class="help"><?= e(t('Checked once a day. While this is off, System status and the site audit only report unused accounts and connections. A blocked account shows the reason in Users and an administrator can reactivate it; a revoked connection has to be connected again.')) ?></span>
+		<span class="help"><?= e(t('Checked daily. Off = only report, block nothing. An administrator can reactivate blocked accounts, revoked connections have to be connected again.')) ?></span>
 	</div>
 </div>
 <?php
@@ -125,7 +125,7 @@ if ($waiting !== []): ?>
 	</select>
 	<span class="help"><?= e(t('The page shown at the site address. News is always at %s.', substr($app->url('news'), strlen($app->request->basePath())))) ?></span></div>
 </div>
-<?php $field('news_slug', 'News URL', 'text', 'The first part of the news addresses in every language: blog gives /blog/…. Empty = the default address. Lowercase letters, digits and hyphens; not the address of a page, a collection or the system. The old addresses redirect to the new one.', 'maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="' . e('news') . '"'); ?>
+<?php $field('news_slug', 'News URL', 'text', 'First part of the news addresses, e.g. blog for /blog/…. Lowercase letters, digits and hyphens. Empty = default. Old addresses redirect.', 'maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="' . e('news') . '"'); ?>
 <?php $field('news_per_page', 'News items per page', 'number', '', 'min="1" max="100"'); ?>
 </fieldset>
 <?php

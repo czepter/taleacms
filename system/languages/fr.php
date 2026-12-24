@@ -1149,7 +1149,6 @@ Le lien est valable %d jours.
     'Where should we send your estimate?' => 'Où devons-nous envoyer votre estimation ?',
     'Where to find us' => 'Où nous trouver',
     'Where to find us and how to get in touch.' => 'Où nous trouver et comment nous joindre.',
-    'Where to send every new enquiry from a form (CRM, Make, Zapier, n8n, Slack). It receives the form name, the filled-in fields and the sender\'s e-mail.' => 'Où envoyer chaque nouvelle demande reçue par formulaire (CRM, Make, Zapier, n8n, Slack). Il reçoit le nom du formulaire, les champs remplis et l’e-mail de l’expéditeur.',
     'Where would you like to sit?' => 'Où souhaitez-vous vous installer ?',
     'Where:' => 'Où :',
     'Who has access to the data' => 'Qui a accès aux données',

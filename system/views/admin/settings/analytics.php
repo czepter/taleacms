@@ -132,13 +132,13 @@ $doubleCount = $values['gtm_id'] !== '' && $values['ga4_id'] !== '';
 <?php
 if ($show('ga4_id')) $field('ga4_id', 'Google Analytics', 'text', 'The measurement ID in the form G-XXXXXXXXXX is enough. With a cookie bar on, it runs only after the visitor\'s consent (the Privacy and cookies tab).', 'placeholder="G-" maxlength="24"');
 if ($show('gtm_id')) $field('gtm_id', 'Google Tag Manager', 'text', 'The container ID in the form GTM-XXXXXXX. Consent mode is built in: with the built-in cookie bar the container starts after the visitor allows analytics or marketing.', 'placeholder="GTM-" maxlength="16"');
-if ($show('matomo_url')) $field('matomo_url', 'Matomo – address', 'url', 'The address of your installation, e.g. https://statistiky.example.cz/', 'placeholder="https://"');
+if ($show('matomo_url')) $field('matomo_url', 'Matomo – address', 'url', 'The address of your installation, e.g. https://statistics.example.com/', 'placeholder="https://"');
 if ($show('matomo_id')) $field('matomo_id', 'Matomo – site ID', 'number', 'In Matomo under Administration → Websites → Manage.', 'min="0"');
-if ($show('plausible_domain')) $field('plausible_domain', 'Plausible – domain', 'text', 'The domain as the site is entered in Plausible.', 'placeholder="example.cz" maxlength="100"');
+if ($show('plausible_domain')) $field('plausible_domain', 'Plausible – domain', 'text', 'The domain as the site is entered in Plausible.', 'placeholder="example.com" maxlength="100"');
 ?>
-<?php if ($show('plausible_url')): ?><div class="analytics-own"><?php $field('plausible_url', 'Plausible – address', 'url', 'Only for your own installation, e.g. https://plausible.example.cz/ – empty means plausible.io.', 'placeholder="https://"') ?></div><?php endif ?>
+<?php if ($show('plausible_url')): ?><div class="analytics-own"><?php $field('plausible_url', 'Plausible – address', 'url', 'Only for your own installation, e.g. https://plausible.example.com/. Empty = plausible.io.', 'placeholder="https://"') ?></div><?php endif ?>
 <?php if ($show('umami_id')) $field('umami_id', 'Umami – website ID', 'text', 'In Umami under Settings → Websites → Edit.', 'placeholder="00000000-0000-0000-0000-000000000000" maxlength="36" spellcheck="false"'); ?>
-<?php if ($show('umami_url')): ?><div class="analytics-own"><?php $field('umami_url', 'Umami – address', 'url', 'Only for your own installation, e.g. https://umami.example.cz/ – empty means Umami Cloud.', 'placeholder="https://"') ?></div><?php endif ?>
+<?php if ($show('umami_url')): ?><div class="analytics-own"><?php $field('umami_url', 'Umami – address', 'url', 'Only for your own installation, e.g. https://umami.example.com/. Empty = Umami Cloud.', 'placeholder="https://"') ?></div><?php endif ?>
 <?php
 if ($show('meta_pixel_id')) $field('meta_pixel_id', 'Meta Pixel', 'text', 'In Meta Events Manager under Data sources.', 'inputmode="numeric" maxlength="20"');
 if ($show('google_ads_id')) $field('google_ads_id', 'Google Ads', 'text', 'In Google Ads under Tools → Conversions; it starts with AW-.', 'placeholder="AW-" maxlength="18"');

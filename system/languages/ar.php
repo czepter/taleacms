@@ -1208,7 +1208,6 @@ The link works for %d days.
     'Where should we send your estimate?' => 'أين نرسل تقديرك؟',
     'Where to find us' => 'أين تجدنا',
     'Where to find us and how to get in touch.' => 'أين تجدنا وكيف تتواصل معنا.',
-    'Where to send every new enquiry from a form (CRM, Make, Zapier, n8n, Slack). It receives the form name, the filled-in fields and the sender\'s e-mail.' => 'وجهة إرسال كل استفسار جديد من النموذج (CRM أو Make أو Zapier أو n8n أو Slack). يستلم اسم النموذج والحقول المعبأة والبريد الإلكتروني للمرسل.',
     'Where would you like to sit?' => 'أين تودّ الجلوس؟',
     'Where:' => 'أين:',
     'Who has access to the data' => 'من يطلع على البيانات',

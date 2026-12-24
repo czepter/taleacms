@@ -575,7 +575,7 @@ final class Mail
                     self::statement(base64_encode($siteSettings->get('smtp_password')), [235], true);
                 }
             } catch (\RuntimeException $e) {
-                throw new \RuntimeException(t('The SMTP server refused the sign-in – check the user name and password (Gmail and Seznam need an app password).') . ' ' . $e->getMessage());
+                throw new \RuntimeException(t('The SMTP server refused the sign-in. Check the user name and password. Gmail needs an app password.') . ' ' . $e->getMessage());
             }
         }
         register_shutdown_function(self::close(...));

@@ -270,6 +270,47 @@ final class TranslationsTest extends TestCase
         $this->assertSame([], array_values(array_filter(array_unique($enTexts), fn (string $x): bool => $x !== '' && preg_match('/\p{L}/u', $x) === 1 && !isset($enAdmin[$x]) && !in_array($x, ['Video', 'Logo', 'HTML', 'Text', 'text'], true))), 'Builder: all schema labels have an English translation');
     }
 
+    /**
+     * TALEA-149: the administration gives no Czech examples – no Seznam, no Mapy.cz, no .cz addresses – in its English source texts
+     * (admin views, the t() texts of the code) and in the German dictionaries of the administration and its scripts (formal and informal).
+     */
+    public function testAdministrationTextsHaveNoCzechExamples(): void
+    {
+        $czech = '/seznam|mapy\.cz|\.cz\b/iu';
+        $jsDictionary = function (string $file): array { preg_match_all('/^\t("(?:[^"\\\\]|\\\\.)*"):\s*("(?:[^"\\\\]|\\\\.)*"),?$/m', (string) file_get_contents($file), $m, PREG_SET_ORDER);
+            return array_combine(array_map(fn (array $x): string => json_decode($x[1]), $m), array_map(fn (array $x): string => json_decode($x[2]), $m)); };
+        $found = [];
+        // the views of the administration, as written: texts, hints and placeholders
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(TALEA_SYSTEM . '/views/admin', \FilesystemIterator::SKIP_DOTS)) as $file) {
+            foreach (preg_split('/\R/u', (string) file_get_contents($file->getPathname())) ?: [] as $number => $line) {
+                if (preg_match($czech, $line, $match) === 1) {
+                    $found[] = substr($file->getPathname(), strlen(TALEA_ROOT) + 1) . ':' . ($number + 1) . ' ' . $match[0];
+                }
+            }
+        }
+        // the texts the code passes to t()
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(TALEA_SYSTEM . '/src', \FilesystemIterator::SKIP_DOTS)) as $file) {
+            if (str_ends_with($file->getPathname(), '.php') && preg_match_all("/\\bt\\('((?:[^'\\\\]|\\\\.)+)'/u", (string) file_get_contents($file->getPathname()), $texts) > 0) {
+                foreach ($texts[1] as $text) {
+                    if (preg_match($czech, $text, $match) === 1) {
+                        $found[] = substr($file->getPathname(), strlen(TALEA_ROOT) + 1) . ' t(): ' . $match[0];
+                    }
+                }
+            }
+        }
+        // the German dictionaries of the administration: the English key and the translation
+        $dictionaries = ['admin-de.php' => require TALEA_SYSTEM . '/languages/admin-de.php', 'admin-de-du.php' => require TALEA_SYSTEM . '/languages/admin-de-du.php',
+            'admin-de.js' => $jsDictionary(TALEA_ROOT . '/image/languages/admin-de.js'), 'admin-de-du.js' => $jsDictionary(TALEA_ROOT . '/image/languages/admin-de-du.js')];
+        foreach ($dictionaries as $name => $dictionary) {
+            foreach ($dictionary as $key => $text) {
+                if (preg_match($czech, (string) $key . "\n" . $text, $match) === 1) {
+                    $found[] = $name . ': ' . $match[0] . ' in "' . mb_substr((string) $key, 0, 60) . '"';
+                }
+            }
+        }
+        $this->assertSame([], $found, 'The administration has no Czech examples (Seznam, Mapy.cz, .cz addresses)');
+    }
+
     /** 2.4: German administration */
     public function testGermanAdministration(): void
     {

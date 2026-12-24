@@ -67,7 +67,7 @@ $field('backup_region', 'Region (S3 only)', 'text', 'For example eu-central-1. F
 </div>
 <?php endif ?>
 <p><button class="navigation" type="submit" formaction="<?= e($module->url('media_backup')) ?>"><?= e(t('Download media backup (ZIP)')) ?></button></p>
-<p class="help"><?= e(t('The database backup contains pages, news, settings and users; uploaded images are in the media backup. Backups are stored in storage/backups/, which is not accessible from the web – download copies off the server too.')) ?></p>
+<p class="help"><?= e(t('Contains pages, news, settings and users. Uploaded images are in the media backup. Also download backups and keep them outside the server.')) ?></p>
 <details class="advanced">
 <summary><?= e(t('How to restore the site after losing the hosting')) ?></summary>
 <ol>
