@@ -1,14 +1,16 @@
-# Container images (docs/RELEASING.md). A tag vX.Y.Z (or a pre-release vX.Y.Z-rc.N) builds the release image: tests unless CI already
-# passed for the tagged commit (PostgreSQL and SQLite always, CI runs MySQL only), the multi-arch image to GHCR with the tags of tools/image-tags.sh, a cosign signature (keyless, GitHub
-# OIDC) and the GitHub release with generated notes. Nothing else runs it: a merge to main builds no image.
+# Container images (docs/RELEASING.md). Publishing a GitHub release of a tag vX.Y.Z (or a pre-release vX.Y.Z-rc.N) whose commit is
+# in main builds the release image: tests unless CI already passed for the tagged commit (PostgreSQL and SQLite always, CI runs
+# MySQL only), the multi-arch image to GHCR with the tags of tools/image-tags.sh and a cosign signature (keyless, GitHub OIDC); then
+# the image line and digest are added to the release and its "latest" mark follows the image tag latest. Nothing else runs it: a
+# merge or a pushed tag builds no image.
 # Each architecture builds natively on a GitHub-hosted runner (amd64 ubuntu-24.04, arm64 ubuntu-24.04-arm); the job image joins them.
 # Cache: every run starts a fresh BuildKit builder, filled from the registry cache talea-buildcache:main-<arch>.
 # A code change rebuilds only the last COPY layers.
 name: Release
 
 on:
-  push:
-    tags: ['v*']
+  release:
+    types: [published]
 
 permissions:
   contents: write
@@ -17,7 +19,8 @@ permissions:
   actions: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -30,6 +33,16 @@ jobs:
         ports: ['3306']
         options: --tmpfs /var/lib/mysql --health-cmd="mysqladmin ping -proot" --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
+      # before anything is built: meta, and with it every build, waits for this job
+      - name: Release commit must be in main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$status" in
+            identical|behind) ;;
+            *) echo "::error::release commit $GITHUB_SHA is not in main ($status)"; exit 1 ;;
+          esac
       - id: gate
         name: Already tested? (CI passed for this content)
         env:
@@ -116,13 +129,17 @@ jobs:
         name: Version and image tags
         env:
           SHA: ${{ github.sha }}
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/talea"
           code=$(sed -nE "s/^const TALEA_VERSION = '([^']+)';/\1/p" system/bootstrap.php)
-          version=${GITHUB_REF_NAME#v}
-          [ "$version" = "$code" ] || { echo "::error::tag $GITHUB_REF_NAME, but TALEA_VERSION in system/bootstrap.php is $code"; exit 1; }
+          version=${TAG#v}
+          [ "$version" = "$code" ] || { echo "::error::tag $TAG, but TALEA_VERSION in system/bootstrap.php is $code"; exit 1; }
           tags=$(git tag -l 'v*' | tools/image-tags.sh "$version")
+          # marked as pre-release on GitHub: its own tag only, whatever the version looks like
+          [ "$PRERELEASE" != true ] || tags=$(head -n1 <<<"$tags")
           # shellcheck disable=SC2001
           tags=$(sed "s|^|$image:|" <<<"$tags")
           latest=false; grep -qx "$image:latest" <<<"$tags" && latest=true
@@ -238,14 +255,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
-        with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
+      - name: Add the image to the release, set its "latest" mark
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+          IMAGE: ${{ needs.image.outputs.image }}
+          VERSION: ${{ needs.image.outputs.version }}
+          DIGEST: ${{ needs.image.outputs.digest }}
           # GitHub's "latest release" follows the image tag latest: a patch of an older line does not take it
-          make_latest: ${{ needs.image.outputs.latest }}
-          generate_release_notes: true
-          body: |
-            ```
-            docker pull ${{ needs.image.outputs.image }}:${{ needs.image.outputs.version }}
-            ```
-            Digest `${{ needs.image.outputs.digest }}`, signed with cosign (docs/DEPLOYMENT.md, "Verify an image").
+          LATEST: ${{ needs.image.outputs.latest }}
+        run: |
+          set -euo pipefail
+          # the notes as written by hand, without the block of an earlier run
+          body=$(gh release view "$TAG" --json body --jq .body)
+          body=${body%%'<!-- image -->'*}
+          body=$(printf '%s' "$body")
+          # the backticks are Markdown, printed as they are
+          # shellcheck disable=SC2016
+          {
+            printf '%s\n\n<!-- image -->\n' "$body"
+            printf '```\ndocker pull %s:%s\n```\n' "$IMAGE" "$VERSION"
+            printf 'Digest `%s`, signed with cosign (docs/DEPLOYMENT.md, "Verify an image").\n' "$DIGEST"
+          } > "$RUNNER_TEMP/notes.md"
+          args=(--notes-file "$RUNNER_TEMP/notes.md" --latest="$LATEST")
+          [[ $TAG != *-* ]] || args+=(--prerelease)
+          gh release edit "$TAG" "${args[@]}"

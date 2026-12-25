@@ -8,18 +8,22 @@ by hand, no package is uploaded anywhere and a site never updates itself or asks
 Everything that goes to GitHub is English: commit, tag and release notes.
 
 1. Raise `TALEA_VERSION` in `system/bootstrap.php` on `main`, push, and wait for CI. A commit that changes only that line counts
-   as tested when its parent passed CI, so no MySQL test job runs again, neither in CI nor for the tag. CI tests MySQL only: the tag always runs
+   as tested when its parent passed CI, so no MySQL test job runs again, neither in CI nor for the release. CI tests MySQL only: the release always runs
    the integration and site suites on PostgreSQL 18 and on SQLite (jobs `postgres` and `sqlite`, in parallel).
-2. Tag the commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. A tag that does not match `TALEA_VERSION` fails
-   the release. Only a tag starts the release workflow: a merge or push to `main` builds no image.
+2. Publish a GitHub release of a tag `vX.Y.Z` on that commit: *Releases → Draft a new release*, or
+   `gh release create vX.Y.Z --target <commit> --generate-notes`. Write or generate the notes there; the workflow does not generate
+   any. Only publishing a release starts the release workflow: a merge, a pushed tag or a saved draft builds no image. The tagged
+   commit has to be in `main`, otherwise the workflow fails before it builds; so does a tag that does not match `TALEA_VERSION`.
 3. The release workflow (`.github/workflows/release.yml`) runs the MySQL tests again only when CI has not passed for the tagged commit, runs PostgreSQL and SQLite in any case,
-   builds the multi-arch image (amd64, arm64), pushes it to GHCR with the tags below, signs it with cosign and publishes the GitHub
-   release with generated notes, the `docker pull` line and the digest. Each architecture builds natively on a GitHub-hosted runner
+   builds the multi-arch image (amd64, arm64), pushes it to GHCR with the tags below and signs it with cosign. Then it appends the
+   `docker pull` line and the digest to the release notes and sets or clears the release's "latest" mark as the image tag `latest`
+   goes. The release is visible before its image exists; if the workflow fails, fix the cause and re-run it, or delete the release
+   and its tag. Each architecture builds natively on a GitHub-hosted runner
    (`ubuntu-24.04` for amd64, `ubuntu-24.04-arm` for arm64; free while the repository is public); the job `image` joins both
    digests under one index with the tags and signs that.
 
-A pre-release is the same with a tag `vX.Y.Z-rc.N` (and `TALEA_VERSION = 'X.Y.Z-rc.N'`): it gets only its own image tag and a GitHub
-release marked as pre-release.
+A pre-release is the same with a tag `vX.Y.Z-rc.N` (and `TALEA_VERSION = 'X.Y.Z-rc.N'`), published with *Set as a pre-release*
+(`--prerelease`): it gets only its own image tag. Turning a pre-release into a full release later builds nothing.
 
 A security fix is an ordinary patch release; say so at the top of its release notes.
 
@@ -27,10 +31,10 @@ A security fix is an ordinary patch release; say so at the top of its release no
 
 | tag | moves on | from |
 | --- | --- | --- |
-| `X.Y.Z`, `X.Y.Z-rc.N` | never | the release tag |
-| `X.Y` | the newest stable release of that minor line | a stable release tag |
-| `X` (not for 0.x) | the newest stable release of that major line | a stable release tag |
-| `latest` | the newest stable release | a stable release tag |
+| `X.Y.Z`, `X.Y.Z-rc.N` | never | the published release |
+| `X.Y` | the newest stable release of that minor line | a stable release |
+| `X` (not for 0.x) | the newest stable release of that major line | a stable release |
+| `latest` | the newest stable release | a stable release |
 
 A patch of an older line (`3.6.2` after `3.7.0`) moves `3.6` but leaves `3` and `latest` alone, and GitHub's "latest release" with
 them; `tools/image-tags.sh` decides (tested in `tests/Unit/ImageTagsTest.php`). A staging site pins a release or pre-release tag.
@@ -59,9 +63,9 @@ with the compose files. A security update arrives outside the schedule; treat it
 2. **Do not handle it in public.** Open a private draft advisory (*Security → Advisories → New draft*); the fix is made in the
    private branch GitHub offers. Reports from people arrive the same way (*Report a vulnerability*).
 3. **Fix and test**: `composer test`, and add a test that would have caught it.
-4. **Release the patch** from the maintained line (`1.0.x`) as above.
+4. **Release the patch** from `main` as above.
 5. **Verify** that the demo runs the new image (`docker compose pull && docker compose up -d`, then the version in the admin).
 6. **Publish the advisory** with a description, the affected versions, the fixed image tag and credit to the finder.
 
-Fixes are made on `main` and cherry-picked to the maintenance branch from which patch versions are released; new features go to
-`main` only.
+Fixes are made on `main` and released from there: the release workflow builds no commit that is not in `main`, so there are no
+maintenance branches to release from.
