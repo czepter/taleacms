@@ -372,6 +372,15 @@ if (PROVIDER === 'turnstile') {
     await page.waitForLoadState('load');
     check(posts.length - before === 1, `${posts.length - before} POSTs after the reload`);
     check((await copies(page)).length === 0, `the copy stays after a successful send: ${await copies(page)}`);
+    // the same page opened again in this tab: an empty form
+    await page.goto(`${BASE}/captcha-form`);
+    await page.waitForLoadState('load');
+    const f = form(page);
+    check(await f.locator('input[type=email]').inputValue() === '' && await f.locator('textarea').inputValue() === '', 'the next visit after the send shows the old text');
+    check(!(await f.locator('.tl-field-consent input').isChecked()), 'the next visit after the send has the consent ticked');
+    check(!(await f.locator('input[type=radio][name]').nth(1).isChecked()), 'the next visit after the send has the option chosen');
+    check(await f.locator('.tl-file-again').count() === 0, 'the next visit after the send asks for the file again');
+    check((await copies(page)).length === 0, `the next visit after the send has a copy: ${await copies(page)}`);
   });
 
   // 10g. A refused sign-up reloaded: the address comes back; on another page the copy goes, and the refused address then brings nothing back.
@@ -422,6 +431,43 @@ if (PROVIDER === 'turnstile') {
     check(posts.length - before === 1, `${posts.length - before} POSTs after the reload, ended at ${page.url()}`);
     check(await page.locator('[data-sent]').count() === 1, `no booking confirmation: ${page.url()}`);
     check((await copies(page)).length === 0, `the copy stays after a successful booking: ${await copies(page)}`);
+    // the booking page opened again in this tab: nothing chosen, nothing typed
+    await page.goto(`${BASE}/booking-test`);
+    await page.waitForLoadState('load');
+    const again = page.locator('form[data-booking]');
+    check(!(await again.getByLabel(/Second consultation/).isChecked()) && !(await again.getByLabel('Other Staff').isChecked()), 'the next visit after the booking has the service or person chosen');
+    check(await again.locator('[name="name"]').inputValue() === '' && await again.locator('[name="email"]').inputValue() === '', 'the next visit after the booking shows the old contact');
+    check(!(await again.locator('[name="consent"]').isChecked()), 'the next visit after the booking has the consent ticked');
+    check(await again.locator('select[name="slot"]').inputValue() === '', 'the next visit after the booking has a time chosen');
+    check((await copies(page)).length === 0, `the next visit after the booking has a copy: ${await copies(page)}`);
+  });
+
+  // 10h2. A refused sign-up reloaded twice, then sent with a good token: the next visit of the page has an empty field and no copy.
+  await scenario('refused sign-up, reloaded, then sent: the next visit is empty', { mode: 'instant', forged: true }, async ({ page, posts, check }) => {
+    await page.goto(`${BASE}/captcha-news`);
+    const signup = page.locator('main form.tl-newsletter');
+    await signup.locator('input[type=email]').fill('later-news@example.org');
+    await past(page);
+    await signup.locator('button[type=submit]').click();
+    await page.waitForURL(/subscription=/);
+    check(result(page) === 'captcha', `the forged token was not refused: ${page.url()}`);
+    await widget(page, { mode: 'instant' });
+    for (const n of [1, 2]) {
+      await page.reload();
+      await page.waitForLoadState('load');
+      check(await signup.locator('input[type=email]').inputValue() === 'later-news@example.org', `reload ${n}: the address is not back`);
+    }
+    const before = posts.length;
+    await past(page);
+    await signup.locator('button[type=submit]').click();
+    await page.waitForURL(/subscription=ok/);
+    await page.waitForLoadState('load');
+    check(posts.length - before === 1, `${posts.length - before} POSTs after the reload`);
+    check((await copies(page)).length === 0, `the copy stays after a successful sign-up: ${await copies(page)}`);
+    await page.goto(`${BASE}/captcha-news`);
+    await page.waitForLoadState('load');
+    check(await signup.locator('input[type=email]').inputValue() === '', 'the next visit after the sign-up shows the old address');
+    check((await copies(page)).length === 0, `the next visit after the sign-up has a copy: ${await copies(page)}`);
   });
 
   // 10i. The same form twice on one page (a component placed twice): neither keeps a copy, also after a reload of the refusal. The page is the
