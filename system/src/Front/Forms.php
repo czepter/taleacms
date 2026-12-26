@@ -71,11 +71,6 @@ final class Forms
     {
     }
 
-    /**
-     * A request over post_max_size: PHP dropped the whole body, so there is no form, no source and no `back` to read. The form named itself
-     * in its address (Core\FormUploads); the visitor goes back to the page they came from (the Referer, only from this site) with the result
-     * code and nothing is stored or sent. A request that names no form goes to the page without a code.
-     */
     /** @param array<string, mixed> $element whether the refused send carried a file in one of the form's file fields */
     private static function fileSent(array $element): bool
     {
@@ -88,6 +83,11 @@ final class Forms
         return false;
     }
 
+    /**
+     * A request over post_max_size: PHP dropped the whole body, so there is no form, no source and no `back` to read. The form named itself
+     * in its address (Core\FormUploads); the visitor goes back to the page they came from (the Referer, only from this site) with the result
+     * code and nothing is stored or sent. A request that names no form goes to the page without a code.
+     */
     private function bodyTooLarge(): Response
     {
         $r = $this->app->request;

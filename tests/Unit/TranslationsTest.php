@@ -311,7 +311,6 @@ final class TranslationsTest extends TestCase
         $this->assertSame([], $found, 'The administration has no Czech examples (Seznam, Mapy.cz, .cz addresses)');
     }
 
-    /** 2.4: German administration */
     /** the steps of the booking form are named in every site language; the administration keeps its own words for the same keys */
     public function testBookingStepsAreTranslated(): void
     {
@@ -340,6 +339,7 @@ final class TranslationsTest extends TestCase
         $this->assertSame(['Služba', 'Kdo'], [t('Service'), t('Who')], 'Czech unchanged'); // check-english: allow
     }
 
+    /** 2.4: German administration */
     public function testGermanAdministration(): void
     {
         // every German admin text keeps the placeholders and tags of its English source (coverage: php tools/missing-translations.php de)
