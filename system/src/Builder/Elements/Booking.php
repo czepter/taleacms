@@ -51,7 +51,7 @@ final class Booking extends Element
 
     public static function baseCss(): string
     {
-        return '.tl-booking { display: grid; gap: var(--tl-space-m); color: var(--tl-on, currentColor); }
+        return '.tl-booking { display: grid; gap: var(--tl-space-m); color: var(--tl-on, currentColor); --tl-form-focus: var(--tl-on); }
 .tl-booking, .tl-booking-done { scroll-margin-top: 6rem; }
 .tl-booking fieldset { display: grid; gap: var(--tl-space-2xs); margin: 0; padding: 0; border: 0; }
 .tl-booking legend { margin-block-end: var(--tl-space-2xs); padding: 0; font-weight: 600; }
@@ -73,12 +73,16 @@ final class Booking extends Element
 .tl-booking-days button[aria-pressed="true"], .tl-booking-times button[aria-pressed="true"] { background: var(--tl-color-primary); color: var(--tl-color-on-primary); box-shadow: var(--tl-sel-ring, none); }
 .tl-booking-times { display: flex; flex-wrap: wrap; gap: var(--tl-space-2xs); }
 .tl-booking-times button { padding: 0.5em 0.9em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-card-text, currentColor); font: inherit; cursor: pointer; }
+:where(.tl-booking) :focus-visible { outline-color: var(--tl-on, var(--tl-accent, #1f4fe0)); outline-offset: var(--tl-focus-offset, 2px); }
+.tl-booking-options label:has(:checked) :focus-visible { outline-color: var(--tl-card-text, var(--tl-accent, #1f4fe0)); outline-offset: 2px; }
+.tl-booking-days button:focus-visible, .tl-booking-times button:focus-visible { z-index: 1; box-shadow: var(--tl-focus-halo, none); }
+.tl-booking-days button[aria-pressed="true"]:focus-visible, .tl-booking-times button[aria-pressed="true"]:focus-visible { box-shadow: var(--tl-focus-selected, var(--tl-sel-ring, none)); }
 .tl-booking-selected { margin: 0; font-weight: 600; }
 .tl-booking-step:disabled, .tl-booking [type="submit"]:disabled { opacity: .55; cursor: not-allowed; }
 .tl-booking .tl-field { display: grid; gap: var(--tl-space-2xs); margin: 0; }
 .tl-booking .tl-field > label { font-weight: 600; }
 .tl-booking .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-booking .tl-field select, .tl-booking .tl-field textarea { box-sizing: border-box; width: 100%; padding: 0.7em 0.9em; border: 1px solid var(--tl-field-line, color-mix(in oklab, var(--tl-color-text) 60%, var(--tl-color-background))); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
-.tl-booking .tl-field :is(input, select, textarea):user-invalid:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); box-shadow: 0 0 0 1px color-mix(in oklch, #c4281c 80%, var(--tl-color-text)), var(--tl-autofill, 0 0 #0000); }
+.tl-booking .tl-field :is(input, select, textarea):user-invalid:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); box-shadow: 0 0 0 1px color-mix(in oklch, #c4281c 80%, var(--tl-color-text)), var(--tl-error-halo, 0 0 #0000), var(--tl-autofill, 0 0 #0000); }
 .tl-booking ::placeholder { color: var(--tl-color-muted); opacity: 1; }
 .tl-booking :autofill { --tl-autofill: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background))); box-shadow: var(--tl-autofill); }
 .tl-booking .tl-field-consent label { display: flex; gap: var(--tl-space-xs); align-items: flex-start; font-weight: 400; }

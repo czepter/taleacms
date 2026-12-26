@@ -44,7 +44,7 @@ final class Reservation extends Element
 
     public static function baseCss(): string
     {
-        return '.tl-reservation { display: grid; gap: var(--tl-space-m, 1.25rem); color: var(--tl-on, currentColor); }
+        return '.tl-reservation { display: grid; gap: var(--tl-space-m, 1.25rem); color: var(--tl-on, currentColor); --tl-form-focus: var(--tl-on); }
 .tl-reservation, .tl-reservation-done { scroll-margin-top: 6rem; }
 .tl-reservation fieldset { display: grid; gap: var(--tl-space-2xs, 0.5rem); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .tl-reservation legend { margin-block-end: var(--tl-space-2xs, 0.5rem); padding: 0; font-weight: 600; }
@@ -55,7 +55,8 @@ final class Reservation extends Element
 .tl-reservation-chip { position: relative; display: grid; align-content: center; justify-items: center; min-block-size: 2.75rem; min-inline-size: 2.75rem; padding: 0.35em 0.9em; border: 1px solid var(--tl-color-line, #c9c9c9); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: var(--tl-color-text, #1a1a1a); cursor: pointer; text-align: center; }
 .tl-reservation-chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
 .tl-reservation-chip:has(:checked) { border-color: var(--tl-color-primary, #1a56db); background: var(--tl-color-primary, #1a56db); color: var(--tl-color-on-primary, #fff); box-shadow: var(--tl-sel-ring, none); }
-.tl-reservation-chip:has(:focus-visible), .tl-reservation-stepper button:focus-visible { outline: 3px solid var(--tl-color-primary, #1a56db); outline-offset: 2px; }
+.tl-reservation-chip:has(:focus-visible), .tl-reservation-stepper button:focus-visible { outline: 3px solid var(--tl-on, var(--tl-color-primary, #1a56db)); outline-offset: var(--tl-focus-offset, 2px); }
+:where(.tl-reservation) :focus-visible { outline-color: var(--tl-on, var(--tl-accent, #1f4fe0)); outline-offset: var(--tl-focus-offset, 2px); }
 .tl-reservation-chip:has(:disabled) { border-style: dashed; background: transparent; color: var(--tl-on, color-mix(in oklch, var(--tl-color-text, #1a1a1a) 72%, var(--tl-color-background, #fff))); cursor: not-allowed; }
 .tl-reservation-chip small { font-size: var(--tl-step--1, 0.85em); }
 .tl-reservation-suggested { border-color: var(--tl-color-primary, #1a56db); border-width: 2px; }
@@ -75,8 +76,8 @@ final class Reservation extends Element
 .tl-reservation .tl-field { display: grid; gap: var(--tl-space-2xs, 0.5rem); margin: 0; }
 .tl-reservation .tl-field > label { font-weight: 600; }
 .tl-reservation .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-reservation .tl-field textarea, .tl-reservation-stepper input { box-sizing: border-box; inline-size: 100%; min-block-size: 2.75rem; padding: 0.6em 0.9em; border: 1px solid var(--tl-field-line, color-mix(in oklab, var(--tl-color-text, #1a1a1a) 60%, var(--tl-color-background, #fff))); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: var(--tl-color-text, #1a1a1a); font: inherit; }
-.tl-reservation .tl-field input:focus-visible, .tl-reservation .tl-field textarea:focus-visible, .tl-reservation-stepper input:focus-visible, .tl-reservation-date:focus-visible, .tl-reservation summary:focus-visible { outline: 3px solid var(--tl-color-primary, #1a56db); outline-offset: 2px; }
-.tl-reservation .tl-field :is(input, textarea)[aria-invalid="true"]:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)); box-shadow: 0 0 0 1px color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)), var(--tl-autofill, 0 0 #0000); }
+.tl-reservation .tl-field input:focus-visible, .tl-reservation .tl-field textarea:focus-visible, .tl-reservation-stepper input:focus-visible, .tl-reservation-date:focus-visible, .tl-reservation summary:focus-visible { outline: 3px solid var(--tl-on, var(--tl-color-primary, #1a56db)); outline-offset: var(--tl-focus-offset, 2px); }
+.tl-reservation .tl-field :is(input, textarea)[aria-invalid="true"]:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)); box-shadow: 0 0 0 1px color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)), var(--tl-error-halo, 0 0 #0000), var(--tl-autofill, 0 0 #0000); }
 .tl-reservation ::placeholder { color: var(--tl-color-muted, #595959); opacity: 1; }
 .tl-reservation :autofill { --tl-autofill: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background, #fff))); box-shadow: var(--tl-autofill); }
 .tl-reservation .tl-required { color: var(--tl-on, var(--tl-color-primary, #1a56db)); }

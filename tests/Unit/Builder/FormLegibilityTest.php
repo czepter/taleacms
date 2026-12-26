@@ -133,7 +133,7 @@ final class FormLegibilityTest extends TestCase
         foreach ($rules as $what => [$css, $selector]) {
             $color = CssColor::declaration($css, $selector, 'border-color');
             $this->assertNotSame('', $color, $what . ': a border colour');
-            $this->assertSame('0 0 0 1px ' . $color . ', var(--tl-autofill, 0 0 #0000)', CssColor::declaration($css, $selector, 'box-shadow'), $what . ': a second pixel in the same colour, outside the box, and the autofill tint stays under it');
+            $this->assertSame('0 0 0 1px ' . $color . ', var(--tl-error-halo, 0 0 #0000), var(--tl-autofill, 0 0 #0000)', CssColor::declaration($css, $selector, 'box-shadow'), $what . ': a second pixel in the same colour, outside the box, and the autofill tint stays under it');
             $this->assertSame('', CssColor::declaration($css, $selector, 'border-width') . CssColor::declaration($css, $selector, 'border'), $what . ': the border keeps its width, so nothing moves');
             foreach (CssColor::designSystems() as $name => $ds) {
                 foreach ([false, true] as $dark) {
@@ -386,5 +386,24 @@ final class FormLegibilityTest extends TestCase
         foreach (['white', 'surface'] as $value) {
             $this->assertStringContainsString('--tl-link: initial', \Talea\Builder\Style::css('#s', ['base' => ['background' => $value]]), $value);
         }
+    }
+
+    /** On a colour the focus ring, a wrong field and the sign-up button stand out from the section; elsewhere the forms keep theirs. */
+    public function testFocusErrorsAndTheSignUpButtonStandOutOnAColour(): void
+    {
+        $css = static fn (string $background): string => \Talea\Builder\Style::css('#s', ['base' => ['background' => $background]]);
+        foreach (['primary', 'muted', '#a0a0a0'] as $value) {
+            foreach (['--tl-focus-offset: 3px', '--tl-focus-halo: 0 0 0 2px ', '--tl-error-halo: 0 0 0 3px var(--tl-color-background)', '--tl-button-ring: 0 0 0 2px var(--tl-on)'] as $mark) {
+                $this->assertStringContainsString($mark, $css($value), $value);
+            }
+        }
+        foreach (['white', 'black', 'surface', 'background'] as $value) {
+            $this->assertStringContainsString('--tl-focus-offset: initial; --tl-focus-halo: initial; --tl-focus-selected: initial; --tl-error-halo: initial; --tl-button-ring: initial', $css($value), $value);
+        }
+        $form = \Talea\Builder\Elements\Form::baseCss();
+        $this->assertSame('2px solid var(--tl-on, var(--tl-color-primary))', CssColor::declaration($form, '.tl-field :focus-visible', 'outline'));
+        $this->assertSame('var(--tl-focus-offset, 1px)', CssColor::declaration($form, '.tl-field :focus-visible', 'outline-offset'));
+        $this->assertSame('3px solid var(--tl-on, var(--tl-color-primary, #1a56db))', CssColor::declaration(\Talea\Builder\Elements\Reservation::baseCss(), '.tl-reservation-chip:has(:focus-visible), .tl-reservation-stepper button:focus-visible', 'outline'));
+        $this->assertSame('var(--tl-button-ring, none)', CssColor::declaration(\Talea\Builder\Elements\Newsletter::baseCss(), '.tl-newsletter button', 'box-shadow'));
     }
 }

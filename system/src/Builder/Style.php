@@ -458,6 +458,9 @@ final class Style
         return isset(DesignSystem::COLOR_TOKENS[$background]) || preg_match('/^(transparent|currentColor|var\(.*)$/i', $background) ? null : 'var(--tl-color-text)';
     }
 
+    /** The focus, error and button marks of forms that a section with a colour of its own sets (formColours). */
+    private const MARKS = ['--tl-focus-offset', '--tl-focus-halo', '--tl-focus-selected', '--tl-error-halo', '--tl-button-ring'];
+
     /**
      * What the forms in a section with this background read (only they do, headings and body text stay as they are):
      * --tl-on, black or white by the background's luminance (WCAG: one of the two reaches 4.5 : 1 on any colour) or the text colour the
@@ -468,7 +471,7 @@ final class Style
      */
     private static function formColours(string $background, string $colour, ?string $text): array
     {
-        $names = ['--tl-on', '--tl-card-text', '--tl-card-soft', '--tl-card-surface', '--tl-sel-ring', '--tl-error-bg', '--tl-error-pad', '--tl-link'];
+        $names = ['--tl-on', '--tl-card-text', '--tl-card-soft', '--tl-card-surface', '--tl-sel-ring', '--tl-error-bg', '--tl-error-pad', '--tl-link', ...self::MARKS];
         if (in_array($background, ['surface', 'background', 'primary-soft'], true)) {
             return array_map(fn (string $name): string => $name . ': initial', $names);
         }
@@ -480,18 +483,23 @@ final class Style
             '--tl-card-surface: color-mix(in oklch, var(--tl-color-text) 6%, var(--tl-color-background))', '--tl-sel-ring: inset 0 0 0 2px currentColor'];
         // red text needs a ground of its own on a colour: the one the refusal of a whole form already has
         $error = ['--tl-error-bg: color-mix(in oklch, #c4281c 12%, var(--tl-color-background))', '--tl-error-pad: 0.3em 0.5em'];
+        // on a colour the rings are drawn in the text that reads there: focus keeps a gap from the frame (and from the red of a wrong field,
+        // which gets a rim of the page's background), a filled button gets an edge, a focused day or time a rim of the section's colour
+        $marks = ['--tl-focus-offset: 3px', '--tl-focus-halo: 0 0 0 2px ' . $colour, '--tl-focus-selected: inset 0 0 0 2px currentColor, 0 0 0 2px ' . $colour, '--tl-error-halo: 0 0 0 3px var(--tl-color-background)', '--tl-button-ring: 0 0 0 2px var(--tl-on)'];
         if ($background === 'white' || $background === 'black') {
             // the text of the section itself already reads, and so does the red; with a colour of the owner's (handed on, so muted text
             // takes it too) the section keeps the page's tokens, and the red needs its ground
             // the primary colour of a link does not read on black: it takes the section's text there
             $link = '--tl-link: ' . ($background === 'black' ? 'var(--tl-color-text)' : 'initial');
 
-            return $text !== null ? ['--tl-on: ' . $text, ...$cards, ...$error, $link] : ['--tl-on: initial', ...$cards, '--tl-error-bg: initial', '--tl-error-pad: initial', $link];
+            $none = array_map(fn (string $name): string => $name . ': initial', ['--tl-error-bg', '--tl-error-pad', ...self::MARKS]);
+
+            return $text !== null ? ['--tl-on: ' . $text, ...$cards, ...$error, $link, ...$marks] : ['--tl-on: initial', ...$cards, ...$none, $link];
         }
         $dark = 'clamp(0, (0.179 - y) * 1000000, 1)'; // 1 on a background white text reads better on, else 0
         $on = 'color(from ' . $colour . ' xyz-d65 calc(' . $dark . ' * 0.9505) ' . $dark . ' calc(' . $dark . ' * 1.089) / 1)';
 
-        return ['--tl-on: ' . ($text ?? $on), ...$cards, ...$error];
+        return ['--tl-on: ' . ($text ?? $on), ...$cards, ...$error, ...$marks];
     }
 
     /**
