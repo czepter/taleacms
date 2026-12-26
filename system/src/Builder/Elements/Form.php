@@ -313,7 +313,7 @@ final class Form extends Element
 .tl-form, .tl-form-done { scroll-margin-top: 6rem; }
 .tl-field { display: grid; gap: var(--tl-space-2xs); margin: 0; }
 .tl-field > label { font-weight: 600; }
-.tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-field select, .tl-field textarea { box-sizing: border-box; width: 100%; padding: 0.7em 0.9em; border: 1px solid color-mix(in oklab, var(--tl-color-text) 60%, var(--tl-color-background)); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
+.tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-field select, .tl-field textarea { box-sizing: border-box; width: 100%; padding: 0.7em 0.9em; border: 1px solid var(--tl-field-line, color-mix(in oklab, var(--tl-color-text) 60%, var(--tl-color-background))); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
 .tl-field textarea { min-height: 8em; resize: vertical; }
 .tl-field ::placeholder { color: var(--tl-color-muted); opacity: 1; }
 /* the autofill tint of the browser, made opaque over the page colour: the same on the page, and a light section no longer shows through in dark mode */

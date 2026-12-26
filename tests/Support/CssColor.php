@@ -72,6 +72,10 @@ final class CssColor
         if ($value === 'transparent') {
             return [0.0, 0.0, 0.0, 0.0];
         }
+        if (preg_match('/^var\(--(?!tl-color-)([a-z-]+)\s*(?:,(.*))?\)$/s', $value, $m)) {
+            // another custom property (--tl-field-line): its value when the tokens name it ("--" + name), otherwise the fallback
+            return isset($tokens['--' . $m[1]]) ? self::resolve($tokens['--' . $m[1]], $tokens) : self::resolve($m[2] ?? 'transparent', $tokens);
+        }
         if (preg_match('/^var\(--tl-color-([a-z-]+)\s*(?:,(.*))?\)$/s', $value, $m)) {
             if (isset($tokens[$m[1]])) {
                 return self::resolve($tokens[$m[1]], $tokens);

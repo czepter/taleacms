@@ -442,6 +442,19 @@ final class Style
     }
 
     /**
+     * The outline of the fields on a background: the mark the design system writes per mode for a token a field could vanish on
+     * (DesignSystem::fieldLines), the text colour on a colour of its own; null where fields keep their usual outline.
+     */
+    private static function fieldLine(string $background): ?string
+    {
+        if (in_array($background, DesignSystem::FIELD_LINE_TOKENS, true)) {
+            return 'var(--tl-field-line-' . $background . ')';
+        }
+
+        return isset(DesignSystem::COLOR_TOKENS[$background]) || preg_match('/^(transparent|currentColor|var\(.*)$/i', $background) ? null : 'var(--tl-color-text)';
+    }
+
+    /**
      * Custom shadow from the shadow editor: up to three layers "[inset] x y [blur] [spread] color" (the color also as a token, e.g. "0 8px 24px primarni").
      */
     private static function shadow(string $value): ?string
@@ -511,7 +524,7 @@ final class Style
     public static function css(string $selector, array $style, string $customCss = '', string $base = ''): string
     {
         $css = '';
-        $declarations = function (array $properties) use ($base): string {
+        $declarations = function (array $properties, string $state = 'base') use ($base): string {
             $rows = [];
             $image = null;
             $focal = null;
@@ -568,6 +581,9 @@ final class Style
                 if ($key === 'focal_point') {
                     $rows[] = '--tl-focal: ' . $css; // read by the file's own point (ImageHtml) and by an image inside a figure or link
                 }
+                if ($key === 'background' && $state !== 'hover' && $state !== 'active' && ($line = self::fieldLine($value)) !== null) {
+                    $rows[] = '--tl-field-line: ' . $line;
+                }
                 if ($key === 'background' && ($value === 'white' || $value === 'black') && !isset($properties['color'])) {
                     // white and black do not change in dark mode: the text and derived shades inside adapt to them (otherwise light text on white)
                     $text = $value === 'white' ? 'var(--tl-color-text-light)' : 'var(--tl-color-text-dark)';
@@ -623,7 +639,7 @@ final class Style
                 . $selector . ':is(:hover, :focus-visible) { ' . $effect . " }\n";
         }
         // cleaned again here: a class stored earlier may hold what is no longer accepted
-        $inState = fn (string $state): string => trim($declarations($style[$state] ?? []) . ' '
+        $inState = fn (string $state): string => trim($declarations($style[$state] ?? [], $state) . ' '
             . (is_string($style[self::STATE_CSS][$state] ?? null) ? self::stateCss($style[self::STATE_CSS][$state]) : ''));
         if (($hover = $inState('hover')) !== '') {
             $css .= $selector . ':is(:hover, :focus-visible) { ' . $hover . " }\n";

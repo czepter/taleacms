@@ -20,6 +20,9 @@ final class DesignSystem
     public const array COLORS = ['primary' => 'Primary', 'secondary' => 'Secondary', 'text' => 'Text', 'background' => 'Background', 'surface' => 'Surface (cards, footer)'];
 
     /** Color tokens to choose from in the builder (key => description). */
+    /** The colour tokens a field and its usual outline could vanish on: DesignSystem::css() marks them per mode (fieldLines). */
+    public const array FIELD_LINE_TOKENS = ['surface', 'primary', 'secondary', 'on-primary'];
+
     public const array COLOR_TOKENS = [
         'primary' => 'Primary', 'primary-soft' => 'Primary – soft', 'on-primary' => 'Text on primary', 'secondary' => 'Secondary',
         'text' => 'Text', 'muted' => 'Muted text', 'background' => 'Background', 'surface' => 'Surface', 'line' => 'Line', 'white' => 'White', 'black' => 'Black',
@@ -460,10 +463,18 @@ final class DesignSystem
             $t = ($ds['typography'] ?? [])[$key] ?? [];
             $p['--tl-type-' . $key] = ($t['weight'] ?? $weight) . ' var(--tl-step-' . ($t['step'] ?? $step) . ')/' . $lineHeight . ' var(--tl-font-' . ($forHeadings ? 'heading' : 'body') . ')';
         }
+        // a colour token neither a field nor its usual outline stands out from (a mid tone): fields on it take the text colour as outline
+        [$lines, $darkLines] = [self::fieldLines($b), self::fieldLines($ds['colors_dark'] + $b)];
+        foreach ($lines as $token) {
+            $p['--tl-field-line-' . $token] = 'var(--tl-color-text)';
+        }
         $rows = array_map(fn (string $k, string $h): string => "\t{$k}: {$h};", array_keys($p), $p);
         // the dark overrides replace the colour properties (surfaces and text follow the mode)
         $darkColors = $ds['colors_dark'] + (isset($ds['colors_dark']['primary']) ? ['on-primary' => self::contrastColor($ds['colors_dark']['primary'])] : []);
         $dark = array_map(fn (string $k, string $h): string => "\t\t--tl-color-" . $k . ": {$h};", array_keys($darkColors), $darkColors);
+        foreach (array_unique([...$lines, ...$darkLines]) as $token) {
+            $dark[] = "\t\t--tl-field-line-" . $token . ': ' . (in_array($token, $darkLines, true) ? 'var(--tl-color-text)' : 'initial') . ';';
+        }
 
         // dark colors: by the device (unless the visitor chose „light“) and always when the site or the visitor chooses dark mode
         return self::LAYERS . "\n" . $fonts . "@layer tokens {\n:root {\n" . implode("\n", $rows) . "\n}\n"
@@ -568,6 +579,43 @@ final class DesignSystem
     private static function rem(float $value): string
     {
         return rtrim(rtrim(number_format($value, 4, '.', ''), '0'), '.') . 'rem';
+    }
+
+    /**
+     * The colour tokens of one mode on which a field (the background colour) and its outline (text 60 % in OKLab, as the form CSS mixes
+     * it) both stay under 3 : 1: a section or footer on them gives its fields the text colour as outline.
+     *
+     * @param array<string, string> $c the colours of the mode
+     * @return list<string>
+     */
+    private static function fieldLines(array $c): array
+    {
+        $outline = self::mixOklab($c['text'], $c['background'], 0.6);
+        $tokens = [];
+        foreach (array_combine(self::FIELD_LINE_TOKENS, [$c['surface'], $c['primary'], $c['secondary'], self::contrastColor($c['primary'])]) as $token => $color) {
+            if (max(self::contrast($c['background'], $color), self::contrast($outline, $color)) < 3) {
+                $tokens[] = $token;
+            }
+        }
+
+        return $tokens;
+    }
+
+    /** color-mix(in oklab, $a $share, $b) as sRGB hex. */
+    private static function mixOklab(string $a, string $b, float $share): string
+    {
+        $lab = function (string $hex): array {
+            [$r, $g, $bl] = array_map(fn (string $h): float => ($c = hexdec($h) / 255) <= 0.04045 ? $c / 12.92 : (($c + 0.055) / 1.055) ** 2.4, str_split(ltrim($hex, '#'), 2));
+            [$l, $m, $s] = array_map(fn (float $v): float => $v ** (1 / 3), [0.4122214708 * $r + 0.5363325363 * $g + 0.0514459929 * $bl, 0.2119034982 * $r + 0.6806995451 * $g + 0.1073969566 * $bl, 0.0883024619 * $r + 0.2817188376 * $g + 0.6299787005 * $bl]);
+
+            return [0.2104542553 * $l + 0.7936177850 * $m - 0.0040720468 * $s, 1.9779984951 * $l - 2.4285922050 * $m + 0.4505937099 * $s, 0.0259040371 * $l + 0.7827717662 * $m - 0.8086757660 * $s];
+        };
+        [$x, $y] = [$lab($a), $lab($b)];
+        [$L, $A, $B] = array_map(fn (int $i): float => $x[$i] * $share + $y[$i] * (1 - $share), [0, 1, 2]);
+        [$l, $m, $s] = array_map(fn (float $v): float => $v ** 3, [$L + 0.3963377774 * $A + 0.2158037573 * $B, $L - 0.1055613458 * $A - 0.0638541728 * $B, $L - 0.0894841775 * $A - 1.2914855480 * $B]);
+        $rgb = [4.0767416621 * $l - 3.3077115913 * $m + 0.2309699292 * $s, -1.2684380046 * $l + 2.6097574011 * $m - 0.3413193965 * $s, -0.0041960863 * $l - 0.7034186147 * $m + 1.7076147010 * $s];
+
+        return '#' . implode('', array_map(fn (float $v): string => sprintf('%02x', (int) round(255 * (($v = max(0.0, min(1.0, $v))) <= 0.0031308 ? 12.92 * $v : 1.055 * $v ** (1 / 2.4) - 0.055))), $rgb));
     }
 
     /** White or near black – whichever has the better contrast on the given color (WCAG relative luminance). */

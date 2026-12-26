@@ -250,4 +250,42 @@ final class FormLegibilityTest extends TestCase
         }
         $this->assertSame([], $weak, 'placeholders need 4.5 : 1');
     }
+
+    /**
+     * A field on a section or footer of a mid tone (where neither the field nor its usual outline stands out from it) gets an outline in
+     * the text colour: the design system marks such a colour token per mode (--tl-field-line-<token>), a section with that background and
+     * the template footer (surface) point the fields to it, a section with a colour of its own takes the text colour. Elsewhere nothing changes.
+     */
+    public function testFieldsOnMidTonesGetAnOutlineThatStandsOut(): void
+    {
+        $default = \Talea\Builder\DesignSystem::css(\Talea\Builder\DesignSystem::sanitize(\Talea\Builder\DesignSystem::DEFAULTS));
+        $this->assertStringNotContainsString('--tl-field-line', $default, 'the default colours need no other outline: the page stays as it is');
+        $mid = static fn (string $light, string $dark): array => \Talea\Builder\DesignSystem::sanitize(['colors' => ['surface' => $light] + \Talea\Builder\DesignSystem::DEFAULTS['colors'], 'colors_dark' => ['surface' => $dark] + \Talea\Builder\DesignSystem::DEFAULTS['colors_dark']] + \Talea\Builder\DesignSystem::DEFAULTS);
+        $css = \Talea\Builder\DesignSystem::css($mid('#a0a0a0', '#1b1e24'));
+        $this->assertMatchesRegularExpression('/:root \{[^}]*--tl-field-line-surface: var\(--tl-color-text\);/', $css, 'a mid-tone surface in light mode is marked');
+        $this->assertMatchesRegularExpression('/data-theme="dark"\] \{[^}]*--tl-field-line-surface: initial;/', $css, 'and unmarked in dark mode, where it is dark');
+        $this->assertStringContainsString('--tl-field-line: var(--tl-field-line-surface)', \Talea\Builder\Style::css('#s', ['base' => ['background' => 'surface']]), 'a section on a token points the fields to its mark');
+        $this->assertStringContainsString('--tl-field-line: var(--tl-color-text)', \Talea\Builder\Style::css('#s', ['base' => ['background' => '#a0a0a0']]), 'a colour of its own: the text colour');
+        $this->assertStringNotContainsString('--tl-field-line', \Talea\Builder\Style::css('#s', ['base' => ['background' => 'muted'], 'hover' => ['background' => '#a0a0a0']]), 'a token fields never vanish on, and a hover state: nothing');
+        $this->assertMatchesRegularExpression('/\.footer \{ --tl-field-line: var\(--tl-field-line-surface\); \}/', (string) file_get_contents(TALEA_ROOT . '/image/template.css'), 'the template footer (surface) too');
+        $weak = [];
+        $systems = CssColor::designSystems() + ['mid surface light' => $mid('#a0a0a0', '#1b1e24'), 'mid surface light 2' => $mid('#b5b5b5', '#1b1e24'), 'mid surface dark' => $mid('#f5f6f8', '#5a5a5a'), 'mid surface dark 2' => $mid('#f5f6f8', '#4a4a4a')];
+        foreach ($systems as $name => $ds) {
+            $css = \Talea\Builder\DesignSystem::css($ds);
+            foreach ([false, true] as $dark) {
+                $t = CssColor::tokens($ds, $dark);
+                $block = $dark ? (string) strstr($css, 'data-theme="dark"]') : (string) strstr($css, '@media', true);
+                foreach (['surface', 'primary', 'secondary'] as $token) {
+                    $marked = preg_match('/--tl-field-line-' . $token . ': var\(--tl-color-text\);/', $block) === 1;
+                    $line = $marked ? 'var(--tl-color-text)' : 'color-mix(in oklab, var(--tl-color-text) 60%, var(--tl-color-background))';
+                    $around = CssColor::resolve('var(--tl-color-' . $token . ')', $t);
+                    $best = max(CssColor::contrast(CssColor::resolve($line, $t), $around), CssColor::contrast(CssColor::resolve('var(--tl-color-background)', $t), $around));
+                    if ($best < 3) {
+                        $weak[] = sprintf('%s on %s, %s: %.2f', $name, $token, $dark ? 'dark' : 'light', $best);
+                    }
+                }
+            }
+        }
+        $this->assertSame([], $weak, 'on every colour token the outline or the field stands out 3 : 1');
+    }
 }

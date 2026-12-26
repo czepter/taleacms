@@ -107,6 +107,7 @@
 	.content { padding-block: var(--space-large); min-height: 60vh; }
 	.build { min-height: 60vh; }
 	.footer { padding-block: var(--space-large) var(--space); background: var(--surface); border-top: 1px solid var(--line); font-size: 0.95em; }
+	.footer { --tl-field-line: var(--tl-field-line-surface); }
 	.footer-wrap { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space); }
 	.footer p { margin: 0.4em 0 0; color: var(--text-muted); }
 	.footer ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.3rem; }

@@ -25,9 +25,9 @@ final class BackgroundSizeTest extends TestCase
             . "@media (max-width: 1023px) { #x { background-position: 40% 40%; --tl-bg-focal: 40% 40%; } }\n"
             . "@media (max-width: 767px) { #x { background-image: linear-gradient(var(--tl-overlay, transparent), var(--tl-overlay, transparent)), url(\"/media/b.jpg\"); background-size: cover; background-position: center; } }\n",
             Style::css('#x', ['base' => ['background_image' => 'media/a.jpg', 'background_focal' => '20% 80%'], 'tablet' => ['background_focal' => '40% 40%'], 'mobile' => ['background_image' => 'media/b.jpg']]));
-        $this->assertSame('#x { background-attachment: fixed; background-color: var(--tl-color-primary); background-image: linear-gradient(var(--tl-overlay, transparent), var(--tl-overlay, transparent)), url("https://example.com/a.jpg"); background-size: cover; background-position: center; }' . "\n",
+        $this->assertSame('#x { background-attachment: fixed; background-color: var(--tl-color-primary); --tl-field-line: var(--tl-field-line-primary); background-image: linear-gradient(var(--tl-overlay, transparent), var(--tl-overlay, transparent)), url("https://example.com/a.jpg"); background-size: cover; background-position: center; }' . "\n",
             Style::css('#x', ['base' => ['background_image' => 'https://example.com/a.jpg', 'background_attachment' => 'fixed', 'background' => 'primary']]));
-        $this->assertSame("#x { background-color: var(--tl-color-surface); min-height: 20rem; }\n#x:is(:hover, :focus-visible) { background-color: var(--tl-color-primary); }\n",
+        $this->assertSame("#x { background-color: var(--tl-color-surface); --tl-field-line: var(--tl-field-line-surface); min-height: 20rem; }\n#x:is(:hover, :focus-visible) { background-color: var(--tl-color-primary); }\n",
             Style::css('#x', ['base' => ['background' => 'surface', 'min_height' => '20rem'], 'hover' => ['background' => 'primary']]));
     }
 
