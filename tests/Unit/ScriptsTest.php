@@ -35,6 +35,7 @@ final class ScriptsTest extends TestCase
             'image/vitals.js' => ['system/src/Front'],
             'image/forms.js' => ['system/src/Builder/Elements'],
             'image/reservation.js' => ['system/src/Builder/Elements'],
+            'image/captcha.js' => ['system/src/Core', 'system/src/Builder/Elements'],
             'image/lists.js' => ['system/src/Builder/Elements'],
             'image/passkeys.js' => ['system/views/admin'],
             'image/admin-account.js' => ['system/views/admin'],

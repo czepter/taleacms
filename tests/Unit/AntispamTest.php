@@ -174,4 +174,11 @@ final class AntispamTest extends TestCase
             }
         }
     }
+
+    /** A page with a signed form leaves the page cache well before its signature runs out (TALEA-169): the limit follows MAX_SECONDS. */
+    public function testACachedFormLeavesTheCacheLongBeforeItsSignatureRunsOut(): void
+    {
+        $this->assertSame(Antispam::MAX_SECONDS / 4, Antispam::CACHED_AT_MOST, 'a quarter of the signature\'s life');
+        $this->assertGreaterThanOrEqual(3600, Antispam::MAX_SECONDS - Antispam::CACHED_AT_MOST, 'the oldest copy leaves an hour or more to fill the form in');
+    }
 }

@@ -22,7 +22,15 @@ final class Antispam
 
         return $test !== false && ctype_digit($test) ? (int) $test : self::MIN_SECONDS;
     }
-    private const int MAX_SECONDS = 4 * 3600;
+
+    /** A form older than this is refused ('expired'): the visitor gets the page again with a new signature. */
+    public const int MAX_SECONDS = 4 * 3600;
+
+    /**
+     * The longest a page with a signed form is served from the page cache (Front\Cache::limitLifetime): a quarter of MAX_SECONDS, so a
+     * visitor who gets the oldest copy still has three hours to fill it in. Derived, never set on its own: changing MAX_SECONDS moves it.
+     */
+    public const int CACHED_AT_MOST = self::MAX_SECONDS / 4;
 
     public function __construct(private readonly Db $db, private readonly Settings $settings)
     {
@@ -97,9 +105,13 @@ final class Antispam
         return $settings->get('secret_key') === '' || Connectors::moveKey($settings, $secret) ? $secret : null;
     }
 
-    /** Hidden fields for a form: the signed time of issue and a bot trap. */
+    /**
+     * Hidden fields for a form: the signed time of issue and a bot trap. The page that prints them leaves the page cache after
+     * CACHED_AT_MOST, whichever element or page draws the form, so no visitor gets a signature that has run out.
+     */
     public function fields(string $purpose): string
     {
+        \Talea\Front\Cache::limitLifetime(self::CACHED_AT_MOST);
         $time = (string) time();
 
         return '<input type="hidden" name="as_time" value="' . $time . '" data-wait="' . self::minSeconds() . '"><input type="hidden" name="as_signature" value="' . hash_hmac('sha256', $purpose . '|' . $time, $this->key()) . '">'

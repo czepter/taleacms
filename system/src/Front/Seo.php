@@ -453,6 +453,9 @@ final class Seo
         // phone number, an e-mail address or a WhatsApp link only when the tag names the endpoint in data-conversion
         $clicks = !empty($meta['vitals']) ? ' data-conversion="' . e($this->app->url('conversion')) . '"' : '';
         $h[] = '<script src="' . e($this->app->url('image/web.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::SCRIPT_TEXTS) . $clicks . '></script>';
+        // the bot protection of forms (a CAPTCHA widget that loads when its form comes near and holds a send until its token is there; what a
+        // refused send brings back): a script of its own, kept by Front\PageFrame only on a page with a signed form or a widget
+        $h[] = '<script src="' . e($this->app->url('image/captcha.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::CAPTCHA_SCRIPT_TEXTS) . '></script>';
         // the browser's language on the first visit: only where there is a version to go to
         if (count($versions) > 1 || count($hreflang) > 1) {
             $h[] = '<script src="' . e($this->app->url('image/language.js')) . '?v=' . $version . '" defer blocking="render"></script>';
@@ -494,7 +497,14 @@ final class Seo
      */
     public const array SCRIPT_TEXTS = ['Previous photo', 'Next photo', 'Close', 'Enlarge photo', 'Enlarge photo: %s',
         'Added to the enquiry.', 'Show the enquiry', 'Enquiry', 'Compare', 'Clear', 'Quantity', 'Remove', 'You can compare up to four products.',
-        'Previous month', 'Next month', 'No free times on this day.', 'Choose a service first.', 'Loading…', 'Chosen time: %s'];
+        'Previous month', 'Next month', 'No free times on this day.', 'Choose a service first.', 'Loading…', 'Chosen time: %s',
+        'Sorry, this time has just been taken. Please choose another one.'];
+
+    /** Texts that image/captcha.js shows to the visitor. */
+    public const array CAPTCHA_SCRIPT_TEXTS = ['Checking… The form is sent as soon as the spam check is done.', 'Please complete the spam check above. The form is sent as soon as it is done.',
+        'The spam check did not answer. Please check your connection and press the button again. Your entries are kept.',
+        'The spam check could not be loaded – perhaps a browser extension or a network filter blocks it. Allow it or try another connection, then press the button again. Your entries are kept.',
+        'Please choose the file again.'];
 
     /** Texts that image/slider.js shows to the visitor. */
     public const array SLIDER_SCRIPT_TEXTS = ['Slide %s of %s', 'Pause slideshow', 'Resume slideshow'];
