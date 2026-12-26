@@ -451,6 +451,10 @@ final class Style
             return 'var(--tl-field-line-' . $background . ')';
         }
 
+        if ($background === 'white' || $background === 'black') {
+            return 'initial'; // its own text and background: not the outline colour of the section around it
+        }
+
         return isset(DesignSystem::COLOR_TOKENS[$background]) || preg_match('/^(transparent|currentColor|var\(.*)$/i', $background) ? null : 'var(--tl-color-text)';
     }
 

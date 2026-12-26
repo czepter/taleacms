@@ -133,7 +133,7 @@ final class FormLegibilityTest extends TestCase
         foreach ($rules as $what => [$css, $selector]) {
             $color = CssColor::declaration($css, $selector, 'border-color');
             $this->assertNotSame('', $color, $what . ': a border colour');
-            $this->assertSame('0 0 0 1px ' . $color, CssColor::declaration($css, $selector, 'box-shadow'), $what . ': a second pixel in the same colour, outside the box');
+            $this->assertSame('0 0 0 1px ' . $color . ', var(--tl-autofill, 0 0 #0000)', CssColor::declaration($css, $selector, 'box-shadow'), $what . ': a second pixel in the same colour, outside the box, and the autofill tint stays under it');
             $this->assertSame('', CssColor::declaration($css, $selector, 'border-width') . CssColor::declaration($css, $selector, 'border'), $what . ': the border keeps its width, so nothing moves');
             foreach (CssColor::designSystems() as $name => $ds) {
                 foreach ([false, true] as $dark) {
@@ -222,6 +222,24 @@ final class FormLegibilityTest extends TestCase
         $form = \Talea\Builder\Elements\Form::baseCss();
         $this->assertStringContainsString('var(--tl-field-surface, var(--tl-color-surface))', CssColor::declaration($form, '.tl-field input[type="file"]::file-selector-button', 'background'), 'the file button takes the section field surface');
         $this->assertStringContainsString('option:is(:hover, :focus-visible) { background: var(--tl-field-surface, var(--tl-color-surface)); }', \Talea\Builder\Elements\Form::selectCss('.tl-field'), 'a highlighted option too');
+    }
+
+    /** A field both filled by the browser and in error keeps the opaque tint: the autofill rule names it, the error rules repeat it. */
+    public function testAutofillTintIsNamedForTheErrorRules(): void
+    {
+        foreach (['.tl-field' => \Talea\Builder\Elements\Form::baseCss(), '.tl-booking' => \Talea\Builder\Elements\Booking::baseCss(),
+            '.tl-newsletter' => \Talea\Builder\Elements\Newsletter::baseCss(), '.tl-reservation' => \Talea\Builder\Elements\Reservation::baseCss()] as $scope => $css) {
+            $this->assertStringStartsWith('inset 0 0 0 100vmax light-dark(', CssColor::declaration($css, $scope . ' :autofill', '--tl-autofill'), $scope);
+            $this->assertSame('var(--tl-autofill)', CssColor::declaration($css, $scope . ' :autofill', 'box-shadow'), $scope);
+        }
+    }
+
+    /** A white or black section inside a coloured one does not inherit its outline colour: its fields take the usual mix again. */
+    public function testWhiteAndBlackSectionsResetTheOutline(): void
+    {
+        foreach (['white', 'black'] as $value) {
+            $this->assertStringContainsString('--tl-field-line: initial', \Talea\Builder\Style::css('#s', ['base' => ['background' => $value]]), $value);
+        }
     }
 
     /** Typed text and placeholders of every form take the text tokens, not an inherited colour (a footer with its own text colour) or the browser's grey. */

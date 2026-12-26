@@ -317,7 +317,7 @@ final class Form extends Element
 .tl-field textarea { min-height: 8em; resize: vertical; }
 .tl-field ::placeholder { color: var(--tl-color-muted); opacity: 1; }
 /* the autofill tint of the browser, made opaque over the page colour: the same on the page, and a light section no longer shows through in dark mode */
-.tl-field :autofill { box-shadow: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background))); }
+.tl-field :autofill { --tl-autofill: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background))); box-shadow: var(--tl-autofill); }
 .tl-field :focus-visible { outline: 2px solid var(--tl-color-primary); outline-offset: 1px; }
 .tl-field-consent label { display: flex; gap: var(--tl-space-xs); align-items: flex-start; }
 .tl-field-consent input { margin-block-start: 0.3em; accent-color: var(--tl-color-primary); }
@@ -341,9 +341,9 @@ final class Form extends Element
 .tl-field legend { margin-block-end: var(--tl-space-2xs); padding: 0; font-weight: 600; }
 .tl-field fieldset label { display: flex; gap: var(--tl-space-xs); align-items: center; font-weight: 400; }
 .tl-field fieldset input { accent-color: var(--tl-color-primary); }
-.tl-field [aria-invalid="true"] { border-color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)) !important; box-shadow: 0 0 0 1px color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); }
+.tl-field [aria-invalid="true"] { border-color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)) !important; box-shadow: 0 0 0 1px color-mix(in oklch, #c4281c 80%, var(--tl-color-text)), var(--tl-autofill, 0 0 #0000); }
 /* a field the visitor has left wrong (an e-mail without @, a required field left empty) shows it once they interacted with it, not before */
-.tl-field :is(input, select, textarea):user-invalid:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); box-shadow: 0 0 0 1px color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); }
+.tl-field :is(input, select, textarea):user-invalid:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); box-shadow: 0 0 0 1px color-mix(in oklch, #c4281c 80%, var(--tl-color-text)), var(--tl-autofill, 0 0 #0000); }
 .tl-field-help { color: var(--tl-color-muted); font-size: var(--tl-step--1); }
 .tl-field-error { color: color-mix(in oklch, #c4281c 60%, var(--tl-color-text)); font-size: var(--tl-step--1); }
 /* after a refused send image/captcha.js asks for a file again: it reads like a field error, bold and with a bar, not like help text */

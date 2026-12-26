@@ -75,9 +75,9 @@ final class Reservation extends Element
 .tl-reservation .tl-field > label { font-weight: 600; }
 .tl-reservation .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-reservation .tl-field textarea, .tl-reservation-stepper input { box-sizing: border-box; inline-size: 100%; min-block-size: 2.75rem; padding: 0.6em 0.9em; border: 1px solid var(--tl-field-line, color-mix(in oklab, var(--tl-color-text, #1a1a1a) 60%, var(--tl-color-background, #fff))); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: var(--tl-color-text, #1a1a1a); font: inherit; }
 .tl-reservation .tl-field input:focus-visible, .tl-reservation .tl-field textarea:focus-visible, .tl-reservation-stepper input:focus-visible, .tl-reservation-date:focus-visible, .tl-reservation summary:focus-visible { outline: 3px solid var(--tl-color-primary, #1a56db); outline-offset: 2px; }
-.tl-reservation .tl-field :is(input, textarea)[aria-invalid="true"]:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)); box-shadow: 0 0 0 1px color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)); }
+.tl-reservation .tl-field :is(input, textarea)[aria-invalid="true"]:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)); box-shadow: 0 0 0 1px color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)), var(--tl-autofill, 0 0 #0000); }
 .tl-reservation ::placeholder { color: var(--tl-color-muted, #595959); opacity: 1; }
-.tl-reservation :autofill { box-shadow: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background, #fff))); }
+.tl-reservation :autofill { --tl-autofill: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background, #fff))); box-shadow: var(--tl-autofill); }
 .tl-reservation .tl-required { color: var(--tl-color-primary, #1a56db); }
 .tl-reservation summary { min-block-size: 2.75rem; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
 .tl-reservation-error, .tl-reservation-done { margin: 0; padding: var(--tl-space-m, 1.25rem); border-radius: var(--tl-radius, 0.5rem); }
