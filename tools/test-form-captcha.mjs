@@ -129,7 +129,7 @@ if (PROVIDER === 'turnstile') {
     await button.click();
     await page.waitForTimeout(400);
     check(posts.length === 0, `sent before the token (${posts.join(', ')}, ${page.url()})`);
-    check(/Checking/.test(await statusText(form(page))), `no "Checking …" status: "${await statusText(form(page))}"`);
+    check(/Checking/.test(await statusText(form(page))) && !/complete the spam check/.test(await statusText(form(page))), `no "Checking …" status: "${await statusText(form(page))}"`);
     check(await statusOf(form(page)).getAttribute('aria-live') === 'polite', 'the status is no live region');
     check(await button.getAttribute('aria-disabled') === 'true', 'the button is not marked unavailable while it waits');
     check(/^BUTTON:/.test(await activeName(page)), `the focus left the button: ${await activeName(page)}`);
@@ -641,6 +641,39 @@ if (PROVIDER === 'turnstile') {
 }
 
 if (PROVIDER === 'hcaptcha') {
+  // hCaptcha runs its check when asked (execute): the visitor is asked to do something only when its challenge opens
+  await scenario('hcaptcha late token, script loaded before the press: it says it checks', { mode: 'late', delay: 4000 }, async ({ page, posts, check }) => {
+    await page.goto(`${BASE}/captcha-form`);
+    await fillContact(page, 0, 'hready', false);
+    await page.waitForTimeout(1500); // the script is there (the form got focus)
+    await form(page).locator('button[type=submit]').click();
+    await page.waitForTimeout(400);
+    const text = await statusText(form(page));
+    check(/Checking/.test(text) && !/complete the spam check/.test(text), `the status while it checks: "${text}"`);
+    await page.waitForURL(/result=/);
+    check(result(page) === 'ok' && posts.length === 1, `${posts.length} POSTs, ended at ${page.url()}`);
+  }, { provider: 'hcaptcha' });
+
+  await scenario('hcaptcha late token, script loaded after the press: it says it checks', { mode: 'late', delay: 3000 }, async ({ page, posts, check }) => {
+    await page.unroute(PROVIDER_SCRIPT);
+    await page.route(PROVIDER_SCRIPT, async (route) => {
+      await new Promise((done) => setTimeout(done, 4000));
+      await route.fulfill({ status: 200, contentType: 'text/javascript', body: `window.TL_FAKE_CAPTCHA = ${JSON.stringify({ provider: PROVIDER, mode: 'late', delay: 3000 })};\n${fake}` }).catch(() => {});
+    });
+    await page.goto(`${BASE}/captcha-form`);
+    await fillContact(page, 0, 'hslow', false);
+    await past(page);
+    await form(page).locator('button[type=submit]').click();
+    await page.waitForTimeout(400);
+    check(/Checking/.test(await statusText(form(page))), `the status before the script: "${await statusText(form(page))}"`);
+    await page.waitForFunction(() => !!window.hcaptcha, null, { timeout: 10000 });
+    await page.waitForTimeout(400);
+    const text = await statusText(form(page));
+    check(/Checking/.test(text) && !/complete the spam check/.test(text), `the status once the script is there: "${text}"`);
+    await page.waitForURL(/result=/);
+    check(result(page) === 'ok' && posts.length === 1, `${posts.length} POSTs, ended at ${page.url()}`);
+  }, { provider: 'hcaptcha' });
+
   await scenario('hcaptcha late token: waits, then sends once', { mode: 'late', delay: 4000 }, async ({ page, posts, check }) => {
     await page.goto(`${BASE}/captcha-form`);
     await fillContact(page, 0, 'hlate', false);
@@ -659,6 +692,9 @@ if (PROVIDER === 'hcaptcha') {
     await form(page).locator('button[type=submit]').click();
     await page.waitForTimeout(300);
     check(/complete the spam check above/.test(await statusText(form(page))), `no hint to complete the check: "${await statusText(form(page))}"`);
+    // the visitor solves it: no time limit
+    await page.waitForTimeout(21000);
+    check(/complete the spam check above/.test(await statusText(form(page))) && await statusOf(form(page)).evaluate((el) => !el.classList.contains('tl-captcha-status--error')), `the check gave up while the visitor solves it: "${await statusText(form(page))}"`);
     await form(page).getByRole('button', { name: 'I am human' }).click();
     await page.waitForURL(/result=/);
     check(result(page) === 'ok' && posts.length === 1, `${posts.length} POSTs, ended at ${page.url()}`);
