@@ -83,6 +83,8 @@
 			var box = form.querySelector(':scope > .tl-reservation-error');
 			if (!box) { box = el('p', 'tl-reservation-error'); box.setAttribute('role', 'alert'); form.insertBefore(box, form.firstChild); }
 			box.textContent = text;
+			// it stands above the button that was pressed: it comes into view, clear of a sticky header at the top
+			box.scrollIntoView({ block: 'center' });
 		}
 
 		function saveError() { // the send failed (network, 500): the entries stay, the button sends them again

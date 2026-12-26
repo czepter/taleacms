@@ -468,6 +468,47 @@
 		}, true);
 	});
 
+	/* ---------- what stays at the top of the window: a sticky or fixed site header. Its height goes into --tl-sticky-top, which the page's
+	   scroll-padding-top adds (image/template.css), so whatever is jumped to (the answer to a sent form, a link to a heading) lands below it,
+	   however tall it is; a page without one keeps the usual distance. ---------- */
+	function stuckBottom() {
+		var bottom = 0;
+		Array.prototype.forEach.call(document.body.children, function (part) {
+			if (part.tagName === 'MAIN' || part.tagName === 'SCRIPT') { return; }
+			[part].concat(Array.prototype.slice.call(part.children)).forEach(function (el) {
+				var style = getComputedStyle(el);
+				if (style.position !== 'sticky' && style.position !== 'fixed') { return; }
+				var box = el.getBoundingClientRect();
+				if (box.top <= 1 && box.bottom > bottom && box.height < innerHeight / 2) { bottom = box.bottom; } // a bar at the top, not a dialog over the page
+			});
+		});
+		return Math.round(bottom);
+	}
+	function stuck() {
+		var bottom = stuckBottom();
+		if (bottom > 0) { document.documentElement.style.setProperty('--tl-sticky-top', bottom + 'px'); } else { document.documentElement.style.removeProperty('--tl-sticky-top'); }
+		return bottom;
+	}
+	stuck();
+	window.addEventListener('resize', stuck);
+
+	/* ---------- the answer to a sent form (?result= with ?form= or ?booking=, ?subscription= with ?signup=: the page the send returned to,
+	   also when it is reloaded) is in full view below the header. An ordinary visit moves nothing. ---------- */
+	(function () {
+		var query = new URLSearchParams(location.search);
+		if (!(query.get('result') || query.get('subscription')) || !location.hash) { return; }
+		var target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+		if (!target) { return; }
+		var answer = target.querySelector('.tl-form-error, .tl-booking-error, .tl-newsletter-notice') || target;
+		function reveal() {
+			var top = stuck(), box = answer.getBoundingClientRect();
+			if (box.top < top || box.bottom > innerHeight) { window.scrollBy(0, box.top - top - 16); }
+		}
+		reveal();
+		// the browser's own jump to the anchor, or the place it restores on a reload, may come after this script
+		window.addEventListener('load', function () { setTimeout(reveal, 0); }, { once: true });
+	}());
+
 	/* ---------- forms: a submit is reported as a conversion (the form itself is image/forms.js) ---------- */
 
 	// after a successful submit: the answers image/forms.js keeps (sessionStorage) and image/captcha.js's copy of the send (tl-refused-*) go

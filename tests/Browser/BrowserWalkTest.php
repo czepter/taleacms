@@ -609,4 +609,81 @@ final class BrowserWalkTest extends TestCase
             $site->close();
         }
     }
+
+    /**
+     * The answer to a sent form (a refusal, a file too large, the thanks) is in view under a sticky site header of two rows, after the send and
+     * after a reload (tools/test-form-answer.mjs); without a sticky header an anchor link keeps its usual gap.
+     */
+    public function testTheAnswerOfASentFormIsInView(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en', 'extensions' => ['enquiries', 'newsletter_signup', 'bookings', 'reservations', 'claude'], 'enabledExtensions' => 'enquiries,newsletter_signup,bookings,reservations,claude']);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            $long = ['type' => 'text', 'content' => ['html' => str_repeat('<p>A long text before the form, as on many pages.</p>', 60)]];
+            $publish = function (string $slug, array $children) use ($site): void {
+                $site->mcpResult('create_page', ['title' => $slug, 'slug' => $slug, 'visible' => true]);
+                $saved = $site->mcpResult('save_build', ['id' => $site->value('SELECT public_id FROM tl_pages WHERE slug = ?', [$slug]), 'publish' => true,
+                    'build' => ['v' => 1, 'children' => [['type' => 'section', 'children' => $children]]]]);
+                $this->assertEmpty($saved['errors'] ?? null, $slug . ': ' . json_encode($saved['errors'] ?? null));
+            };
+            $header = fn (bool $sticky): array => ['part' => 'header', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'tag' => 'header',
+                'style' => ['base' => ($sticky ? ['position' => 'sticky', 'top' => '0', 'z_index' => '10'] : []) + ['background' => 'background', 'padding_y' => 'm', 'min_height' => '13rem']], 'children' => [
+                    ['type' => 'text', 'content' => ['html' => '<p>Open Monday to Friday, 9 to 17 – call us any time</p>']],
+                    ['type' => 'heading', 'tag' => 'p', 'content' => ['text' => 'Browser Test Ltd']],
+                ]]]]];
+            $site->mcpResult('save_build', $header(true));
+            $site->mcpResult('save_build', ['part' => 'footer', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'tag' => 'footer', 'children' => [['id' => 'nlf', 'type' => 'newsletter_signup']]]]]]);
+            $publish('answer-form', [['type' => 'heading', 'tag' => 'h2', 'anchor' => 'topic', 'content' => ['text' => 'A heading to link to']], $long, ['id' => 'cf1', 'type' => 'form', 'content' => ['name' => 'Contact', 'fields' => [
+                ['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true], ['label' => 'Plan', 'type' => 'file', 'name' => 'plan'],
+                ['label' => 'I agree to the processing of my data.', 'type' => 'checkbox', 'name' => 'consent', 'required' => true]]]]]);
+            $publish('answer-news', [$long, ['id' => 'nl2', 'type' => 'newsletter_signup'], $long]);
+            $site->exec("INSERT INTO tl_booking_services (id, name, duration_min) VALUES (900, 'Browser consultation', 60)");
+            $site->exec("INSERT INTO tl_booking_staff (id, name) VALUES (900, 'Browser Staff')");
+            $site->exec('INSERT INTO tl_booking_staff_services VALUES (900, 900)');
+            $publish('answer-booking', [$long, ['id' => 'bk2', 'type' => 'booking', 'content' => ['button_text' => 'Book', 'thank_you' => 'Thank you.', 'consent' => 'I agree.']]]);
+            $booking = \Talea\Builder\Elements\Booking::anchor(['id' => 'bk2']);
+            // a table reservation answers in the page (sent by fetch): one area open every day
+            $admin = $site->admin();
+            $csrf = $admin->get('/admin.php?module=reservations&action=area_edit')->csrf();
+            $admin->post('/admin.php?module=reservations&action=area_save', ['_csrf' => $csrf, 'id' => '', 'name' => 'Dining room', 'active' => '1', 'capacity' => '10', 'max_per_slot' => '', 'slot_step_min' => '30', 'duration_min' => '90',
+                'min_party' => '1', 'max_party' => '12', 'confirm_from_party' => '6', 'lead_min' => '0', 'horizon_days' => '365', 'cancel_hours' => '1', 'notify' => '1', 'notify_email' => 'host@example.org',
+                'hours' => array_fill(1, 7, '12:00-14:00, 18:00-22:00')]);
+            $this->assertNotSame('', (string) $site->value("SELECT public_id FROM tl_reservation_areas WHERE name = 'Dining room'"), 'the reservation area');
+            $publish('answer-reserve', [$long, ['id' => 'rs2', 'type' => 'reservation', 'content' => new \stdClass()], $long]);
+            $answers = [
+                ['name' => 'contact form, refused', 'url' => '/answer-form?form=cf1&result=captcha#form-cf1', 'selector' => '.tl-form-error', 'refused' => true],
+                ['name' => 'contact form, file too large', 'url' => '/answer-form?form=cf1&result=too_large#form-cf1', 'selector' => '.tl-form-error', 'refused' => true],
+                ['name' => 'contact form, sent', 'url' => '/answer-form?form=cf1&result=ok#form-cf1', 'selector' => '.tl-form-done', 'refused' => false],
+                ['name' => 'sign-up, refused', 'url' => '/answer-news?subscription=error&signup=nl-nl2#nl-nl2', 'selector' => '#nl-nl2 .tl-newsletter-notice', 'refused' => true],
+                ['name' => 'sign-up, sent', 'url' => '/answer-news?subscription=ok&signup=nl-nl2#nl-nl2', 'selector' => '#nl-nl2 .tl-newsletter-notice', 'refused' => false],
+                ['name' => 'footer sign-up, refused', 'url' => '/answer-news?subscription=expired&signup=nl-nlf#nl-nlf', 'selector' => '#nl-nlf .tl-newsletter-notice', 'refused' => true],
+                ['name' => 'footer sign-up, sent', 'url' => '/answer-news?subscription=ok&signup=nl-nlf#nl-nlf', 'selector' => '#nl-nlf .tl-newsletter-notice', 'refused' => false],
+                ['name' => 'booking, refused', 'url' => '/answer-booking?booking=bk2&result=captcha#' . $booking, 'selector' => '.tl-booking-error', 'refused' => true],
+                ['name' => 'booking, sent', 'url' => '/answer-booking?booking=bk2&result=ok#' . $booking, 'selector' => '.tl-booking-done', 'refused' => false],
+            ];
+            $site->clearPageCache();
+            $project = dirname(__DIR__, 2);
+            foreach (['sticky', 'static'] as $phase) {
+                if ($phase === 'static') {
+                    $site->mcpResult('save_build', $header(false));
+                    $site->clearPageCache();
+                }
+                $process = proc_open(['node', $project . '/tools/test-form-answer.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
+                    array_merge(getenv(), ['BASE' => $site->base, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'ANSWERS' => json_encode($answers), 'PHASE' => $phase]));
+                $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+                if (getenv('MEASURES')) {
+                    fwrite(STDERR, $output);
+                }
+                $this->assertSame(0, proc_close($process), $phase . ":\n" . $output);
+            }
+            $log = $site->path('storage/log/errors.log');
+            $this->assertSame('', is_file($log) ? (string) file_get_contents($log) : '', 'application error log');
+        } finally {
+            $site->close();
+        }
+    }
 }
