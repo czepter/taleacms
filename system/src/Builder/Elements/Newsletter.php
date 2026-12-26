@@ -51,6 +51,7 @@ final class Newsletter extends Element
             'error' => t('Please check the e-mail address.'),
             'expired' => t('The form has expired. Reload the page and try again.'),
             'too_fast' => t('The form was sent before we could check that a person is sending it. Please wait a moment and send it again.'),
+            'verification' => t('The form could not be verified. Reload the page and try again.'),
             'limit' => t('Too many attempts in a row. Please try again in a moment.'),
             'captcha' => t('Please confirm that you are not a robot and send the form again.'),
             default => '',

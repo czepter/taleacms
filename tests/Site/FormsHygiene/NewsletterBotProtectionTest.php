@@ -51,6 +51,24 @@ final class NewsletterBotProtectionTest extends SiteTestCase
     }
 
     #[Depends('testSetUpThePage')]
+    public function testATimeMovedBackUnderTheSameSignatureIsRefusedWithoutBlamingTheAddress(): void
+    {
+        $fields = $this->fields();
+        sleep(5);
+        $back = $this->send(['as_time' => (string) ((int) $fields['as_time'] - 10)] + $fields + ['email' => 'earlier@example.org']);
+        $this->assertUnverified($back, 'earlier@example.org');
+    }
+
+    #[Depends('testSetUpThePage')]
+    public function testASignUpWithoutTimeAndSignatureIsRefusedWithoutBlamingTheAddress(): void
+    {
+        $fields = $this->fields();
+        unset($fields['as_time'], $fields['as_signature']);
+        sleep(5);
+        $this->assertUnverified($this->send($fields + ['email' => 'unsigned@example.org']), 'unsigned@example.org');
+    }
+
+    #[Depends('testSetUpThePage')]
     public function testAFilledHoneypotStoresNothing(): void
     {
         $fields = $this->fields();
@@ -116,6 +134,15 @@ final class NewsletterBotProtectionTest extends SiteTestCase
     private function path(string $back): string
     {
         return (string) preg_replace('/^https?:\/\/[^\/]+|#.*$/', '', $back);
+    }
+
+    private function assertUnverified(string $back, string $email): void
+    {
+        $this->assertSame('verification', $this->code($back), $back);
+        $page = $this->site()->client()->get($this->path($back))->body;
+        $this->assertStringContainsString('The form could not be verified. Reload the page and try again.', $page, 'the message says the form could not be verified');
+        $this->assertStringNotContainsString(self::ADDRESS_MESSAGE, $page, 'and does not blame the address');
+        $this->assertStored(0, $email);
     }
 
     private function assertStored(int $count, string $email): void

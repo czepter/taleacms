@@ -24,7 +24,7 @@ final class Subscription
     /**
      * POST from the element: saves or renews an unconfirmed address and sends the link.
      *
-     * @return string result for the element's message (ok | error | expired | too_fast | limit | captcha)
+     * @return string result for the element's message (ok | error | expired | too_fast | verification | limit | captcha)
      */
     public function subscribe(): string
     {
@@ -35,11 +35,11 @@ final class Subscription
             return 'ok';
         }
         if ($reason !== null) {
-            // an old page or a send within the shortest time is not a wrong address
+            // an old page, a send within the shortest time or a form that cannot be verified is not a wrong address
             return match ($reason) {
                 'expired' => 'expired',
                 'too_fast' => 'too_fast',
-                default => 'error',
+                default => 'verification',
             };
         }
         $visitor = Antispam::limitKey($r, $this->app->settings());

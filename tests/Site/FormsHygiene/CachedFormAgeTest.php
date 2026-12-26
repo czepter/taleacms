@@ -112,7 +112,8 @@ final class CachedFormAgeTest extends SiteTestCase
         $page = $this->cachedAged(60);
         $forged = new Response($page->status, (string) preg_replace('/name="as_signature" value="[0-9a-f]{8}/', 'name="as_signature" value="00000000', $page->body), $page->redirect, $page->headers);
         $this->assertSame('verification', preg_match('/result=(\w+)/', $this->sendForm($forged, 'forged@example.org'), $m) ? $m[1] : '?');
-        $this->assertSame('error', preg_match('/subscription=(\w+)/', $this->subscribe($forged, 'forged-news@example.org'), $m) ? $m[1] : '?');
+        $this->assertSame('verification', preg_match('/subscription=(\w+)/', $this->subscribe($forged, 'forged-news@example.org'), $m) ? $m[1] : '?', 'a wrong signature is not a wrong address');
+        $this->assertSame(0, (int) $this->site()->value("SELECT COUNT(*) FROM tl_subscribers WHERE email = 'forged-news@example.org'"), 'no subscriber stored');
         $this->assertSame(0, (int) $this->site()->value("SELECT COUNT(*) FROM tl_enquiries WHERE email = 'forged@example.org'"), 'nothing stored');
     }
 
