@@ -70,11 +70,12 @@ final class Site
         }
         // the port is chosen by startPhp() right before it binds (and chosen again when another process was quicker): choosing it
         // earlier left the time of the table clone for a parallel worker to take it ("Address already in use")
-        $this->port = $this->startPhp($this->root, 'system/dev-router.php', [
+        // a class's own env goes over the harness's (an empty TALEA_ANTISPAM_MIN gives the product's own minimum time)
+        $this->port = $this->startPhp($this->root, 'system/dev-router.php', ($this->options['env'] ?? []) + [
             'TALEA_CAPTCHA_VERIFY' => 'http://127.0.0.1:' . $this->ports['captcha'] . '/', 'TALEA_CONNECTORS_FAKE' => 'http://127.0.0.1:' . $fake,
             'TALEA_AI_URL' => 'http://127.0.0.1:' . $fake . '/ai/v1/messages', 'TALEA_ANTISPAM_MIN' => '1', 'TALEA_IMPORT_LOCAL' => '1', 'TALEA_FIREWALL_LOCAL' => '1', 'TALEA_LINKS_LOCAL' => '1', 'TALEA_FLEET_LOCAL' => '1',
             'TALEA_STRICT_DEPRECATIONS' => '1', // the tests fail on a deprecation; a site only logs it
-        ] + ($this->options['env'] ?? []));
+        ]);
         $this->base = 'http://127.0.0.1:' . $this->port;
 
         if ($template !== null) {

@@ -564,4 +564,46 @@ final class BrowserWalkTest extends TestCase
             $site->close();
         }
     }
+
+    /**
+     * The newsletter sign-up under the product's own minimum time of the bot protection (no TALEA_ANTISPAM_MIN): sent at once it waits and
+     * signs up once; a refusal as too fast says so and keeps the address (tools/test-newsletter-signup.mjs).
+     */
+    public function testNewsletterSignUps(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en', 'extensions' => ['enquiries', 'newsletter_signup', 'claude'], 'enabledExtensions' => 'enquiries,newsletter_signup,claude',
+                'env' => ['TALEA_TRUSTED_PROXIES' => '127.0.0.1', 'TALEA_ANTISPAM_MIN' => '']]);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            // no page cache: a stored page carries the time it was drawn, so its four seconds may be over before it is opened
+            foreach (['mail_mode' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => '9', 'smtp_encryption' => 'none', 'smtp_user' => '', 'page_cache' => '0'] as $name => $value) {
+                $site->setting($name, $value);
+            }
+            $publish = function (string $slug, array $children) use ($site): void {
+                $site->mcpResult('create_page', ['title' => $slug, 'slug' => $slug, 'visible' => true]);
+                $saved = $site->mcpResult('save_build', ['id' => $site->value('SELECT public_id FROM tl_pages WHERE slug = ?', [$slug]), 'publish' => true,
+                    'build' => ['v' => 1, 'children' => [['type' => 'section', 'children' => $children]]]]);
+                $this->assertEmpty($saved['errors'] ?? null, $slug . ': ' . json_encode($saved['errors'] ?? null));
+            };
+            $publish('signup-one', [['type' => 'newsletter_signup']]);
+            $site->clearPageCache();
+            $this->assertStringContainsString('data-wait="4"', $site->client()->get('/signup-one')->body, 'the product’s four seconds');
+
+            $project = dirname(__DIR__, 2);
+            $process = proc_open(['node', $project . '/tools/test-newsletter-signup.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
+                array_merge(getenv(), ['BASE' => $site->base, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules']));
+            $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+            $this->assertSame(0, proc_close($process), $output);
+            $count = fn (string $email): int => (int) $site->value('SELECT COUNT(*) FROM tl_subscribers WHERE email = ?', [$email]);
+            $this->assertSame([1, 1, 0], [$count('quick@example.org'), $count('again@example.org'), $count('nojs@example.org')], 'one sign-up each, none without the wait');
+            $log = $site->path('storage/log/errors.log');
+            $this->assertSame('', is_file($log) ? (string) file_get_contents($log) : '', 'application error log');
+        } finally {
+            $site->close();
+        }
+    }
 }

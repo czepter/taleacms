@@ -50,6 +50,7 @@ final class Newsletter extends Element
             'ok' => t('Thank you! We have sent you an e-mail with a link – click it to confirm your subscription.'),
             'error' => t('Please check the e-mail address.'),
             'expired' => t('The form has expired. Reload the page and try again.'),
+            'too_fast' => t('The form was sent before we could check that a person is sending it. Please wait a moment and send it again.'),
             'limit' => t('Too many attempts in a row. Please try again in a moment.'),
             'captcha' => t('Please confirm that you are not a robot and send the form again.'),
             default => '',

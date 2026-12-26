@@ -230,6 +230,31 @@
 		};
 	}());
 
+	/* ---------- a sign-up sent within the shortest time the bot protection allows (Core\Antispam, data-wait) would be refused as too fast:
+	   it waits for the rest of that time and then goes once by itself, as the builder forms do in image/forms.js (which is not on a page
+	   with only a sign-up). The button says it is busy (aria-disabled, so the focus stays); further presses meanwhile send nothing. ---------- */
+	Array.prototype.forEach.call(document.querySelectorAll('form.tl-newsletter'), function (form) {
+		var wait = form.querySelector('input[data-wait]'), held = false;
+		if (!wait) { return; }
+		form.addEventListener('submit', function (e) {
+			if (held) { e.preventDefault(); return; }
+			// counted from the server's first response (the page was drawn before it), as in image/forms.js
+			var navigation = performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null;
+			var remaining = parseInt(wait.getAttribute('data-wait'), 10) * 1000 + 250 - (performance.now() - (navigation ? navigation.responseStart : 0));
+			if (!(remaining > 0)) { return; }
+			e.preventDefault();
+			held = true;
+			var submitter = e.submitter && e.submitter.form === form ? e.submitter : null, button = submitter || form.querySelector('[type=submit]');
+			if (button) { button.setAttribute('aria-disabled', 'true'); button.setAttribute('aria-busy', 'true'); }
+			setTimeout(function () {
+				held = false;
+				if (button) { button.removeAttribute('aria-disabled'); button.removeAttribute('aria-busy'); }
+				// requestSubmit: the send passes the submit listeners again (the CAPTCHA's token above, the copy below)
+				if (form.requestSubmit) { form.requestSubmit(submitter); } else { form.submit(); }
+			}, remaining);
+		});
+	});
+
 	/* ---------- a send the server refused for its bot protection (a check that failed, a form that ran out, too fast, too many) comes back
 	   as a new page: what the visitor typed, ticked and chose is put back once into that very form – typed text into fields that are still
 	   empty, the consent too (it was given for this send, which never arrived); a booking chooses its service and person again and asks
