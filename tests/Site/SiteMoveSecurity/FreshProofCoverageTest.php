@@ -105,8 +105,9 @@ final class FreshProofCoverageTest extends SiteTestCase
         $this->assertSame('', $site->settingValue('webhook_url') . $site->settingValue('webhook_enquiries'), 'a webhook is not set without proof');
         $this->assertStringContainsString('https://evil.example/hook', $stale->get('/admin.php?module=settings&tab=webhooks')->body, 'the typed address stays in the form');
 
+        $remoteBefore = $site->settingValue('remote_backup'); // the stored row, untouched by a refused save (no row = the default "off")
         $this->saveSettings($stale, 'backups', ['remote_backup' => 'ftp', 'backup_host' => 'ftp.evil.example', 'backup_password' => 'a-secret-to-keep-out', 'auto_backups' => '']);
-        $this->assertSame('off', $site->settingValue('remote_backup'), 'the copy of the backups goes nowhere new without proof');
+        $this->assertSame($remoteBefore, $site->settingValue('remote_backup'), 'the copy of the backups goes nowhere new without proof');
         $this->assertSame('', $site->settingValue('backup_host') . $site->settingValue('backup_password'));
         $form = $stale->get('/admin.php?module=settings&tab=backups')->body;
         $this->assertStringContainsString('ftp.evil.example', $form, 'the typed host stays in the form');
@@ -138,8 +139,9 @@ final class FreshProofCoverageTest extends SiteTestCase
         $this->assertSame('Renamed while stale', $site->settingValue('site_name'), 'the rest of the tab is saved');
         $this->assertStringContainsString('(the site address)', $stale->get('/admin.php?module=settings&tab=general')->body, 'the refusal says what was not changed');
 
+        $redirectBefore = $site->settingValue('redirect_to_site_url'); // no row = the default "0"
         $this->saveSettings($stale, 'address', ['redirect_to_site_url' => '1']);
-        $this->assertSame('0', $site->settingValue('redirect_to_site_url'), 'nor the redirect to it');
+        $this->assertSame($redirectBefore, $site->settingValue('redirect_to_site_url'), 'nor the redirect to it');
         $this->saveSettings($stale, 'address', ['redirect_to_site_url' => '1', 'current_password' => $site->password]);
         $this->assertSame('1', $site->settingValue('redirect_to_site_url'), 'with the password it is saved');
         $site->setting('redirect_to_site_url', '0');
