@@ -467,11 +467,14 @@ final class Sites extends Module
         return $this->back('The export is ready – download it from the list below.', 'files');
     }
 
-    /** A button, not a link: the archive holds the whole site (as in Import and export). */
+    /** A button, not a link: the archive holds the whole site, so it is downloaded only on purpose and with a fresh proof (as in Import and export). */
     protected function actionExportDownload(): Response
     {
         if (($refused = $this->ownFiles()) !== null || !$this->request->isPost()) {
             return $refused ?? $this->back('', 'files');
+        }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was downloaded: %s', t($refusal)), 'files', [], 'error');
         }
         $path = SiteExport::path($this->request->post('file'), $this->db);
         if (!is_string($path)) {

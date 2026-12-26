@@ -40,6 +40,10 @@
 <?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'export-proof', 'watch' => [], 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'), 'button' => t('Export this site')]) ?>
 <p><button class="btn" type="submit"><?= e(t('Export this site')) ?></button></p></form>
 <?php if ($exports !== []): ?>
+<?php /* the Download buttons send a form of their own, so that its dialog downloads and the Delete buttons never ask in it */ ?>
+<form id="export-download-form" method="post" action="<?= e($module->url('export_download')) ?>"><?= $csrf ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'export-download-proof', 'watch' => [], 'rules' => ['data-reauth-download' => ''], 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'), 'button' => t('Download'), 'carry' => ['name' => 'file', 'allowed' => array_column($exports, 'file')]]) ?>
+</form>
 <form method="post" action="<?= e($module->url('export_delete')) ?>"><?= $csrf ?>
 <div class="tab-wrap"><table class="listing">
 <thead><tr><th scope="col"><?= e(t('File')) ?></th><th scope="col"><?= e(t('Created')) ?></th><th scope="col"><?= e(t('Size')) ?></th><th scope="col"><?= e(t('Actions')) ?></th></tr></thead>
@@ -49,7 +53,7 @@
 	<td><?= e($z['file']) ?></td>
 	<td class="number"><?= e(format_date((new DateTimeImmutable())->setTimestamp((int) $z['time']), true)) ?></td>
 	<td class="number"><?= e(Talea\Core\Files::size((int) $z['size'])) ?></td>
-	<td class="actions"><button class="navigation" type="submit" formaction="<?= e($module->url('export_download')) ?>" name="file" value="<?= e($z['file']) ?>"><?= e(t('Download')) ?></button> · <button class="navigation danger" type="submit" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Delete the export?')) ?>"><?= e(t('Delete')) ?></button></td>
+	<td class="actions"><button class="navigation" type="submit" form="export-download-form" formaction="<?= e($module->url('export_download')) ?>" name="file" value="<?= e($z['file']) ?>"><?= e(t('Download')) ?></button> · <button class="navigation danger" type="submit" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Delete the export?')) ?>"><?= e(t('Delete')) ?></button></td>
 </tr>
 <?php endforeach ?>
 </tbody>

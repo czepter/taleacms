@@ -229,6 +229,82 @@ final class FreshProofCoverageTest extends SiteTestCase
         $this->assertSame(404, $this->post($stale, '/admin.php?module=settings&action=download_backup', ['file' => '../config.php', 'current_password' => $site->password])->status, 'a name outside the backups is still refused');
     }
 
+    /** An editor (not an administrator) signed in with the password: a fresh proof, but no rights to the site's files. */
+    private function editor(): Http
+    {
+        $site = $this->site();
+        if ((int) $site->value("SELECT COUNT(*) FROM tl_users WHERE username = 'files-editor'") === 0) {
+            $site->exec("INSERT INTO tl_users (username, password, name, email, admin, language) SELECT 'files-editor', password, 'Files editor', 'files-editor@example.test', 1, '' FROM tl_users WHERE username = 'admin'");
+        }
+        $browser = $site->client('editor-' . bin2hex(random_bytes(3)));
+        $site->signIn($browser, 'files-editor');
+
+        return $browser;
+    }
+
+    public function testDownloadingAnExportNeedsAProof(): void
+    {
+        $site = $this->site();
+        // an export made before this version: a file in the folder, not made by this test run's code
+        $file = 'export-20250101-120000.zip';
+        $content = 'PK' . random_bytes(2048);
+        @mkdir($site->path('storage/backups'), 0775, true);
+        file_put_contents($site->path('storage/backups/' . $file), $content);
+        $page = $site->admin()->get('/admin.php?module=transfer')->body;
+        $this->assertStringContainsString('id="export-download-proof-dialog"', $page, 'the download buttons have a confirmation of their own');
+        $this->assertMatchesRegularExpression('/form="export-download-form"[^>]* name="file" value="' . preg_quote($file, '/') . '"/', $page, 'the download button sends that form');
+
+        $stale = $this->stale();
+        $this->assertSame(302, $stale->get('/admin.php?module=transfer&action=download&file=' . $file)->status, 'a link downloads nothing');
+        $refused = $this->post($stale, '/admin.php?module=transfer&action=download', ['file' => $file, 'reauth_dialog' => 'export-download-proof']);
+        $this->assertSame(302, $refused->status, 'no file without proof');
+        $this->assertNotSame($content, $refused->body);
+        $list = $stale->get('/admin.php?module=transfer')->body;
+        $this->assertStringContainsString('Nothing was downloaded', $list, 'the list says why');
+        $this->assertMatchesRegularExpression('/id="export-download-proof-dialog"[^>]* open /', $list, 'and opens the confirmation again');
+        $this->assertMatchesRegularExpression('/<button class="btn" type="submit" name="file" value="' . preg_quote($file, '/') . '">Download<\/button>/', $list, 'whose button downloads that file');
+        $this->assertDoesNotMatchRegularExpression('/id="export-proof-dialog"[^>]* open /', $list, 'the dialog of a new export stays shut');
+
+        $download = $this->post($stale, '/admin.php?module=transfer&action=download', ['file' => $file, 'current_password' => $site->password]);
+        $this->assertSame(200, $download->status);
+        $this->assertSame($content, $download->body, 'with the password the whole file comes');
+        $this->assertSame(404, $this->post($stale, '/admin.php?module=transfer&action=download', ['file' => '../config.php', 'current_password' => $site->password])->status, 'a name outside the exports is still refused');
+
+        $editor = $this->editor();
+        $answer = $this->post($editor, '/admin.php?module=transfer&action=download', ['file' => $file, 'current_password' => $site->password]);
+        $this->assertNotSame($content, $answer->body, 'an editor gets no export');
+        $this->assertNotSame(200, $answer->status);
+        unlink($site->path('storage/backups/' . $file));
+    }
+
+    public function testTheMediaZipNeedsAProofBeforeItIsPacked(): void
+    {
+        $site = $this->site();
+        @mkdir($site->path('media'), 0775, true);
+        file_put_contents($site->path('media/proof-original.jpg'), random_bytes(512));
+        $cache = fn (): array => glob($site->path('storage/cache/media-*.zip')) ?: [];
+        $this->assertStringContainsString('id="media-download-proof-dialog"', $site->admin()->get('/admin.php?module=settings&tab=backups')->body, 'the media button has a confirmation of its own');
+
+        $stale = $this->stale();
+        $this->assertSame('text/html; charset=utf-8', strtolower($stale->get('/admin.php?module=settings&action=media_backup')->headers['content-type'] ?? ''), 'a GET packs nothing');
+        $refused = $this->post($stale, '/admin.php?module=settings&action=media_backup', ['reauth_dialog' => 'media-download-proof']);
+        $this->assertSame(302, $refused->status, 'no ZIP without proof');
+        $this->assertNotSame('application/zip', strtolower($refused->headers['content-type'] ?? ''));
+        $this->assertSame([], $cache(), 'and nothing was packed');
+        $page = $stale->get('/admin.php?module=settings&tab=backups')->body;
+        $this->assertStringContainsString('Nothing was downloaded', $page, 'the page says why');
+        $this->assertMatchesRegularExpression('/id="media-download-proof-dialog"[^>]* open /', $page, 'and opens the confirmation again');
+        $this->assertDoesNotMatchRegularExpression('/id="(download|restore)-proof-dialog"[^>]* open /', $page, 'the backup dialogs stay shut');
+
+        $zip = $this->post($stale, '/admin.php?module=settings&action=media_backup', ['current_password' => $site->password]);
+        $this->assertSame('application/zip', strtolower($zip->headers['content-type'] ?? ''), 'with the password the ZIP comes');
+        $this->assertSame('PK', substr($zip->body, 0, 2));
+
+        $answer = $this->post($this->editor(), '/admin.php?module=settings&action=media_backup', ['current_password' => $site->password]);
+        $this->assertNotSame('application/zip', strtolower($answer->headers['content-type'] ?? ''), 'an editor gets no ZIP');
+        unlink($site->path('media/proof-original.jpg'));
+    }
+
     public function testExportNeedsAProofAndItsDownloadIsAButton(): void
     {
         $site = $this->site();

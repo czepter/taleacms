@@ -575,6 +575,9 @@ class Settings extends Module
         if (!$this->request->isPost() || !\Talea\Core\Owners::isFirst($this->db)) {
             return $this->back('', '', ['tab' => 'backups']);
         }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was downloaded: %s', t($refusal)), '', ['tab' => 'backups'], 'error'); // decided before anything is packed
+        }
         if (!class_exists(\ZipArchive::class) || !is_dir(TALEA_ROOT . '/media')) {
             return $this->back('The zip extension is missing on the server – download the media via FTP.', '', ['tab' => 'backups'], 'error');
         }

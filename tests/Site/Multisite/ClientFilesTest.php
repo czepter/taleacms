@@ -358,4 +358,45 @@ final class ClientFilesTest extends SiteTestCase
         $this->assertSame(file_get_contents($folder . '/' . $backup), $download->body, 'with the password the file comes');
         $this->assertSame(404, $this->post($stale, '/admin.php?module=sites&action=backup_download', ['file' => '../talea-alpha-secret.sql', 'current_password' => $site->password], '/admin.php?module=sites&action=files')->status, 'a name outside the owner\'s folder is still refused');
     }
+
+    public function testDownloadingAnExportNeedsAProof(): void
+    {
+        $site = $this->site();
+        $folder = $site->path('storage/backups/owners/' . self::$betaOwner);
+        @mkdir($folder, 0775, true);
+        // an export made before this version: a file in the owner's folder, not made by this test run's code
+        $file = 'export-20250101-120000-s1.zip';
+        $content = 'PK' . random_bytes(2048);
+        file_put_contents($folder . '/' . $file, $content);
+        $files = $this->client()->get('/admin.php?module=sites&action=files', $this->host())->body;
+        $this->assertStringContainsString('id="export-download-proof-dialog"', $files, 'the download buttons have a confirmation of their own');
+        $this->assertMatchesRegularExpression('/form="export-download-form" formaction="[^"]*export_download" name="file" value="' . preg_quote($file, '/') . '"/', $files);
+
+        $stale = $this->staleClient();
+        $this->assertSame(302, $stale->get('/admin.php?module=sites&action=export_download&file=' . $file, $this->host())->status, 'a link downloads nothing');
+        $refused = $this->post($stale, '/admin.php?module=sites&action=export_download', ['file' => $file, 'reauth_dialog' => 'export-download-proof'], '/admin.php?module=sites&action=files');
+        $this->assertSame(302, $refused->status, 'no file without proof');
+        $this->assertNotSame($content, $refused->body);
+        $page = $stale->get('/admin.php?module=sites&action=files', $this->host())->body;
+        $this->assertStringContainsString('Nothing was downloaded', $page, 'the page says why');
+        $this->assertMatchesRegularExpression('/id="export-download-proof-dialog"[^>]* open /', $page, 'and opens the confirmation again');
+        $this->assertMatchesRegularExpression('/<button class="btn" type="submit" name="file" value="' . preg_quote($file, '/') . '">Download<\/button>/', $page, 'whose button downloads that file');
+        $this->assertDoesNotMatchRegularExpression('/id="(download|restore|export)-proof-dialog"[^>]* open /', $page, 'the other dialogs stay shut');
+
+        $download = $this->post($stale, '/admin.php?module=sites&action=export_download', ['file' => $file, 'current_password' => $site->password], '/admin.php?module=sites&action=files');
+        $this->assertSame(200, $download->status);
+        $this->assertSame($content, $download->body, 'with the password the whole file comes');
+        $this->assertFileExists($folder . '/' . $file, 'and it is not deleted');
+
+        // the first owner's export and media ZIP stay out of reach, with the password too
+        file_put_contents($site->path('storage/backups/export-20250101-120000.zip'), 'PK-owner-one');
+        $other = $this->post($stale, '/admin.php?module=sites&action=export_download', ['file' => 'export-20250101-120000.zip', 'current_password' => $site->password], '/admin.php?module=sites&action=files');
+        $this->assertNotSame('PK-owner-one', $other->body, 'another owner\'s export is not handed out');
+        $this->assertSame(404, $other->status);
+        $zip = $stale->post('/admin.php?module=settings&action=media_backup', ['_csrf' => $stale->get('/admin.php?module=settings&tab=backups', $this->host())->csrf(), 'current_password' => $site->password], $this->host());
+        $this->assertNotSame('application/zip', strtolower($zip->headers['content-type'] ?? ''), 'a further owner gets no media ZIP of the install');
+        $this->assertSame([], glob($site->path('storage/cache/media-*.zip')) ?: [], 'and nothing was packed');
+        unlink($site->path('storage/backups/export-20250101-120000.zip'));
+        unlink($folder . '/' . $file);
+    }
 }
