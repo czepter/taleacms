@@ -54,40 +54,74 @@ final class ArchiveLimits
 
     /**
      * How many entries the archive says it has, read from the end of the file (the central directory's record) without parsing the
-     * directory: libzip keeps every entry in memory once it opens the file. null = the record is not where a zip has it.
+     * directory: libzip keeps every entry in memory once it opens the file. libzip looks at every end record in the last 64 KB (a comment
+     * may hold one, bytes may follow one) and reads the directory of each, so the largest count of them all is the answer. null = no end
+     * record ends the file (record + its comment = the last byte), which a zip that is not damaged always has.
+     *
+     * @throws \RuntimeException a record is inconsistent: 0xFFFF entries without zip64, a zip64 locator that points nowhere
      */
     public static function entryCount(string $path): ?int
     {
         $size = @filesize($path);
-        $f = $size === false || $size === 0 ? false : @fopen($path, 'rb');
+        $f = $size === false || $size < 22 ? false : @fopen($path, 'rb');
         if ($f === false || $size === false) {
             return null;
         }
-        $tail = min($size, 22 + 65535 + 20);
-        fseek($f, $size - $tail);
-        $data = (string) fread($f, $tail);
-        $at = strrpos($data, "PK\x05\x06");
-        $count = null;
-        if ($at !== false && strlen($data) >= $at + 22) {
-            $count = (int) unpack('v', substr($data, $at + 10, 2))[1];
-            if ($count === 0xFFFF && $at >= 20 && substr($data, $at - 20, 4) === "PK\x06\x07") { // zip64: the real count is in its own record
-                fseek($f, (int) unpack('P', substr($data, $at - 12, 8))[1]);
-                $record = (string) fread($f, 56);
-                if (strlen($record) >= 40 && str_starts_with($record, "PK\x06\x06")) {
-                    $count = (int) unpack('P', substr($record, 32, 8))[1];
-                    $count = $count < 0 ? PHP_INT_MAX : $count;
-                }
+        try {
+            $tail = min($size, 22 + 65535 + 20); // the part libzip searches: a record, the longest comment, a zip64 locator before it
+            fseek($f, $size - $tail);
+            $data = (string) fread($f, $tail);
+            $count = 0;
+            $ends = false;
+            for ($at = strpos($data, "PK\x05\x06"); $at !== false && $at + 22 <= strlen($data); $at = strpos($data, "PK\x05\x06", $at + 1)) {
+                $record = unpack('vhere/vtotal/x8/vcomment', $data, $at + 8);
+                $ends = $ends || $at + 22 + $record['comment'] === $tail;
+                $count = max($count, self::recordCount($f, $size, $data, $at, $record['here'], $record['total']));
             }
-        }
-        fclose($f);
 
-        return $count;
+            return $ends ? $count : null;
+        } finally {
+            fclose($f);
+        }
     }
 
     /**
-     * Opens an archive for reading; null = it cannot be opened (or the zip extension is missing).
+     * The entries one end record stands for: its own counts, or with a zip64 locator right before it (libzip then reads zip64) the counts
+     * of the zip64 record the locator points to.
      *
-     * @throws \RuntimeException the archive holds more entries than ENTRIES
+     * @param resource $f
+     * @throws \RuntimeException the record is inconsistent
+     */
+    private static function recordCount($f, int $size, string $data, int $at, int $here, int $total): int
+    {
+        if ($at < 20 || substr($data, $at - 20, 4) !== "PK\x06\x07") {
+            if ($here === 0xFFFF || $total === 0xFFFF) {
+                throw new \RuntimeException(self::LIES);
+            }
+
+            return max($here, $total);
+        }
+        $offset = (int) unpack('P', $data, $at - 12)[1];
+        if ($offset < 0 || $offset > $size - 56 || fseek($f, $offset) !== 0) {
+            throw new \RuntimeException(self::LIES);
+        }
+        $record = (string) fread($f, 56);
+        if (strlen($record) !== 56 || !str_starts_with($record, "PK\x06\x06")) {
+            throw new \RuntimeException(self::LIES);
+        }
+        ['here' => $here64, 'total' => $total64] = unpack('Phere/Ptotal', $record, 24);
+        if ($here64 < 0 || $total64 < 0) {
+            throw new \RuntimeException(self::LIES);
+        }
+
+        return max($here64, $total64, $here === 0xFFFF ? 0 : $here, $total === 0xFFFF ? 0 : $total);
+    }
+
+    /**
+     * Opens an archive for reading; null = it cannot be opened (no end record ends it, or the zip extension is missing). The count is
+     * looked at twice: from the end records before libzip reads the directory, and as libzip counted it.
+     *
+     * @throws \RuntimeException the archive holds more entries than ENTRIES, or its end records are inconsistent
      */
     public static function open(string $path): ?\ZipArchive
     {
@@ -95,7 +129,10 @@ final class ArchiveLimits
             return null;
         }
         $count = self::entryCount($path);
-        if ($count !== null && $count > self::get('entries')) {
+        if ($count === null) {
+            return null;
+        }
+        if ($count > self::get('entries')) {
             throw new \RuntimeException(self::TOO_MANY);
         }
         $zip = new \ZipArchive();
