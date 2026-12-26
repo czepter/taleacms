@@ -19,10 +19,10 @@ final class DesignSystem
     /** Colors the site chooses; the other shades are computed from them. */
     public const array COLORS = ['primary' => 'Primary', 'secondary' => 'Secondary', 'text' => 'Text', 'background' => 'Background', 'surface' => 'Surface (cards, footer)'];
 
-    /** Color tokens to choose from in the builder (key => description). */
     /** The colour tokens a field and its usual outline could vanish on: DesignSystem::css() marks them per mode (fieldLines). */
     public const array FIELD_LINE_TOKENS = ['surface', 'primary', 'secondary', 'on-primary'];
 
+    /** Color tokens to choose from in the builder (key => description). */
     public const array COLOR_TOKENS = [
         'primary' => 'Primary', 'primary-soft' => 'Primary – soft', 'on-primary' => 'Text on primary', 'secondary' => 'Secondary',
         'text' => 'Text', 'muted' => 'Muted text', 'background' => 'Background', 'surface' => 'Surface', 'line' => 'Line', 'white' => 'White', 'black' => 'Black',
