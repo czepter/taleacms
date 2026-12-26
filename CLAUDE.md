@@ -289,3 +289,7 @@ and size/time limits, never SVG.
 - Name branches `<type>/<short-topic>` in kebab-case (feat/, fix/, refactor/, perf/, docs/, test/, ci/, chore/), never `claude/<random>`; rename an app-created `claude/<slug>-<hash>` worktree branch with `git branch -m` before the first commit or push.
 - Use the English site dictionary as the master when checking translation key parity, not the Czech one.
 <!-- end claude-reflect -->
+
+## PRs, Commits und Release-Notes
+
+In PRs, Commits und Release-Notes steht nur, was sich am Code ändert und warum. Keine Schritte oder Fragen an Personen, keine Aufgaben, keine Backup-, Merge- oder Deploy-Anleitungen, keine offenen Tests. Das gehört in die Abschlussantwort des Threads.
