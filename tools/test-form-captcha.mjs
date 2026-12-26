@@ -18,6 +18,14 @@ const PROVIDER_SCRIPT = /challenges\.cloudflare\.com\/turnstile|js\.hcaptcha\.co
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 let visitor = PROVIDER === 'hcaptcha' ? 100 : 0;
 
+// the fake provider script of a page (again, with other settings, mid-scenario: a reload then fetches the new one)
+async function widget(page, settings) {
+  await page.unroute(PROVIDER_SCRIPT);
+  await page.route(PROVIDER_SCRIPT, (route) => (settings === 'blocked'
+    ? route.abort('blockedbyclient')
+    : route.fulfill({ status: 200, contentType: 'text/javascript', body: `window.TL_FAKE_CAPTCHA = ${JSON.stringify({ provider: PROVIDER, ...settings })};\n${fake}` })));
+}
+
 /**
  * A page whose provider script is the fake (or blocked, 'blocked'), whose POSTs are recorded. `settings` go in front of the fake script.
  */
@@ -39,9 +47,7 @@ async function scenario(name, settings, run, options = {}) {
   });
   page.on('pageerror', (e) => failures.push(`${name}: script error: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_BLOCKED_BY_CLIENT/.test(m.text())) { failures.push(`${name}: console: ${m.text()}`); } });
-  await page.route(PROVIDER_SCRIPT, (route) => (settings === 'blocked'
-    ? route.abort('blockedbyclient')
-    : route.fulfill({ status: 200, contentType: 'text/javascript', body: `window.TL_FAKE_CAPTCHA = ${JSON.stringify({ provider: PROVIDER, ...settings })};\n${fake}` })));
+  await widget(page, settings);
   const check = (ok, message) => { if (!ok) { failures.push(`${name}: ${message}`); } };
   try {
     await run({ page, posts, scripts, context, check });
@@ -98,6 +104,16 @@ async function inputsKept(page, check, n = 0, who = 'late') {
   check(await f.locator('textarea').inputValue() === `Message from ${who}.`, 'the message was lost');
   check(await f.locator('.tl-field-consent input').isChecked(), 'the consent was lost');
   check(await f.locator('input[type=file]').evaluate((el) => el.files.length) === 1, 'the chosen file was lost');
+}
+// the contact form of a refused send has everything back that a browser can give back (`when` names the load)
+async function contactBack(page, check, who, when) {
+  const f = form(page);
+  check(await f.locator('input[type=email]').inputValue() === `${who}@example.org`, `${when}: the e-mail is not back`);
+  check(await f.locator('textarea').inputValue() === `Message from ${who}.`, `${when}: the message is not back`);
+  check(await f.locator('.tl-field-consent input').isChecked(), `${when}: the consent is not back`);
+  check(/choose the file again/.test(await f.locator('.tl-file-again').textContent().catch(() => '')), `${when}: the file field does not say to choose the file again`);
+  check(await f.locator('.tl-file-again').count() === 1, `${when}: ${await f.locator('.tl-file-again').count()} notes to choose the file again`);
+  check(await f.locator('input[type=radio][name]').nth(1).isChecked(), `${when}: the chosen option (radio) is not back`);
 }
 async function shot(page, label) {
   if (SHOTS) { await page.screenshot({ path: `${SHOTS}/${label}.png`, fullPage: false }); }
@@ -255,13 +271,8 @@ if (PROVIDER === 'turnstile') {
     await form(page).locator('button[type=submit]').click();
     await page.waitForURL(/result=/);
     check(result(page) === 'captcha', `the forged token was not refused: ${page.url()}`);
-    const f = form(page);
-    check(await f.locator('input[type=email]').inputValue() === 'refused@example.org', 'the e-mail is not back');
-    check(await f.locator('textarea').inputValue() === 'Message from refused.', 'the message is not back');
-    check(await f.locator('.tl-field-consent input').isChecked(), 'the consent is not back');
-    check(/choose the file again/.test(await f.locator('.tl-file-again').textContent().catch(() => '')), 'the file field does not say to choose the file again');
-    check(await f.locator('input[type=radio][name]').nth(1).isChecked(), 'the chosen option (radio) is not back');
-    check((await copies(page)).length === 0, 'the copy stays after it was put back');
+    await contactBack(page, check, 'refused', 'first load');
+    check((await copies(page)).length === 1, `the copy is not kept while the page shows the refusal: ${await copies(page)}`);
   });
 
   // 10b. Two sign-ups on one page: the refused one gets its address back, never the other one.
@@ -333,6 +344,112 @@ if (PROVIDER === 'turnstile') {
     check(new URL(page.url()).pathname.includes('captcha-thanks') && posts.length === 1, `${posts.length} POSTs, ended at ${page.url()}`);
     check(await page.locator('script[src*="/image/web.js"]').count() === 1, 'the thank-you page has no image/web.js');
     check((await copies(page)).length === 0, `the copy is still there: ${await copies(page)}`);
+  });
+
+  // 10f. The refused page reloaded (as its message says): the same comes back, twice; then a send with a good token goes once and the copy is gone.
+  await scenario('refused, reloaded twice: entries back each time, then one send', { mode: 'instant', forged: true }, async ({ page, posts, check }) => {
+    await page.goto(`${BASE}/captcha-form`);
+    await fillContact(page, 0, 'reload');
+    await past(page);
+    await form(page).locator('button[type=submit]').click();
+    await page.waitForURL(/result=/);
+    check(result(page) === 'captcha', `the forged token was not refused: ${page.url()}`);
+    await contactBack(page, check, 'reload', 'first load');
+    for (const n of [1, 2]) {
+      await page.reload();
+      await page.waitForLoadState('load');
+      await contactBack(page, check, 'reload', `reload ${n}`);
+      check((await copies(page)).length === 1, `reload ${n}: ${(await copies(page)).length} copies`);
+    }
+    await widget(page, { mode: 'instant' });
+    await page.reload();
+    await page.waitForLoadState('load');
+    await contactBack(page, check, 'reload', 'reload 3');
+    const before = posts.length;
+    await past(page);
+    await form(page).locator('button[type=submit]').click();
+    await page.waitForURL(/result=ok/);
+    await page.waitForLoadState('load');
+    check(posts.length - before === 1, `${posts.length - before} POSTs after the reload`);
+    check((await copies(page)).length === 0, `the copy stays after a successful send: ${await copies(page)}`);
+  });
+
+  // 10g. A refused sign-up reloaded: the address comes back; on another page the copy goes, and the refused address then brings nothing back.
+  await scenario('refused sign-up, reloaded: the address back, gone on another page', { mode: 'instant', forged: true }, async ({ page, check }) => {
+    await page.goto(`${BASE}/captcha-news`);
+    const signup = page.locator('main form.tl-newsletter');
+    await signup.locator('input[type=email]').fill('reload-news@example.org');
+    await past(page);
+    await signup.locator('button[type=submit]').click();
+    await page.waitForURL(/subscription=/);
+    await page.waitForLoadState('load');
+    check(result(page) === 'captcha', `the forged token was not refused: ${page.url()}`);
+    const refusedAt = page.url();
+    check(await signup.locator('input[type=email]').inputValue() === 'reload-news@example.org', 'the address is not back');
+    for (const n of [1, 2]) {
+      await page.reload();
+      await page.waitForLoadState('load');
+      check(await signup.locator('input[type=email]').inputValue() === 'reload-news@example.org', `reload ${n}: the address is not back`);
+    }
+    await page.goto(`${BASE}/captcha-form`);
+    await page.waitForLoadState('load');
+    check((await copies(page)).length === 0, `the copy stays on another page: ${await copies(page)}`);
+    await page.goto(refusedAt);
+    await page.waitForLoadState('load');
+    check(await signup.locator('input[type=email]').inputValue() === '', 'the address came back after another page');
+  });
+
+  // 10h. A refused booking reloaded: service, person, day and time come back again; then one send with a good token, and the copy is gone.
+  await scenario('refused booking, reloaded: service, person and time back, then one send', { mode: 'instant', forged: true }, async ({ page, posts, check }) => {
+    await page.goto(`${BASE}/booking-test`);
+    const slot = await fillBooking(page, 'rebook');
+    await page.locator('[data-booking] button[type=submit]').click();
+    await page.waitForURL(/result=/);
+    check(result(page) === 'captcha', `the forged token was not refused: ${page.url()}`);
+    await widget(page, { mode: 'instant' });
+    await page.reload();
+    await page.waitForLoadState('load');
+    const f = page.locator('form[data-booking]');
+    await page.waitForFunction(() => { const s = document.querySelector('form[data-booking] select[name="slot"]'); return !!s && s.value !== ''; }, null, { timeout: 8000 }).catch(() => {});
+    check(await f.locator('select[name="slot"]').inputValue() === slot, `reload: the time is not chosen again: "${await f.locator('select[name="slot"]').inputValue()}" instead of "${slot}"`);
+    check(await f.locator(`.tl-booking-days button[data-day="${slot.slice(0, 10)}"]`).getAttribute('aria-pressed').catch(() => '') === 'true', 'reload: the day is not marked');
+    await bookingKept(page, check, 'rebook');
+    const before = posts.length;
+    await past(page);
+    await f.locator('button[type=submit]').click();
+    await page.waitForURL((url) => !/result=captcha/.test(url.search));
+    await page.waitForLoadState('load');
+    check(posts.length - before === 1, `${posts.length - before} POSTs after the reload, ended at ${page.url()}`);
+    check(await page.locator('[data-sent]').count() === 1, `no booking confirmation: ${page.url()}`);
+    check((await copies(page)).length === 0, `the copy stays after a successful booking: ${await copies(page)}`);
+  });
+
+  // 10i. The same form twice on one page (a component placed twice): neither keeps a copy, also after a reload of the refusal. The page is the
+  // contact page with its form printed twice by the test (an anchor or element id is unique within one build).
+  await scenario('same form twice: a refusal fills neither, also after a reload', { mode: 'instant', forged: true }, async ({ page, check }) => {
+    await page.route((url) => url.pathname === '/captcha-form', async (route) => {
+      if (route.request().method() !== 'GET') { return route.continue(); }
+      const answer = await route.fetch();
+      const html = await answer.text();
+      const twice = html.replace(/<form[^>]* data-form="[\s\S]*?<\/form>/, (f) => f + f);
+      return route.fulfill({ response: answer, body: twice });
+    });
+    await page.goto(`${BASE}/captcha-form`);
+    check(await form(page, 1).count() === 1 && await form(page, 0).getAttribute('data-form') === await form(page, 1).getAttribute('data-form'), 'not the same form twice');
+    await fillContact(page, 0, 'twice');
+    await past(page);
+    await form(page).locator('button[type=submit]').click();
+    await page.waitForURL(/result=/);
+    check(result(page) === 'captcha', `the forged token was not refused: ${page.url()}`);
+    // typed text is image/forms.js's own (it keeps a builder form's answers by form): what only this copy puts back is looked at
+    for (const when of ['first load', 'reload']) {
+      if (when === 'reload') { await page.reload(); }
+      await page.waitForLoadState('load');
+      const ticked = await page.locator('form[data-form] .tl-field-consent input').evaluateAll((els) => els.filter((e) => e.checked).length);
+      check(ticked === 0, `${when}: the consent was ticked in ${ticked} forms`);
+      check(await page.locator('.tl-file-again').count() === 0, `${when}: a form says to choose the file again`);
+      check((await copies(page)).length === 0, `${when}: a copy was kept: ${await copies(page)}`);
+    }
   });
 
   // 11. The newsletter and the booking wait for the token as well.

@@ -230,10 +230,11 @@
 	   as a new page: what the visitor typed, ticked and chose is put back once into that very form – typed text into fields that are still
 	   empty, the consent too (it was given for this send, which never arrived); a booking chooses its service and person again and asks
 	   image/web.js for its day and time, which says so when the time was taken meanwhile. A browser cannot put a file back: the file field
-	   says to choose it again. The copy is written on every send into this tab's sessionStorage (tl-refused-<form>) and read only by the
-	   next page: this script removes every copy when it starts, image/web.js on every page that reports a successful send (data-sent,
-	   ?sent=). Two forms of one page with the same key (the same form twice, two sign-ups with one anchor)
-	   keep no copy, so nothing ever lands in the other one. image/forms.js keeps the answers of a builder form as before. ---------- */
+	   says to choose it again. The copy is written on every send into this tab's sessionStorage (tl-refused-<form>), a new send replaces it.
+	   It stays only while the address still shows the refusal of its own form, so a reload (which the message asks for) puts the same back
+	   again: this script removes every other copy when it starts (any other page, another form's refusal), image/web.js every copy on a page
+	   that reports a successful send (data-sent, ?sent=). Two forms of one page with the same key (the same form twice, two sign-ups with one
+	   anchor) keep no copy, so nothing ever lands in the other one. image/forms.js keeps the answers of a builder form as before. ---------- */
 	(function () {
 		var REFUSED = ['captcha', 'verification', 'too_fast', 'limit', 'expired'], PREFIX = 'tl-refused-';
 		var query = new URLSearchParams(location.search);
@@ -257,8 +258,10 @@
 		try {
 			Object.keys(sessionStorage).forEach(function (k) {
 				if (k.indexOf(PREFIX) !== 0) { return; }
-				try { stored[k.slice(PREFIX.length)] = JSON.parse(sessionStorage.getItem(k) || 'null'); } catch (e) { /* a broken copy is dropped */ }
-				sessionStorage.removeItem(k);
+				var key = k.slice(PREFIX.length);
+				try { stored[key] = JSON.parse(sessionStorage.getItem(k) || 'null'); } catch (e) { /* a broken copy is dropped */ }
+				// kept for a reload of this very refusal, of one form here only
+				if (!stored[key] || count[key] !== 1 || !refused(key)) { sessionStorage.removeItem(k); }
 			});
 		} catch (e) { stored = {}; }
 		keys.forEach(function (base, form) {
