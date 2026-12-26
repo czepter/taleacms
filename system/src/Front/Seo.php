@@ -497,7 +497,8 @@ final class Seo
      */
     public const array SCRIPT_TEXTS = ['Previous photo', 'Next photo', 'Close', 'Enlarge photo', 'Enlarge photo: %s',
         'Added to the enquiry.', 'Show the enquiry', 'Enquiry', 'Compare', 'Clear', 'Quantity', 'Remove', 'You can compare up to four products.',
-        'Previous month', 'Next month', 'No free times on this day.', 'Choose a service first.', 'Loading…', 'Chosen time: %s'];
+        'Previous month', 'Next month', 'No free times on this day.', 'Choose a service first.', 'Loading…', 'Chosen time: %s',
+        'Sorry, this time has just been taken. Please choose another one.'];
 
     /** Texts that image/captcha.js shows to the visitor. */
     public const array CAPTCHA_SCRIPT_TEXTS = ['Checking… The form is sent as soon as the spam check is done.', 'Please complete the spam check above. The form is sent as soon as it is done.',

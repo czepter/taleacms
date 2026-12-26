@@ -484,7 +484,7 @@ final class BrowserWalkTest extends TestCase
         [$chrome, $modules] = $this->playwright();
         try {
             // the local proxy is trusted: each scenario of the script is a visitor of its own (X-Forwarded-For), so the limits per address stay apart
-            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en', 'extensions' => ['enquiries', 'newsletter_signup', 'bookings', 'claude'], 'enabledExtensions' => 'enquiries,newsletter_signup,bookings,claude',
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en', 'extensions' => ['enquiries', 'newsletter_signup', 'bookings', 'reservations', 'claude'], 'enabledExtensions' => 'enquiries,newsletter_signup,bookings,reservations,claude',
                 'env' => ['TALEA_TRUSTED_PROXIES' => '127.0.0.1']]);
         } catch (\PDOException $e) {
             $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
@@ -502,6 +502,7 @@ final class BrowserWalkTest extends TestCase
                 ['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true],
                 ['label' => 'Message', 'type' => 'textarea', 'name' => 'message'],
                 ['label' => 'Plan', 'type' => 'file', 'name' => 'plan'],
+                ['label' => 'Topic', 'type' => 'radio', 'name' => 'topic', 'choices' => "Offer\nQuestion"],
                 ['label' => 'I agree to the processing of my data.', 'type' => 'checkbox', 'name' => 'consent', 'required' => true],
             ]]];
             $publish = function (string $slug, array $children) use ($site): void {
@@ -514,13 +515,35 @@ final class BrowserWalkTest extends TestCase
             $publish('captcha-two', [$contact('First'), $contact('Second')]);
             $publish('captcha-news', [['type' => 'newsletter_signup']]);
             $publish('captcha-lazy', [['type' => 'text', 'content' => ['html' => str_repeat('<p>A long text before the form.</p>', 120)]], $contact('Far below')]);
-            // a bookable service (the booking's own page is never cached: the free times change)
-            $site->exec("INSERT INTO tl_booking_services (id, name, duration_min) VALUES (900, 'Browser consultation', 60)");
-            $site->exec("INSERT INTO tl_booking_staff (id, name) VALUES (900, 'Browser Staff')");
-            $site->exec('INSERT INTO tl_booking_staff_services VALUES (900, 900)');
+            $publish('captcha-news-two', [['type' => 'newsletter_signup'], ['type' => 'text', 'content' => ['html' => '<p>Between the two sign-ups.</p>']], ['type' => 'newsletter_signup']]);
+            $publish('captcha-thanks', [['type' => 'text', 'content' => ['html' => '<p>Thank you, we have your message.</p>']]]);
+            $publish('captcha-thanked', [['type' => 'form', 'content' => ['name' => 'With a thank-you page', 'thank_you_page' => '/captcha-thanks', 'fields' => [['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true]]]]]);
+            // a pop-up with a form, opened by time on its own page: its widget is rendered only when it opens
+            $publish('captcha-popup', [['type' => 'text', 'content' => ['html' => '<p>The pop-up opens in a moment.</p>']]]);
+            $popup = (string) $site->mcpResult('save_popup', ['template' => 'blank', 'name' => 'Captcha window'])['id'];
+            $site->mcpResult('save_build', ['popup' => $popup, 'publish' => true, 'build' => ['v' => 1, 'children' => [
+                ['type' => 'heading', 'tag' => 'h2', 'content' => ['text' => 'Ask us']],
+                ['type' => 'form', 'content' => ['name' => 'From the window', 'fields' => [['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true]]]],
+            ]]]);
+            $site->mcpResult('save_popup', ['id' => $popup, 'type' => 'window', 'trigger' => 'time', 'value' => 3, 'frequency' => 'session', 'active' => true,
+                'rules' => ['where' => 'selected', 'pages' => [$site->value('SELECT public_id FROM tl_pages WHERE slug = ?', ['captcha-popup'])]]]);
+            // bookable services: two, so the service and the person are choices (the booking's own page is never cached: the free times change)
+            $site->exec("INSERT INTO tl_booking_services (id, name, duration_min) VALUES (900, 'Browser consultation', 60), (901, 'Second consultation', 30)");
+            $site->exec("INSERT INTO tl_booking_staff (id, name) VALUES (900, 'Browser Staff'), (901, 'Other Staff')");
+            $site->exec('INSERT INTO tl_booking_staff_services VALUES (900, 900), (900, 901), (901, 901)');
             for ($day = 1; $day <= 7; $day++) {
-                $site->exec("INSERT INTO tl_booking_hours (staff_id, weekday, time_from, time_to) VALUES (900, ?, '09:00', '17:00')", [$day]);
+                foreach ([900, 901] as $staff) {
+                    $site->exec("INSERT INTO tl_booking_hours (staff_id, weekday, time_from, time_to) VALUES (?, ?, '09:00', '17:00')", [$staff, $day]);
+                }
             }
+            // a table reservation (sent by fetch): one area open every day
+            $admin = $site->admin();
+            $csrf = $admin->get('/admin.php?module=reservations&action=area_edit')->csrf();
+            $admin->post('/admin.php?module=reservations&action=area_save', ['_csrf' => $csrf, 'id' => '', 'name' => 'Dining room', 'active' => '1', 'capacity' => '10', 'max_per_slot' => '', 'slot_step_min' => '30', 'duration_min' => '90',
+                'min_party' => '1', 'max_party' => '12', 'confirm_from_party' => '6', 'lead_min' => '0', 'horizon_days' => '365', 'cancel_hours' => '1', 'notify' => '1', 'notify_email' => 'host@example.org',
+                'hours' => array_fill(1, 7, '12:00-14:00, 18:00-22:00')]);
+            $this->assertNotSame('', (string) $site->value("SELECT public_id FROM tl_reservation_areas WHERE name = 'Dining room'"), 'the reservation area');
+            $publish('reserve-test', [['id' => 'rs1', 'type' => 'reservation', 'content' => new \stdClass()]]);
             $publish('booking-test', [['id' => 'bk1', 'type' => 'booking', 'content' => ['button_text' => 'Book', 'thank_you' => 'Thank you.', 'consent' => 'I agree.']]]);
 
             $project = dirname(__DIR__, 2);

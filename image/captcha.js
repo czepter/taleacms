@@ -170,7 +170,8 @@
 			var form = box.closest('form');
 			if (!form) { return; }
 			var c = { form: form, box: box, provider: box.getAttribute('data-captcha'), field: box.getAttribute('data-field') || '', widget: null, token: '', issued: 0, state: 'idle',
-				submitter: null, resolve: null, timer: 0, asking: false, status: null, button: form.querySelector('button[type=submit], input[type=submit], button:not([type])') };
+				submitter: null, resolve: null, timer: 0, asking: false, status: null, // the button that sends, not one that only asks for free times again (formnovalidate, GET)
+				button: form.querySelector('button[type=submit]:not([formnovalidate]):not([formmethod="get"]), input[type=submit], button:not([type])') };
 			if (!TOKEN_LIFETIME[c.provider]) { return; }
 			forms.push(c);
 			form.addEventListener('focusin', function () { load(c); });
@@ -226,32 +227,49 @@
 	}());
 
 	/* ---------- a send the server refused for its bot protection (a check that failed, a form that ran out, too fast, too many) comes back
-	   as a new page: what the visitor typed and ticked is put back once, into fields that are still empty – the consent too, as it was
-	   given for this very send, which never arrived. A browser cannot put a file back: the file field says to choose it again. The copy
-	   lives in this tab (sessionStorage) only until the next page; image/forms.js keeps the answers of a builder form as before. ---------- */
+	   as a new page: what the visitor typed, ticked and chose is put back once into that very form – typed text into fields that are still
+	   empty, the consent too (it was given for this send, which never arrived); a booking chooses its service and person again and asks
+	   image/web.js for its day and time, which says so when the time was taken meanwhile. A browser cannot put a file back: the file field
+	   says to choose it again. The copy is written on every send into this tab's sessionStorage (tl-refused-<form>) and read only by the
+	   next page: this script removes every copy when it starts, image/web.js on every page that reports a successful send (data-sent,
+	   ?sent=). Two forms of one page with the same key (the same form twice, two sign-ups with one anchor)
+	   keep no copy, so nothing ever lands in the other one. image/forms.js keeps the answers of a builder form as before. ---------- */
 	(function () {
-		var REFUSED = ['captcha', 'verification', 'too_fast', 'limit', 'expired'];
+		var REFUSED = ['captcha', 'verification', 'too_fast', 'limit', 'expired'], PREFIX = 'tl-refused-';
 		var query = new URLSearchParams(location.search);
-		function keyOf(form) {
+		function baseKey(form) {
 			if (form.hasAttribute('data-form')) { return 'form:' + form.getAttribute('data-form'); }
 			if (form.hasAttribute('data-booking')) { return 'booking:' + form.getAttribute('data-booking'); }
-			return form.classList.contains('tl-newsletter') ? 'newsletter' : '';
+			var anchor = form.classList.contains('tl-newsletter') ? form.querySelector('input[name="anchor"]') : null;
+			return anchor && anchor.value ? 'newsletter:' + anchor.value : '';
 		}
+		var keys = new Map(), count = {};
+		Array.prototype.forEach.call(document.querySelectorAll('form'), function (f) { var k = baseKey(f); if (k) { keys.set(f, k); count[k] = (count[k] || 0) + 1; } });
+		function keyOf(form) { var k = keys.get(form) || ''; return k && count[k] === 1 ? k : ''; }
 		function refused(key) {
 			var kind = key.split(':')[0], id = key.slice(kind.length + 1);
-			if (kind === 'newsletter') { return REFUSED.indexOf(query.get('subscription') || '') !== -1; }
+			// a sign-up comes back to its own anchor (Front\Endpoints): only that one form was sent
+			if (kind === 'newsletter') { return REFUSED.indexOf(query.get('subscription') || '') !== -1 && location.hash === '#' + id; }
 			return query.get(kind) === id && REFUSED.indexOf(query.get('result') || '') !== -1;
 		}
 		function typed(el) { return el.name && !el.disabled && /^(text|email|tel|number|date|url|textarea|select-one)$/.test(el.type); }
-		var forms = Array.prototype.filter.call(document.querySelectorAll('form'), function (f) { return keyOf(f) !== ''; });
-		forms.forEach(function (form) {
-			var key = 'tl-refused-' + keyOf(form), stored = null;
-			try { stored = JSON.parse(sessionStorage.getItem(key) || 'null'); sessionStorage.removeItem(key); } catch (e) { stored = null; }
-			if (!stored || !refused(keyOf(form))) { return; }
+		var stored = {};
+		try {
+			Object.keys(sessionStorage).forEach(function (k) {
+				if (k.indexOf(PREFIX) !== 0) { return; }
+				try { stored[k.slice(PREFIX.length)] = JSON.parse(sessionStorage.getItem(k) || 'null'); } catch (e) { /* a broken copy is dropped */ }
+				sessionStorage.removeItem(k);
+			});
+		} catch (e) { stored = {}; }
+		keys.forEach(function (base, form) {
+			var key = keyOf(form), copy = key ? stored[key] : null;
+			if (!copy || !refused(key)) { return; }
+			var chosen = [];
 			Array.prototype.forEach.call(form.elements, function (el) {
-				var i = stored.order.indexOf(el.name);
-				if (el.type === 'checkbox' && (stored.ticked || []).indexOf(el.name + '=' + el.value) !== -1) { el.checked = true; }
-				if (el.type === 'file' && (stored.files || []).indexOf(el.name) !== -1 && !el.parentNode.querySelector('.tl-file-again')) {
+				var i = copy.order.indexOf(el.name), picked = (copy.ticked || []).indexOf(el.name + '=' + el.value) !== -1;
+				if (el.type === 'checkbox' && picked) { el.checked = true; }
+				if (el.type === 'radio' && picked && !el.disabled) { el.checked = true; chosen.push(el); }
+				if (el.type === 'file' && (copy.files || []).indexOf(el.name) !== -1 && !el.parentNode.querySelector('.tl-file-again')) {
 					var note = document.createElement('small');
 					note.className = 'tl-file-again';
 					note.id = (el.id || el.name) + '-again';
@@ -259,21 +277,23 @@
 					el.after(note);
 					el.setAttribute('aria-describedby', ((el.getAttribute('aria-describedby') || '') + ' ' + note.id).trim());
 				}
-				if (i !== -1 && el.type !== 'checkbox' && el.type !== 'file' && el.name && el.value === '' && el.type !== 'hidden') {
-					el.value = stored.values[i];
-				}
+				if (i !== -1 && typed(el) && el.type !== 'select-one' && el.value === '') { el.value = copy.values[i]; }
 			});
+			// the scripts of the form follow a choice made here as if the visitor had made it (the booking's people and calendar, the rules of a form)
+			chosen.forEach(function (el) { el.dispatchEvent(new Event('change', { bubbles: true })); });
+			var slot = copy.order.indexOf('slot');
+			if (base.indexOf('booking:') === 0 && slot !== -1) { form.dispatchEvent(new CustomEvent('talea:booking-slot', { detail: copy.values[slot] })); }
 		});
 		document.addEventListener('submit', function (e) {
 			var form = e.target, key = keyOf(form);
 			if (!key) { return; }
 			var copy = { order: [], values: [], ticked: [], files: [] };
 			Array.prototype.forEach.call(form.elements, function (el) {
-				if (el.type === 'checkbox' && el.checked && el.name) { copy.ticked.push(el.name + '=' + el.value); }
+				if ((el.type === 'checkbox' || el.type === 'radio') && el.checked && el.name) { copy.ticked.push(el.name + '=' + el.value); }
 				if (el.type === 'file' && el.files && el.files.length) { copy.files.push(el.name); }
 				if (typed(el) && el.value !== '' && copy.order.indexOf(el.name) === -1) { copy.order.push(el.name); copy.values.push(el.value); }
 			});
-			try { sessionStorage.setItem('tl-refused-' + key, JSON.stringify(copy)); } catch (error) { /* private mode: nothing to put back */ }
+			try { sessionStorage.setItem(PREFIX + key, JSON.stringify(copy)); } catch (error) { /* private mode: nothing to put back */ }
 		});
 	}());
 })();

@@ -58,8 +58,34 @@ async function fillContact(page, n = 0, who = 'late', file = true) {
   await f.locator('input[type=email]').fill(`${who}@example.org`);
   await f.locator('textarea').fill(`Message from ${who}.`);
   if (file && await f.locator('input[type=file]').count()) { await f.locator('input[type=file]').setInputFiles({ name: 'plan.txt', mimeType: 'text/plain', buffer: Buffer.from('the plan') }); }
+  const topic = f.locator('input[type=radio][name]');
+  if (await topic.count()) { await topic.nth(1).check(); }
   const consent = f.locator('.tl-field-consent input');
   if (await consent.count()) { await consent.check(); }
+}
+// what image/captcha.js keeps of a send in this tab
+const copies = (page) => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('tl-refused-')));
+// the booking with a choice: the second service, a named person, the first free time next month; returns the chosen slot
+async function fillBooking(page, who) {
+  const f = page.locator('form[data-booking]');
+  await f.getByLabel(/Second consultation/).check();
+  await f.getByLabel('Other Staff').check();
+  await page.getByRole('button', { name: 'Next month' }).click();
+  await page.locator('.tl-booking-days button:not([disabled])').first().click();
+  await page.locator('.tl-booking-times button').first().click();
+  await page.fill('[data-booking] [name="name"]', `${who} Person`);
+  await page.fill('[data-booking] [name="email"]', `${who}@example.org`);
+  await page.check('[data-booking] [name="consent"]');
+  await past(page);
+  return f.locator('select[name="slot"]').inputValue();
+}
+async function bookingKept(page, check, who) {
+  const f = page.locator('form[data-booking]');
+  check(await f.getByLabel(/Second consultation/).isChecked(), 'the service is not chosen again');
+  check(await f.getByLabel('Other Staff').isChecked(), 'the person is not chosen again');
+  check(await f.locator('[name="name"]').inputValue() === `${who} Person`, 'the name is not back');
+  check(await f.locator('[name="email"]').inputValue() === `${who}@example.org`, 'the e-mail is not back');
+  check(await f.locator('[name="consent"]').isChecked(), 'the consent is not back');
 }
 const statusOf = (scope) => scope.locator('.tl-captcha-status');
 const statusText = async (scope) => ((await statusOf(scope).count()) ? (await statusOf(scope).first().textContent()) ?? '' : '');
@@ -91,6 +117,7 @@ if (PROVIDER === 'turnstile') {
     check(await statusOf(form(page)).getAttribute('aria-live') === 'polite', 'the status is no live region');
     check(await button.getAttribute('aria-disabled') === 'true', 'the button is not marked unavailable while it waits');
     check(/^BUTTON:/.test(await activeName(page)), `the focus left the button: ${await activeName(page)}`);
+    check((await copies(page)).length === 1, 'no copy of the send was kept');
     await button.click({ force: true }); // further presses while it waits
     await button.press('Enter');
     await page.waitForURL(/result=/, { timeout: 15000 });
@@ -106,6 +133,8 @@ if (PROVIDER === 'turnstile') {
     await form(page).locator('button[type=submit]').click();
     await page.waitForURL(/result=/);
     check(result(page) === 'ok' && posts.length === 1, `${posts.length} POSTs, ended at ${page.url()}`);
+    await page.waitForLoadState('load');
+    check((await copies(page)).length === 0, `the copy of a send that went through is still there: ${await copies(page)}`);
   });
 
   // 3. A double click with a token: one send.
@@ -231,6 +260,79 @@ if (PROVIDER === 'turnstile') {
     check(await f.locator('textarea').inputValue() === 'Message from refused.', 'the message is not back');
     check(await f.locator('.tl-field-consent input').isChecked(), 'the consent is not back');
     check(/choose the file again/.test(await f.locator('.tl-file-again').textContent().catch(() => '')), 'the file field does not say to choose the file again');
+    check(await f.locator('input[type=radio][name]').nth(1).isChecked(), 'the chosen option (radio) is not back');
+    check((await copies(page)).length === 0, 'the copy stays after it was put back');
+  });
+
+  // 10b. Two sign-ups on one page: the refused one gets its address back, never the other one.
+  await scenario('two sign-ups: a refused one comes back into its own form only', { mode: 'instant', forged: true }, async ({ page, check }) => {
+    await page.goto(`${BASE}/captcha-news-two`);
+    const signups = page.locator('main form.tl-newsletter');
+    check(await signups.count() === 2, `${await signups.count()} sign-ups on the page`);
+    await signups.nth(1).locator('input[type=email]').fill('second-news@example.org');
+    await past(page);
+    await signups.nth(1).locator('button[type=submit]').click();
+    await page.waitForURL(/subscription=/);
+    await page.waitForLoadState('load');
+    check(result(page) === 'captcha', `the forged token was not refused: ${page.url()}`);
+    check(await signups.nth(1).locator('input[type=email]').inputValue() === 'second-news@example.org', 'the second sign-up did not get its address back');
+    const filled = await page.locator('form.tl-newsletter input[type=email]').evaluateAll((els) => els.filter((e) => e.value !== '').length);
+    check(filled === 1, `${filled} sign-ups were filled in`);
+  });
+
+  // 10c. A booking refused by the server: service, person, day and time come back with the contact.
+  await scenario('refused booking: service, person and time come back', { mode: 'instant', forged: true }, async ({ page, check }) => {
+    await page.goto(`${BASE}/booking-test`);
+    const slot = await fillBooking(page, 'again');
+    check(slot !== '', 'no time chosen');
+    await page.locator('[data-booking] button[type=submit]').click();
+    await page.waitForURL(/result=/);
+    check(result(page) === 'captcha', `the forged token was not refused: ${page.url()}`);
+    const f = page.locator('form[data-booking]');
+    await page.waitForFunction(() => { const s = document.querySelector('form[data-booking] select[name="slot"]'); return !!s && s.value !== ''; }, null, { timeout: 8000 }).catch(() => {});
+    check(await f.locator('select[name="slot"]').inputValue() === slot, `the time is not chosen again: "${await f.locator('select[name="slot"]').inputValue()}" instead of "${slot}"`);
+    check(await f.locator('[data-selected]').isVisible(), 'the chosen time is not shown');
+    check(await f.locator(`.tl-booking-days button[data-day="${slot.slice(0, 10)}"]`).getAttribute('aria-pressed') === 'true', 'the day is not marked');
+    await bookingKept(page, check, 'again');
+  });
+
+  // 10d. The same, but the time was taken meanwhile (the free times the page asks for no longer have it): it says so, the rest stays.
+  await scenario('refused booking: a time taken meanwhile is said, the rest stays', { mode: 'instant', forged: true }, async ({ page, check }) => {
+    let taken = '';
+    await page.route('**/_booking/slots**', async (route) => {
+      if (!taken) { return route.continue(); }
+      const answer = await route.fetch();
+      const data = await answer.json();
+      data.slots = (data.slots || []).filter((time) => time !== taken.slice(11));
+      return route.fulfill({ response: answer, json: data });
+    });
+    await page.goto(`${BASE}/booking-test`);
+    const slot = await fillBooking(page, 'taken');
+    taken = slot;
+    await page.locator('[data-booking] button[type=submit]').click();
+    await page.waitForURL(/result=/);
+    check(result(page) === 'captcha', `the forged token was not refused: ${page.url()}`);
+    const f = page.locator('form[data-booking]');
+    const note = f.locator('.tl-booking-times .tl-booking-error');
+    await note.waitFor({ timeout: 8000 }).catch(() => {});
+    check(/just been taken/.test(await note.textContent().catch(() => '')), 'no word that the time was taken');
+    check(await note.getAttribute('role').catch(() => '') === 'alert', 'the note is not announced');
+    check(await f.locator('select[name="slot"]').inputValue() === '', 'a time is chosen that is not free');
+    check(await f.locator('.tl-booking-times button').count() > 0, 'the other free times of the day are not offered');
+    await bookingKept(page, check, 'taken');
+  });
+
+  // 10e. A form that goes to a thank-you page: the copy of the send is gone there.
+  await scenario('thank-you page: the copy of the send is gone', { mode: 'instant' }, async ({ page, posts, check }) => {
+    await page.goto(`${BASE}/captcha-thanked`);
+    await form(page).locator('input[type=email]').fill('thanks@example.org');
+    await past(page);
+    await form(page).locator('button[type=submit]').click();
+    await page.waitForURL(/sent=/);
+    await page.waitForLoadState('load');
+    check(new URL(page.url()).pathname.includes('captcha-thanks') && posts.length === 1, `${posts.length} POSTs, ended at ${page.url()}`);
+    check(await page.locator('script[src*="/image/web.js"]').count() === 1, 'the thank-you page has no image/web.js');
+    check((await copies(page)).length === 0, `the copy is still there: ${await copies(page)}`);
   });
 
   // 11. The newsletter and the booking wait for the token as well.
@@ -243,6 +345,8 @@ if (PROVIDER === 'turnstile') {
     check(/Checking/.test(await statusText(page.locator('main form.tl-newsletter'))), 'no status');
     await page.waitForURL(/subscription=/);
     check(result(page) === 'ok' && posts.length === 1, `${posts.length} POSTs, ended at ${page.url()}`);
+    await page.waitForLoadState('load');
+    check((await copies(page)).length === 0, 'the copy of a sign-up that went through is still there');
   });
 
   await scenario('booking: waits, then sends once', { mode: 'late', delay: 4000 }, async ({ page, posts, check }) => {
@@ -254,12 +358,52 @@ if (PROVIDER === 'turnstile') {
     await page.fill('[data-booking] [name="name"]', 'Zed Late');
     await page.fill('[data-booking] [name="email"]', 'zed-late@example.org');
     await page.check('[data-booking] [name="consent"]');
+    await past(page);
     await page.locator('[data-booking] button[type=submit]').click();
     await page.waitForTimeout(300);
     check(/Checking/.test(await statusText(page.locator('[data-booking]'))), 'no status');
     await page.waitForURL(/result=/, { timeout: 15000 });
     await page.waitForLoadState();
     check(posts.length === 1 && await page.locator('.tl-booking-done').count() === 1, `${posts.length} POSTs, ended at ${page.url()}`);
+    check((await copies(page)).length === 0, 'the copy of a booking that went through is still there');
+  });
+
+  // 11b. A form in a pop-up: its widget is rendered when the window opens, a late token sends it once.
+  await scenario('pop-up: the widget comes with the window, a late token sends once', { mode: 'late', delay: 4000 }, async ({ page, posts, check }) => {
+    await page.goto(`${BASE}/captcha-popup`);
+    const win = page.locator('.tl-popup[data-popup]');
+    check(await win.count() === 1, 'no pop-up on the page');
+    check(await win.locator('.tl-fake-captcha').count() === 0, 'the widget of the closed window is rendered');
+    await win.locator('input[type=email]').waitFor({ state: 'visible', timeout: 10000 });
+    await win.locator('.tl-fake-captcha').waitFor({ timeout: 5000 });
+    await win.locator('input[type=email]').fill('popup@example.org');
+    await past(page);
+    await win.locator('button[type=submit]').click();
+    await page.waitForTimeout(300);
+    check(/Checking/.test(await statusText(win)), `no "Checking …" status in the window: "${await statusText(win)}"`);
+    check(posts.length === 0, 'sent before the token');
+    await page.waitForURL(/result=/, { timeout: 15000 });
+    check(result(page) === 'ok' && posts.length === 1, `${posts.length} POSTs, ended at ${page.url()}`);
+  });
+
+  // 11c. The table reservation sends by fetch: it waits for a late token and makes one request.
+  await scenario('reservation: a late token, one request', { mode: 'late', delay: 4000 }, async ({ page, check }) => {
+    const sends = [];
+    page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/_reservation')) { sends.push(r.url()); } });
+    await page.goto(`${BASE}/reserve-test`);
+    const f = page.locator('form[data-reservation]');
+    await f.locator('.tl-reservation-chip:has(input[name="day"]:not([disabled]):not([value="other"]))').nth(1).click();
+    await f.locator('.tl-reservation-chip:has(input[name="time"]:not([disabled]))').first().click();
+    await f.locator('input[name="name"]').fill('Table Late');
+    await f.locator('input[name="email"]').fill('table-late@example.org');
+    await past(page);
+    await f.locator('button[type=submit][data-book]').click();
+    await page.waitForTimeout(300);
+    check(/Checking/.test(await statusText(f)), `no "Checking …" status: "${await statusText(f)}"`);
+    check(sends.length === 0, 'sent before the token');
+    await page.locator('.tl-reservation-done').waitFor({ timeout: 15000 });
+    await page.waitForTimeout(500);
+    check(sends.length === 1, `${sends.length} requests`);
   });
 
   // 12. The script loads only when a form comes near the screen.
