@@ -290,6 +290,6 @@ and size/time limits, never SVG.
 - Use the English site dictionary as the master when checking translation key parity, not the Czech one.
 <!-- end claude-reflect -->
 
-## PRs, Commits und Release-Notes
+## PRs, commits and release notes
 
-In PRs, Commits und Release-Notes steht nur, was sich am Code ändert und warum. Keine Schritte oder Fragen an Personen, keine Aufgaben, keine Backup-, Merge- oder Deploy-Anleitungen, keine offenen Tests. Das gehört in die Abschlussantwort des Threads.
+PRs, commits and release notes say only what changes in the code and why. No steps or questions for people, no tasks, no backup, merge or deploy instructions, no open tests. Those belong in the thread's final answer.
