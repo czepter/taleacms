@@ -458,4 +458,15 @@ final class FormLegibilityTest extends TestCase
         $this->assertSame('var(--tl-color-background)', CssColor::declaration($css, '.tl-newsletter-notice', 'background'));
         $this->assertSame('var(--tl-color-text)', CssColor::declaration($css, '.tl-newsletter-notice', 'color'));
     }
+
+    /** The wait for the spam check lies on the page's ground; the room below it does not change, and the failure keeps its own. */
+    public function testTheCaptchaWaitHasAGroundOfItsOwn(): void
+    {
+        $web = (string) file_get_contents(TALEA_ROOT . '/image/web.css');
+        $waiting = ':where(.tl-captcha-status:not(.tl-captcha-status--error))';
+        $this->assertSame('var(--tl-color-background, Canvas)', CssColor::declaration($web, $waiting, 'background'));
+        $this->assertSame('0 0 0 0.3em var(--tl-color-background, Canvas)', CssColor::declaration($web, $waiting, 'box-shadow'));
+        $this->assertSame('', CssColor::declaration($web, $waiting, 'padding'));
+        $this->assertSame('var(--tl-color-muted, inherit)', CssColor::declaration($web, ':where(.tl-captcha-status)', 'color'));
+    }
 }
