@@ -268,16 +268,22 @@
 			clearErrors();
 			if (!navigator.onLine) { offline = null; connection(); return; }
 			if (!validate()) { return; }
-			busy = true; submit.disabled = true;
-			var body = new FormData(form);
-			fetch(form.action, { method: 'POST', body: body, credentials: 'same-origin', headers: { Accept: 'application/json' } }).then(function (r) {
-				return r.json().then(function (data) { return { status: r.status, data: data }; }, function () { return { status: r.status, data: null }; });
-			}).then(function (answer) {
-				busy = false; submit.disabled = !navigator.onLine;
-				if (answer.status === 201 && answer.data && answer.data.result === 'ok' && answer.data.title) { done(answer.data); } else { problem(answer.data, answer.status); }
-			}).catch(function () {
-				busy = false; submit.disabled = !navigator.onLine;
-				saveError();
+			// a CAPTCHA widget (image/captcha.js): the send waits for its token, which goes once – a refused send gets a new one
+			var captcha = window.taleaCaptcha;
+			(captcha ? captcha.ready(form) : Promise.resolve(true)).then(function (ok) {
+				if (!ok || busy) { return; }
+				busy = true; submit.disabled = true;
+				var body = new FormData(form);
+				fetch(form.action, { method: 'POST', body: body, credentials: 'same-origin', headers: { Accept: 'application/json' } }).then(function (r) {
+					return r.json().then(function (data) { return { status: r.status, data: data }; }, function () { return { status: r.status, data: null }; });
+				}).then(function (answer) {
+					busy = false; submit.disabled = !navigator.onLine;
+					if (answer.status === 201 && answer.data && answer.data.result === 'ok' && answer.data.title) { done(answer.data); } else { if (captcha) { captcha.used(form); } problem(answer.data, answer.status); }
+				}).catch(function () {
+					busy = false; submit.disabled = !navigator.onLine;
+					if (captcha) { captcha.used(form); }
+					saveError();
+				});
 			});
 		});
 

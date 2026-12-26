@@ -305,8 +305,9 @@ PHP);
         $site->exec("DELETE FROM tl_ip_checks WHERE type IN ('formular','odber')");
 
         $form = $this->loadForm();
-        $this->assertStringContainsString('class="tl-captcha cf-turnstile" data-sitekey="test-site"', $form->body, 'CAPTCHA: the Turnstile widget in the form');
-        $this->assertSame(1, substr_count($form->body, 'challenges.cloudflare.com/turnstile/v0/api.js'), 'CAPTCHA: its script once');
+        $this->assertStringContainsString('<div class="tl-captcha" data-captcha="turnstile" data-sitekey="test-site" data-field="cf-turnstile-response" data-script="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></div>', $form->body, 'CAPTCHA: the box of the Turnstile widget in the form');
+        $this->assertSame(0, substr_count($form->body, '<script src="https://challenges.cloudflare.com'), 'CAPTCHA: its script is not on the page: image/captcha.js loads it when the form comes near');
+        $this->assertStringContainsString('/image/captcha.js', $form->body, 'CAPTCHA: the script that renders the widget and waits for its token');
         sleep(1);
         $this->assertStringContainsString('result=captcha', $this->captchaPost('fail@example.cz', ['cf-turnstile-response' => 'wrong']), 'CAPTCHA: a failed check is refused');
         $this->assertStringContainsString('result=captcha', $this->captchaPost('none@example.cz'), 'CAPTCHA: a form without the answer is refused');

@@ -180,6 +180,9 @@ final class PageFrame
         if (!str_contains($html, ' data-reservation="')) { // image/reservation.js only with the table reservation (Builder\Elements\Reservation)
             $html = (string) preg_replace('#<script src="[^"]*/image/reservation\.js[^"]*"[^>]*></script>\n?#', '', $html);
         }
+        if (!str_contains($html, ' data-captcha="') && !str_contains($html, 'name="as_signature"')) { // image/captcha.js only with a signed form or a CAPTCHA widget (Core\Antispam, Core\Captcha)
+            $html = (string) preg_replace('#<script src="[^"]*/image/captcha\.js[^"]*"[^>]*></script>\n?#', '', $html);
+        }
         if (!str_contains($html, ' data-form="')) { // image/forms.js only with a form (Builder\Elements\Form)
             $html = (string) preg_replace('#<script src="[^"]*/image/forms\.js[^"]*"[^>]*></script>\n?#', '', $html);
         }

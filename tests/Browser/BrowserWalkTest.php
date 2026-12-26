@@ -474,4 +474,69 @@ final class BrowserWalkTest extends TestCase
             $site->close();
         }
     }
+
+    /**
+     * Forms with a CAPTCHA widget wait for its token, send once, and say so when it does not come (tools/test-form-captcha.mjs). The provider's
+     * script is the fake of tests/Fixtures/captcha, its verification a local server (TALEA_CAPTCHA_VERIFY).
+     */
+    public function testFormsWaitForTheCaptchaToken(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            // the local proxy is trusted: each scenario of the script is a visitor of its own (X-Forwarded-For), so the limits per address stay apart
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en', 'extensions' => ['enquiries', 'newsletter_signup', 'bookings', 'claude'], 'enabledExtensions' => 'enquiries,newsletter_signup,bookings,claude',
+                'env' => ['TALEA_TRUSTED_PROXIES' => '127.0.0.1']]);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            $fixtures = dirname(__DIR__) . '/Fixtures/captcha';
+            $verify = $site->workDir('captcha-verify');
+            copy($fixtures . '/verify.php', $verify . '/verify.php');
+            $site->startPhp($verify, 'verify.php', [], $site->port('captcha'));
+            // dark_mode auto: the screenshots (SHOTS) show the waiting state and the message in both appearances
+            foreach (['captcha_provider' => 'turnstile', 'captcha_site_key' => 'test-site', 'captcha_secret' => 'test-secret', 'dark_mode' => 'auto'] as $name => $value) {
+                $site->setting($name, $value);
+            }
+            $contact = fn (string $name): array => ['type' => 'form', 'content' => ['name' => $name, 'fields' => [
+                ['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true],
+                ['label' => 'Message', 'type' => 'textarea', 'name' => 'message'],
+                ['label' => 'Plan', 'type' => 'file', 'name' => 'plan'],
+                ['label' => 'I agree to the processing of my data.', 'type' => 'checkbox', 'name' => 'consent', 'required' => true],
+            ]]];
+            $publish = function (string $slug, array $children) use ($site): void {
+                $site->mcpResult('create_page', ['title' => $slug, 'slug' => $slug, 'visible' => true]);
+                $saved = $site->mcpResult('save_build', ['id' => $site->value('SELECT public_id FROM tl_pages WHERE slug = ?', [$slug]), 'publish' => true,
+                    'build' => ['v' => 1, 'children' => [['type' => 'section', 'children' => $children]]]]);
+                $this->assertEmpty($saved['errors'] ?? null, $slug . ': ' . json_encode($saved['errors'] ?? null));
+            };
+            $publish('captcha-form', [$contact('Contact')]);
+            $publish('captcha-two', [$contact('First'), $contact('Second')]);
+            $publish('captcha-news', [['type' => 'newsletter_signup']]);
+            $publish('captcha-lazy', [['type' => 'text', 'content' => ['html' => str_repeat('<p>A long text before the form.</p>', 120)]], $contact('Far below')]);
+            // a bookable service (the booking's own page is never cached: the free times change)
+            $site->exec("INSERT INTO tl_booking_services (id, name, duration_min) VALUES (900, 'Browser consultation', 60)");
+            $site->exec("INSERT INTO tl_booking_staff (id, name) VALUES (900, 'Browser Staff')");
+            $site->exec('INSERT INTO tl_booking_staff_services VALUES (900, 900)');
+            for ($day = 1; $day <= 7; $day++) {
+                $site->exec("INSERT INTO tl_booking_hours (staff_id, weekday, time_from, time_to) VALUES (900, ?, '09:00', '17:00')", [$day]);
+            }
+            $publish('booking-test', [['id' => 'bk1', 'type' => 'booking', 'content' => ['button_text' => 'Book', 'thank_you' => 'Thank you.', 'consent' => 'I agree.']]]);
+
+            $project = dirname(__DIR__, 2);
+            foreach (['turnstile', 'hcaptcha'] as $provider) {
+                $site->setting('captcha_provider', $provider);
+                $site->clearPageCache();
+                $process = proc_open(['node', $project . '/tools/test-form-captcha.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
+                    array_merge(getenv(), ['BASE' => $site->base, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'FAKE' => $fixtures . '/fake-widget.js', 'PROVIDER' => $provider, 'SHOTS' => getenv('SHOTS') ?: '']));
+                $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+                $this->assertSame(0, proc_close($process), $provider . ":\n" . $output . "\nverification log:\n" . @file_get_contents($verify . '/verify.log'));
+            }
+            $this->assertStringNotContainsString('refused short-', (string) file_get_contents($verify . '/verify.log'), 'an expired token was never sent');
+            $log = $site->path('storage/log/errors.log');
+            $this->assertSame('', is_file($log) ? (string) file_get_contents($log) : '', 'application error log');
+        } finally {
+            $site->close();
+        }
+    }
 }

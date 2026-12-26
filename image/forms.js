@@ -357,7 +357,9 @@
 			input.addEventListener('change', function () { if (!fits(input)) { input.reportValidity(); } else { fitsTogether() ? 0 : inputs[0].reportValidity(); } });
 		});
 
+		var held = false; // the delayed send below is waiting
 		form.addEventListener('submit', function (e) {
+			if (held) { e.preventDefault(); return; } // a second press while it waits sends nothing more
 			if (inputs.length && !(inputs.every(fits) && fitsTogether())) {
 				e.preventDefault();
 				(inputs.filter(function (input) { return input.validity.customError; })[0] || inputs[0]).reportValidity();
@@ -374,16 +376,16 @@
 			var remaining = wait ? parseInt(wait.getAttribute('data-wait'), 10) * 1000 + 250 - (performance.now() - (navigation ? navigation.responseStart : 0)) : 0;
 			if (remaining > 0) {
 				e.preventDefault();
+				held = true;
+				// aria-disabled, not disabled: the focus stays on the button, and a disabled button would not go along with the send
 				var button = submitter || form.querySelector('[type=submit]');
-				if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+				if (button) { button.setAttribute('aria-disabled', 'true'); button.setAttribute('aria-busy', 'true'); }
 				setTimeout(function () {
-					// form.submit() sends no button: the one pressed goes along as a hidden field, so the server sees what was asked
-					if (submitter && submitter.name) {
-						var pressed = document.createElement('input');
-						pressed.type = 'hidden'; pressed.name = submitter.name; pressed.value = submitter.value;
-						form.appendChild(pressed);
-					}
-					form.submit();
+					held = false;
+					if (button) { button.removeAttribute('aria-disabled'); button.removeAttribute('aria-busy'); }
+					// requestSubmit, not submit(): the send passes the submit listeners again (the CAPTCHA's token in image/captcha.js) and takes
+					// the pressed button along, so the server sees what was asked
+					if (form.requestSubmit) { form.requestSubmit(submitter && submitter.form === form ? submitter : null); } else { form.submit(); }
 				}, remaining);
 			}
 		});
