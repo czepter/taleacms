@@ -663,6 +663,8 @@ final class Style
                         '--tl-color-muted: color-mix(in oklch, ' . $text . ' 64%, ' . $surface . ')', '--tl-color-line: color-mix(in oklch, ' . $text . ' 14%, ' . $surface . ')',
                         // fields take the section's own background, scheme (autofill, the file button) and surface: typed text stays legible in both modes
                         '--tl-color-background: ' . $surface, 'color-scheme: ' . ($value === 'white' ? 'light' : 'dark'), '--tl-field-surface: color-mix(in oklch, ' . $text . ' 6%, ' . $surface . ')');
+                    // for a box inside whose gradient runs from this colour to a page colour: a ring of both, one of which stands out anywhere
+                    array_push($rows, '--tl-box-guard: 0 0 0 2px var(--tl-color-text), 0 0 0 3px var(--tl-color-background)', '--tl-box-gap: 4px');
                 }
             }
             if ($image !== null) {
@@ -698,7 +700,8 @@ final class Style
             }
 
             if ($state !== 'hover' && $state !== 'active' && self::coversSection($properties + array_intersect_key($style['base'] ?? [], ['background' => 1]), $own)) {
-                array_push($rows, ...self::formColours('surface', '', null));
+                // then the fields' ring and the wider focus gap, where a section of white or black around the box asks for them
+                array_push($rows, ...self::formColours('surface', '', null), ...['--tl-field-ring: var(--tl-box-guard, 0 0 #0000)', '--tl-focus-offset: var(--tl-box-gap)']);
             }
 
             return $rows === [] ? '' : implode('; ', $rows) . ';';

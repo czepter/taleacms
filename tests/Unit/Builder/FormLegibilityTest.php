@@ -133,7 +133,7 @@ final class FormLegibilityTest extends TestCase
         foreach ($rules as $what => [$css, $selector]) {
             $color = CssColor::declaration($css, $selector, 'border-color');
             $this->assertNotSame('', $color, $what . ': a border colour');
-            $this->assertSame('0 0 0 1px ' . $color . ', var(--tl-error-halo, 0 0 #0000), var(--tl-autofill, 0 0 #0000)', CssColor::declaration($css, $selector, 'box-shadow'), $what . ': a second pixel in the same colour, outside the box, and the autofill tint stays under it');
+            $this->assertSame('0 0 0 1px ' . $color . ', var(--tl-error-halo, 0 0 #0000), var(--tl-field-ring, 0 0 #0000), var(--tl-autofill, 0 0 #0000)', CssColor::declaration($css, $selector, 'box-shadow'), $what . ': a second pixel in the same colour, outside the box, and the autofill tint stays under it');
             $this->assertSame('', CssColor::declaration($css, $selector, 'border-width') . CssColor::declaration($css, $selector, 'border'), $what . ': the border keeps its width, so nothing moves');
             foreach (CssColor::designSystems() as $name => $ds) {
                 foreach ([false, true] as $dark) {
@@ -230,7 +230,7 @@ final class FormLegibilityTest extends TestCase
         foreach (['.tl-field' => \Talea\Builder\Elements\Form::baseCss(), '.tl-booking' => \Talea\Builder\Elements\Booking::baseCss(),
             '.tl-newsletter' => \Talea\Builder\Elements\Newsletter::baseCss(), '.tl-reservation' => \Talea\Builder\Elements\Reservation::baseCss()] as $scope => $css) {
             $this->assertStringStartsWith('inset 0 0 0 100vmax light-dark(', CssColor::declaration($css, $scope . ' :autofill', '--tl-autofill'), $scope);
-            $this->assertSame('var(--tl-autofill)', CssColor::declaration($css, $scope . ' :autofill', 'box-shadow'), $scope);
+            $this->assertSame('var(--tl-autofill), var(--tl-field-ring, 0 0 #0000)', CssColor::declaration($css, $scope . ' :autofill', 'box-shadow'), $scope);
         }
     }
 
@@ -468,5 +468,34 @@ final class FormLegibilityTest extends TestCase
         $this->assertSame('0 0 0 0.3em var(--tl-color-background, Canvas)', CssColor::declaration($web, $waiting, 'box-shadow'));
         $this->assertSame('', CssColor::declaration($web, $waiting, 'padding'));
         $this->assertSame('var(--tl-color-muted, inherit)', CssColor::declaration($web, ':where(.tl-captcha-status)', 'color'));
+    }
+
+    /**
+     * A gradient box in a white or black section runs from that colour to a page colour, so no one colour stands out all
+     * the way: its fields get a ring of the section's two colours, black and white, and the focus outline lies outside it.
+     */
+    public function testFieldsInAGradientBoxOfAWhiteOrBlackSectionGetARingOfBothColours(): void
+    {
+        $style = \Talea\Builder\Style::class;
+        foreach (['white', 'black'] as $value) {
+            $section = $style::css('#s', ['base' => ['background' => $value]]);
+            $this->assertStringContainsString('--tl-box-guard: 0 0 0 2px var(--tl-color-text), 0 0 0 3px var(--tl-color-background); --tl-box-gap: 4px', $section, $value);
+        }
+        $this->assertStringNotContainsString('--tl-box-', $style::css('#s', ['base' => ['background' => 'primary']]));
+        $box = $style::css('#b', ['base' => ['gradient' => 'linear-gradient(180deg, var(--tl-color-background), var(--tl-color-surface))']]);
+        $ring = '--tl-field-ring: var(--tl-box-guard, 0 0 #0000)';
+        $this->assertStringContainsString($ring, $box);
+        $this->assertStringContainsString('--tl-focus-offset: var(--tl-box-gap)', $box);
+        $fields = [
+            \Talea\Builder\Elements\Form::baseCss() => ['.tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-field select, .tl-field textarea'],
+            \Talea\Builder\Elements\Booking::baseCss() => ['.tl-booking .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-booking .tl-field select, .tl-booking .tl-field textarea'],
+            \Talea\Builder\Elements\Reservation::baseCss() => ['.tl-reservation-date', '.tl-reservation .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-reservation .tl-field textarea, .tl-reservation-stepper input'],
+            \Talea\Builder\Elements\Newsletter::baseCss() => ['.tl-newsletter input[type="email"]'],
+        ];
+        foreach ($fields as $css => $selectors) {
+            foreach ($selectors as $selector) {
+                $this->assertSame('var(--tl-field-ring, 0 0 #0000)', CssColor::declaration($css, $selector, 'box-shadow'), $selector);
+            }
+        }
     }
 }
