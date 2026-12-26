@@ -1,5 +1,5 @@
-/* Talea - admin forms: the search in a select, the address a short link leads to and the confirmation of a sensitive change in a modal
- * (views/admin/reauth_dialog.php). Loaded after admin.js. No libraries, no build step. */
+/* Talea - admin forms: the search in a select, the address a short link leads to, the confirmation of a sensitive change in a modal
+ * (views/admin/reauth_dialog.php) and the preview link of a collection item. Loaded after admin.js. No libraries, no build step. */
 
 (function () {
 	'use strict';
@@ -153,5 +153,50 @@
 		if (value && field) { value.textContent = field.value; }
 		if (!dialog.open) { dialog.showModal(); }
 		password.focus();
+	});
+
+	// the preview link of a collection item that is not on the site (views/admin/collections/item.php): the form in the pop-over asks for the
+	// link and shows it with a Copy button; without the script the page reloads with the link in its message
+	var T = window.T; // image/admin.js, loaded first
+	document.querySelectorAll('form[data-preview-link]').forEach(function (form) {
+		var result = form.querySelector('[data-preview-result]');
+		form.addEventListener('submit', function (e) {
+			if (e.defaultPrevented || !result) { return; }
+			e.preventDefault();
+			var button = e.submitter;
+			if (button) { button.disabled = true; }
+			var problem = function (text) {
+				var p = document.createElement('p');
+				p.className = 'item-preview-error';
+				p.textContent = text || T('The link could not be created.');
+				result.replaceChildren(p);
+			};
+			fetch(form.action, { method: 'POST', body: new FormData(form), credentials: 'same-origin', headers: { Accept: 'application/json' } })
+				.then(function (r) { return r.json(); })
+				.then(function (j) {
+					if (!j.ok) { problem(j.error); return; }
+					var field = document.createElement('input');
+					field.type = 'text'; field.readOnly = true; field.className = 'textfield'; field.value = j.link;
+					field.setAttribute('aria-label', T('Preview link'));
+					field.addEventListener('focus', function () { field.select(); });
+					var copy = document.createElement('button');
+					copy.type = 'button'; copy.className = 'navigation'; copy.textContent = T('Copy');
+					copy.addEventListener('click', function () {
+						field.select();
+						var done = function () { copy.textContent = T('Copied'); };
+						if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(j.link).then(done, function () {}); }
+					});
+					var row = document.createElement('div');
+					row.className = 'item-preview-row';
+					row.append(field, copy);
+					var until = document.createElement('p');
+					until.className = 'help';
+					until.textContent = T('Valid until %s.').replace('%s', new Date(j.valid_until * 1000).toLocaleString(document.documentElement.lang === 'en' ? 'en-GB' : document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+					result.replaceChildren(row, until);
+					field.focus();
+				})
+				.catch(function () { problem(''); })
+				.then(function () { if (button) { button.disabled = false; } });
+		});
 	});
 })();

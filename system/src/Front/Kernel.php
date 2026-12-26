@@ -781,8 +781,8 @@ final class Kernel
     }
 
     /**
-     * Can the visitor see the draft: whoever edits pages (for site parts the administrator), or a valid signed preview
-     * link of the target (or of the whole site).
+     * Can the visitor see the draft: whoever edits pages (for site parts the administrator, for a collection item whoever edits
+     * collections), or a valid signed preview link of the target (or of the whole site).
      */
     public function canSeeDraft(string $target): bool
     {
@@ -793,6 +793,7 @@ final class Kernel
         $right = match (true) {
             str_starts_with($target, 'part:'), str_starts_with($target, 'collection:'), str_starts_with($target, 'popup:') => $auth->isAdmin(),
             str_starts_with($target, 'form:') => $auth->hasModule('enquiries'),
+            str_starts_with($target, 'item:') => $auth->hasModule('collections'),
             default => $auth->hasModule('pages'),
         };
         if ($right) {
