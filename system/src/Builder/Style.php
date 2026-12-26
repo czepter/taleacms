@@ -459,6 +459,35 @@ final class Style
     }
 
     /**
+     * What the forms in a section with this background read (only they do, headings and body text stay as they are):
+     * --tl-on, black or white by the background's luminance (WCAG: one of the two reaches 4.5 : 1 on any colour), for text that lies on
+     * the section; --tl-card-* for text on cards, chips and days with a background of their own; --tl-sel-ring so that a selection shows
+     * by more than colour. Page-like backgrounds reset all of them, so a card inside a coloured section starts clean.
+     *
+     * @return list<string> declarations
+     */
+    private static function formColours(string $background, string $colour, bool $ownText): array
+    {
+        $names = ['--tl-on', '--tl-card-text', '--tl-card-soft', '--tl-card-surface', '--tl-sel-ring'];
+        if (in_array($background, ['surface', 'background', 'primary-soft'], true)) {
+            return array_map(fn (string $name): string => $name . ': initial', $names);
+        }
+        if (preg_match('/^(transparent|currentColor)$/i', $background)) {
+            return [];
+        }
+        // the cards' backgrounds are mixed from the same text and background as their text: a nested section never pairs the two of different levels
+        $cards = ['--tl-card-text: var(--tl-color-text)', '--tl-card-soft: color-mix(in oklch, var(--tl-color-primary) 12%, var(--tl-color-background))',
+            '--tl-card-surface: color-mix(in oklch, var(--tl-color-text) 6%, var(--tl-color-background))', '--tl-sel-ring: inset 0 0 0 2px currentColor'];
+        if ($background === 'white' || $background === 'black') {
+            return $ownText ? ['--tl-on: initial'] : ['--tl-on: initial', ...$cards]; // the text of the section itself already reads
+        }
+        $dark = 'clamp(0, (0.179 - y) * 1000000, 1)'; // 1 on a background white text reads better on, else 0
+        $on = 'color(from ' . $colour . ' xyz-d65 calc(' . $dark . ' * 0.9505) ' . $dark . ' calc(' . $dark . ' * 1.089) / 1)';
+
+        return ['--tl-on: ' . ($ownText ? 'initial' : $on), ...$cards];
+    }
+
+    /**
      * Custom shadow from the shadow editor: up to three layers "[inset] x y [blur] [spread] color" (the color also as a token, e.g. "0 8px 24px primarni").
      */
     private static function shadow(string $value): ?string
@@ -585,8 +614,11 @@ final class Style
                 if ($key === 'focal_point') {
                     $rows[] = '--tl-focal: ' . $css; // read by the file's own point (ImageHtml) and by an image inside a figure or link
                 }
-                if ($key === 'background' && $state !== 'hover' && $state !== 'active' && ($line = self::fieldLine($value)) !== null) {
-                    $rows[] = '--tl-field-line: ' . $line;
+                if ($key === 'background' && $state !== 'hover' && $state !== 'active') {
+                    if (($line = self::fieldLine($value)) !== null) {
+                        $rows[] = '--tl-field-line: ' . $line;
+                    }
+                    array_push($rows, ...self::formColours($value, $css, isset($properties['color'])));
                 }
                 if ($key === 'background' && ($value === 'white' || $value === 'black') && !isset($properties['color'])) {
                     // white and black do not change in dark mode: the text and derived shades inside adapt to them (otherwise light text on white)

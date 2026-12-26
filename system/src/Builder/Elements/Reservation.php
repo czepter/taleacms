@@ -50,17 +50,17 @@ final class Reservation extends Element
 .tl-reservation legend { margin-block-end: var(--tl-space-2xs, 0.5rem); padding: 0; font-weight: 600; }
 .tl-reservation-stepper { display: flex; align-items: center; gap: var(--tl-space-xs, 0.75rem); }
 .tl-reservation-stepper input { box-sizing: border-box; inline-size: 5rem; min-block-size: 2.75rem; text-align: center; }
-.tl-reservation-stepper button { display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 1px solid var(--tl-color-line, #c9c9c9); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: inherit; font: inherit; font-size: 1.4em; line-height: 1; cursor: pointer; }
+.tl-reservation-stepper button { display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 1px solid var(--tl-color-line, #c9c9c9); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: var(--tl-card-text, currentColor); font: inherit; font-size: 1.4em; line-height: 1; cursor: pointer; }
 .tl-reservation-chips { display: flex; flex-wrap: wrap; gap: var(--tl-space-2xs, 0.5rem); }
 .tl-reservation-chip { position: relative; display: grid; align-content: center; justify-items: center; min-block-size: 2.75rem; min-inline-size: 2.75rem; padding: 0.35em 0.9em; border: 1px solid var(--tl-color-line, #c9c9c9); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: var(--tl-color-text, #1a1a1a); cursor: pointer; text-align: center; }
 .tl-reservation-chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
-.tl-reservation-chip:has(:checked) { border-color: var(--tl-color-primary, #1a56db); background: var(--tl-color-primary, #1a56db); color: var(--tl-color-on-primary, #fff); }
+.tl-reservation-chip:has(:checked) { border-color: var(--tl-color-primary, #1a56db); background: var(--tl-color-primary, #1a56db); color: var(--tl-color-on-primary, #fff); box-shadow: var(--tl-sel-ring, none); }
 .tl-reservation-chip:has(:focus-visible), .tl-reservation-stepper button:focus-visible { outline: 3px solid var(--tl-color-primary, #1a56db); outline-offset: 2px; }
-.tl-reservation-chip:has(:disabled) { border-style: dashed; background: transparent; color: color-mix(in oklch, var(--tl-color-text, #1a1a1a) 72%, var(--tl-color-background, #fff)); cursor: not-allowed; }
+.tl-reservation-chip:has(:disabled) { border-style: dashed; background: transparent; color: var(--tl-on, color-mix(in oklch, var(--tl-color-text, #1a1a1a) 72%, var(--tl-color-background, #fff))); cursor: not-allowed; }
 .tl-reservation-chip small { font-size: var(--tl-step--1, 0.85em); }
 .tl-reservation-suggested { border-color: var(--tl-color-primary, #1a56db); border-width: 2px; }
 .tl-reservation-days { align-items: stretch; }
-.tl-reservation-date { box-sizing: border-box; min-block-size: 2.75rem; padding: 0.4em 0.7em; border: 1px solid var(--tl-field-line, color-mix(in oklab, var(--tl-color-text, #1a1a1a) 60%, var(--tl-color-background, #fff))); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: inherit; font: inherit; }
+.tl-reservation-date { box-sizing: border-box; min-block-size: 2.75rem; padding: 0.4em 0.7em; border: 1px solid var(--tl-field-line, color-mix(in oklab, var(--tl-color-text, #1a1a1a) 60%, var(--tl-color-background, #fff))); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: var(--tl-card-text, currentColor); font: inherit; }
 .tl-reservation-group { display: grid; gap: var(--tl-space-3xs, 0.35rem); }
 .tl-reservation-group-title { margin: 0; color: var(--tl-color-muted, #595959); font-size: var(--tl-step--1, 0.85em); font-weight: 600; }
 .tl-reservation-times { display: grid; gap: var(--tl-space-xs, 0.75rem); min-block-size: 2.75rem; }

@@ -306,4 +306,48 @@ final class FormLegibilityTest extends TestCase
         }
         $this->assertSame([], $weak, 'on every colour token the outline or the field stands out 3 : 1');
     }
+
+    /**
+     * A section with a colour of its own hands the forms in it a readable text colour (black or white by its luminance) and the text of
+     * their own cards; white and black hand their cards a background of their own; a page-like section resets all of it (nesting).
+     */
+    public function testSectionsHandTheirFormsReadableColours(): void
+    {
+        $css = static fn (string $background, array $more = []): string => \Talea\Builder\Style::css('#s', ['base' => ['background' => $background] + $more]);
+        foreach (['primary' => 'var(--tl-color-primary)', 'secondary' => 'var(--tl-color-secondary)', 'muted' => 'var(--tl-color-muted)', '#a0a0a0' => '#a0a0a0'] as $value => $colour) {
+            $this->assertStringContainsString('--tl-on: color(from ' . $colour . ' xyz-d65 ', $css($value), $value);
+            $this->assertStringContainsString('--tl-card-text: var(--tl-color-text)', $css($value), $value);
+            $this->assertStringContainsString('--tl-card-soft: color-mix(', $css($value), $value . ': the card mixed from the same colours as its text');
+            $this->assertStringContainsString('--tl-sel-ring: inset 0 0 0 2px currentColor', $css($value), $value);
+        }
+        foreach (['white', 'black'] as $value) {
+            $this->assertStringContainsString('--tl-card-soft: color-mix(', $css($value), $value);
+            $this->assertStringContainsString('--tl-card-surface: color-mix(', $css($value), $value);
+            $this->assertStringContainsString('--tl-on: initial', $css($value), $value);
+        }
+        foreach (['surface', 'background'] as $value) {
+            $this->assertStringContainsString('--tl-on: initial; --tl-card-text: initial; --tl-card-soft: initial; --tl-card-surface: initial; --tl-sel-ring: initial', $css($value), $value . ': page-like, nothing from the section around it');
+        }
+        $this->assertStringNotContainsString('--tl-on: color(', $css('primary', ['color' => '#ffffff']), 'a text colour the owner chose stays');
+        $this->assertStringNotContainsString('--tl-on', \Talea\Builder\Style::css('#s', ['base' => ['padding_y' => 'l']]), 'no background, nothing');
+    }
+
+    /** Option cards, chips and days of booking and reservation take those colours; without them they keep what they had. */
+    public function testChoicesFollowTheSection(): void
+    {
+        $booking = \Talea\Builder\Elements\Booking::baseCss();
+        $reservation = \Talea\Builder\Elements\Reservation::baseCss();
+        foreach ([
+            [$booking, '.tl-booking-options label', 'color', 'var(--tl-on, currentColor)'],
+            [$booking, '.tl-booking-options label:has(:checked)', 'color', 'var(--tl-card-text, currentColor)'],
+            [$booking, '.tl-booking-options label:has(:checked)', 'background', 'var(--tl-card-soft, var(--tl-color-primary-soft))'],
+            [$booking, '.tl-booking-options label:has(:checked) small', 'color', 'var(--tl-card-text, var(--tl-color-muted))'],
+            [$booking, '.tl-booking-days button', 'background', 'var(--tl-card-surface, var(--tl-color-surface))'],
+            [$booking, '.tl-booking-days button', 'color', 'var(--tl-card-text, currentColor)'],
+            [$booking, '.tl-booking-days button[aria-pressed="true"], .tl-booking-times button[aria-pressed="true"]', 'box-shadow', 'var(--tl-sel-ring, none)'],
+            [$reservation, '.tl-reservation-chip:has(:checked)', 'box-shadow', 'var(--tl-sel-ring, none)'],
+        ] as [$css, $selector, $property, $value]) {
+            $this->assertSame($value, CssColor::declaration($css, $selector, $property), $selector . ' ' . $property);
+        }
+    }
 }
