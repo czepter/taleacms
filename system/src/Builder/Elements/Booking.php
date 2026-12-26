@@ -71,6 +71,7 @@ final class Booking extends Element
 .tl-booking-days button { background: var(--tl-card-surface, var(--tl-color-surface)); color: var(--tl-card-text, currentColor); cursor: pointer; }
 .tl-booking-days button:disabled { background: none; color: var(--tl-on, var(--tl-color-muted)); cursor: default; text-decoration: line-through; }
 .tl-booking-days button[aria-pressed="true"], .tl-booking-times button[aria-pressed="true"] { background: var(--tl-color-primary); color: var(--tl-color-on-primary); box-shadow: var(--tl-sel-ring, none); }
+.tl-booking-days button[aria-pressed="true"]:not(:disabled), .tl-booking-times button[aria-pressed="true"] { text-decoration: underline 2px; text-underline-offset: 0.25em; }
 .tl-booking-times { display: flex; flex-wrap: wrap; gap: var(--tl-space-2xs); }
 .tl-booking-times button { padding: 0.5em 0.9em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-card-text, currentColor); font: inherit; cursor: pointer; }
 :where(.tl-booking) :focus-visible { outline-color: var(--tl-on, var(--tl-accent, #1f4fe0)); outline-offset: var(--tl-focus-offset, 2px); }

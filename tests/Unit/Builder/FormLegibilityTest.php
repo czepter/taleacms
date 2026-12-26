@@ -437,4 +437,17 @@ final class FormLegibilityTest extends TestCase
         }
         $this->assertStringContainsString($reset, \Talea\Builder\Style::css('.card', ['mobile' => ['gradient' => $soft]]));
     }
+
+    /** A picked day, time and area differ by more than their fill: they are underlined, in the label's own colour. */
+    public function testAPickedChoiceIsUnderlined(): void
+    {
+        $rules = [
+            '.tl-booking-days button[aria-pressed="true"]:not(:disabled), .tl-booking-times button[aria-pressed="true"]' => \Talea\Builder\Elements\Booking::baseCss(),
+            '.tl-reservation-chip:has(:checked:not(:disabled)) > span' => \Talea\Builder\Elements\Reservation::baseCss(),
+        ];
+        foreach ($rules as $selector => $css) {
+            $this->assertSame('underline 2px', CssColor::declaration($css, $selector, 'text-decoration'), $selector);
+            $this->assertSame('0.25em', CssColor::declaration($css, $selector, 'text-underline-offset'), $selector);
+        }
+    }
 }

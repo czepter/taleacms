@@ -55,6 +55,7 @@ final class Reservation extends Element
 .tl-reservation-chip { position: relative; display: grid; align-content: center; justify-items: center; min-block-size: 2.75rem; min-inline-size: 2.75rem; padding: 0.35em 0.9em; border: 1px solid var(--tl-color-line, #c9c9c9); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: var(--tl-color-text, #1a1a1a); cursor: pointer; text-align: center; }
 .tl-reservation-chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
 .tl-reservation-chip:has(:checked) { border-color: var(--tl-color-primary, #1a56db); background: var(--tl-color-primary, #1a56db); color: var(--tl-color-on-primary, #fff); box-shadow: var(--tl-sel-ring, none); }
+.tl-reservation-chip:has(:checked:not(:disabled)) > span { text-decoration: underline 2px; text-underline-offset: 0.25em; }
 .tl-reservation-chip:has(:focus-visible), .tl-reservation-stepper button:focus-visible { outline: 3px solid var(--tl-on, var(--tl-color-primary, #1a56db)); outline-offset: var(--tl-focus-offset, 2px); }
 :where(.tl-reservation) :focus-visible { outline-color: var(--tl-on, var(--tl-accent, #1f4fe0)); outline-offset: var(--tl-focus-offset, 2px); }
 .tl-reservation-chip:has(:disabled) { border-style: dashed; background: transparent; color: var(--tl-on, color-mix(in oklch, var(--tl-color-text, #1a1a1a) 72%, var(--tl-color-background, #fff))); cursor: not-allowed; }
