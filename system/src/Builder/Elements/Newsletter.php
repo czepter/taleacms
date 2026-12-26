@@ -65,7 +65,7 @@ final class Newsletter extends Element
         }
 
         return '<form' . Text::withClass($a, 'tl-newsletter') . ' method="post" action="' . e($k->url('subscribe')) . '">'
-            . ($message !== '' ? '<p class="tl-newsletter-notice" role="status">' . e($message) . '</p>' : '')
+            . ($message !== '' ? '<p class="tl-newsletter-notice" role="status"' . ($result !== 'ok' ? ' tabindex="-1"' : '') . '>' . e($message) . '</p>' : '') // a refusal takes the focus (image/web.js)
             . '<label class="tl-reader-only" for="' . e($id) . '-email">' . e(t('Your e-mail')) . '</label>'
             . '<div class="tl-newsletter-row"><input type="email" id="' . e($id) . '-email" name="email" autocomplete="email" required maxlength="190" placeholder="' . e(t('you@example.com')) . '">'
             . '<button type="submit">' . e($o['button_text']) . '</button></div>'

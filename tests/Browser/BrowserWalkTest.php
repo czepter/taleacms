@@ -612,7 +612,7 @@ final class BrowserWalkTest extends TestCase
 
     /**
      * The answer to a sent form (a refusal, a file too large, the thanks) is in view under a sticky site header of two rows, after the send and
-     * after a reload (tools/test-form-answer.mjs); without a sticky header an anchor link keeps its usual gap.
+     * after a reload, and a refusal takes the focus (tools/test-form-answer.mjs); without a sticky header an anchor link keeps its usual gap.
      */
     public function testTheAnswerOfASentFormIsInView(): void
     {

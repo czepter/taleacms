@@ -1,4 +1,4 @@
-// Talea – the answer to a sent form is in view under a sticky site header of two rows (run by
+// Talea – the answer to a sent form is in view under a sticky site header of two rows, and a refusal takes the focus (run by
 // tests/Browser/BrowserWalkTest.php::testTheAnswerOfASentFormIsInView). The pages put the form far below a long text; each answer address is
 // opened as the redirect after a send leads there, then reloaded. Measured: the answer's top against the header's bottom, its bottom against
 // the window, and elementFromPoint in its first and last line of text. The table reservation answers in the page: its answer is measured
@@ -39,13 +39,14 @@ const measure = (page, selector) => page.evaluate((sel) => {
   };
 }, selector);
 
-function judge(name, m) {
+function judge(name, m, { focus }) {
   if (MEASURES) { console.log(`${name}: ${JSON.stringify(m)}`); }
   if (!m) { failures.push(`${name}: no answer on the page`); return; }
   const problems = [];
   if (m.top < m.header) { problems.push(`top ${m.top} above the header's bottom ${m.header}`); }
   if (m.bottom > m.window) { problems.push(`bottom ${m.bottom} below the window ${m.window}`); }
   if (!m.first || !m.last) { problems.push(`covered (first line ${m.first}, last line ${m.last})`); }
+  if (focus && !m.focused) { problems.push(`the focus is on ${m.active}`); }
   if (problems.length) { failures.push(`${name}: ${problems.join('; ')} ${JSON.stringify(m)}`); }
 }
 
@@ -65,11 +66,11 @@ if (PHASE === 'sticky') {
       await p.goto(`${BASE}${a.url}`);
       await p.waitForLoadState('load');
       await p.waitForTimeout(300);
-      judge(`${name}, after the send`, await measure(p, a.selector));
+      judge(`${name}, after the send`, await measure(p, a.selector), { focus: a.refused });
       await p.reload();
       await p.waitForLoadState('load');
       await p.waitForTimeout(300);
-      judge(`${name}, reloaded`, await measure(p, a.selector));
+      judge(`${name}, reloaded`, await measure(p, a.selector), { focus: a.refused });
     }
     // the table reservation answers in the page (fetch): a send the bot protection refuses and one that goes
     for (const refuse of [true, false]) {
@@ -91,8 +92,14 @@ if (PHASE === 'sticky') {
         continue;
       }
       await p.waitForTimeout(800);
-      judge(name, await measure(p, selector));
+      judge(name, await measure(p, selector), { focus: true });
     }
+    // an ordinary visit moves no focus
+    await p.goto(`${BASE}/answer-form`);
+    await p.waitForLoadState('load');
+    await p.waitForTimeout(300);
+    const active = await p.evaluate(() => document.activeElement && document.activeElement.tagName);
+    if (active !== 'BODY') { failures.push(`${size.width}: an ordinary visit moved the focus to ${active}`); }
     await context.close();
     // without a script: only reported (MEASURES), the answer stays where the browser's jump puts it
     const [plain, q] = await page(size, false);
@@ -110,7 +117,7 @@ if (PHASE === 'sticky') {
     await p.goto(`${BASE}${refused.url}`);
     await p.waitForLoadState('load');
     await p.waitForTimeout(300);
-    judge(`${size.width}: without a sticky header, ${refused.name}`, await measure(p, refused.selector));
+    judge(`${size.width}: without a sticky header, ${refused.name}`, await measure(p, refused.selector), { focus: true });
     await p.goto(`${BASE}/answer-form#topic`);
     await p.waitForLoadState('load');
     await p.waitForTimeout(300);

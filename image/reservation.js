@@ -81,9 +81,10 @@
 		}
 		function formError(text) {
 			var box = form.querySelector(':scope > .tl-reservation-error');
-			if (!box) { box = el('p', 'tl-reservation-error'); box.setAttribute('role', 'alert'); form.insertBefore(box, form.firstChild); }
+			if (!box) { box = el('p', 'tl-reservation-error'); box.setAttribute('role', 'alert'); box.tabIndex = -1; form.insertBefore(box, form.firstChild); }
 			box.textContent = text;
-			// it stands above the button that was pressed: it comes into view, clear of a sticky header at the top
+			// it stands above the button that was pressed: it takes the focus and comes into view, clear of a sticky header at the top
+			box.focus({ preventScroll: true });
 			box.scrollIntoView({ block: 'center' });
 		}
 

@@ -493,20 +493,36 @@
 	window.addEventListener('resize', stuck);
 
 	/* ---------- the answer to a sent form (?result= with ?form= or ?booking=, ?subscription= with ?signup=: the page the send returned to,
-	   also when it is reloaded) is in full view below the header. An ordinary visit moves nothing. ---------- */
+	   also when it is reloaded) is in full view below the header, and a refusal takes the focus (its message has tabindex="-1"), so a screen
+	   reader reads it and the next Tab goes on in that form. An ordinary visit moves nothing. ---------- */
 	(function () {
 		var query = new URLSearchParams(location.search);
 		if (!(query.get('result') || query.get('subscription')) || !location.hash) { return; }
 		var target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
 		if (!target) { return; }
-		var answer = target.querySelector('.tl-form-error, .tl-booking-error, .tl-newsletter-notice') || target;
+		var refusal = target.querySelector('.tl-form-error[tabindex], .tl-booking-error[tabindex], .tl-newsletter-notice[tabindex]');
+		var answer = refusal || target.querySelector('.tl-newsletter-notice') || target;
 		function reveal() {
 			var top = stuck(), box = answer.getBoundingClientRect();
 			if (box.top < top || box.bottom > innerHeight) { window.scrollBy(0, box.top - top - 16); }
 		}
-		reveal();
-		// the browser's own jump to the anchor, or the place it restores on a reload, may come after this script
-		window.addEventListener('load', function () { setTimeout(reveal, 0); }, { once: true });
+		function settle() {
+			// unless the visitor has moved on already
+			if (refusal && (document.activeElement === document.body || !document.activeElement)) { refusal.focus({ preventScroll: true }); }
+			reveal();
+		}
+		settle();
+		// the browser's own jump to the anchor, or the place it restores on a reload, may come after this script, and the jump moves the focus
+		// to the page: until the visitor acts, a focus that falls back to the page goes back to the refusal
+		window.addEventListener('load', function () { setTimeout(settle, 0); }, { once: true });
+		if (!refusal) { return; }
+		function back() { setTimeout(settle, 0); }
+		function acted() {
+			refusal.removeEventListener('focusout', back);
+			['pointerdown', 'keydown'].forEach(function (type) { document.removeEventListener(type, acted, true); });
+		}
+		refusal.addEventListener('focusout', back);
+		['pointerdown', 'keydown'].forEach(function (type) { document.addEventListener(type, acted, true); });
 	}());
 
 	/* ---------- forms: a submit is reported as a conversion (the form itself is image/forms.js) ---------- */
