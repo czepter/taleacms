@@ -40,6 +40,9 @@ final class Forms
     /** The result code on the page for the state a course registration got. */
     private const array RESULTS = ['confirmed' => 'registered', 'waiting' => 'request', 'waitlisted' => 'waitlisted'];
 
+    /** Refusals of the bot protection after which image/captcha.js puts the entries back – a chosen file it cannot, so the page says so (&file=1). */
+    private const array REFUSED = ['captcha', 'verification', 'too_fast', 'limit'];
+
     /**
      * Where a lead came from (2.3): the first page of the visit, its campaign and the site that sent the visitor. The cookie
      * bar fills these fields only when the visitor allowed marketing (views/front/cookies.php); otherwise they stay empty.
@@ -73,6 +76,18 @@ final class Forms
      * in its address (Core\FormUploads); the visitor goes back to the page they came from (the Referer, only from this site) with the result
      * code and nothing is stored or sent. A request that names no form goes to the page without a code.
      */
+    /** @param array<string, mixed> $element whether the refused send carried a file in one of the form's file fields */
+    private static function fileSent(array $element): bool
+    {
+        foreach ($element['content']['fields'] as $i => $f) {
+            if ($f['type'] === 'file' && (int) ($_FILES[Form::fieldName($f, $i)]['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function bodyTooLarge(): Response
     {
         $r = $this->app->request;
@@ -104,7 +119,8 @@ final class Forms
         if ($element === null) {
             return Response::redirect($back, 303);
         }
-        $redirectUri = fn (string $result, int $field = -1): Response => Response::redirect($back . '?form=' . rawurlencode($element['id']) . '&result=' . $result . ($field >= 0 ? '&field=' . $field : '') . '#' . Form::anchor($element), 303);
+        $redirectUri = fn (string $result, int $field = -1): Response => Response::redirect($back . '?form=' . rawurlencode($element['id']) . '&result=' . $result . ($field >= 0 ? '&field=' . $field : '')
+            . (in_array($result, self::REFUSED, true) && self::fileSent($element) ? '&file=1' : '') . '#' . Form::anchor($element), 303);
         $antispam = new Antispam($this->app->db(), $this->app->settings());
         $fingerprint = $this->fingerprint($antispam, $element, $source, $back);
         if ($fingerprint === '') {

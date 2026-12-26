@@ -681,6 +681,7 @@ El enlace es válido %d días.
     'Please choose how many people are coming.' => 'Indique cuántas personas vienen, por favor.',
     'Please choose the file again.' => 'Vuelva a elegir el archivo.',
     'Please choose the time again.' => 'Elija la hora de nuevo, por favor.',
+    'Please choose your file again too.' => 'Vuelva a elegir también su archivo.',
     'Please complete the spam check above. The form is sent as soon as it is done.' => 'Complete la comprobación antispam de arriba. El formulario se enviará en cuanto termine.',
     'Please confirm that you are not a robot and send the form again.' => 'Confirme que no es un robot y vuelva a enviar el formulario.',
     'Please confirm that you want to receive news at %s.' => 'Confirme que desea recibir novedades en %s.',

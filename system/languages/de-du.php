@@ -141,6 +141,7 @@ Der Link gilt %d Tage.
     'Please choose how many people are coming.' => 'Bitte wähle, wie viele Personen kommen.',
     'Please choose the file again.' => 'Bitte wähle die Datei erneut aus.',
     'Please choose the time again.' => 'Bitte wähle die Uhrzeit noch einmal.',
+    'Please choose your file again too.' => 'Bitte wähle auch deine Datei erneut aus.',
     'Please complete the spam check above. The form is sent as soon as it is done.' => 'Bitte schließe die Spam-Prüfung oben ab. Das Formular wird gesendet, sobald sie fertig ist.',
     'Please confirm that you are not a robot and send the form again.' => 'Bitte bestätige, dass du kein Roboter bist, und sende das Formular erneut.',
     'Please confirm that you want to receive news at %s.' => 'Bitte bestätige, dass du Neuigkeiten an %s erhalten möchtest.',

@@ -253,6 +253,7 @@ O link é válido por %d dias.
     'Player' => 'Player',
     'Please check the highlighted field.' => 'Verifique o campo destacado.',
     'Please choose the file again.' => 'Escolha o arquivo novamente.',
+    'Please choose your file again too.' => 'Escolha também o seu arquivo novamente.',
     'Please confirm that you are not a robot and send the form again.' => 'Confirme que você não é um robô e envie o formulário novamente.',
     'Please confirm that you want to receive news at %s.' => 'Confirme que deseja receber novidades em %s.',
     'Please fill in your name.' => 'Informe seu nome.',

@@ -711,6 +711,7 @@ A link %d napig érvényes.
     'Please choose how many people are coming.' => 'Kérjük, válassza ki, hányan érkeznek.',
     'Please choose the file again.' => 'Kérjük, válassza ki újra a fájlt.',
     'Please choose the time again.' => 'Kérjük, válassza ki újra az időpontot.',
+    'Please choose your file again too.' => 'Kérjük, a fájlját is válassza ki újra.',
     'Please complete the spam check above. The form is sent as soon as it is done.' => 'Kérjük, végezze el a fenti spamellenőrzést. Az űrlap elküldése megtörténik, amint elkészül.',
     'Please confirm that you are not a robot and send the form again.' => 'Kérjük, erősítse meg, hogy nem robot, és küldje el újra az űrlapot.',
     'Please confirm that you want to receive news at %s.' => 'Kérjük, erősítse meg, hogy híreket szeretne kapni a(z) %s címre.',

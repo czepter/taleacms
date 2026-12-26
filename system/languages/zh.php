@@ -711,6 +711,7 @@ The link works for %d days.
     'Please choose how many people are coming.' => '请选择用餐人数。',
     'Please choose the file again.' => '请重新选择文件。',
     'Please choose the time again.' => '请重新选择时间。',
+    'Please choose your file again too.' => '也请重新选择您的文件。',
     'Please complete the spam check above. The form is sent as soon as it is done.' => '请完成上方的反垃圾验证，完成后将自动提交表单。',
     'Please confirm that you are not a robot and send the form again.' => '请确认您不是机器人，然后再次提交表单。',
     'Please confirm that you want to receive news at %s.' => '请确认您希望通过 %s 接收新闻。',

@@ -343,6 +343,8 @@ final class Form extends Element
 .tl-field :is(input, select, textarea):user-invalid:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); box-shadow: 0 0 0 1px color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); }
 .tl-field-help { color: var(--tl-color-muted); font-size: var(--tl-step--1); }
 .tl-field-error { color: color-mix(in oklch, #c4281c 60%, var(--tl-color-text)); font-size: var(--tl-step--1); }
+/* after a refused send image/captcha.js asks for a file again: it reads like a field error, bold and with a bar, not like help text */
+.tl-file-again { display: block; margin-block-start: var(--tl-space-2xs); padding-inline-start: var(--tl-space-xs); border-inline-start: 3px solid color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); color: color-mix(in oklch, #c4281c 60%, var(--tl-color-text)); font-size: var(--tl-step--1); font-weight: 600; }
 .tl-form-done, .tl-form-error { margin: 0; padding: var(--tl-space-m); border-radius: var(--tl-radius); }
 .tl-form-note { margin: 0; padding: var(--tl-space-s) var(--tl-space-m); border-radius: var(--tl-radius); background: var(--tl-color-primary-soft); color: var(--tl-color-text); }
 .tl-form-actions { display: flex; flex-wrap: wrap; gap: var(--tl-space-s); align-items: center; }
@@ -502,7 +504,7 @@ final class Form extends Element
         $canSave = $forLink && !empty($o['link_save']);
         $html = match (true) {
             $result === 'saved' && $canSave => '<p class="tl-form-note" role="status">' . e(t('Your draft is saved. You can come back with the same link and send it when it is ready.')) . '</p>',
-            $result !== '' => '<p class="tl-form-error" role="alert">' . e(self::messages($result)) . '</p>',
+            $result !== '' => '<p class="tl-form-error" role="alert">' . e(self::messages($result) . ($r->get('file') === '1' ? ' ' . t('Please choose your file again too.') : '')) . '</p>',
             // only the person's own saved draft is announced; the site's suggestion (prefill by "site") comes without a note
             $filled !== [] && $k->prefillBy === 'person' => '<p class="tl-form-note">' . e(t('Your saved draft is filled in. Change what you like and send it when it is ready.')) . '</p>',
             default => '',

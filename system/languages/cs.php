@@ -1656,6 +1656,7 @@ Odkaz platí %d dní.
     'Please choose how many people are coming.' => 'Vyberte prosím, kolik osob přijde.',
     'Please choose the file again.' => 'Vyberte prosím soubor znovu.',
     'Please choose the time again.' => 'Vyberte prosím čas znovu.',
+    'Please choose your file again too.' => 'Vyberte prosím znovu i svůj soubor.',
     'Please complete the spam check above. The form is sent as soon as it is done.' => 'Dokončete prosím kontrolu proti spamu výše. Formulář se odešle, jakmile bude hotová.',
     'Please confirm that you are not a robot and send the form again.' => 'Potvrďte prosím, že nejste robot, a odešlete formulář znovu.',
     'Please confirm that you want to receive news at %s.' => 'Potvrďte prosím, že chcete dostávat novinky na %s.',

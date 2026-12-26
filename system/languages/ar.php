@@ -711,6 +711,7 @@ The link works for %d days.
     'Please choose how many people are coming.' => 'يُرجى اختيار عدد الأشخاص القادمين.',
     'Please choose the file again.' => 'يرجى اختيار الملف مرة أخرى.',
     'Please choose the time again.' => 'يُرجى اختيار الوقت مرة أخرى.',
+    'Please choose your file again too.' => 'يرجى اختيار ملفك مرة أخرى أيضًا.',
     'Please complete the spam check above. The form is sent as soon as it is done.' => 'يرجى إكمال التحقق من الرسائل المزعجة أعلاه. سيُرسل النموذج فور انتهائه.',
     'Please confirm that you are not a robot and send the form again.' => 'يرجى تأكيد أنك لست روبوتًا ثم أرسل النموذج مرة أخرى.',
     'Please confirm that you want to receive news at %s.' => 'يرجى تأكيد رغبتك في تلقي الأخبار على %s.',

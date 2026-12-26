@@ -149,4 +149,29 @@ final class FormLegibilityTest extends TestCase
         }
         $this->assertSame([], $weak, 'the error ring of a field needs 3 : 1');
     }
+
+    /**
+     * After a refused send, the note at a file field (image/captcha.js: "Please choose the file again.") reads like a field error and
+     * stands out from help text by more than colour: bold and a bar at its start, 4.5 : 1 in every look, light and dark.
+     */
+    public function testTheFileNoteStandsOutLikeAFieldError(): void
+    {
+        $css = \Talea\Builder\Elements\Form::baseCss();
+        $this->assertSame('600', CssColor::declaration($css, '.tl-file-again', 'font-weight'), 'bold, unlike help text');
+        $bar = CssColor::declaration($css, '.tl-file-again', 'border-inline-start');
+        $this->assertMatchesRegularExpression('/^3px solid /', $bar, 'a bar at its start');
+        $color = CssColor::declaration($css, '.tl-file-again', 'color');
+        $weak = [];
+        foreach (CssColor::designSystems() as $name => $ds) {
+            foreach ([false, true] as $dark) {
+                $t = CssColor::tokens($ds, $dark);
+                $page = CssColor::resolve('var(--tl-color-background)', $t);
+                if (($ratio = CssColor::contrast(CssColor::resolve($color, $t), $page)) < 4.5 || CssColor::contrast(CssColor::resolve(substr($bar, 10), $t), $page) < 3) {
+                    $weak[] = sprintf('%s %s: %.2f', $name, $dark ? 'dark' : 'light', $ratio);
+                }
+            }
+        }
+        $this->assertSame([], $weak, 'the file note needs 4.5 : 1, its bar 3 : 1');
+        $this->assertNotSame(CssColor::declaration($css, '.tl-field-help', 'color'), $color, 'not the colour of help text');
+    }
 }
