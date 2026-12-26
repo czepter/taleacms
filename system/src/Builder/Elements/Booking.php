@@ -82,7 +82,7 @@ final class Booking extends Element
 .tl-booking .tl-required { color: var(--tl-color-primary); }
 .tl-booking-error, .tl-booking-done { margin: 0; padding: var(--tl-space-m); border-radius: var(--tl-radius); }
 .tl-booking-done { background: var(--tl-color-primary-soft); color: var(--tl-color-text); }
-.tl-booking-error { background: color-mix(in oklch, #c4281c 12%, var(--tl-color-background)); color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); }
+.tl-booking-error { background: color-mix(in oklch, #c4281c 12%, var(--tl-color-background)); color: color-mix(in oklch, #c4281c 60%, var(--tl-color-text)); }
 .tl-booking-empty { margin: 0; color: var(--tl-color-muted); }
 .tl-booking [hidden] { display: none !important; }' . "\n" . Form::selectCss('.tl-booking .tl-field'); // the display of the calendar, the times and the fallback field would otherwise beat the hidden attribute
     }

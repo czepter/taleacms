@@ -79,7 +79,7 @@ final class Reservation extends Element
 .tl-reservation .tl-required { color: var(--tl-color-primary, #1a56db); }
 .tl-reservation summary { min-block-size: 2.75rem; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
 .tl-reservation-error, .tl-reservation-done { margin: 0; padding: var(--tl-space-m, 1.25rem); border-radius: var(--tl-radius, 0.5rem); }
-.tl-reservation .tl-reservation-error { padding: 0; background: none; color: #b3261e; font-size: var(--tl-step--1, 0.9em); }
+.tl-reservation .tl-reservation-error { padding: 0; background: none; color: color-mix(in oklch, #b3261e 60%, var(--tl-color-text, #1a1a1a)); font-size: var(--tl-step--1, 0.9em); }
 .tl-reservation > .tl-reservation-error { padding: var(--tl-space-xs, 0.75rem); background: color-mix(in oklch, #b3261e 10%, var(--tl-color-background, #fff)); }
 .tl-reservation-done { display: grid; gap: var(--tl-space-xs, 0.75rem); background: var(--tl-color-primary-soft, #e8effc); color: var(--tl-color-text, #1a1a1a); }
 .tl-reservation-done h2, .tl-reservation-done p { margin: 0; }

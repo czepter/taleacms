@@ -40,4 +40,43 @@ final class FormLegibilityTest extends TestCase
         $this->assertNotSame('', CssColor::declaration($web, ':where(form) :where(button)[aria-busy="true"]::after', 'animation'), 'the spinner turns');
         $this->assertSame('progress', CssColor::declaration($web, $busy, 'cursor'));
     }
+
+    /**
+     * Refusal and success messages of the contact form (also the password page and the member sign-in), the booking and the table
+     * reservation: 4.5 : 1 in every look, light and dark. [text rule, background rule (null = the page)]
+     */
+    public function testMessagesAreLegible(): void
+    {
+        $form = \Talea\Builder\Elements\Form::baseCss();
+        $booking = \Talea\Builder\Elements\Booking::baseCss();
+        $reservation = \Talea\Builder\Elements\Reservation::baseCss();
+        $pairs = [
+            'form error' => [$form, '.tl-form-error', '.tl-form-error'],
+            'form field error' => [$form, '.tl-field-error', null],
+            'form done' => [$form, '.tl-form-done', '.tl-form-done'],
+            'booking error' => [$booking, '.tl-booking-error', '.tl-booking-error'],
+            'booking done' => [$booking, '.tl-booking-done', '.tl-booking-done'],
+            'reservation error' => [$reservation, '.tl-reservation .tl-reservation-error', '.tl-reservation > .tl-reservation-error'],
+            'reservation field error' => [$reservation, '.tl-reservation .tl-reservation-error', null],
+            'reservation done' => [$reservation, '.tl-reservation-done', '.tl-reservation-done'],
+        ];
+        $weak = [];
+        foreach ($pairs as $what => [$css, $textRule, $backgroundRule]) {
+            $color = CssColor::declaration($css, $textRule, 'color');
+            $background = $backgroundRule !== null ? CssColor::declaration($css, $backgroundRule, 'background') : '';
+            $this->assertNotSame('', $color, $what . ': a colour');
+            foreach (CssColor::designSystems() as $name => $ds) {
+                foreach ([false, true] as $dark) {
+                    $t = CssColor::tokens($ds, $dark);
+                    $page = CssColor::resolve('var(--tl-color-background)', $t);
+                    $behind = $background !== '' ? CssColor::over(CssColor::resolve($background, $t), $page) : $page;
+                    $ratio = CssColor::contrast(CssColor::resolve($color, $t), $behind);
+                    if ($ratio < 4.5) {
+                        $weak[] = sprintf('%s, %s %s: %.2f', $what, $name, $dark ? 'dark' : 'light', $ratio);
+                    }
+                }
+            }
+        }
+        $this->assertSame([], $weak, 'messages of forms need 4.5 : 1');
+    }
 }

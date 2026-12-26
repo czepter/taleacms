@@ -342,7 +342,7 @@ final class Form extends Element
 /* a field the visitor has left wrong (an e-mail without @, a required field left empty) shows it once they interacted with it, not before */
 .tl-field :is(input, select, textarea):user-invalid:not([type="checkbox"]):not([type="radio"]) { border-color: #c4281c; box-shadow: 0 0 0 1px #c4281c; }
 .tl-field-help { color: var(--tl-color-muted); font-size: var(--tl-step--1); }
-.tl-field-error { color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); font-size: var(--tl-step--1); }
+.tl-field-error { color: color-mix(in oklch, #c4281c 60%, var(--tl-color-text)); font-size: var(--tl-step--1); }
 .tl-form-done, .tl-form-error { margin: 0; padding: var(--tl-space-m); border-radius: var(--tl-radius); }
 .tl-form-note { margin: 0; padding: var(--tl-space-s) var(--tl-space-m); border-radius: var(--tl-radius); background: var(--tl-color-primary-soft); color: var(--tl-color-text); }
 .tl-form-actions { display: flex; flex-wrap: wrap; gap: var(--tl-space-s); align-items: center; }
@@ -350,7 +350,7 @@ final class Form extends Element
 .tl-form-history summary { cursor: pointer; }
 .tl-form-history ol { margin: var(--tl-space-2xs) 0 0; padding-inline-start: 1.5em; }
 .tl-form-done { background: var(--tl-color-primary-soft); color: var(--tl-color-text); }
-.tl-form-error { background: color-mix(in oklch, #c4281c 12%, var(--tl-color-background)); color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); }
+.tl-form-error { background: color-mix(in oklch, #c4281c 12%, var(--tl-color-background)); color: color-mix(in oklch, #c4281c 60%, var(--tl-color-text)); }
 .tl-form-done p + p, .tl-form-done ol + p { margin-block-start: var(--tl-space-s); }
 .tl-form-done .tl-steps-heading { font-weight: 600; }
 .tl-form-done ol { margin: var(--tl-space-2xs) 0 0; padding-inline-start: 1.5em; }
