@@ -557,6 +557,26 @@ final class BrowserWalkTest extends TestCase
                 $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
                 $this->assertSame(0, proc_close($process), $provider . ":\n" . $output . "\nverification log:\n" . @file_get_contents($verify . '/verify.log'));
             }
+            // the waiting status in view: long pages under a sticky header of two rows, with a sign-up in the footer (added last, so the scenarios
+            // above see their pages as they are)
+            $long = ['type' => 'text', 'content' => ['html' => str_repeat('<p>A long text around the form, as on many pages.</p>', 60)]];
+            $publish('view-form', [$long, ['id' => 'cf9', 'type' => 'form', 'content' => ['name' => 'In view', 'fields' => [
+                ['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true], ['label' => 'Message', 'type' => 'textarea', 'name' => 'message'],
+                ['label' => 'I agree to the processing of my data.', 'type' => 'checkbox', 'name' => 'consent', 'required' => true]]]], $long]);
+            $publish('view-news', [$long, ['id' => 'nl9', 'type' => 'newsletter_signup'], $long]);
+            $publish('view-booking', [$long, ['id' => 'bk9', 'type' => 'booking', 'content' => ['button_text' => 'Book', 'thank_you' => 'Thank you.', 'consent' => 'I agree.']], $long]);
+            $site->mcpResult('save_build', ['part' => 'header', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'tag' => 'header',
+                'style' => ['base' => ['position' => 'sticky', 'top' => '0', 'z_index' => '10', 'background' => 'background', 'padding_y' => 'm', 'min_height' => '13rem']], 'children' => [
+                    ['type' => 'text', 'content' => ['html' => '<p>Open Monday to Friday, 9 to 17 – call us any time</p>']],
+                    ['type' => 'heading', 'tag' => 'p', 'content' => ['text' => 'Browser Test Ltd']],
+                ]]]]]);
+            $site->mcpResult('save_build', ['part' => 'footer', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'tag' => 'footer', 'children' => [['id' => 'nlf', 'type' => 'newsletter_signup']]]]]]);
+            $site->setting('captcha_provider', 'turnstile');
+            $site->clearPageCache();
+            $process = proc_open(['node', $project . '/tools/test-form-captcha.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
+                array_merge(getenv(), ['BASE' => $site->base, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'FAKE' => $fixtures . '/fake-widget.js', 'PROVIDER' => 'turnstile', 'PHASE' => 'view']));
+            $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+            $this->assertSame(0, proc_close($process), "view:\n" . $output);
             $this->assertStringNotContainsString('refused short-', (string) file_get_contents($verify . '/verify.log'), 'an expired token was never sent');
             $log = $site->path('storage/log/errors.log');
             $this->assertSame('', is_file($log) ? (string) file_get_contents($log) : '', 'application error log');

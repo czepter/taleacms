@@ -3,20 +3,21 @@
 // (the request is intercepted); the site checks tokens at the fake verification (TALEA_CAPTCHA_VERIFY). Each scenario counts the POSTs a
 // form makes and reads where the browser ends up.
 // Env: BASE, CHROME, NODE_PATH, FAKE (path of fake-widget.js), PROVIDER (turnstile, the default, or hcaptcha), ONLY (optional: scenarios whose name contains it), SHOTS (optional folder
-// for screenshots of the waiting state and the message, light and dark, 1440 and 390 px wide).
+// for screenshots of the waiting state and the message, light and dark, 1440 and 390 px wide), PHASE ('view': only the scenarios of the waiting
+// status in view, on pages with a sticky header and a sign-up in the footer, which the PHP test adds after the other runs).
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 
 const require = createRequire(`${process.env.NODE_PATH}/`);
 const { chromium } = require('playwright-core');
-const { BASE, CHROME, FAKE, ONLY, SHOTS } = process.env;
+const { BASE, CHROME, FAKE, ONLY, SHOTS, PHASE } = process.env;
 const PROVIDER = process.env.PROVIDER || 'turnstile';
 const fake = readFileSync(FAKE, 'utf8');
 const failures = [];
 const PROVIDER_SCRIPT = /challenges\.cloudflare\.com\/turnstile|js\.hcaptcha\.com/;
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
-let visitor = PROVIDER === 'hcaptcha' ? 100 : 0;
+let visitor = PHASE === 'view' ? 200 : (PROVIDER === 'hcaptcha' ? 100 : 0);
 
 // the fake provider script of a page (again, with other settings, mid-scenario: a reload then fetches the new one)
 async function widget(page, settings) {
@@ -32,6 +33,7 @@ async function widget(page, settings) {
 async function scenario(name, settings, run, options = {}) {
   if (ONLY && !name.includes(ONLY)) { return; }
   if ((options.provider ?? 'turnstile') !== PROVIDER) { return; }
+  if ((PHASE === 'view') !== !!options.view) { return; }
   // each scenario is a visitor of its own (the site trusts its local proxy): the limit of five sends an address is not shared
   visitor++;
   const context = await browser.newContext({ viewport: options.viewport ?? { width: 1440, height: 900 }, locale: 'en-GB', colorScheme: options.colorScheme ?? 'light',
@@ -754,6 +756,52 @@ for (const provider of ['turnstile', 'hcaptcha']) {
     check(result(page) === 'ok' && posts.length === 1, `${posts.length} POSTs, ended at ${page.url()}`);
     check(scripts.length - tried === 1, `${scripts.length - tried} loads of the provider's script after it was let through`);
   }, { provider });
+}
+
+// The waiting status after a press is in view without the visitor scrolling, below the sticky header, also when the button was at the bottom
+// edge of the window; a status that is in view already moves nothing, and the focus stays on the button.
+const VIEWS = [
+  { name: 'contact form', url: '/view-form', form: (page) => page.locator('main form[data-form]'), fill: (page) => fillContact(page, 0, 'view', false) },
+  { name: 'sign-up', url: '/view-news', form: (page) => page.locator('main form.tl-newsletter'), fill: (page) => page.locator('main form.tl-newsletter input[type=email]').fill('view@example.org') },
+  { name: 'footer sign-up', url: '/view-news', form: (page) => page.locator('form.tl-newsletter').last(), fill: (page) => page.locator('form.tl-newsletter').last().locator('input[type=email]').fill('view-footer@example.org') },
+  { name: 'booking', url: '/view-booking', form: (page) => page.locator('form[data-booking]'), fill: (page) => fillBooking(page, 'view') },
+];
+for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  for (const v of VIEWS) {
+    for (const place of ['bottom edge', 'middle']) {
+      await scenario(`view ${size.width}: ${v.name}, button at the ${place}: the status in view`, { mode: 'late', delay: 15000 } /* the token comes after the press, also after the longer filling of a booking */, async ({ page, check }) => {
+        await page.goto(`${BASE}${v.url}`);
+        await v.fill(page);
+        await past(page);
+        const button = v.form(page).locator('button[type=submit]').last();
+        await button.evaluate((b, edge) => { const r = b.getBoundingClientRect(); window.scrollBy(0, edge ? r.bottom - innerHeight + 4 : r.top - innerHeight / 2); }, place === 'bottom edge');
+        await page.waitForTimeout(200);
+        const before = await page.evaluate(() => scrollY);
+        await button.click();
+        await page.waitForTimeout(400);
+        check(await v.form(page).count() === 1, `no form after the press, at ${page.url()}`);
+        const m = await v.form(page).evaluate((f) => {
+          const s = f.querySelector('.tl-captcha-status');
+          let header = 0;
+          document.querySelectorAll('body > *:not(main), body > * > header').forEach((h) => {
+            const style = getComputedStyle(h);
+            if (style.position !== 'sticky' && style.position !== 'fixed') { return; }
+            const box = h.getBoundingClientRect();
+            if (box.top <= 1 && box.bottom > header) { header = box.bottom; }
+          });
+          const box = s ? s.getBoundingClientRect() : null;
+          const button = f.querySelectorAll('button[type=submit]');
+          return { text: s ? s.textContent : '', top: box && Math.round(box.top), bottom: box && Math.round(box.bottom), header: Math.round(header), window: innerHeight, scroll: Math.round(scrollY),
+            hit: !!box && !!document.elementFromPoint(box.left + 4, box.top + box.height / 2) && s.contains(document.elementFromPoint(box.left + 4, box.top + box.height / 2)),
+            focus: document.activeElement === button[button.length - 1] };
+        });
+        check(/Checking/.test(m.text), `no "Checking …" status: ${JSON.stringify(m)}`);
+        check(m.top !== null && m.top >= m.header && m.bottom <= m.window && m.hit, `the status is not in view: ${JSON.stringify(m)}`);
+        check(m.focus, `the focus left the button: ${JSON.stringify(m)}`);
+        if (place === 'middle') { check(Math.abs(m.scroll - before) <= 1, `the page moved from ${before} to ${m.scroll} although the status was in view`); }
+      }, { view: true, viewport: size });
+    }
+  }
 }
 
 await browser.close();

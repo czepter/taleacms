@@ -111,6 +111,8 @@
 			// "Checking…" until the widget really asks the visitor (Turnstile before-interactive, hCaptcha open-callback), which also stops the time
 			// limit: a puzzle the visitor solves has none. The limit starts first, so a widget that asks at once stops it.
 			setStatus(c, waitText(c));
+			// the status stands below the button: when that was at the bottom edge of the window it comes into view (the focus stays)
+			c.status.scrollIntoView({ block: 'nearest' });
 			if (!c.asking) { startTimer(c); }
 			if (c.token !== '') { renew(c); } else { load(c); }
 			if (c.provider === 'hcaptcha' && c.widget !== null && api(c) && api(c).execute) { try { api(c).execute(c.widget); } catch (e) { /* the widget shows its own box */ } }
