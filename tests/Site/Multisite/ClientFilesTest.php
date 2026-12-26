@@ -307,7 +307,7 @@ final class ClientFilesTest extends SiteTestCase
         $this->assertMatchesRegularExpression('/<p class="reauth-detail"><code>' . preg_quote($backup, '/') . '<\/code><\/p>/', $again, 'the dialog names the file');
         $this->assertMatchesRegularExpression('/<button class="btn" type="submit" name="file" value="' . preg_quote($backup, '/') . '">Restore<\/button>/', $again, 'and its button restores that file and no other');
         $this->assertStringContainsString('<span class="error-field" role="alert">Confirm the change with your password or your passkey.</span>', $again, 'the reason stands at the field');
-        $this->assertStringContainsString('data-reauth-submit', $again, 'only the restore buttons ask, a download does not');
+        $this->assertStringContainsString('data-reauth-submit', $again, 'only the restore buttons ask in this dialog');
 
         $exports = count(glob($folder . '/export-*') ?: []);
         $this->post($stale, '/admin.php?module=sites&action=export_create', [], '/admin.php?module=sites&action=files');
@@ -331,5 +331,31 @@ final class ClientFilesTest extends SiteTestCase
         $again = $stale->upload('/admin.php?module=owners&action=import', ['_csrf' => $form->csrf(), 'name' => 'Stale import', 'to' => self::$betaOwner, 'reauth_dialog' => 'import-proof'], ['file' => self::$archive]);
         $this->assertMatchesRegularExpression('/id="import-proof-dialog"[^>]* open /', $again->body, 'a refused import opens its dialog again');
         $this->assertSame($sites, (int) $site->value('SELECT COUNT(*) FROM tlb_sites'), 'no site was made');
+    }
+
+    public function testDownloadingABackupNeedsAProof(): void
+    {
+        $site = $this->site();
+        $this->post($this->client(), '/admin.php?module=sites&action=backup_create', [], '/admin.php?module=sites&action=files');
+        $files = $this->client()->get('/admin.php?module=sites&action=files', $this->host())->body;
+        $this->assertSame(1, preg_match('/formaction="[^"]*backup_download" name="file" value="(talea-[0-9a-z-]+\.sql(?:\.gz)?)"/', $files, $m));
+        $backup = $m[1];
+        $this->assertStringContainsString('id="download-proof-dialog"', $files, 'the download buttons have a confirmation of their own');
+        $folder = $site->path('storage/backups/owners/' . self::$betaOwner);
+
+        $stale = $this->staleClient();
+        $refused = $this->post($stale, '/admin.php?module=sites&action=backup_download', ['file' => $backup, 'reauth_dialog' => 'download-proof'], '/admin.php?module=sites&action=files');
+        $this->assertSame(302, $refused->status, 'no file without proof');
+        $this->assertNotSame(file_get_contents($folder . '/' . $backup), $refused->body);
+        $page = $stale->get('/admin.php?module=sites&action=files', $this->host())->body;
+        $this->assertStringContainsString('Nothing was downloaded', $page, 'the page says why');
+        $this->assertMatchesRegularExpression('/id="download-proof-dialog"[^>]* open /', $page, 'and opens the confirmation again');
+        $this->assertMatchesRegularExpression('/<button class="btn" type="submit" name="file" value="' . preg_quote($backup, '/') . '">Download<\/button>/', $page, 'whose button downloads that file');
+        $this->assertDoesNotMatchRegularExpression('/id="restore-proof-dialog"[^>]* open /', $page, 'the restore dialog stays shut');
+
+        $download = $this->post($stale, '/admin.php?module=sites&action=backup_download', ['file' => $backup, 'current_password' => $site->password], '/admin.php?module=sites&action=files');
+        $this->assertSame(200, $download->status);
+        $this->assertSame(file_get_contents($folder . '/' . $backup), $download->body, 'with the password the file comes');
+        $this->assertSame(404, $this->post($stale, '/admin.php?module=sites&action=backup_download', ['file' => '../talea-alpha-secret.sql', 'current_password' => $site->password], '/admin.php?module=sites&action=files')->status, 'a name outside the owner\'s folder is still refused');
     }
 }

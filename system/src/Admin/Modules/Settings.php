@@ -509,6 +509,9 @@ class Settings extends Module
         if (Backup::refusedInDemo()) {
             return $this->error(\Talea\Core\Demo::refusal(), 403);
         }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was downloaded: %s', t($refusal)), '', ['tab' => 'backups'], 'error'); // a backup holds every account and setting
+        }
         $path = Backup::path($this->request->post('file'), $this->db); // also refused here for a further owner
         if ($path === null) {
             return $this->error('Backup does not exist.', 404);

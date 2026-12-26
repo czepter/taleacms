@@ -205,6 +205,30 @@ final class FreshProofCoverageTest extends SiteTestCase
         $this->assertNotSame([], $this->backupFiles('*beforerestore*'), 'with the password the database is restored (after a safety backup)');
     }
 
+    public function testDownloadingABackupNeedsAProof(): void
+    {
+        $site = $this->site();
+        $this->post($site->admin(), '/admin.php?module=settings&action=backup', ['tab' => 'backups']);
+        $files = array_map('basename', $this->backupFiles('talea-*'));
+        $this->assertNotSame([], $files, 'a backup exists');
+        $file = $files[0];
+        $this->assertStringContainsString('id="download-proof-dialog"', $site->admin()->get('/admin.php?module=settings&tab=backups')->body, 'the download buttons have a confirmation of their own');
+
+        $stale = $this->stale();
+        $refused = $this->post($stale, '/admin.php?module=settings&action=download_backup', ['file' => $file, 'reauth_dialog' => 'download-proof']);
+        $this->assertSame(302, $refused->status, 'no file without proof');
+        $this->assertNotSame("\x1f\x8b", substr($refused->body, 0, 2));
+        $page = $stale->get('/admin.php?module=settings&tab=backups')->body;
+        $this->assertStringContainsString('Nothing was downloaded', $page, 'the page says why');
+        $this->assertMatchesRegularExpression('/id="download-proof-dialog"[^>]* open /', $page, 'and opens the confirmation again');
+        $this->assertMatchesRegularExpression('/<button class="btn" type="submit" name="file" value="' . preg_quote($file, '/') . '">Download<\/button>/', $page, 'whose button downloads that file');
+
+        $download = $this->post($stale, '/admin.php?module=settings&action=download_backup', ['file' => $file, 'current_password' => $site->password]);
+        $this->assertSame(200, $download->status);
+        $this->assertSame("\x1f\x8b", substr($download->body, 0, 2), 'with the password the file comes');
+        $this->assertSame(404, $this->post($stale, '/admin.php?module=settings&action=download_backup', ['file' => '../config.php', 'current_password' => $site->password])->status, 'a name outside the backups is still refused');
+    }
+
     public function testExportNeedsAProofAndItsDownloadIsAButton(): void
     {
         $site = $this->site();

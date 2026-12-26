@@ -381,11 +381,14 @@ final class Sites extends Module
         return $this->back(t('Backup %s is ready.', $file), 'files');
     }
 
-    /** A button, not a link: a backup holds the owner's sites, so it is downloaded only on purpose (as in Settings → Backups). */
+    /** A button, not a link: a backup holds the owner's sites, so it is downloaded only on purpose and with a fresh proof (as in Settings → Backups). */
     protected function actionBackupDownload(): Response
     {
         if (($refused = $this->ownFiles()) !== null || !$this->request->isPost()) {
             return $refused ?? $this->back('', 'files');
+        }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was downloaded: %s', t($refusal)), 'files', [], 'error');
         }
         $path = Backup::pathForOwner($this->db, $this->request->post('file'));
         if (!is_string($path)) {
