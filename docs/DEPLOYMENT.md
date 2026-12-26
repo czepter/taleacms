@@ -293,7 +293,12 @@ Images are signed with cosign (keyless, GitHub OIDC) and carry provenance and an
 
 ```bash
 cosign verify ghcr.io/<owner>/talea:1.4.2 \
-  --certificate-identity-regexp 'https://github.com/<owner>/.*' --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  --certificate-identity-regexp '^https://github\.com/<owner>/<repository>/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+`<owner>/<repository>` is the GitHub repository the image is built from, written as GitHub shows it (the image name carries the owner
+in lower case). The pattern accepts only a signature made by that repository's release workflow for a version tag
+(`vX.Y.Z`, `vX.Y.Z-rc.N`); a signature from another workflow, branch or repository does not verify.
 
 Each GitHub release names the digest of its image.

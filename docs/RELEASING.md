@@ -7,6 +7,9 @@ by hand, no package is uploaded anywhere and a site never updates itself or asks
 
 Everything that goes to GitHub is English: commit, tag and release notes.
 
+Three steps each need the maintainer's own go-ahead: merging into `main`, publishing the release, and the image build (publishing
+starts it, so does re-running the release workflow). One go-ahead does not cover the next step.
+
 1. Raise `TALEA_VERSION` in `system/bootstrap.php` on `main`, push, and wait for CI. A commit that changes only that line counts
    as tested when its parent passed CI, so no MySQL test job runs again, neither in CI nor for the release. CI tests MySQL only: the release always runs
    the integration and site suites on PostgreSQL 18 and on SQLite (jobs `postgres` and `sqlite`, in parallel).
@@ -36,8 +39,9 @@ A security fix is an ordinary patch release; say so at the top of its release no
 | `X` (not for 0.x) | the newest stable release of that major line | a stable release |
 | `latest` | the newest stable release | a stable release |
 
-A patch of an older line (`3.6.2` after `3.7.0`) moves `3.6` but leaves `3` and `latest` alone, and GitHub's "latest release" with
-them; `tools/image-tags.sh` decides (tested in `tests/Unit/ImageTagsTest.php`). A staging site pins a release or pre-release tag.
+`tools/image-tags.sh` decides (tested in `tests/Unit/ImageTagsTest.php`). Releases are built only from commits in `main`, whose
+`TALEA_VERSION` only goes up, so a stable release moves every line of its version and takes GitHub's "latest release"; there are no
+patch releases of older lines. A staging site pins a release or pre-release tag.
 Every image is signed with cosign (keyless: no key to keep) and carries provenance and an SBOM (docs/DEPLOYMENT.md, "Verify an image").
 
 ## Build cache
@@ -63,7 +67,10 @@ with the compose files. A security update arrives outside the schedule; treat it
 2. **Do not handle it in public.** Open a private draft advisory (*Security → Advisories → New draft*); the fix is made in the
    private branch GitHub offers. Reports from people arrive the same way (*Report a vulnerability*).
 3. **Fix and test**: `composer test`, and add a test that would have caught it.
-4. **Release the patch** from `main` as above.
+4. **Release the patch** from `main` as above. The repository is public: a fix can be read as soon as it reaches it (a pushed
+   branch, a pull request, the merge of the advisory's private branch), while sites get it only with the image, which exists after
+   the release workflow's tests and build. For a confidential fix, push, merge into `main`, the version commit and the release
+   follow each other closely.
 5. **Verify** that the demo runs the new image (`docker compose pull && docker compose up -d`, then the version in the admin).
 6. **Publish the advisory** with a description, the affected versions, the fixed image tag and credit to the finder.
 
