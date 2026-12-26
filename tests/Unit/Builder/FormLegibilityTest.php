@@ -150,6 +150,18 @@ final class FormLegibilityTest extends TestCase
         $this->assertSame([], $weak, 'the error ring of a field needs 3 : 1');
     }
 
+    /** A form open too long (Antispam: expired) asks only to send it again – contact form, booking and table reservation keep the entries. */
+    public function testAnExpiredFormAsksOnlyToSendItAgain(): void
+    {
+        $text = 'The form was open too long. Your entries are still there, please send it again.';
+        $this->assertSame([$text, $text, $text], [\Talea\Builder\Elements\Form::messages('expired'), \Talea\Builder\Elements\Booking::messages('expired'),
+            \Talea\Builder\Elements\Reservation::problem(['field' => 'form', 'reason' => 'expired'], [], '')['message']]);
+        $this->assertStringContainsString('Reload', \Talea\Builder\Elements\Form::messages('verification'), 'a forged or broken signature still says what it says');
+        foreach (['Forms.php' => "'expired' : 'verification'", 'Booking.php' => "'expired' : 'verification'", 'Reservation.php' => "'expired' : 'verification'"] as $file => $mapping) {
+            $this->assertStringContainsString($mapping, (string) file_get_contents(TALEA_ROOT . '/system/src/Front/' . $file), $file . ': the expired refusal keeps its own code');
+        }
+    }
+
     /**
      * After a refused send, the note at a file field (image/captcha.js: "Please choose the file again.") reads like a field error and
      * stands out from help text by more than colour: bold and a bar at its start, 4.5 : 1 in every look, light and dark.

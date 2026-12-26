@@ -41,7 +41,7 @@ final class Forms
     private const array RESULTS = ['confirmed' => 'registered', 'waiting' => 'request', 'waitlisted' => 'waitlisted'];
 
     /** Refusals of the bot protection after which image/captcha.js puts the entries back – a chosen file it cannot, so the page says so (&file=1). */
-    private const array REFUSED = ['captcha', 'verification', 'too_fast', 'limit'];
+    private const array REFUSED = ['captcha', 'verification', 'too_fast', 'limit', 'expired'];
 
     /**
      * Where a lead came from (2.3): the first page of the visit, its campaign and the site that sent the visitor. The cookie
@@ -273,8 +273,8 @@ final class Forms
             return $redirectUri('ok'); // the robot does not learn that it failed
         }
         if ($reason !== null) {
-            // a too-fast submission (autofill) has its own message: waiting a moment is enough, no need to reload the page
-            return $redirectUri($reason === 'too_fast' ? 'too_fast' : 'verification');
+            // a too-fast submission (autofill) and a form open too long have their own message: waiting a moment or sending again is enough, no need to reload the page
+            return $redirectUri($reason === 'too_fast' ? 'too_fast' : ($reason === 'expired' ? 'expired' : 'verification'));
         }
         if ($antispam->count(Antispam::limitKey($r, $this->app->settings()), 'form', 0, 10) >= self::LIMIT) {
             return $redirectUri('limit');

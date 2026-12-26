@@ -2353,6 +2353,7 @@ Odkaz platí %d dní.
     'The form fills “%s”, which is not a field of the collection “%s”.' => 'Formulář vyplňuje „%s“, což není pole kolekce „%s“.',
     'The form has expired. Reload the page and try again.' => 'Platnost formuláře vypršela. Obnovte stránku a zkuste to znovu.',
     'The form offers options the collection field “%s” does not have: %s. A visitor who picks one is asked to choose again.' => 'Formulář nabízí možnosti, které pole kolekce „%s“ nemá: %s. Kdo některou zvolí, bude požádán o novou volbu.',
+    'The form was open too long. Your entries are still there, please send it again.' => 'Formulář byl otevřený příliš dlouho. Vaše údaje jsou stále vyplněné, odešlete ho prosím znovu.',
     'The form was sent before we could check that a person is sending it. Please wait a moment and send it again.' => 'Formulář odešel dřív, než jsme stihli ověřit, že ho posílá člověk. Počkejte prosím chvilku a odešlete ho znovu.',
     'The form “%s” has not been published yet – visitors see nothing here.' => 'Formulář „%s“ ještě není zveřejněný – návštěvníci tu nic neuvidí.',
     'The free times could not be loaded.' => 'Volné časy se nepodařilo načíst.',

@@ -195,6 +195,7 @@ Der Link gilt %d Tage.
     'The field “%s” of the collection cannot be filled by a form – what a visitor writes for it is lost. Remove it from the mapping.' => 'Das Feld „%s“ der Sammlung lässt sich nicht per Formular füllen – was Besucher dafür schreiben, geht verloren. Entferne es aus der Zuordnung.',
     'The form could not be verified. Reload the page and try again.' => 'Das Formular konnte nicht überprüft werden. Lade die Seite neu und versuche es erneut.',
     'The form has expired. Reload the page and try again.' => 'Das Formular ist abgelaufen. Lade die Seite neu und versuche es erneut.',
+    'The form was open too long. Your entries are still there, please send it again.' => 'Das Formular war zu lange geöffnet. Deine Eingaben sind noch da, bitte sende es erneut.',
     'The form was sent before we could check that a person is sending it. Please wait a moment and send it again.' => 'Das Formular wurde gesendet, bevor wir prüfen konnten, dass es von einem Menschen stammt. Bitte warte einen Moment und sende es erneut.',
     'The link does not work any more – it works once and only for a short time. Ask for a new one.' => 'Der Link funktioniert nicht mehr – er gilt nur einmal und nur kurze Zeit. Fordere einen neuen an.',
     'The link is invalid or has already been used. If you want to receive news, please subscribe again.' => 'Der Link ist ungültig oder wurde bereits verwendet. Wenn du Neuigkeiten erhalten möchtest, melde dich bitte erneut an.',

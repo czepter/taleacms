@@ -108,6 +108,7 @@ final class Booking extends Element
             'limit' => t('Too many bookings have come from your address in a short time. Please try again later.'),
             'too_fast' => t('The form was sent before we could check that a person is sending it. Please wait a moment and send it again.'),
             'captcha' => t('Please confirm that you are not a robot and send the form again.'),
+            'expired' => t('The form was open too long. Your entries are still there, please send it again.'),
             default => t('The form could not be verified. Reload the page and try again.'),
         };
     }

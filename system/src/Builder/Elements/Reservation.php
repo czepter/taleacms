@@ -154,6 +154,7 @@ final class Reservation extends Element
             'form/captcha' => t('Please confirm that you are not a robot and send the form again.'),
             'form/limit' => t('Too many reservations have come from your address in a short time. Please try again later.'),
             'form/verification' => t('The form could not be verified. Reload the page and try again.'),
+            'form/expired' => t('The form was open too long. Your entries are still there, please send it again.'),
             default => t('That did not work. Your entries are still there. Please try again.'),
         };
 

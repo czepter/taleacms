@@ -154,7 +154,7 @@ final class Reservation
             return $json ? $this->json(['result' => 'ok', 'status' => 'confirmed'], 201) : Response::redirect($this->app->url(ltrim($back, '/')), 303);
         }
         if ($reason !== null) {
-            $code = $reason === 'too_fast' ? 'too_fast' : 'verification';
+            $code = $reason === 'too_fast' ? 'too_fast' : ($reason === 'expired' ? 'expired' : 'verification');
 
             return $answer(Element::problem(['field' => 'form', 'reason' => $code], $area, $contact) + ['reason' => $code], 422);
         }

@@ -956,6 +956,7 @@ El enlace es válido %d días.
     'The form fills “%s”, which is not a field of the collection “%s”.' => 'El formulario rellena «%s», que no es un campo de la colección «%s».',
     'The form has expired. Reload the page and try again.' => 'El formulario ha caducado. Recargue la página e inténtelo de nuevo.',
     'The form offers options the collection field “%s” does not have: %s. A visitor who picks one is asked to choose again.' => 'El formulario ofrece opciones que el campo «%s» de la colección no tiene: %s. A quien elija una se le pide que vuelva a elegir.',
+    'The form was open too long. Your entries are still there, please send it again.' => 'El formulario estuvo abierto demasiado tiempo. Sus datos siguen ahí; envíelo de nuevo, por favor.',
     'The form was sent before we could check that a person is sending it. Please wait a moment and send it again.' => 'El formulario se envió antes de que pudiéramos comprobar que lo envía una persona. Espere un momento y vuelva a enviarlo.',
     'The form “%s” has not been published yet – visitors see nothing here.' => 'El formulario «%s» aún no se ha publicado: los visitantes no ven nada aquí.',
     'The free times could not be loaded.' => 'No se han podido cargar las horas libres.',

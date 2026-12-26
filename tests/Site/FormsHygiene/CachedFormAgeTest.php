@@ -137,6 +137,22 @@ final class CachedFormAgeTest extends SiteTestCase
     }
 
     #[Depends('testSetUpThePage')]
+    public function testAnExpiredContactFormAsksOnlyToSendItAgain(): void
+    {
+        $site = $this->site();
+        $site->exec('DELETE FROM tl_ip_checks');
+        $site->clearPageCache();
+        $page = $site->client()->get('/aged');
+        $old = new Response($page->status, $this->drawnEarlier($page->body, 5 * 3600), $page->redirect, $page->headers);
+        $back = $this->sendForm($old, 'late@example.org');
+        $this->assertStringContainsString('result=expired', $back, 'a form open too long has its own code');
+        $this->assertSame(0, (int) $site->value("SELECT COUNT(*) FROM tl_enquiries WHERE email = 'late@example.org'"), 'and is still refused');
+        $shown = $site->client()->get(parse_url($back, PHP_URL_PATH) . '?' . parse_url($back, PHP_URL_QUERY))->body;
+        $this->assertStringContainsString('The form was open too long. Your entries are still there, please send it again.', $shown);
+        $this->assertStringNotContainsString('Reload the page', $shown, 'sending again is enough, no reload');
+    }
+
+    #[Depends('testSetUpThePage')]
     public function testAnExpiredNewsletterFormSaysSoInsteadOfBlamingTheAddress(): void
     {
         $site = $this->site();

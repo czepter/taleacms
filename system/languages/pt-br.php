@@ -367,6 +367,7 @@ O link é válido por %d dias.
     'The event is on now.' => 'O evento está acontecendo agora.',
     'The file has been replaced – the new version is shown everywhere it is used.' => 'O arquivo foi substituído – a nova versão aparece em todos os lugares onde é usado.',
     'The file is not a page export.' => 'O arquivo não é uma exportação de página.',
+    'The form was open too long. Your entries are still there, please send it again.' => 'O formulário ficou aberto por tempo demais. Seus dados continuam preenchidos; envie-o novamente.',
     'The form was sent before we could check that a person is sending it. Please wait a moment and send it again.' => 'O formulário foi enviado antes que pudéssemos verificar que é uma pessoa enviando. Aguarde um momento e envie-o novamente.',
     'The heading “%s” skips a level (h%d → h%d).' => 'O título “%s” pula um nível (h%d → h%d).',
     'The last database backup is from %s.' => 'O último backup do banco de dados é de %s.',
