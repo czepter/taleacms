@@ -44,7 +44,7 @@ final class Reservation extends Element
 
     public static function baseCss(): string
     {
-        return '.tl-reservation { display: grid; gap: var(--tl-space-m, 1.25rem); }
+        return '.tl-reservation { display: grid; gap: var(--tl-space-m, 1.25rem); color: var(--tl-on, currentColor); }
 .tl-reservation, .tl-reservation-done { scroll-margin-top: 6rem; }
 .tl-reservation fieldset { display: grid; gap: var(--tl-space-2xs, 0.5rem); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .tl-reservation legend { margin-block-end: var(--tl-space-2xs, 0.5rem); padding: 0; font-weight: 600; }
@@ -62,15 +62,16 @@ final class Reservation extends Element
 .tl-reservation-days { align-items: stretch; }
 .tl-reservation-date { box-sizing: border-box; min-block-size: 2.75rem; padding: 0.4em 0.7em; border: 1px solid var(--tl-field-line, color-mix(in oklab, var(--tl-color-text, #1a1a1a) 60%, var(--tl-color-background, #fff))); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: var(--tl-card-text, currentColor); font: inherit; }
 .tl-reservation-group { display: grid; gap: var(--tl-space-3xs, 0.35rem); }
-.tl-reservation-group-title { margin: 0; color: var(--tl-color-muted, #595959); font-size: var(--tl-step--1, 0.85em); font-weight: 600; }
+.tl-reservation-group-title { margin: 0; color: var(--tl-on, var(--tl-color-muted, #595959)); font-size: var(--tl-step--1, 0.85em); font-weight: 600; }
 .tl-reservation-times { display: grid; gap: var(--tl-space-xs, 0.75rem); min-block-size: 2.75rem; }
 .tl-reservation-skeleton { display: block; inline-size: 4.5rem; block-size: 2.75rem; border-radius: var(--tl-radius, 0.5rem); background: color-mix(in oklch, var(--tl-color-text, #1a1a1a) 10%, var(--tl-color-background, #fff)); animation: tl-reservation-pulse 1.2s ease-in-out infinite; }
 @keyframes tl-reservation-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .tl-reservation-skeleton { animation: none; } }
-.tl-reservation-hint, .tl-reservation-consent, .tl-reservation-message { margin: 0; color: var(--tl-color-muted, #595959); font-size: var(--tl-step--1, 0.9em); }
-.tl-reservation-message { color: var(--tl-color-text, #1a1a1a); }
+.tl-reservation-hint, .tl-reservation-consent, .tl-reservation-message { margin: 0; color: var(--tl-on, var(--tl-color-muted, #595959)); font-size: var(--tl-step--1, 0.9em); }
+.tl-reservation-message { color: var(--tl-on, var(--tl-color-text, #1a1a1a)); }
+.tl-reservation-consent a, .tl-reservation-hint a, .tl-reservation-message a, .tl-reservation-empty a { -webkit-text-fill-color: var(--tl-on, var(--tl-link, currentColor)); text-decoration-color: var(--tl-on, var(--tl-link, currentColor)); }
 .tl-reservation-summary { margin: 0; font-weight: 600; }
-.tl-reservation-request { margin: 0; padding: var(--tl-space-xs, 0.75rem); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-primary-soft, #e8effc); color: var(--tl-color-text, #1a1a1a); }
+.tl-reservation-request { margin: 0; padding: var(--tl-space-xs, 0.75rem); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-card-soft, var(--tl-color-primary-soft, #e8effc)); color: var(--tl-card-text, var(--tl-color-text, #1a1a1a)); }
 .tl-reservation .tl-field { display: grid; gap: var(--tl-space-2xs, 0.5rem); margin: 0; }
 .tl-reservation .tl-field > label { font-weight: 600; }
 .tl-reservation .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-reservation .tl-field textarea, .tl-reservation-stepper input { box-sizing: border-box; inline-size: 100%; min-block-size: 2.75rem; padding: 0.6em 0.9em; border: 1px solid var(--tl-field-line, color-mix(in oklab, var(--tl-color-text, #1a1a1a) 60%, var(--tl-color-background, #fff))); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: var(--tl-color-text, #1a1a1a); font: inherit; }
@@ -78,16 +79,16 @@ final class Reservation extends Element
 .tl-reservation .tl-field :is(input, textarea)[aria-invalid="true"]:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)); box-shadow: 0 0 0 1px color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)), var(--tl-autofill, 0 0 #0000); }
 .tl-reservation ::placeholder { color: var(--tl-color-muted, #595959); opacity: 1; }
 .tl-reservation :autofill { --tl-autofill: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background, #fff))); box-shadow: var(--tl-autofill); }
-.tl-reservation .tl-required { color: var(--tl-color-primary, #1a56db); }
+.tl-reservation .tl-required { color: var(--tl-on, var(--tl-color-primary, #1a56db)); }
 .tl-reservation summary { min-block-size: 2.75rem; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
 .tl-reservation-error, .tl-reservation-done { margin: 0; padding: var(--tl-space-m, 1.25rem); border-radius: var(--tl-radius, 0.5rem); }
-.tl-reservation .tl-reservation-error { padding: 0; background: none; color: color-mix(in oklch, #b3261e 60%, var(--tl-color-text, #1a1a1a)); font-size: var(--tl-step--1, 0.9em); }
+.tl-reservation .tl-reservation-error { padding: var(--tl-error-pad, 0); background: var(--tl-error-bg, none); color: color-mix(in oklch, #b3261e 60%, var(--tl-color-text, #1a1a1a)); font-size: var(--tl-step--1, 0.9em); }
 .tl-reservation > .tl-reservation-error { padding: var(--tl-space-xs, 0.75rem); background: color-mix(in oklch, #b3261e 10%, var(--tl-color-background, #fff)); }
-.tl-reservation-done { display: grid; gap: var(--tl-space-xs, 0.75rem); background: var(--tl-color-primary-soft, #e8effc); color: var(--tl-color-text, #1a1a1a); }
+.tl-reservation-done { display: grid; gap: var(--tl-space-xs, 0.75rem); background: var(--tl-card-soft, var(--tl-color-primary-soft, #e8effc)); color: var(--tl-card-text, var(--tl-color-text, #1a1a1a)); }
 .tl-reservation-done h2, .tl-reservation-done p { margin: 0; }
 .tl-reservation-actions { display: flex; flex-wrap: wrap; gap: var(--tl-space-xs, 0.75rem); }
-.tl-reservation-empty { margin: 0; color: var(--tl-color-muted, #595959); }
-.tl-reservation-offline { margin: 0; padding: var(--tl-space-xs, 0.75rem); border-radius: var(--tl-radius, 0.5rem); background: color-mix(in oklch, #b3261e 10%, var(--tl-color-background, #fff)); }
+.tl-reservation-empty { margin: 0; color: var(--tl-on, var(--tl-color-muted, #595959)); }
+.tl-reservation-offline { margin: 0; padding: var(--tl-space-xs, 0.75rem); border-radius: var(--tl-radius, 0.5rem); background: color-mix(in oklch, #b3261e 10%, var(--tl-color-background, #fff)); color: var(--tl-card-text, currentColor); }
 .tl-reservation [hidden] { display: none !important; }';
     }
 

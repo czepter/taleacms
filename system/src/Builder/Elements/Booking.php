@@ -51,7 +51,7 @@ final class Booking extends Element
 
     public static function baseCss(): string
     {
-        return '.tl-booking { display: grid; gap: var(--tl-space-m); }
+        return '.tl-booking { display: grid; gap: var(--tl-space-m); color: var(--tl-on, currentColor); }
 .tl-booking, .tl-booking-done { scroll-margin-top: 6rem; }
 .tl-booking fieldset { display: grid; gap: var(--tl-space-2xs); margin: 0; padding: 0; border: 0; }
 .tl-booking legend { margin-block-end: var(--tl-space-2xs); padding: 0; font-weight: 600; }
@@ -83,11 +83,12 @@ final class Booking extends Element
 .tl-booking :autofill { --tl-autofill: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background))); box-shadow: var(--tl-autofill); }
 .tl-booking .tl-field-consent label { display: flex; gap: var(--tl-space-xs); align-items: flex-start; font-weight: 400; }
 .tl-booking .tl-field-consent input { margin-block-start: 0.3em; accent-color: var(--tl-color-primary); }
-.tl-booking .tl-required { color: var(--tl-color-primary); }
+.tl-booking .tl-required { color: var(--tl-on, var(--tl-color-primary)); }
+.tl-booking .tl-field-policy { -webkit-text-fill-color: var(--tl-on, var(--tl-link, currentColor)); text-decoration-color: var(--tl-on, var(--tl-link, currentColor)); }
 .tl-booking-error, .tl-booking-done { margin: 0; padding: var(--tl-space-m); border-radius: var(--tl-radius); }
-.tl-booking-done { background: var(--tl-color-primary-soft); color: var(--tl-color-text); }
+.tl-booking-done { background: var(--tl-card-soft, var(--tl-color-primary-soft)); color: var(--tl-card-text, var(--tl-color-text)); }
 .tl-booking-error { background: color-mix(in oklch, #c4281c 12%, var(--tl-color-background)); color: color-mix(in oklch, #c4281c 60%, var(--tl-color-text)); }
-.tl-booking-empty { margin: 0; color: var(--tl-color-muted); }
+.tl-booking-empty { margin: 0; color: var(--tl-on, var(--tl-color-muted)); }
 .tl-booking [hidden] { display: none !important; }' . "\n" . Form::selectCss('.tl-booking .tl-field'); // the display of the calendar, the times and the fallback field would otherwise beat the hidden attribute
     }
 

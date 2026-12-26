@@ -332,7 +332,8 @@ final class FormLegibilityTest extends TestCase
         foreach (['primary' => 'white', 'black' => 'white', 'white' => 'black'] as $value => $text) {
             $own = $css($value, ['color' => $text]);
             $this->assertStringNotContainsString('--tl-on: color(', $own, $value);
-            $this->assertStringContainsString('--tl-on: currentColor', $own, $value . ': muted and disabled text takes the chosen colour');
+            $this->assertSame(1, preg_match('/[{;] color: ([^;]+);/', $own, $chosen), $value);
+            $this->assertStringContainsString('--tl-on: ' . $chosen[1] . ';', $own, $value . ': muted text and links take the chosen colour');
             $this->assertStringContainsString('--tl-card-text: var(--tl-color-text); --tl-card-soft: color-mix(', $own, $value . ': cards do not take the colour meant for the section');
         }
         $this->assertStringNotContainsString('--tl-on', \Talea\Builder\Style::css('#s', ['base' => ['padding_y' => 'l']]), 'no background, nothing');
@@ -354,6 +355,36 @@ final class FormLegibilityTest extends TestCase
             [$reservation, '.tl-reservation-chip:has(:checked)', 'box-shadow', 'var(--tl-sel-ring, none)'],
         ] as [$css, $selector, $property, $value]) {
             $this->assertSame($value, CssColor::declaration($css, $selector, $property), $selector . ' ' . $property);
+        }
+    }
+
+    /** Labels, legends, hints, consent and its links, and field refusals of all four forms follow the section; without it they stay. */
+    public function testFormTextsFollowTheSection(): void
+    {
+        $form = \Talea\Builder\Elements\Form::baseCss();
+        $newsletter = \Talea\Builder\Elements\Newsletter::baseCss();
+        $booking = \Talea\Builder\Elements\Booking::baseCss();
+        $reservation = \Talea\Builder\Elements\Reservation::baseCss();
+        foreach ([$form => '.tl-form', $newsletter => '.tl-newsletter', $booking => '.tl-booking', $reservation => '.tl-reservation'] as $css => $root) {
+            $this->assertSame('var(--tl-on, currentColor)', CssColor::declaration($css, $root, 'color'), $root);
+        }
+        foreach ([
+            [$form, '.tl-field-help', 'color', 'var(--tl-on, var(--tl-color-muted))'],
+            [$form, '.tl-field-error', 'background', 'var(--tl-error-bg, none)'],
+            [$form, '.tl-field-policy', '-webkit-text-fill-color', 'var(--tl-on, var(--tl-link, currentColor))'],
+            [$form, '.tl-estimate', 'color', 'var(--tl-card-text, currentColor)'],
+            [$newsletter, '.tl-newsletter small', 'color', 'var(--tl-on, var(--tl-color-muted))'],
+            [$booking, '.tl-booking .tl-field-policy', '-webkit-text-fill-color', 'var(--tl-on, var(--tl-link, currentColor))'],
+            [$reservation, '.tl-reservation .tl-reservation-error', 'background', 'var(--tl-error-bg, none)'],
+        ] as [$css, $selector, $property, $value]) {
+            $this->assertSame($value, CssColor::declaration($css, $selector, $property), $selector . ' ' . $property);
+        }
+        foreach (['white', 'black', 'surface'] as $value) {
+            $this->assertStringContainsString('--tl-error-bg: initial', \Talea\Builder\Style::css('#s', ['base' => ['background' => $value]]), $value . ': no ground from the section around it');
+        }
+        $this->assertStringContainsString('--tl-link: var(--tl-color-text)', \Talea\Builder\Style::css('#s', ['base' => ['background' => 'black']]), 'primary does not read on black');
+        foreach (['white', 'surface'] as $value) {
+            $this->assertStringContainsString('--tl-link: initial', \Talea\Builder\Style::css('#s', ['base' => ['background' => $value]]), $value);
         }
     }
 }

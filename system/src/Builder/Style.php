@@ -462,13 +462,13 @@ final class Style
      * What the forms in a section with this background read (only they do, headings and body text stay as they are):
      * --tl-on, black or white by the background's luminance (WCAG: one of the two reaches 4.5 : 1 on any colour) or the text colour the
      * owner gave the section, for text that lies on the section; --tl-card-* for text on cards, chips and days with a background of their own; --tl-sel-ring so that a selection shows
-     * by more than colour. Page-like backgrounds reset all of them, so a card inside a coloured section starts clean.
+     * by more than colour; --tl-error-* the ground of a field's refusal. Page-like backgrounds reset all of them, so a card inside a coloured section starts clean.
      *
      * @return list<string> declarations
      */
-    private static function formColours(string $background, string $colour, bool $ownText): array
+    private static function formColours(string $background, string $colour, ?string $text): array
     {
-        $names = ['--tl-on', '--tl-card-text', '--tl-card-soft', '--tl-card-surface', '--tl-sel-ring'];
+        $names = ['--tl-on', '--tl-card-text', '--tl-card-soft', '--tl-card-surface', '--tl-sel-ring', '--tl-error-bg', '--tl-error-pad', '--tl-link'];
         if (in_array($background, ['surface', 'background', 'primary-soft'], true)) {
             return array_map(fn (string $name): string => $name . ': initial', $names);
         }
@@ -478,14 +478,20 @@ final class Style
         // the cards' backgrounds are mixed from the same text and background as their text: a nested section never pairs the two of different levels
         $cards = ['--tl-card-text: var(--tl-color-text)', '--tl-card-soft: color-mix(in oklch, var(--tl-color-primary) 12%, var(--tl-color-background))',
             '--tl-card-surface: color-mix(in oklch, var(--tl-color-text) 6%, var(--tl-color-background))', '--tl-sel-ring: inset 0 0 0 2px currentColor'];
+        // red text needs a ground of its own on a colour: the one the refusal of a whole form already has
+        $error = ['--tl-error-bg: color-mix(in oklch, #c4281c 12%, var(--tl-color-background))', '--tl-error-pad: 0.3em 0.5em'];
         if ($background === 'white' || $background === 'black') {
-            // the text of the section itself already reads; a colour of the owner's is handed on, so muted text takes it too
-            return ['--tl-on: ' . ($ownText ? 'currentColor' : 'initial'), ...$cards];
+            // the text of the section itself already reads, and so does the red; with a colour of the owner's (handed on, so muted text
+            // takes it too) the section keeps the page's tokens, and the red needs its ground
+            // the primary colour of a link does not read on black: it takes the section's text there
+            $link = '--tl-link: ' . ($background === 'black' ? 'var(--tl-color-text)' : 'initial');
+
+            return $text !== null ? ['--tl-on: ' . $text, ...$cards, ...$error, $link] : ['--tl-on: initial', ...$cards, '--tl-error-bg: initial', '--tl-error-pad: initial', $link];
         }
         $dark = 'clamp(0, (0.179 - y) * 1000000, 1)'; // 1 on a background white text reads better on, else 0
         $on = 'color(from ' . $colour . ' xyz-d65 calc(' . $dark . ' * 0.9505) ' . $dark . ' calc(' . $dark . ' * 1.089) / 1)';
 
-        return ['--tl-on: ' . ($ownText ? 'currentColor' : $on), ...$cards];
+        return ['--tl-on: ' . ($text ?? $on), ...$cards, ...$error];
     }
 
     /**
@@ -619,7 +625,8 @@ final class Style
                     if (($line = self::fieldLine($value)) !== null) {
                         $rows[] = '--tl-field-line: ' . $line;
                     }
-                    array_push($rows, ...self::formColours($value, $css, isset($properties['color'])));
+                    $text = isset($properties['color']) ? self::value('color', (string) $properties['color']) : null;
+                    array_push($rows, ...self::formColours($value, $css, $text));
                 }
                 if ($key === 'background' && ($value === 'white' || $value === 'black') && !isset($properties['color'])) {
                     // white and black do not change in dark mode: the text and derived shades inside adapt to them (otherwise light text on white)
