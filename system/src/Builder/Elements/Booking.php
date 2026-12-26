@@ -88,7 +88,7 @@ final class Booking extends Element
 .tl-booking :autofill { --tl-autofill: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background))); box-shadow: var(--tl-autofill), var(--tl-field-ring, 0 0 #0000); }
 .tl-booking .tl-field-consent label { display: flex; gap: var(--tl-space-xs); align-items: flex-start; font-weight: 400; }
 .tl-booking .tl-field-consent input { margin-block-start: 0.3em; accent-color: var(--tl-color-primary); }
-.tl-booking .tl-required { color: var(--tl-on, var(--tl-color-primary)); }
+.tl-booking .tl-required { color: var(--tl-mark-on, var(--tl-on, var(--tl-color-primary))); background-color: var(--tl-mark-ground, transparent); box-shadow: 0 0 0 0.15em var(--tl-mark-ground, transparent); }
 .tl-booking .tl-field-policy { -webkit-text-fill-color: var(--tl-on, var(--tl-link, currentColor)); text-decoration-color: var(--tl-on, var(--tl-link, currentColor)); }
 .tl-booking-error, .tl-booking-done { margin: 0; padding: var(--tl-space-m); border-radius: var(--tl-radius); }
 .tl-booking-done { background: var(--tl-card-soft, var(--tl-color-primary-soft)); color: var(--tl-card-text, var(--tl-color-text)); }

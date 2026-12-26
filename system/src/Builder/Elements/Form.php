@@ -337,7 +337,7 @@ final class Form extends Element
 .tl-basket button { background: none; border: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
 .tl-basket-empty { margin: 0; color: var(--tl-on, var(--tl-color-muted)); }
 .tl-field-policy { display: inline-block; margin-inline-start: 1.6em; font-size: var(--tl-step--1); -webkit-text-fill-color: var(--tl-on, var(--tl-link, currentColor)); text-decoration-color: var(--tl-on, var(--tl-link, currentColor)); }
-.tl-required { color: var(--tl-on, var(--tl-color-primary)); }
+.tl-required { color: var(--tl-mark-on, var(--tl-on, var(--tl-color-primary))); background-color: var(--tl-mark-ground, transparent); box-shadow: 0 0 0 0.15em var(--tl-mark-ground, transparent); }
 .tl-field fieldset { display: grid; gap: var(--tl-space-2xs); margin: 0; padding: 0; border: 0; }
 .tl-field legend { margin-block-end: var(--tl-space-2xs); padding: 0; font-weight: 600; }
 .tl-field fieldset label { display: flex; gap: var(--tl-space-xs); align-items: center; font-weight: 400; }

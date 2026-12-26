@@ -81,7 +81,7 @@ final class Reservation extends Element
 .tl-reservation .tl-field :is(input, textarea)[aria-invalid="true"]:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)); box-shadow: 0 0 0 1px color-mix(in oklch, #b3261e 80%, var(--tl-color-text, #1a1a1a)), var(--tl-error-halo, 0 0 #0000), var(--tl-field-ring, 0 0 #0000), var(--tl-autofill, 0 0 #0000); }
 .tl-reservation ::placeholder { color: var(--tl-color-muted, #595959); opacity: 1; }
 .tl-reservation :autofill { --tl-autofill: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background, #fff))); box-shadow: var(--tl-autofill), var(--tl-field-ring, 0 0 #0000); }
-.tl-reservation .tl-required { color: var(--tl-on, var(--tl-color-primary, #1a56db)); }
+.tl-reservation .tl-required { color: var(--tl-mark-on, var(--tl-on, var(--tl-color-primary, #1a56db))); background-color: var(--tl-mark-ground, transparent); box-shadow: 0 0 0 0.15em var(--tl-mark-ground, transparent); }
 .tl-reservation summary { min-block-size: 2.75rem; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
 .tl-reservation-error, .tl-reservation-done { margin: 0; padding: var(--tl-space-m, 1.25rem); border-radius: var(--tl-radius, 0.5rem); }
 .tl-reservation .tl-reservation-error { padding: var(--tl-error-pad, 0); background: var(--tl-error-bg, none); color: color-mix(in oklch, #b3261e 60%, var(--tl-color-text, #1a1a1a)); font-size: var(--tl-step--1, 0.9em); }

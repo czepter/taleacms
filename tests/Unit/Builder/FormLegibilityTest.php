@@ -498,4 +498,18 @@ final class FormLegibilityTest extends TestCase
             }
         }
     }
+
+    /** In such a box the required star takes the section's text on the section's ground, the pair typed text already reads on; elsewhere nothing changes. */
+    public function testTheRequiredStarHasAPairOfColoursInSuchABox(): void
+    {
+        $this->assertStringContainsString('--tl-box-on: var(--tl-color-text); --tl-box-ground: var(--tl-color-background)', \Talea\Builder\Style::css('#s', ['base' => ['background' => 'black']]));
+        $box = \Talea\Builder\Style::css('#b', ['base' => ['gradient' => 'linear-gradient(180deg, var(--tl-color-primary-soft), var(--tl-color-background))']]);
+        $this->assertStringContainsString('--tl-mark-on: var(--tl-box-on); --tl-mark-ground: var(--tl-box-ground)', $box);
+        foreach (['.tl-required' => \Talea\Builder\Elements\Form::baseCss(), '.tl-booking .tl-required' => \Talea\Builder\Elements\Booking::baseCss(),
+            '.tl-reservation .tl-required' => \Talea\Builder\Elements\Reservation::baseCss()] as $selector => $css) {
+            $this->assertStringStartsWith('var(--tl-mark-on, var(--tl-on, var(--tl-color-primary', CssColor::declaration($css, $selector, 'color'), $selector);
+            $this->assertSame('var(--tl-mark-ground, transparent)', CssColor::declaration($css, $selector, 'background-color'), $selector);
+            $this->assertSame('', CssColor::declaration($css, $selector, 'padding'), $selector . ': nothing moves');
+        }
+    }
 }
