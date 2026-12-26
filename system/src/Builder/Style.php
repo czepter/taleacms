@@ -665,6 +665,8 @@ final class Style
                         '--tl-color-background: ' . $surface, 'color-scheme: ' . ($value === 'white' ? 'light' : 'dark'), '--tl-field-surface: color-mix(in oklch, ' . $text . ' 6%, ' . $surface . ')');
                     // for a box inside whose gradient runs from this colour to a page colour: a ring of both, one of which stands out anywhere
                     array_push($rows, '--tl-box-guard: 0 0 0 2px var(--tl-color-text), 0 0 0 3px var(--tl-color-background)', '--tl-box-gap: 4px', '--tl-box-on: var(--tl-color-text)', '--tl-box-ground: var(--tl-color-background)');
+                    // over a photo nothing is known about what shows through: a closed day or time lies on the section's colour, the same to the eye where the section is plain
+                    array_push($rows, '--tl-closed-ground: var(--tl-color-background)', '--tl-closed-on: color-mix(in oklch, var(--tl-color-text) 72%, var(--tl-color-background))');
                 }
             }
             if ($image !== null) {

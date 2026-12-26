@@ -512,4 +512,21 @@ final class FormLegibilityTest extends TestCase
             $this->assertSame('', CssColor::declaration($css, $selector, 'padding'), $selector . ': nothing moves');
         }
     }
+
+    /**
+     * A closed day or time in a box with a photo in a white or black section lies on an opaque ground of the section's colour,
+     * with text for that ground; on the plain section that is what was there before, elsewhere it stays transparent.
+     */
+    public function testAClosedDayHasAGroundOfItsOwnInWhiteAndBlackSections(): void
+    {
+        foreach (['white', 'black'] as $value) {
+            $this->assertStringContainsString('--tl-closed-ground: var(--tl-color-background); --tl-closed-on: color-mix(in oklch, var(--tl-color-text) 72%, var(--tl-color-background))', \Talea\Builder\Style::css('#s', ['base' => ['background' => $value]]), $value);
+        }
+        $this->assertStringNotContainsString('--tl-closed', \Talea\Builder\Style::css('#s', ['base' => ['background' => 'primary']]));
+        $css = \Talea\Builder\Elements\Reservation::baseCss();
+        $closed = '.tl-reservation-chip:has(:disabled)';
+        $this->assertSame('var(--tl-closed-ground, transparent)', CssColor::declaration($css, $closed, 'background'));
+        $this->assertStringStartsWith('var(--tl-closed-on, var(--tl-on, ', CssColor::declaration($css, $closed, 'color'));
+        $this->assertSame('dashed', CssColor::declaration($css, $closed, 'border-style'), 'a closed day differs from a free one by more than its tone');
+    }
 }

@@ -58,7 +58,7 @@ final class Reservation extends Element
 .tl-reservation-chip:has(:checked:not(:disabled)) > span { text-decoration: underline 2px; text-underline-offset: 0.25em; }
 .tl-reservation-chip:has(:focus-visible), .tl-reservation-stepper button:focus-visible { outline: 3px solid var(--tl-on, var(--tl-color-primary, #1a56db)); outline-offset: var(--tl-focus-offset, 2px); }
 :where(.tl-reservation) :focus-visible { outline-color: var(--tl-on, var(--tl-accent, #1f4fe0)); outline-offset: var(--tl-focus-offset, 2px); }
-.tl-reservation-chip:has(:disabled) { border-style: dashed; background: transparent; color: var(--tl-on, color-mix(in oklch, var(--tl-color-text, #1a1a1a) 72%, var(--tl-color-background, #fff))); cursor: not-allowed; }
+.tl-reservation-chip:has(:disabled) { border-style: dashed; background: var(--tl-closed-ground, transparent); color: var(--tl-closed-on, var(--tl-on, color-mix(in oklch, var(--tl-color-text, #1a1a1a) 72%, var(--tl-color-background, #fff)))); cursor: not-allowed; }
 .tl-reservation-chip small { font-size: var(--tl-step--1, 0.85em); }
 .tl-reservation-suggested { border-color: var(--tl-color-primary, #1a56db); border-width: 2px; }
 .tl-reservation-days { align-items: stretch; }
