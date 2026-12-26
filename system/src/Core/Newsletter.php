@@ -22,7 +22,8 @@ namespace Talea\Core;
  * target (connectionChanged()), the marks "transferred" go, waiting additions move to the new target, and waiting removals keep the connection they
  * were queued for: their action becomes `remove:N`, the connection is kept sealed under N in the setting newsletter_previous while such a task exists.
  * A new key for the same target is mostly a renewed key of the same account: the marks stay, waiting removals keep the old key, and one the
- * service refuses (401, 403) goes out with today's key instead.
+ * service refuses (401, 403) goes out with today's key instead. Kept removals that were all given up for good go KEPT_DAYS after the last of
+ * them gave up (`given_up_at` of the kept connection), and the connection with them.
  */
 final class Newsletter
 {
@@ -40,6 +41,9 @@ final class Newsletter
     private const array RETRY_DELAYS = [5, 30, 120, 720];
 
     private const int CLAIM_SECONDS = 600;
+
+    /** How long removals kept for an earlier connection stay after every one of them was given up. */
+    private const int KEPT_DAYS = 30;
 
     /** A task that a run is sending right now (for 'add' tasks; a removal held back behind such a one looks the same). */
     private const string CLAIMED = "error = '' AND next_attempt_at > NOW()";
@@ -143,7 +147,7 @@ final class Newsletter
     /**
      * The waiting removals (given-up ones too) belong to the connection that is left: they are renamed to `remove:N` and it is kept under N.
      *
-     * @param array<int, array{service: string, key: string, list: string, webhook: string}> $previous
+     * @param array<int, array{service: string, key: string, list: string, webhook: string, given_up_at?: string}> $previous
      * @param array{service: string, key: string, list: string, webhook: string} $connection
      */
     private static function keepRemovals(Db $db, array &$previous, array $connection): void
@@ -164,7 +168,7 @@ final class Newsletter
      * Back to a connection (target and key) whose removals still wait: they are ordinary removals again, except of those who are confirmed
      * subscribers once more. With another key they stay `remove:N`.
      *
-     * @param array<int, array{service: string, key: string, list: string, webhook: string}> $previous
+     * @param array<int, array{service: string, key: string, list: string, webhook: string, given_up_at?: string}> $previous
      * @param array{service: string, key: string, list: string, webhook: string} $current
      */
     private static function takeBackRemovals(Db $db, array &$previous, array $current): void
@@ -179,7 +183,7 @@ final class Newsletter
         }
     }
 
-    /** The connections of the waiting `remove:N` tasks. @return array<int, array{service: string, key: string, list: string, webhook: string}> */
+    /** The connections of the waiting `remove:N` tasks. @return array<int, array{service: string, key: string, list: string, webhook: string, given_up_at?: string}> */
     private static function previous(Settings $s): array
     {
         $stored = json_decode($s->get('newsletter_previous'), true);
@@ -187,7 +191,7 @@ final class Newsletter
         return is_array($stored) ? $stored : [];
     }
 
-    /** @param array<int, array{service: string, key: string, list: string, webhook: string}> $previous */
+    /** @param array<int, array{service: string, key: string, list: string, webhook: string, given_up_at?: string}> $previous */
     private static function savePrevious(Settings $s, array $previous): void
     {
         $value = $previous === [] ? '' : (string) json_encode($previous, JSON_FORCE_OBJECT);
@@ -196,7 +200,10 @@ final class Newsletter
         }
     }
 
-    /** An old key is kept only while a removal waits for it. */
+    /**
+     * An old key is kept only while a removal waits for it. When every removal of a kept connection is given up, the time is noted with the
+     * connection (`given_up_at`, gone again once one waits); KEPT_DAYS later the given-up ones are deleted.
+     */
     private static function forgetUnused(App $app): void
     {
         $db = $app->db();
@@ -207,7 +214,31 @@ final class Newsletter
         try {
             $previous = self::previous($settings);
             foreach (array_keys($previous) as $n) {
-                if ((int) $db->value('SELECT COUNT(*) FROM {subscription_queue} WHERE action = ?', ['remove:' . $n]) === 0) {
+                $action = 'remove:' . $n;
+                $tasks = $db->one('SELECT COUNT(*) AS total, SUM(CASE WHEN next_attempt_at IS NULL THEN 0 ELSE 1 END) AS waiting FROM {subscription_queue} WHERE action = ?', [$action]);
+                if ((int) ($tasks['total'] ?? 0) === 0) {
+                    unset($previous[$n]);
+                    continue;
+                }
+                if ((int) ($tasks['waiting'] ?? 0) > 0) {
+                    unset($previous[$n]['given_up_at']);
+                    continue;
+                }
+                $since = strtotime((string) ($previous[$n]['given_up_at'] ?? ''));
+                if ($since === false) {
+                    $previous[$n]['given_up_at'] = date('Y-m-d H:i:s');
+                    continue;
+                }
+                if ($since > time() - self::KEPT_DAYS * 86400) {
+                    continue;
+                }
+                // under the lock and in the statement itself: only what is still given up
+                $dropped = $db->run('DELETE FROM {subscription_queue} WHERE action = ? AND next_attempt_at IS NULL', [$action])->rowCount();
+                if ($dropped > 0) {
+                    Events::record($db, 'newsletter.removals_dropped', 'warning', $dropped . ' removals for an earlier mailing service connection (' . $action . ') were given up ' . self::KEPT_DAYS . ' days ago and are deleted.',
+                        ['count' => $dropped, 'connection' => $n]);
+                }
+                if ((int) $db->value('SELECT COUNT(*) FROM {subscription_queue} WHERE action = ?', [$action]) === 0) {
                     unset($previous[$n]);
                 }
             }
