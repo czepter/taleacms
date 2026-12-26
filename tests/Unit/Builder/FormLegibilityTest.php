@@ -186,4 +186,68 @@ final class FormLegibilityTest extends TestCase
         $this->assertSame([], $weak, 'the file note needs 4.5 : 1, its bar 3 : 1');
         $this->assertNotSame(CssColor::declaration($css, '.tl-field-help', 'color'), $color, 'not the colour of help text');
     }
+
+    /**
+     * What a visitor types stays legible in a white or black section in light and dark mode: the section carries its own background
+     * (the fields take it), its colour scheme (autofill, the file button and native pickers follow it) and a field surface of its own.
+     */
+    public function testTypedTextIsLegibleInWhiteAndBlackSections(): void
+    {
+        $weak = [];
+        foreach (['white' => '#ffffff', 'black' => '#000000'] as $value => $surface) {
+            $css = \Talea\Builder\Style::css('#s', ['base' => ['background' => $value]]);
+            $this->assertStringContainsString('--tl-color-background: ' . $surface, $css, $value . ': the fields take the section background');
+            $this->assertStringContainsString('color-scheme: ' . ($value === 'white' ? 'light' : 'dark'), $css, $value . ': autofill and native controls follow the section');
+            preg_match('/--tl-field-surface: ([^;]+)/', $css, $m);
+            $this->assertNotEmpty($m, $value . ': a field surface (file button, highlighted option) of its own');
+            foreach (CssColor::designSystems() as $name => $ds) {
+                foreach ([false, true] as $dark) {
+                    $t = CssColor::tokens($ds, $dark);
+                    preg_match_all('/--tl-color-text-(light|dark): (#[0-9a-f]{6})/', \Talea\Builder\DesignSystem::css($ds), $fixed, PREG_SET_ORDER);
+                    foreach ($fixed as [, $mode, $hex]) {
+                        $t['text-' . $mode] = $hex;
+                    }
+                    $t['text'] = $value === 'white' ? $t['text-light'] : $t['text-dark'];
+                    $t['background'] = $surface;
+                    $text = CssColor::resolve('var(--tl-color-text)', $t);
+                    foreach (['field' => $surface, 'field surface' => $m[1]] as $what => $behind) {
+                        if (($ratio = CssColor::contrast($text, CssColor::resolve($behind, $t))) < 4.5) {
+                            $weak[] = sprintf('%s section, %s, %s %s: %.2f', $value, $what, $name, $dark ? 'dark' : 'light', $ratio);
+                        }
+                    }
+                }
+            }
+        }
+        $this->assertSame([], $weak, 'typed text needs 4.5 : 1 in white and black sections');
+        $form = \Talea\Builder\Elements\Form::baseCss();
+        $this->assertStringContainsString('var(--tl-field-surface, var(--tl-color-surface))', CssColor::declaration($form, '.tl-field input[type="file"]::file-selector-button', 'background'), 'the file button takes the section field surface');
+        $this->assertStringContainsString('option:is(:hover, :focus-visible) { background: var(--tl-field-surface, var(--tl-color-surface)); }', \Talea\Builder\Elements\Form::selectCss('.tl-field'), 'a highlighted option too');
+    }
+
+    /** Typed text and placeholders of every form take the text tokens, not an inherited colour (a footer with its own text colour) or the browser's grey. */
+    public function testTypedTextAndPlaceholdersTakeTheTokens(): void
+    {
+        $this->assertSame('var(--tl-color-text)', CssColor::declaration(\Talea\Builder\Elements\Newsletter::baseCss(), '.tl-newsletter input[type="email"]', 'color'), 'the newsletter field does not inherit the colour around it');
+        $placeholders = [
+            'form' => [\Talea\Builder\Elements\Form::baseCss(), '.tl-field ::placeholder'],
+            'booking' => [\Talea\Builder\Elements\Booking::baseCss(), '.tl-booking ::placeholder'],
+            'newsletter' => [\Talea\Builder\Elements\Newsletter::baseCss(), '.tl-newsletter ::placeholder'],
+            'reservation' => [\Talea\Builder\Elements\Reservation::baseCss(), '.tl-reservation ::placeholder'],
+        ];
+        $weak = [];
+        foreach ($placeholders as $what => [$css, $selector]) {
+            $color = CssColor::declaration($css, $selector, 'color');
+            $this->assertStringContainsString('var(--tl-color-muted', $color, $what . ': a placeholder colour');
+            $this->assertSame('1', CssColor::declaration($css, $selector, 'opacity'), $what . ': not faded further');
+            foreach (CssColor::designSystems() as $name => $ds) {
+                foreach ([false, true] as $dark) {
+                    $t = CssColor::tokens($ds, $dark);
+                    if (($ratio = CssColor::contrast(CssColor::resolve($color, $t), CssColor::resolve('var(--tl-color-background)', $t))) < 4.5) {
+                        $weak[] = sprintf('%s, %s %s: %.2f', $what, $name, $dark ? 'dark' : 'light', $ratio);
+                    }
+                }
+            }
+        }
+        $this->assertSame([], $weak, 'placeholders need 4.5 : 1');
+    }
 }

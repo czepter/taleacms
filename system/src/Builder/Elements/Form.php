@@ -315,10 +315,13 @@ final class Form extends Element
 .tl-field > label { font-weight: 600; }
 .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-field select, .tl-field textarea { box-sizing: border-box; width: 100%; padding: 0.7em 0.9em; border: 1px solid color-mix(in oklab, var(--tl-color-text) 60%, var(--tl-color-background)); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
 .tl-field textarea { min-height: 8em; resize: vertical; }
+.tl-field ::placeholder { color: var(--tl-color-muted); opacity: 1; }
+/* the autofill tint of the browser, made opaque over the page colour: the same on the page, and a light section no longer shows through in dark mode */
+.tl-field :autofill { box-shadow: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background))); }
 .tl-field :focus-visible { outline: 2px solid var(--tl-color-primary); outline-offset: 1px; }
 .tl-field-consent label { display: flex; gap: var(--tl-space-xs); align-items: flex-start; }
 .tl-field-consent input { margin-block-start: 0.3em; accent-color: var(--tl-color-primary); }
-.tl-field input[type="file"]::file-selector-button { margin-inline-end: 0.8em; padding: 0.45em 1em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-surface); color: var(--tl-color-text); font: inherit; font-weight: 600; cursor: pointer; }
+.tl-field input[type="file"]::file-selector-button { margin-inline-end: 0.8em; padding: 0.45em 1em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-field-surface, var(--tl-color-surface)); color: var(--tl-color-text); font: inherit; font-weight: 600; cursor: pointer; }
 .tl-step { display: grid; gap: var(--tl-space-s); margin: 0; padding: 0; border: 0; }
 .tl-step > legend { margin-bottom: var(--tl-space-xs); font-weight: 700; font-size: 1.1em; }
 .tl-steps-navigation { display: flex; flex-wrap: wrap; gap: var(--tl-space-xs); align-items: center; }
@@ -398,7 +401,7 @@ final class Form extends Element
 ' . $select . ':open::picker-icon { rotate: 180deg; }
 ' . $select . '::picker(select) { box-sizing: border-box; min-inline-size: anchor-size(width); max-block-size: min(22rem, 60dvh); margin-block: var(--tl-space-3xs, 0.25rem); padding: var(--tl-space-3xs, 0.25rem); border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; box-shadow: var(--tl-shadow-m, 0 0.5rem 1.5rem color-mix(in oklch, var(--tl-color-text) 18%, transparent)); }
 ' . $select . ' option { display: flex; align-items: center; gap: var(--tl-space-xs); padding: 0.55em 0.75em; border-radius: calc(var(--tl-radius) / 1.5); color: var(--tl-color-text); cursor: pointer; }
-' . $select . ' option:is(:hover, :focus-visible) { background: var(--tl-color-surface); }
+' . $select . ' option:is(:hover, :focus-visible) { background: var(--tl-field-surface, var(--tl-color-surface)); }
 ' . $select . ' option:checked { background: var(--tl-color-primary-soft); color: var(--tl-color-primary); font-weight: 600; }
 ' . $select . ' option::checkmark { order: 1; margin-inline-start: auto; }
 ' . $select . ' option[value=""] { color: var(--tl-color-muted); font-weight: 400; }

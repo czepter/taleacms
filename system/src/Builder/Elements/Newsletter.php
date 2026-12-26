@@ -34,7 +34,9 @@ final class Newsletter extends Element
     {
         return '.tl-newsletter { display: grid; gap: var(--tl-space-xs); max-width: 32rem; }
 .tl-newsletter-row { display: flex; flex-wrap: wrap; gap: var(--tl-space-xs); }
-.tl-newsletter input[type="email"] { flex: 1 1 14rem; min-width: 0; padding: 0.65em 0.9em; border: 1px solid color-mix(in oklab, var(--tl-color-text) 60%, var(--tl-color-background)); border-radius: var(--tl-radius); background: var(--tl-color-background); color: inherit; font: inherit; }
+.tl-newsletter input[type="email"] { flex: 1 1 14rem; min-width: 0; padding: 0.65em 0.9em; border: 1px solid color-mix(in oklab, var(--tl-color-text) 60%, var(--tl-color-background)); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
+.tl-newsletter ::placeholder { color: var(--tl-color-muted); opacity: 1; }
+.tl-newsletter :autofill { box-shadow: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background))); }
 .tl-newsletter input[type="email"]:user-invalid { border-color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); box-shadow: 0 0 0 1px color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); }
 .tl-newsletter button { padding: 0.65em 1.2em; border: 0; border-radius: var(--tl-radius); background: var(--tl-color-primary); color: var(--tl-color-on-primary); font: inherit; font-weight: 600; cursor: pointer; }
 .tl-newsletter small { color: var(--tl-color-muted); }

@@ -573,7 +573,9 @@ final class Style
                     $text = $value === 'white' ? 'var(--tl-color-text-light)' : 'var(--tl-color-text-dark)';
                     $surface = $value === 'white' ? '#ffffff' : '#000000';
                     array_push($rows, '--tl-color-text: ' . $text, 'color: ' . $text,
-                        '--tl-color-muted: color-mix(in oklch, ' . $text . ' 64%, ' . $surface . ')', '--tl-color-line: color-mix(in oklch, ' . $text . ' 14%, ' . $surface . ')');
+                        '--tl-color-muted: color-mix(in oklch, ' . $text . ' 64%, ' . $surface . ')', '--tl-color-line: color-mix(in oklch, ' . $text . ' 14%, ' . $surface . ')',
+                        // fields take the section's own background, scheme (autofill, the file button) and surface: typed text stays legible in both modes
+                        '--tl-color-background: ' . $surface, 'color-scheme: ' . ($value === 'white' ? 'light' : 'dark'), '--tl-field-surface: color-mix(in oklch, ' . $text . ' 6%, ' . $surface . ')');
                 }
             }
             if ($image !== null) {

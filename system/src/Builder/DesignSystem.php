@@ -431,7 +431,9 @@ final class DesignSystem
             '--tl-color-on-primary' => self::contrastColor($b['primary']),
             '--tl-color-white' => '#ffffff', '--tl-color-black' => '#000000',
             // text of the light and dark mode, fixed – for surfaces that do not change with the mode (white and black background)
-            '--tl-color-text-light' => $b['text'], '--tl-color-text-dark' => $ds['colors_dark']['text'],
+            // (a palette whose light mode is dark, as a night look, would put light text on white: then the near black or white that reads)
+            '--tl-color-text-light' => self::contrast($b['text'], '#ffffff') >= 4.5 ? $b['text'] : self::contrastColor('#ffffff'),
+            '--tl-color-text-dark' => self::contrast($ds['colors_dark']['text'], '#000000') >= 4.5 ? $ds['colors_dark']['text'] : self::contrastColor('#000000'),
             '--tl-color-muted' => 'color-mix(in oklch, var(--tl-color-text) 64%, var(--tl-color-background))',
             '--tl-color-line' => 'color-mix(in oklch, var(--tl-color-text) 14%, var(--tl-color-background))',
             '--tl-color-primary-soft' => 'color-mix(in oklch, var(--tl-color-primary) 12%, var(--tl-color-background))',
