@@ -41,7 +41,7 @@ final class Newsletter extends Element
 .tl-newsletter button { padding: 0.65em 1.2em; border: 0; border-radius: var(--tl-radius); background: var(--tl-color-primary); color: var(--tl-color-on-primary); font: inherit; font-weight: 600; cursor: pointer; box-shadow: var(--tl-button-ring, none); }
 :where(.tl-newsletter) :focus-visible { outline-color: var(--tl-on, var(--tl-accent, #1f4fe0)); outline-offset: var(--tl-focus-offset, 2px); }
 .tl-newsletter small { color: var(--tl-on, var(--tl-color-muted)); }
-.tl-newsletter-notice { margin: 0; font-weight: 600; }';
+.tl-newsletter-notice { margin: 0; padding: 0.3em 0.5em; border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font-weight: 600; }';
     }
 
     public static function render(array $p, string $a, string $children, Context $k): string

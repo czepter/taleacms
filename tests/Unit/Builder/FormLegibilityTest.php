@@ -450,4 +450,12 @@ final class FormLegibilityTest extends TestCase
             $this->assertSame('0.25em', CssColor::declaration($css, $selector, 'text-underline-offset'), $selector);
         }
     }
+
+    /** The answer after a sign-up lies on the page's own pair, whatever text colour the section or footer around it has. */
+    public function testTheSignUpNoticeHasAGroundOfItsOwn(): void
+    {
+        $css = \Talea\Builder\Elements\Newsletter::baseCss();
+        $this->assertSame('var(--tl-color-background)', CssColor::declaration($css, '.tl-newsletter-notice', 'background'));
+        $this->assertSame('var(--tl-color-text)', CssColor::declaration($css, '.tl-newsletter-notice', 'color'));
+    }
 }
