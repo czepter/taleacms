@@ -516,6 +516,8 @@ final class BrowserWalkTest extends TestCase
             $publish('captcha-news', [['type' => 'newsletter_signup']]);
             $publish('captcha-lazy', [['type' => 'text', 'content' => ['html' => str_repeat('<p>A long text before the form.</p>', 120)]], $contact('Far below')]);
             $publish('captcha-news-two', [['type' => 'newsletter_signup'], ['type' => 'text', 'content' => ['html' => '<p>Between the two sign-ups.</p>']], ['type' => 'newsletter_signup']]);
+            // image/captcha.js names the providers' script addresses itself: the page of that scenario of the walk
+            $publish('captcha-addresses', [['type' => 'custom_html', 'content' => ['code' => '<form method="post" action="/nowhere"><div class="tl-captcha" data-captcha="turnstile" data-sitekey="test-site" data-field="cf-turnstile-response" data-script="https://other.invalid/api.js"></div><label>Question <input name="q"></label><button>Ask</button></form>']]]);
             $publish('captcha-thanks', [['type' => 'text', 'content' => ['html' => '<p>Thank you, we have your message.</p>']]]);
             $publish('captcha-thanked', [['type' => 'form', 'content' => ['name' => 'With a thank-you page', 'thank_you_page' => '/captcha-thanks', 'fields' => [['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true]]]]]);
             // a pop-up with a form, opened by time on its own page: its widget is rendered only when it opens

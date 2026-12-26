@@ -6,10 +6,14 @@
 
 	/* texts: English in the code, the translation in the data-texts attribute of this <script> tag (Front\Seo::CAPTCHA_SCRIPT_TEXTS) */
 	var texts = {};
+	var tag = document.currentScript;
 	try {
-		var tag = document.currentScript;
 		texts = JSON.parse((tag && tag.getAttribute('data-texts')) || '{}') || {};
 	} catch (e) { texts = {}; }
+	/* the providers' script addresses are named here. A local test site
+	   puts a stand-in on this very <script> tag (Front\Seo, TALEA_CAPTCHA_SCRIPT); a real site never has it. */
+	var SCRIPTS = { turnstile: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', hcaptcha: 'https://js.hcaptcha.com/1/api.js?render=explicit' };
+	var standIn = (tag && tag.getAttribute('data-captcha-script')) || '';
 	function T(text) { return typeof texts[text] === 'string' && texts[text] !== '' ? texts[text] : text; }
 
 	/* ---------- CAPTCHA widgets (Turnstile, hCaptcha; Core\Captcha::widget): the provider's script loads once, when a form with a widget
@@ -21,7 +25,7 @@
 	   time limit waits. The server checks the token either way: this only spares the visitor a refused send.
 	   image/reservation.js, which sends by fetch, asks window.taleaCaptcha.ready(form) first and .used(form) after its request. ---------- */
 	(function () {
-		var boxes = Array.prototype.slice.call(document.querySelectorAll('[data-captcha][data-script]'));
+		var boxes = Array.prototype.slice.call(document.querySelectorAll('[data-captcha]'));
 		if (!boxes.length) { return; }
 		var CHECK_TIMEOUT = 20000;
 		// a token holds 300 s at Turnstile and 120 s at hCaptcha; one older than this is renewed before it is sent
@@ -158,7 +162,7 @@
 			var ready = 'taleaCaptchaReady_' + provider;
 			window[ready] = function () { scripts[provider] = 'ready'; settle(provider); };
 			var tag = document.createElement('script');
-			var src = c.box.getAttribute('data-script');
+			var src = standIn || SCRIPTS[provider];
 			tag.src = src + (src.indexOf('?') === -1 ? '?' : '&') + 'onload=' + ready;
 			tag.async = true;
 			tag.onload = function () { if (scripts[provider] === 'loading' && window[provider]) { window[ready](); } };
@@ -172,7 +176,7 @@
 			var c = { form: form, box: box, provider: box.getAttribute('data-captcha'), field: box.getAttribute('data-field') || '', widget: null, token: '', issued: 0, state: 'idle',
 				submitter: null, resolve: null, timer: 0, asking: false, status: null, // the button that sends, not one that only asks for free times again (formnovalidate, GET)
 				button: form.querySelector('button[type=submit]:not([formnovalidate]):not([formmethod="get"]), input[type=submit], button:not([type])') };
-			if (!TOKEN_LIFETIME[c.provider]) { return; }
+			if (!TOKEN_LIFETIME[c.provider] || !SCRIPTS[c.provider]) { return; } // another value loads nothing
 			forms.push(c);
 			form.addEventListener('focusin', function () { load(c); });
 			if ('IntersectionObserver' in window) {

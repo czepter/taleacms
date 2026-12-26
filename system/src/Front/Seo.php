@@ -455,7 +455,10 @@ final class Seo
         $h[] = '<script src="' . e($this->app->url('image/web.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::SCRIPT_TEXTS) . $clicks . '></script>';
         // the bot protection of forms (a CAPTCHA widget that loads when its form comes near and holds a send until its token is there; what a
         // refused send brings back): a script of its own, kept by Front\PageFrame only on a page with a signed form or a widget
-        $h[] = '<script src="' . e($this->app->url('image/captcha.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::CAPTCHA_SCRIPT_TEXTS) . '></script>';
+        // TALEA_CAPTCHA_SCRIPT: a local test site's stand-in for the provider's script (tests/Fixtures/captcha), read by captcha.js from its own tag only
+        $standIn = (string) getenv('TALEA_CAPTCHA_SCRIPT');
+        $h[] = '<script src="' . e($this->app->url('image/captcha.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::CAPTCHA_SCRIPT_TEXTS)
+            . ($standIn !== '' ? ' data-captcha-script="' . e($standIn) . '"' : '') . '></script>';
         // the browser's language on the first visit: only where there is a version to go to
         if (count($versions) > 1 || count($hreflang) > 1) {
             $h[] = '<script src="' . e($this->app->url('image/language.js')) . '?v=' . $version . '" defer blocking="render"></script>';

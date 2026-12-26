@@ -303,4 +303,24 @@ final class SecurityReleaseTest extends TestCase
             \Talea\Core\Scheduler::JOBS['import_recheck'][0] ?? null,
             str_contains((string) file_get_contents(TALEA_SYSTEM . '/src/Core/Health.php'), 'ImportRecheck::state('), \Talea\Core\Settings::DEFAULTS['imported_recheck'] ?? null], '3.3.3 N63: the imported-content recheck runs as a background job and System status reports it');
     }
+
+    /** image/captcha.js names the script addresses of the CAPTCHA providers itself. */
+    public function testCaptchaScriptsAreNamedByTheScriptItself(): void
+    {
+        $script = (string) file_get_contents(TALEA_ROOT . '/image/captcha.js');
+        $captcha = (string) file_get_contents(TALEA_SYSTEM . '/src/Core/Captcha.php');
+        $seo = (string) file_get_contents(TALEA_SYSTEM . '/src/Front/Seo.php');
+        preg_match_all('/data-captcha-script/', $script, $reads);
+        $this->assertSame([true, true, false, false, 1, true, false, false, true], [
+            str_contains($script, "'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'"),
+            str_contains($script, "'https://js.hcaptcha.com/1/api.js?render=explicit'"),
+            str_contains($script, 'data-script'),
+            (bool) preg_match('/querySelectorAll\([^)]*data-script/', $script),
+            count($reads[0]),
+            (bool) preg_match('/var tag = document\.currentScript;[\s\S]*tag\.getAttribute\(\'data-captcha-script\'\)/', $script),
+            str_contains($captcha, 'data-script'),
+            str_contains($captcha, 'TALEA_CAPTCHA_SCRIPT'),
+            str_contains($seo, "getenv('TALEA_CAPTCHA_SCRIPT')"),
+        ], 'captcha.js knows the scripts of Turnstile and hCaptcha; a test stand-in comes only from its own <script> tag (Front\Seo, TALEA_CAPTCHA_SCRIPT), the widget names none');
+    }
 }

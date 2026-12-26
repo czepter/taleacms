@@ -452,6 +452,17 @@ if (PROVIDER === 'turnstile') {
     }
   });
 
+  // 10j. The provider's script loads from the address image/captcha.js names.
+  await scenario('the provider’s script address is used', { mode: 'instant' }, async ({ page, scripts, check }) => {
+    const other = [];
+    await page.route(/other\.invalid/, (route) => { other.push(route.request().url()); return route.abort(); });
+    await page.goto(`${BASE}/captcha-addresses`);
+    await page.locator('input[name="q"]').focus();
+    await page.waitForTimeout(1500);
+    check(other.length === 0, `another address was requested: ${other.join(', ')}`);
+    check(scripts.length === 1, `${scripts.length} provider scripts loaded`);
+  });
+
   // 11. The newsletter and the booking wait for the token as well.
   await scenario('newsletter: waits, then sends once', { mode: 'late', delay: 4000 }, async ({ page, posts, check }) => {
     await page.goto(`${BASE}/captcha-news`);
@@ -581,6 +592,34 @@ if (PROVIDER === 'hcaptcha') {
     await page.waitForURL(/result=/);
     check(result(page) === 'ok' && posts.length === 1, `${posts.length} POSTs, ended at ${page.url()}`);
   }, { provider: 'hcaptcha' });
+}
+
+// Both providers: two forms on one page load the provider's script once, and after a blocked script the next press works without a reload.
+for (const provider of ['turnstile', 'hcaptcha']) {
+  await scenario(`${provider}: two forms load the script once`, { mode: 'instant' }, async ({ page, scripts, check }) => {
+    await page.goto(`${BASE}/captcha-two`);
+    await form(page, 0).locator('input[type=email]').focus();
+    await form(page, 1).locator('input[type=email]').focus();
+    await page.waitForTimeout(1500);
+    check(scripts.length === 1, `${scripts.length} loads of the provider's script`);
+    check(await form(page, 0).locator('.tl-fake-captcha').count() === 1 && await form(page, 1).locator('.tl-fake-captcha').count() === 1, 'not one widget per form');
+  }, { provider });
+
+  await scenario(`${provider}: after a blocked script the next press sends once`, 'blocked', async ({ page, posts, scripts, check }) => {
+    await page.goto(`${BASE}/captcha-form`);
+    await fillContact(page, 0, `unblocked-${provider}`, false);
+    await past(page);
+    const button = form(page).locator('button[type=submit]');
+    await button.click();
+    await page.waitForTimeout(1500);
+    check(/could not be loaded/.test(await statusText(form(page))), 'no message for the blocked script');
+    await widget(page, { mode: 'instant' });
+    const tried = scripts.length; // while it is blocked, every press or focus tries it again
+    await button.click();
+    await page.waitForURL(/result=/);
+    check(result(page) === 'ok' && posts.length === 1, `${posts.length} POSTs, ended at ${page.url()}`);
+    check(scripts.length - tried === 1, `${scripts.length - tried} loads of the provider's script after it was let through`);
+  }, { provider });
 }
 
 await browser.close();

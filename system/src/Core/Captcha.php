@@ -65,10 +65,8 @@ final class Captcha
         [, $script, $field, , $global] = self::PROVIDERS[$provider];
         $key = $s->get('captcha_site_key');
         if ($global !== null) {
-            // TALEA_CAPTCHA_SCRIPT replaces the provider's script on a local test site (tests/Fixtures/captcha), never needed on a real site
-            $script = (string) (getenv('TALEA_CAPTCHA_SCRIPT') ?: $script);
-
-            return '<div class="tl-captcha" data-captcha="' . $global . '" data-sitekey="' . e($key) . '" data-field="' . $field . '" data-script="' . e($script) . '"></div>';
+            // the provider's script is named by image/captcha.js itself, not by the box
+            return '<div class="tl-captcha" data-captcha="' . $global . '" data-sitekey="' . e($key) . '" data-field="' . $field . '"></div>';
         }
         $html = '<input type="hidden" name="' . $field . '" value="" data-recaptcha="' . e($key) . '">'; // reCAPTCHA v3: image/web.js fills it in on submit
         if (!self::$scriptPrinted) {
