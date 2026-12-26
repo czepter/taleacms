@@ -460,8 +460,8 @@ final class Style
 
     /**
      * What the forms in a section with this background read (only they do, headings and body text stay as they are):
-     * --tl-on, black or white by the background's luminance (WCAG: one of the two reaches 4.5 : 1 on any colour), for text that lies on
-     * the section; --tl-card-* for text on cards, chips and days with a background of their own; --tl-sel-ring so that a selection shows
+     * --tl-on, black or white by the background's luminance (WCAG: one of the two reaches 4.5 : 1 on any colour) or the text colour the
+     * owner gave the section, for text that lies on the section; --tl-card-* for text on cards, chips and days with a background of their own; --tl-sel-ring so that a selection shows
      * by more than colour. Page-like backgrounds reset all of them, so a card inside a coloured section starts clean.
      *
      * @return list<string> declarations
@@ -479,12 +479,13 @@ final class Style
         $cards = ['--tl-card-text: var(--tl-color-text)', '--tl-card-soft: color-mix(in oklch, var(--tl-color-primary) 12%, var(--tl-color-background))',
             '--tl-card-surface: color-mix(in oklch, var(--tl-color-text) 6%, var(--tl-color-background))', '--tl-sel-ring: inset 0 0 0 2px currentColor'];
         if ($background === 'white' || $background === 'black') {
-            return $ownText ? ['--tl-on: initial'] : ['--tl-on: initial', ...$cards]; // the text of the section itself already reads
+            // the text of the section itself already reads; a colour of the owner's is handed on, so muted text takes it too
+            return ['--tl-on: ' . ($ownText ? 'currentColor' : 'initial'), ...$cards];
         }
         $dark = 'clamp(0, (0.179 - y) * 1000000, 1)'; // 1 on a background white text reads better on, else 0
         $on = 'color(from ' . $colour . ' xyz-d65 calc(' . $dark . ' * 0.9505) ' . $dark . ' calc(' . $dark . ' * 1.089) / 1)';
 
-        return ['--tl-on: ' . ($ownText ? 'initial' : $on), ...$cards];
+        return ['--tl-on: ' . ($ownText ? 'currentColor' : $on), ...$cards];
     }
 
     /**

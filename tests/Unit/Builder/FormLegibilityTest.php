@@ -328,7 +328,13 @@ final class FormLegibilityTest extends TestCase
         foreach (['surface', 'background'] as $value) {
             $this->assertStringContainsString('--tl-on: initial; --tl-card-text: initial; --tl-card-soft: initial; --tl-card-surface: initial; --tl-sel-ring: initial', $css($value), $value . ': page-like, nothing from the section around it');
         }
-        $this->assertStringNotContainsString('--tl-on: color(', $css('primary', ['color' => '#ffffff']), 'a text colour the owner chose stays');
+        // a text colour the owner chose stays: the forms take it over instead of black or white, and their cards still get a pair of their own
+        foreach (['primary' => 'white', 'black' => 'white', 'white' => 'black'] as $value => $text) {
+            $own = $css($value, ['color' => $text]);
+            $this->assertStringNotContainsString('--tl-on: color(', $own, $value);
+            $this->assertStringContainsString('--tl-on: currentColor', $own, $value . ': muted and disabled text takes the chosen colour');
+            $this->assertStringContainsString('--tl-card-text: var(--tl-color-text); --tl-card-soft: color-mix(', $own, $value . ': cards do not take the colour meant for the section');
+        }
         $this->assertStringNotContainsString('--tl-on', \Talea\Builder\Style::css('#s', ['base' => ['padding_y' => 'l']]), 'no background, nothing');
     }
 
