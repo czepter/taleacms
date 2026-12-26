@@ -22,6 +22,11 @@ final class CollectionPages
      * Collection item page (/<collection>/<item>) by the item template from the builder. In the editor the administrator
      * sees the template draft (?build=draft&editor=1), and when the collection has no items yet, a sample with field
      * labels (/<collection>/_sample).
+     *
+     * Hidden items: the administrator with the template draft and the whole-site preview see every one; a signed link of the
+     * template (target collection:…) shows its draft on visible items only. The preview link of one item (Core\Preview target
+     * item:<public id>:<language>, without build=draft) shows that item with the PUBLISHED template, answered private and
+     * noindex; lists, links and the rest of the page still show only visible items, and a restricted item keeps its gate.
      */
     public function showCollectionItem(string $collectionSlug, string $seo): Response
     {
@@ -36,9 +41,16 @@ final class CollectionPages
         if ($collection === null || (!$collection['detail'] && !$draft)) {
             return $this->kernel->notFound();
         }
-        $item = $db->one('SELECT * FROM {collection_items} WHERE collection_id = ? AND slug = ? AND language = ? AND deleted_at IS NULL' . ($draft ? '' : ' AND visible = TRUE'), [$collection['collection_id'], $seo, Language::siteColumn()]);
+        // every hidden item: the administrator (the builder's canvas) and the whole-site preview; a template's own link does not open them
+        $allHidden = $draft && ($this->app->auth()->isAdmin() || $this->kernel->inSitePreview());
+        $item = $db->one('SELECT * FROM {collection_items} WHERE collection_id = ? AND slug = ? AND language = ? AND deleted_at IS NULL', [$collection['collection_id'], $seo, Language::siteColumn()]);
+        $preview = false; // shown only through its own preview link
+        if ($item !== null && !$item['visible'] && !$allHidden) {
+            $preview = $collection['detail'] && $r->get('preview_key') !== '' && $this->kernel->canSeeDraft(\Talea\Core\Preview::itemTarget((string) $item['public_id'], Language::siteColumn()));
+            $item = $preview ? $item : null;
+        }
         // a hidden or deleted item (a person who left, 2.10): its old address leads to the chosen page instead of a 404
-        if ($item === null && !$draft && !$this->kernel->hasExactRedirect() && ($redirect = \Talea\Builder\Collections::hiddenRedirect($this->app, $collection, $seo)) !== null) {
+        if ($item === null && !$allHidden && !$this->kernel->hasExactRedirect() && ($redirect = \Talea\Builder\Collections::hiddenRedirect($this->app, $collection, $seo)) !== null) {
             return $redirect;
         }
         if ($item === null && !($draft && $seo === '_sample')) {
@@ -109,6 +121,8 @@ final class CollectionPages
 
         return $this->frame->page($title, $this->frame->view->render('page', ['page' => ['title' => ''], 'intro' => false, 'build' => $html]), [
             'description' => $description, 'image' => $image, 'build' => true, 'noindex' => $draft || !empty($item['noindex']),
+            // the address carries the key: never cached or indexed, nothing third-party or written by the operator on it (PageFrame::page)
+            'private' => $preview,
             // 'form': the build is the one this page renders, so an application form on it means a job posting says directApply
             'item' => $item !== null ? ['collection' => $collection, 'item' => $item, 'form' => preg_match('/"type":"(form|form_embed)"/', \Talea\Builder\Build::toJson($build)) === 1] : null,
             'markdown' => $item !== null && $collection['detail'] && $item['visible'] && !$this->frame->gated ? $collection['slug'] . '/' . $item['slug'] : null,

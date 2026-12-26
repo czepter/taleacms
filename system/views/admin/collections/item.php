@@ -54,6 +54,11 @@ if ($seats !== null && $app->auth()->hasModule('enquiries')) {
 if ($detail && $p['item_id'] > 0 && $p['visible']) {
     $actions .= '<a class="navigation" href="' . e($app->url($address)) . '" target="_blank" rel="noopener">' . $icon('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>') . e(t('View on the site')) . '</a>';
 }
+// a saved item that is not on the site: a signed link shows it to someone without an account (Collections::actionPreviewItem)
+$previewLink = $detail && $p['item_id'] > 0 && !$p['visible'];
+if ($previewLink) {
+    $actions .= '<button class="navigation" type="button" popovertarget="item-preview">' . $icon('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>') . e(t('Preview link')) . '</button>';
+}
 if ($actions !== '') {
     $app->view->slot('actions', $actions);
 }
@@ -262,6 +267,17 @@ if ($actions !== '') {
 	</div>
 </aside>
 </form>
+<?php if ($previewLink): ?>
+<form class="media-pop item-preview" id="item-preview" popover method="post" action="<?= e($module->url('preview_item')) ?>" data-preview-link><?= $csrf ?>
+	<input type="hidden" name="collection_id" value="<?= e($k['public_id']) ?>"><input type="hidden" name="item_id" value="<?= e($p['public_id']) ?>">
+	<h2 class="item-preview-title"><?= e(t('Preview link')) ?></h2>
+	<p class="help"><?= e(t('Anyone with the link can see this item without signing in, as it would look on the site. It shows the item as last saved: changes that are not saved yet are not in it. Search engines do not index it.')) ?></p>
+	<label for="item-preview-days"><?= e(t('Valid for')) ?></label>
+	<select id="item-preview-days" name="days"><option value="1"><?= e(t('1 day')) ?></option><option value="3"><?= e(t('3 days')) ?></option><option value="7" selected><?= e(t('7 days')) ?></option></select>
+	<div class="item-preview-result" aria-live="polite" data-preview-result></div>
+	<span class="media-pop-buttons"><button class="navigation" type="button" popovertarget="item-preview" popovertargetaction="hide"><?= e(t('Close')) ?></button><button class="btn" type="submit"><?= e(t('Create link')) ?></button></span>
+</form>
+<?php endif ?>
 <?php foreach ($versions as $v): ?>
 <form id="restore-<?= (int) $v['revision_id'] ?>" method="post" action="<?= e($module->url('restore_item_version')) ?>" data-confirm="<?= e(t('Restore this version of the item? The current version stays in the history.')) ?>" hidden><?= $csrf ?><input type="hidden" name="collection_id" value="<?= e($k['public_id']) ?>"><input type="hidden" name="item_id" value="<?= e($p['public_id']) ?>"><input type="hidden" name="revision_id" value="<?= (int) $v['revision_id'] ?>"></form>
 <?php endforeach ?>

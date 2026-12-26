@@ -7,6 +7,7 @@ namespace Talea\Admin\Modules;
 use Talea\Admin\Module;
 use Talea\Admin\BuilderActions;
 use Talea\Admin\CollectionOrderActions;
+use Talea\Admin\CollectionPreviewActions;
 use Talea\Core\Language;
 use Talea\Core\Calendar;
 use Talea\Core\Notices;
@@ -26,6 +27,7 @@ final class Collections extends Module
         actionBuilder as protected openBuilder;
     }
     use CollectionOrderActions;
+    use CollectionPreviewActions;
 
     /** Confirmed registrations the screen lists before "Show all". */
     private const int CONFIRMED_SHOWN = 10;

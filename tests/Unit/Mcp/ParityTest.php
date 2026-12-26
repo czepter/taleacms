@@ -53,7 +53,7 @@ final class ParityTest extends TestCase
                 'restore_item' => 'restore_from_trash', 'delete_item_permanently' => 'admin: the trash empties itself after 30 days', 'duplicate_item' => 'admin: a copy of an item – Claude saves a new one',
                 'restore_item_version' => 'restore_item_version', 'signature' => 'get_email_signature', 'notice_log' => 'list_notice_log', 'bulk_items' => 'save_collection_item', 'save_order' => 'save_collection_item',
                 'registrations' => $readOnly, 'registrations_print' => 'admin: a print view of what list_registrations returns', 'registration' => 'update_registration',
-                'cancel_course' => 'cancel_course', 'review_link' => 'create_form_link', 'review_answer' => 'review_form_answer'],
+                'cancel_course' => 'cancel_course', 'review_link' => 'create_form_link', 'preview_item' => 'preview_link', 'review_answer' => 'review_form_answer'],
             // 2.15: requests to Claude – staff write them in the admin (not over MCP: a request is what a person asks Claude), Claude reads and answers them
             'requests' => ['list' => 'list_requests', 'new' => $readOnly, 'save' => 'admin: a request is written by a person for Claude – Claude reads it with list_requests', 'detail' => 'list_requests',
                 'reply' => 'admin: the requester answers Claude in the request; Claude answers with update_request', 'status' => 'update_request'],

@@ -278,7 +278,7 @@ and size/time limits, never SVG.
   `db-test` service); every class creates and drops its own database.
 - `php tools/check-english.php` (English everywhere), `php tools/contracts.php` (MCP, design tokens and element contracts),
   `tools/screenshots.sh` (screenshots for docs after admin changes), Lighthouse `tools/test-lighthouse.sh`.
-- Releases: `docs/RELEASING.md` (a tag builds the container image: tags, build cache), `docs/DEPLOYMENT.md` (update, rollback, health, replicas).
+- Releases: `docs/RELEASING.md` (a published GitHub release builds the container image: tags, build cache), `docs/DEPLOYMENT.md` (update, rollback, health, replicas).
   There is no in-app updater and no update check: a site is updated only by pulling a new image.
 
 <!-- claude-reflect: learned rules (saved from the band; edit freely) -->
@@ -289,3 +289,7 @@ and size/time limits, never SVG.
 - Name branches `<type>/<short-topic>` in kebab-case (feat/, fix/, refactor/, perf/, docs/, test/, ci/, chore/), never `claude/<random>`; rename an app-created `claude/<slug>-<hash>` worktree branch with `git branch -m` before the first commit or push.
 - Use the English site dictionary as the master when checking translation key parity, not the Czech one.
 <!-- end claude-reflect -->
+
+## PRs, commits and release notes
+
+PRs, commits and release notes say only what changes in the code and why. No steps or questions for people, no tasks, no backup, merge or deploy instructions, no open tests. Those belong in the thread's final answer.

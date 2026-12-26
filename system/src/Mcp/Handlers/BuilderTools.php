@@ -496,12 +496,44 @@ trait BuilderTools
             return ['preview' => \Talea\Admin\Modules\Appearance::sitePreviewUrl($this->app, $minutes), 'valid_until' => date('Y-m-d H:i', time() + $minutes * 60),
                 'look_draft' => \Talea\Core\Look::summary($db, $siteSettings)];
         }
+        if (isset($a['item']) && (int) $a['item'] > 0) {
+            return $this->itemPreviewLink((int) $a['item'], $minutes);
+        }
         $target = $this->loadBuildTarget($a);
         // comments (2.15, Core\DraftComments): the flag is signed into the key; only a page draft has the comment widget
         $comments = !empty($a['comments']) && $target['kind'] === 'page';
 
         return $this->describeTarget($target) + ['preview' => $this->targetPreviewUrl($target, $minutes, $comments), 'valid_until' => date('Y-m-d H:i', time() + $minutes * 60)]
             + ($comments ? ['comments' => true, 'note' => 'Whoever opens the link can click an element of the draft and write a comment with their name; read them with list_draft_comments.'] : []);
+    }
+
+    /**
+     * preview_link with an item: a signed link that shows one collection item that is not on the site with the published template
+     * (Core\Preview target item:<public id>:<language>, Front\CollectionPages). Whoever may read hidden items may make one: the
+     * Collections section (Auth::collectionItemListScope).
+     */
+    private function itemPreviewLink(int $itemId, int $minutes): array
+    {
+        if (!$this->app->auth()->hasModule('collections')) {
+            throw new \DomainException('Only editors and administrators of collections can make a preview link of an item.');
+        }
+        $db = $this->app->db();
+        $item = $db->one('SELECT item_id, public_id, collection_id, name, slug, language, visible, deleted_at FROM {collection_items} WHERE item_id = ?', [$itemId])
+            ?? throw new \InvalidArgumentException('The item does not exist. Use list_collection_items.');
+        if ($item['deleted_at'] !== null) {
+            throw new \InvalidArgumentException('The item is in the trash. Bring it back with restore_from_trash first.');
+        }
+        $collection = \Talea\Builder\Collections::byId($db, (int) $item['collection_id']) ?? throw new \InvalidArgumentException('The item does not exist. Use list_collection_items.');
+        if (!$collection['detail']) {
+            throw new \InvalidArgumentException('The collection “' . $collection['name'] . '” has no item pages, so its items have no address to preview. Switch on item pages with update_collection (item_pages: true) first.');
+        }
+        $language = (string) $item['language'];
+        $key = \Talea\Core\Preview::key($db, $this->app->settings(), \Talea\Core\Preview::itemTarget((string) $item['public_id'], $language), $minutes);
+
+        return ['item' => (string) $item['public_id'], 'collection' => (string) $collection['slug'], 'name' => (string) $item['name'], 'language' => $language, 'visible' => (bool) $item['visible'],
+            'preview' => $this->app->request->origin() . $this->app->url(($language !== '' ? $language . '/' : '') . $collection['slug'] . '/' . $item['slug']) . '?preview_key=' . $key,
+            'valid_until' => date('Y-m-d H:i', time() + $minutes * 60),
+            'note' => $item['visible'] ? 'The item is on the site: the link shows its public page.' : 'The link shows the item as saved when it is opened, with the published item template; it is not on the site and the other hidden items stay hidden.'];
     }
 
     /** list_draft_comments */

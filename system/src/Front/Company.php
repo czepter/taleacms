@@ -68,10 +68,16 @@ final class Company
         'pl' => 'zamkniete|nieczynne', 'sk' => 'zatvorene|zavrete',
     ];
 
-    /** Address in lines (street; postcode and city; country, when there is one). @return list<string> */
+    /** Is there an address at all: a street, a postcode or a city? A country alone is none (TALEA-161). */
+    public static function hasAddress(Settings $s): bool
+    {
+        return trim($s->get('company_street') . $s->get('company_postcode') . $s->get('company_city')) !== '';
+    }
+
+    /** Address in lines (street; postcode and city; country, when there is one); none without street, postcode and city. @return list<string> */
     public static function address(Settings $s): array
     {
-        return array_values(array_filter([
+        return !self::hasAddress($s) ? [] : array_values(array_filter([
             $s->get('company_street'),
             trim($s->get('company_postcode') . ' ' . $s->get('company_city')),
             $s->get('company_country'),
@@ -177,7 +183,7 @@ final class Company
             'telephone' => $s->get('company_phone'),
             'vatID' => $s->get('company_vat_id'),
             'identifier' => $s->get('company_id') !== '' ? ['@type' => 'PropertyValue', 'propertyID' => 'Company ID', 'value' => $s->get('company_id')] : null,
-            'address' => count($url) > 1 ? $url : null,
+            'address' => self::hasAddress($s) ? $url : null, // never a PostalAddress with only the country
             'geo' => is_numeric($lat) && is_numeric($lng) ? ['@type' => 'GeoCoordinates', 'latitude' => (float) $lat, 'longitude' => (float) $lng] : null,
             'hasMap' => $s->get('company_map'),
             'openingHoursSpecification' => $type !== 'Organization' ? (\Talea\Core\Hours::specification($s->get('company_hours'), Language::defaults($s)) ?: null) : null,
