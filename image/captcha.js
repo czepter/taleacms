@@ -234,13 +234,13 @@
 	   as a new page: what the visitor typed, ticked and chose is put back once into that very form – typed text into fields that are still
 	   empty, the consent too (it was given for this send, which never arrived); a booking chooses its service and person again and asks
 	   image/web.js for its day and time, which says so when the time was taken meanwhile. A browser cannot put a file back: the file field
-	   says to choose it again. The copy is written on every send into this tab's sessionStorage (tl-refused-<form>), a new send replaces it.
-	   It stays only while the address still shows the refusal of its own form, so a reload (which the message asks for) puts the same back
-	   again: this script removes every other copy when it starts (any other page, another form's refusal), image/web.js every copy on a page
-	   that reports a successful send (data-sent, ?sent=). Two forms of one page with the same key (the same form twice, two sign-ups with one
+	   says to choose it again. The copy is written on every send into this tab's sessionStorage (tl-refused-<form>) with its time, a new send
+	   replaces it. It stays only while the address still shows the refusal of its own form and for at most KEPT, so a reload (which the
+	   message asks for) puts the same back again: this script removes every other copy when it starts (any other page, another form's
+	   refusal, an older one), image/web.js every copy on a page that reports a successful send (data-sent, ?sent=). Two forms of one page with the same key (the same form twice, two sign-ups with one
 	   anchor) keep no copy, so nothing ever lands in the other one. image/forms.js keeps the answers of a builder form as before. ---------- */
 	(function () {
-		var REFUSED = ['captcha', 'verification', 'too_fast', 'limit', 'expired'], PREFIX = 'tl-refused-';
+		var REFUSED = ['captcha', 'verification', 'too_fast', 'limit', 'expired'], PREFIX = 'tl-refused-', KEPT = 10 * 60 * 1000;
 		var query = new URLSearchParams(location.search);
 		function baseKey(form) {
 			if (form.hasAttribute('data-form')) { return 'form:' + form.getAttribute('data-form'); }
@@ -265,6 +265,8 @@
 				var key = k.slice(PREFIX.length);
 				try { stored[key] = JSON.parse(sessionStorage.getItem(k) || 'null'); } catch (e) { /* a broken copy is dropped */ }
 				// kept for a reload of this very refusal, of one form here only
+				var age = stored[key] ? Date.now() - (+stored[key].at || 0) : KEPT;
+				if (!(age >= 0 && age < KEPT)) { stored[key] = null; }
 				if (!stored[key] || count[key] !== 1 || !refused(key)) { sessionStorage.removeItem(k); }
 			});
 		} catch (e) { stored = {}; }
@@ -294,7 +296,7 @@
 		document.addEventListener('submit', function (e) {
 			var form = e.target, key = keyOf(form);
 			if (!key) { return; }
-			var copy = { order: [], values: [], ticked: [], files: [] };
+			var copy = { at: Date.now(), order: [], values: [], ticked: [], files: [] };
 			Array.prototype.forEach.call(form.elements, function (el) {
 				if ((el.type === 'checkbox' || el.type === 'radio') && el.checked && el.name) { copy.ticked.push(el.name + '=' + el.value); }
 				if (el.type === 'file' && el.files && el.files.length) { copy.files.push(el.name); }

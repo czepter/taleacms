@@ -470,6 +470,30 @@ if (PROVIDER === 'turnstile') {
     check((await copies(page)).length === 0, `the next visit after the sign-up has a copy: ${await copies(page)}`);
   });
 
+  // 10h3. A copy older than ten minutes is not put back and goes with the next load, also on the page of its refusal.
+  await scenario('a copy older than ten minutes: not put back, removed', { mode: 'instant', forged: true }, async ({ page, check }) => {
+    await page.goto(`${BASE}/captcha-form`);
+    await fillContact(page, 0, 'aged');
+    await past(page);
+    await form(page).locator('button[type=submit]').click();
+    await page.waitForURL(/result=/);
+    await page.waitForLoadState('load');
+    const stored = await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('tl-refused-')).map((k) => JSON.parse(sessionStorage.getItem(k))));
+    check(stored.length === 1 && typeof stored[0].at === 'number' && Math.abs(stored[0].at - Date.now()) < 60000, `the copy has no time of its own: ${JSON.stringify(stored)}`);
+    // the copy written eleven minutes ago (the clock of the page moved on instead: the same for the script)
+    await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('tl-refused-')).forEach((k) => {
+      const copy = JSON.parse(sessionStorage.getItem(k));
+      copy.at = Date.now() - 11 * 60 * 1000;
+      sessionStorage.setItem(k, JSON.stringify(copy));
+    }));
+    await page.reload();
+    await page.waitForLoadState('load');
+    const f = form(page);
+    check(!(await f.locator('.tl-field-consent input').isChecked()), 'the consent of an old copy is put back');
+    check(await f.locator('.tl-file-again').count() === 0, 'an old copy asks for the file again');
+    check((await copies(page)).length === 0, `the old copy stays: ${await copies(page)}`);
+  });
+
   // 10i. The same form twice on one page (a component placed twice): neither keeps a copy, also after a reload of the refusal. The page is the
   // contact page with its form printed twice by the test (an anchor or element id is unique within one build).
   await scenario('same form twice: a refusal fills neither, also after a reload', { mode: 'instant', forged: true }, async ({ page, check }) => {
