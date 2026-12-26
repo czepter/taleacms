@@ -49,6 +49,7 @@ final class Newsletter extends Element
         $message = match ($result) {
             'ok' => t('Thank you! We have sent you an e-mail with a link – click it to confirm your subscription.'),
             'error' => t('Please check the e-mail address.'),
+            'expired' => t('The form has expired. Reload the page and try again.'),
             'limit' => t('Too many attempts in a row. Please try again in a moment.'),
             'captcha' => t('Please confirm that you are not a robot and send the form again.'),
             default => '',

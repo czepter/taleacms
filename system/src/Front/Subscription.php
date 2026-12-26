@@ -24,18 +24,18 @@ final class Subscription
     /**
      * POST from the element: saves or renews an unconfirmed address and sends the link.
      *
-     * @return string result for the element's message (ok | error | limit)
+     * @return string result for the element's message (ok | error | expired | limit | captcha)
      */
     public function subscribe(): string
     {
         $r = $this->app->request;
         $antispam = new Antispam($this->app->db(), $this->app->settings());
-        $reason = $antispam->verify($r, 'subscribe');
+        $reason = $antispam->reason($r, 'subscribe');
         if ($reason === 'robot') {
             return 'ok';
         }
         if ($reason !== null) {
-            return 'error';
+            return $reason === 'expired' ? 'expired' : 'error'; // an old page is not a wrong address
         }
         $visitor = Antispam::limitKey($r, $this->app->settings());
         if ($antispam->count($visitor, 'subscribe', 0, 10) >= self::LIMIT) {
