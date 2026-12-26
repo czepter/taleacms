@@ -289,6 +289,7 @@ if (PROVIDER === 'turnstile') {
     check(await signups.nth(1).locator('input[type=email]').inputValue() === 'second-news@example.org', 'the second sign-up did not get its address back');
     const filled = await page.locator('form.tl-newsletter input[type=email]').evaluateAll((els) => els.filter((e) => e.value !== '').length);
     check(filled === 1, `${filled} sign-ups were filled in`);
+    check(await page.locator('.tl-newsletter-notice').count() === 1 && await signups.nth(1).locator('.tl-newsletter-notice').count() === 1, 'the message is not at the second sign-up only');
   });
 
   // 10c. A booking refused by the server: service, person, day and time come back with the contact.

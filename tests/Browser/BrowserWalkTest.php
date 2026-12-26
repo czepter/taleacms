@@ -590,6 +590,9 @@ final class BrowserWalkTest extends TestCase
                 $this->assertEmpty($saved['errors'] ?? null, $slug . ': ' . json_encode($saved['errors'] ?? null));
             };
             $publish('signup-one', [['type' => 'newsletter_signup']]);
+            // three sign-ups and a contact form: above and below the form, and one in the footer
+            $publish('signup-many', [['type' => 'newsletter_signup'], ['type' => 'form', 'content' => ['name' => 'Contact', 'fields' => [['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true]]]], ['type' => 'newsletter_signup']]);
+            $site->mcpResult('save_build', ['part' => 'footer', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'tag' => 'footer', 'children' => [['type' => 'newsletter_signup']]]]]]);
             $site->clearPageCache();
             $this->assertStringContainsString('data-wait="4"', $site->client()->get('/signup-one')->body, 'the product’s four seconds');
 
@@ -599,7 +602,7 @@ final class BrowserWalkTest extends TestCase
             $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
             $this->assertSame(0, proc_close($process), $output);
             $count = fn (string $email): int => (int) $site->value('SELECT COUNT(*) FROM tl_subscribers WHERE email = ?', [$email]);
-            $this->assertSame([1, 1, 0], [$count('quick@example.org'), $count('again@example.org'), $count('nojs@example.org')], 'one sign-up each, none without the wait');
+            $this->assertSame([1, 1, 0, 1], [$count('quick@example.org'), $count('again@example.org'), $count('nojs@example.org'), $count('footer@example.org')], 'one sign-up each, none without the wait');
             $log = $site->path('storage/log/errors.log');
             $this->assertSame('', is_file($log) ? (string) file_get_contents($log) : '', 'application error log');
         } finally {

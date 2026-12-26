@@ -277,9 +277,10 @@ final class Endpoints
         if ($request->isPost() && !$subscriptionLink) {
             $back = $request->post('back');
             $back = preg_match('~^/[^\s\\\\?#]*$~', $back) && !str_starts_with($back, '//') ? $back : $this->app->url('');
-            $anchor = preg_match('/^[a-z0-9-]{1,60}$/', $request->post('anchor')) ? '#' . $request->post('anchor') : '';
+            // the sign-up that was sent (its anchor): its answer shows there only, not at the other sign-ups of the page (Builder\Elements\Newsletter)
+            $anchor = preg_match('/^[a-z0-9-]{1,60}$/', $request->post('anchor')) ? $request->post('anchor') : '';
 
-            return Response::redirect($back . '?subscription=' . $subscription->subscribe() . $anchor, 303);
+            return Response::redirect($back . '?subscription=' . $subscription->subscribe() . ($anchor !== '' ? '&signup=' . $anchor . '#' . $anchor : ''), 303);
         }
         [$heading, $content] = $subscription->link();
 

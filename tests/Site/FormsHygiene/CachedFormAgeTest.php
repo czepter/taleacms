@@ -126,7 +126,7 @@ final class CachedFormAgeTest extends SiteTestCase
         $old = new Response($page->status, $this->drawnEarlier($page->body, 5 * 3600), $page->redirect, $page->headers);
         $back = $this->subscribe($old, 'late-news@example.org');
         $this->assertStringContainsString('subscription=expired', $back);
-        $this->assertStringContainsString('The form has expired. Reload the page and try again.', $site->client()->get('/aged?subscription=expired')->body);
+        $this->assertStringContainsString('The form has expired. Reload the page and try again.', $site->client()->get((string) preg_replace('/^https?:\/\/[^\/]+|#.*$/', '', $back))->body, 'at the sign-up that was sent');
     }
 
     /** The contact form and the newsletter of the page both go through on the first try. $cache: 'talea' from the cache, '' drawn anew. */

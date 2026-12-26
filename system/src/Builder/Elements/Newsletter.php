@@ -45,7 +45,10 @@ final class Newsletter extends Element
         $o = $p['content'];
         $r = $k->app->request;
         $id = 'nl-' . $p['id'];
-        $result = $r->get('subscription');
+        // anchor for the return after sending: the element id (anchor or style), otherwise its own
+        $anchor = preg_match('/ id="([^"]*)"/', $a, $m) ? $m[1] : $id;
+        // the answer belongs to the sign-up that was sent (Front\Endpoints names its anchor), not to every sign-up of the page
+        $result = $r->get('signup') === $anchor ? $r->get('subscription') : '';
         $message = match ($result) {
             'ok' => t('Thank you! We have sent you an e-mail with a link – click it to confirm your subscription.'),
             'error' => t('Please check the e-mail address.'),
@@ -57,8 +60,6 @@ final class Newsletter extends Element
             default => '',
         };
         $antispam = new Antispam($k->app->db(), $k->app->settings());
-        // anchor for the return after sending: the element id (anchor or style), otherwise its own
-        $anchor = preg_match('/ id="([^"]*)"/', $a, $m) ? $m[1] : $id;
         if ($anchor === $id) {
             $a = ' id="' . e($id) . '"' . $a;
         }

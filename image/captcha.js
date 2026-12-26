@@ -278,8 +278,8 @@
 		function keyOf(form) { var k = keys.get(form) || ''; return k && count[k] === 1 ? k : ''; }
 		function refused(key) {
 			var kind = key.split(':')[0], id = key.slice(kind.length + 1);
-			// a sign-up comes back to its own anchor (Front\Endpoints): only that one form was sent
-			if (kind === 'newsletter') { return REFUSED.indexOf(query.get('subscription') || '') !== -1 && location.hash === '#' + id; }
+			// a sign-up comes back naming its own anchor (Front\Endpoints, signup): only that one form was sent; a wrong address comes back to be corrected
+			if (kind === 'newsletter') { return REFUSED.concat('error').indexOf(query.get('subscription') || '') !== -1 && query.get('signup') === id; }
 			return query.get(kind) === id && REFUSED.indexOf(query.get('result') || '') !== -1;
 		}
 		function typed(el) { return el.name && !el.disabled && /^(text|email|tel|number|date|url|textarea|select-one)$/.test(el.type); }
