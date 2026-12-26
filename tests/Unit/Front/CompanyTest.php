@@ -114,6 +114,28 @@ final class CompanyTest extends TestCase
         $this->assertSame('DE', \Talea\Admin\SettingValues::sanitize($type, 'DE', false));
         $this->assertNull(\Talea\Admin\SettingValues::sanitize($type, 'Germany', false), 'a name is not a code');
         $this->assertNull(\Talea\Admin\SettingValues::sanitize($type, 'D', false), 'one letter is not a code');
-        $this->assertNull(\Talea\Admin\SettingValues::sanitize($type, 'de', false), 'lower case stays refused, as before');
+        $this->assertSame('DE', \Talea\Admin\SettingValues::sanitize($type, 'de', false), 'TALEA-161: lower case is saved in capitals');
+        $this->assertSame('AT', \Talea\Admin\SettingValues::sanitize($type, ' at ', false));
+        $this->assertNull(\Talea\Admin\SettingValues::sanitize($type, 'd', false), 'one letter stays refused in lower case too');
+        $this->assertSame('DE', \Talea\Admin\Modules\Settings::verifyValue('company_country', 'de'), 'MCP update_settings saves it in capitals too');
+        $this->assertNull(\Talea\Admin\Modules\Settings::verifyValue('company_country', 'D'), 'and refuses one letter');
+    }
+
+    /** TALEA-161: a country without street, postcode and city is no address – on the site nor in the structured data, for any country */
+    public function testACountryAloneIsNoAddress(): void
+    {
+        foreach (['DE', 'CZ', 'GB', 'US'] as $country) {
+            $settings = $this->settings(['company_country' => $country]);
+            $this->assertFalse(\Talea\Front\Company::hasAddress($settings), $country);
+            $this->assertSame([], \Talea\Front\Company::address($settings), $country . ': no address lines');
+            $node = \Talea\Front\Company::schema($settings, 'https://example.com/', fn (string $u): string => $u);
+            $this->assertArrayNotHasKey('address', $node, $country . ': no PostalAddress with only addressCountry');
+        }
+        foreach (['company_street' => 'Main Street 1', 'company_postcode' => '10115', 'company_city' => 'Berlin'] as $key => $value) {
+            $settings = $this->settings([$key => $value, 'company_country' => 'DE']);
+            $this->assertSame([$value, 'DE'], \Talea\Front\Company::address($settings), $key . ' with the country: shown as before');
+            $node = \Talea\Front\Company::schema($settings, 'https://example.com/', fn (string $u): string => $u);
+            $this->assertSame('DE', $node['address']['addressCountry'] ?? null, $key . ' with the country in the structured data');
+        }
     }
 }

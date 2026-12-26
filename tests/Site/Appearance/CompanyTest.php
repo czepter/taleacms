@@ -143,4 +143,32 @@ final class CompanyTest extends SiteTestCase
 
         $this->adminPost('/admin.php?module=settings&action=save', $this->company('Mon-Fri 8-17'), '/admin.php?module=business');
     }
+
+    /** TALEA-161: a lower-case country is saved in capitals (admin and MCP), one letter stays refused; a country alone is no address */
+    #[Depends('testTheCountryCanBeClearedAndACzechOneIsKeptAndShown')]
+    public function testALowerCaseCountryIsSavedInCapitalsAndAloneIsNoAddress(): void
+    {
+        $this->adminPost('/admin.php?module=settings&action=save', ['company_country' => 'de'] + $this->company('Mon-Fri 8-17'), '/admin.php?module=business');
+        $this->assertSame('DE', $this->site()->settingValue('company_country'), 'the form saves "de" as DE');
+        $this->adminPost('/admin.php?module=settings&action=save', ['company_country' => 'D'] + $this->company('Mon-Fri 8-17'), '/admin.php?module=business');
+        $this->assertSame('DE', $this->site()->settingValue('company_country'), '"D" is refused, the stored value stays');
+
+        $this->site()->mcpResult('update_settings', ['settings' => ['company_country' => 'at']]);
+        $this->assertSame('AT', $this->site()->settingValue('company_country'), 'update_settings saves "at" as AT');
+        $refused = $this->site()->mcpText('update_settings', ['settings' => ['company_country' => 'D']]);
+        $this->assertStringContainsString('company_country', $refused, 'update_settings names the refused value');
+        $this->assertSame('AT', $this->site()->settingValue('company_country'));
+
+        // street, postcode and city empty: no address on the contact page and no PostalAddress, only the country left
+        $this->adminPost('/admin.php?module=settings&action=save', ['company_street' => '', 'company_postcode' => '', 'company_city' => '', 'company_country' => 'DE'] + $this->company('Mon-Fri 8-17'), '/admin.php?module=business');
+        $this->site()->clearPageCache();
+        $home = $this->site()->client()->get('/')->body;
+        $this->assertStringNotContainsString('PostalAddress', $home, 'no PostalAddress with only the country');
+        $this->assertStringNotContainsString('addressCountry', $home);
+        $this->assertDoesNotMatchRegularExpression('~>DE<~', $this->site()->client()->get('/contact')->body, 'no address of only the country on the contact page');
+
+        $this->adminPost('/admin.php?module=settings&action=save', $this->company('Mon-Fri 8-17'), '/admin.php?module=business');
+        $this->site()->clearPageCache();
+        $this->assertStringContainsString('"addressCountry":"GB"', $this->site()->client()->get('/')->body, 'with a street the country is shown as before');
+    }
 }

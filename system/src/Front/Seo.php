@@ -695,9 +695,10 @@ final class Seo
                 $chart[] = ['@id' => $this->app->request->origin() . $this->app->url(ltrim($this->app->request->path(), '/')) . '#data-' . ($i + 1)] + $rendered;
             }
             if (!empty($meta['item'])) {
-                // a collection item page: its schema.org type from the collection (service, person, product, event, question)
+                // a collection item page: its schema.org type from the collection (service, person, product, event, question); a job's place takes
+                // the company's country also when the company itself has no address to show (Company::hasAddress)
                 $node = \Talea\Builder\CollectionSchema::forItem($meta['item']['collection'], $meta['item']['item'], $this->app->request->origin() . $this->app->url(ltrim($this->app->request->path(), '/')),
-                    (string) ($meta['description'] ?? ''), (string) ($meta['image'] ?? ''), (string) $issuer['@id'], $issuer, (bool) ($meta['item']['form'] ?? false), \Talea\Core\Language::defaults($this->app->settings())); // the whole company node: the hiring organization of a job posting (2.11); a page with a form is a direct application
+                    (string) ($meta['description'] ?? ''), (string) ($meta['image'] ?? ''), (string) $issuer['@id'], $issuer + ['address' => ['addressCountry' => $this->app->settings()->get('company_country')]], (bool) ($meta['item']['form'] ?? false), \Talea\Core\Language::defaults($this->app->settings())); // the whole company node: the hiring organization of a job posting (2.11); a page with a form is a direct application
                 if ($node !== null) {
                     $chart[] = $node;
                 }
