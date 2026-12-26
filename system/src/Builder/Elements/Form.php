@@ -502,7 +502,7 @@ final class Form extends Element
         $canSave = $forLink && !empty($o['link_save']);
         $html = match (true) {
             $result === 'saved' && $canSave => '<p class="tl-form-note" role="status">' . e(t('Your draft is saved. You can come back with the same link and send it when it is ready.')) . '</p>',
-            $result !== '' => '<p class="tl-form-error" role="alert" tabindex="-1">' . e(self::messages($result)) . '</p>', // tabindex: image/web.js puts the focus on it
+            $result !== '' => '<p class="tl-form-error" role="alert" tabindex="-1">' . e(self::messages($result)) . '</p>', // tabindex: image/answer.js puts the focus on it
             // only the person's own saved draft is announced; the site's suggestion (prefill by "site") comes without a note
             $filled !== [] && $k->prefillBy === 'person' => '<p class="tl-form-note">' . e(t('Your saved draft is filled in. Change what you like and send it when it is ready.')) . '</p>',
             default => '',

@@ -453,6 +453,7 @@ final class Seo
         // phone number, an e-mail address or a WhatsApp link only when the tag names the endpoint in data-conversion
         $clicks = !empty($meta['vitals']) ? ' data-conversion="' . e($this->app->url('conversion')) . '"' : '';
         $h[] = '<script src="' . e($this->app->url('image/web.js')) . '?v=' . $version . '" defer blocking="render"' . self::scriptTextsAttribute(self::SCRIPT_TEXTS) . $clicks . '></script>';
+        $h[] = '<script src="' . e($this->app->url('image/answer.js')) . '?v=' . $version . '" defer blocking="render"></script>'; // kept with web.js (Front\PageFrame)
         // the bot protection of forms (a CAPTCHA widget that loads when its form comes near and holds a send until its token is there; what a
         // refused send brings back): a script of its own, kept by Front\PageFrame only on a page with a signed form or a widget
         // TALEA_CAPTCHA_SCRIPT: a local test site's stand-in for the provider's script (tests/Fixtures/captcha), read by captcha.js from its own tag only

@@ -70,7 +70,7 @@ final class SecurityReleaseTest extends TestCase
         $frontScripts = ['image/web.js' => (string) file_get_contents(TALEA_ROOT . '/image/web.js'), 'image/vitals.js' => (string) file_get_contents(TALEA_ROOT . '/image/vitals.js'),
             'image/forms.js' => (string) file_get_contents(TALEA_ROOT . '/image/forms.js'), 'image/lists.js' => (string) file_get_contents(TALEA_ROOT . '/image/lists.js'), 'image/reservation.js' => (string) file_get_contents(TALEA_ROOT . '/image/reservation.js'),
             'image/captcha.js' => (string) file_get_contents(TALEA_ROOT . '/image/captcha.js'),
-            'image/language.js' => (string) file_get_contents(TALEA_ROOT . '/image/language.js')];
+            'image/answer.js' => (string) file_get_contents(TALEA_ROOT . '/image/answer.js'), 'image/language.js' => (string) file_get_contents(TALEA_ROOT . '/image/language.js')];
         foreach (glob(TALEA_SYSTEM . '/views/front/*.php') ?: [] as $frontView) {
             preg_match_all('#<script>(.*?)</script>#s', (string) file_get_contents($frontView), $inlineScripts);
             $frontScripts['views/front/' . basename($frontView)] = implode("\n", $inlineScripts[1]);

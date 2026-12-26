@@ -168,7 +168,7 @@ final class Booking extends Element
         if (!$k->editor) {
             $k->withoutCache = true; // the free times change with every booking
         }
-        $html = $result !== '' ? '<p class="tl-booking-error" role="alert" tabindex="-1">' . e(self::messages($result)) . '</p>' : ''; // tabindex: image/web.js puts the focus on it
+        $html = $result !== '' ? '<p class="tl-booking-error" role="alert" tabindex="-1">' . e(self::messages($result)) . '</p>' : ''; // tabindex: image/answer.js puts the focus on it
         $name = 'r-' . $p['id'];
 
         // 1. the service – a single one is plain text (or, slim, less or nothing), there is nothing to choose

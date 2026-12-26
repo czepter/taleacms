@@ -80,6 +80,8 @@ builder, collections, forms, bookings and a connection to language models (MCP).
   site: `@layer tokens, shared, template, builder, classes, elements;` (`DesignSystem::LAYERS`): write into `template`, never unlayered,
   never `!important`.
 - Dark mode: `<html data-dark>` by the setting `dark_mode`; CSS `@media (prefers-color-scheme: dark) { :root[data-dark] { … } }`.
+- The answer to a sent form (`?result=`, `?subscription=`) is brought into view below a sticky header and a refusal takes the focus by
+  `image/answer.js`, which also sets `--tl-sticky-top` for `scroll-padding-top`; `PageFrame` keeps it on the same pages as `image/web.js`.
 - Shared interactive pieces (gallery, photo viewer, video, outline, share, FAQ, edit-in-place) have style and script in
   `image/web.css` / `image/web.js` (added by `Seo::head()`); rules are in `:where()` so that a template overrides them. Sliders (carousel, gallery slideshow; arrows, dots, the carousel's optional
   automatic change with its pause button, fade) have `image/slider.js`, kept by `PageFrame` only on a page with `data-carousel` / `data-slideshow`; its texts are `Seo::SLIDER_SCRIPT_TEXTS`. Collection lists

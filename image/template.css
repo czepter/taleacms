@@ -34,7 +34,7 @@
 	:root[data-dark][data-theme="dark"] { color-scheme: dark; }
 	:root[data-dark][data-theme="light"] { color-scheme: light; }
 	*, *::before, *::after { box-sizing: border-box; }
-	html { -webkit-text-size-adjust: 100%; scroll-padding-top: max(5rem, calc(var(--tl-sticky-top, 0px) + 1rem)); } /* --tl-sticky-top: the height of a sticky header (image/web.js) */
+	html { -webkit-text-size-adjust: 100%; scroll-padding-top: max(5rem, calc(var(--tl-sticky-top, 0px) + 1rem)); } /* --tl-sticky-top: the height of a sticky header (image/answer.js) */
 	body { margin: 0; background: var(--base); color: var(--text); font: var(--step-0) / 1.6 var(--font); text-rendering: optimizeLegibility; }
 	h1, h2, h3, h4 { margin: 0 0 0.5em; font-family: var(--font-heading); line-height: 1.15; letter-spacing: -0.015em; text-wrap: balance; }
 	h1 { font-size: var(--step-3); }
