@@ -114,4 +114,39 @@ final class FormLegibilityTest extends TestCase
         }
         $this->assertSame([], $weak, 'the outline of a field needs 3 : 1');
     }
+
+    /**
+     * A field in error shows it by more than its colour: a ring of 2 px (border plus a box-shadow of the same colour, so nothing moves)
+     * of 3 : 1 against the field and the page or surface around it, in every look, light and dark.
+     */
+    public function testFieldErrorsShowByMoreThanColour(): void
+    {
+        $form = \Talea\Builder\Elements\Form::baseCss();
+        $rules = [
+            'form, marked by the server' => [$form, '.tl-field [aria-invalid="true"]'],
+            'form, left wrong' => [$form, '.tl-field :is(input, select, textarea):user-invalid:not([type="checkbox"]):not([type="radio"])'],
+            'booking, left wrong' => [\Talea\Builder\Elements\Booking::baseCss(), '.tl-booking .tl-field :is(input, select, textarea):user-invalid:not([type="checkbox"]):not([type="radio"])'],
+            'newsletter, left wrong' => [\Talea\Builder\Elements\Newsletter::baseCss(), '.tl-newsletter input[type="email"]:user-invalid'],
+            'reservation, marked by the server' => [\Talea\Builder\Elements\Reservation::baseCss(), '.tl-reservation .tl-field :is(input, textarea)[aria-invalid="true"]:not([type="checkbox"]):not([type="radio"])'],
+        ];
+        $weak = [];
+        foreach ($rules as $what => [$css, $selector]) {
+            $color = CssColor::declaration($css, $selector, 'border-color');
+            $this->assertNotSame('', $color, $what . ': a border colour');
+            $this->assertSame('0 0 0 1px ' . $color, CssColor::declaration($css, $selector, 'box-shadow'), $what . ': a second pixel in the same colour, outside the box');
+            $this->assertSame('', CssColor::declaration($css, $selector, 'border-width') . CssColor::declaration($css, $selector, 'border'), $what . ': the border keeps its width, so nothing moves');
+            foreach (CssColor::designSystems() as $name => $ds) {
+                foreach ([false, true] as $dark) {
+                    $t = CssColor::tokens($ds, $dark);
+                    foreach (['background', 'surface'] as $around) {
+                        $ratio = CssColor::contrast(CssColor::resolve($color, $t), CssColor::resolve('var(--tl-color-' . $around . ')', $t));
+                        if ($ratio < 3) {
+                            $weak[] = sprintf('%s on %s, %s %s: %.2f', $what, $around, $name, $dark ? 'dark' : 'light', $ratio);
+                        }
+                    }
+                }
+            }
+        }
+        $this->assertSame([], $weak, 'the error ring of a field needs 3 : 1');
+    }
 }
