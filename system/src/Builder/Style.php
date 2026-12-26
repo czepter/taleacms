@@ -564,6 +564,25 @@ final class Style
     }
 
     /**
+     * Whether a box paints a surface that the section's text colour was not chosen for: its forms then take back none of it.
+     * A gradient or custom background without a background colour, or one that hides the colour below.
+     * Over a photo the gradient is only a layer: what shows there is not known.
+     *
+     * @param array<string, string> $properties
+     */
+    private static function coversSection(array $properties, string $own): bool
+    {
+        $gradient = self::value('gradient', (string) ($properties['gradient'] ?? ''));
+        $paints = static fn (string $name): bool => preg_match('/(?<![a-z-])' . $name . '\s*:(?!\s*(?:none|transparent)\b)/i', $own) === 1;
+        if (!isset($properties['background'])) {
+            return ($gradient !== null && !isset($properties['background_image'])) || $paints('background(?:-color|-image)?');
+        }
+
+        // the two page-like gradients are opaque; the others let the colour through or are as strong as it
+        return ($gradient !== null && str_contains($gradient, 'var(--tl-color-background)')) || $paints('background(?:-color)?');
+    }
+
+    /**
      * CSS for a selector from the style: base, :hover, then breakpoints (from larger to smaller, so that the smaller wins).
      * A state's own declarations (STATE_CSS) follow its properties in the same rule, as $customCss does in the base.
      *
@@ -572,7 +591,7 @@ final class Style
     public static function css(string $selector, array $style, string $customCss = '', string $base = ''): string
     {
         $css = '';
-        $declarations = function (array $properties, string $state = 'base') use ($base): string {
+        $declarations = function (array $properties, string $state = 'base', string $own = '') use ($base, $style): string {
             $rows = [];
             $image = null;
             $focal = null;
@@ -678,9 +697,13 @@ final class Style
                 $rows[] = 'animation-range: ' . implode(', ', array_map(fn (string $a): string => self::KEYFRAMES[$a][1], $animations));
             }
 
+            if ($state !== 'hover' && $state !== 'active' && self::coversSection($properties + array_intersect_key($style['base'] ?? [], ['background' => 1]), $own)) {
+                array_push($rows, ...self::formColours('surface', '', null));
+            }
+
             return $rows === [] ? '' : implode('; ', $rows) . ';';
         };
-        $base = $declarations($style['base'] ?? []) . ($customCss !== '' ? ' ' . $customCss : '');
+        $base = $declarations($style['base'] ?? [], 'base', $customCss) . ($customCss !== '' ? ' ' . $customCss : '');
         if (trim($base) !== '') {
             $css .= $selector . ' { ' . trim($base) . " }\n";
         }
@@ -691,8 +714,11 @@ final class Style
                 . $selector . ':is(:hover, :focus-visible) { ' . $effect . " }\n";
         }
         // cleaned again here: a class stored earlier may hold what is no longer accepted
-        $inState = fn (string $state): string => trim($declarations($style[$state] ?? [], $state) . ' '
-            . (is_string($style[self::STATE_CSS][$state] ?? null) ? self::stateCss($style[self::STATE_CSS][$state]) : ''));
+        $inState = function (string $state) use ($declarations, $style): string {
+            $own = is_string($style[self::STATE_CSS][$state] ?? null) ? self::stateCss($style[self::STATE_CSS][$state]) : '';
+
+            return trim($declarations($style[$state] ?? [], $state, $own) . ' ' . $own);
+        };
         if (($hover = $inState('hover')) !== '') {
             $css .= $selector . ':is(:hover, :focus-visible) { ' . $hover . " }\n";
         }

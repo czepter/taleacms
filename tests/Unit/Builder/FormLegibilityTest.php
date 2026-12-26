@@ -406,4 +406,35 @@ final class FormLegibilityTest extends TestCase
         $this->assertSame('3px solid var(--tl-on, var(--tl-color-primary, #1a56db))', CssColor::declaration(\Talea\Builder\Elements\Reservation::baseCss(), '.tl-reservation-chip:has(:focus-visible), .tl-reservation-stepper button:focus-visible', 'outline'));
         $this->assertSame('var(--tl-button-ring, none)', CssColor::declaration(\Talea\Builder\Elements\Newsletter::baseCss(), '.tl-newsletter button', 'box-shadow'));
     }
+
+    /** A box inside a coloured section that paints a surface of its own hands its forms no colour of the section. */
+    public function testAnOwnSurfaceTakesTheSectionsColoursBack(): void
+    {
+        $css = static fn (array $base, string $own = ''): string => \Talea\Builder\Style::css('#s', ['base' => $base], $own);
+        $soft = 'linear-gradient(180deg, var(--tl-color-primary-soft), var(--tl-color-background))';
+        $strong = 'linear-gradient(135deg, var(--tl-color-primary), var(--tl-color-secondary))';
+        $glow = 'radial-gradient(circle at 25% 15%, var(--tl-color-primary-soft), transparent 60%)';
+        $reset = '--tl-on: initial';
+
+        foreach ([$soft, $strong, $glow] as $gradient) {
+            $this->assertStringContainsString($reset, $css(['gradient' => $gradient]), $gradient);
+        }
+        foreach (['background: #ffffff;', 'background-color: white;', 'background-image: linear-gradient(white, white);'] as $own) {
+            $this->assertStringContainsString($reset, $css([], $own), $own);
+        }
+        // a surface laid over the section's own colour
+        $this->assertStringContainsString($reset, $css(['background' => 'primary', 'gradient' => $soft]));
+        $this->assertStringContainsString($reset, $css(['background' => 'primary'], 'background: white;'));
+        $this->assertStringNotContainsString($reset, $css(['background_image' => '/media/a.jpg', 'gradient' => $strong]));
+        // the colour still shows: the pair stays
+        $this->assertStringNotContainsString($reset, \Talea\Builder\Style::css('#s', ['base' => ['background' => 'primary'], 'mobile' => ['gradient' => $strong]]));
+        foreach ([$strong, $glow] as $gradient) {
+            $this->assertStringNotContainsString($reset, $css(['background' => 'primary', 'gradient' => $gradient]), $gradient);
+        }
+        $this->assertStringNotContainsString($reset, $css(['background' => 'primary'], 'background-image: linear-gradient(transparent, black);'));
+        foreach (['background: transparent;', 'background: none;', 'background-position: center;', 'color: red;'] as $own) {
+            $this->assertStringNotContainsString($reset, $css([], $own), $own);
+        }
+        $this->assertStringContainsString($reset, \Talea\Builder\Style::css('.card', ['mobile' => ['gradient' => $soft]]));
+    }
 }
