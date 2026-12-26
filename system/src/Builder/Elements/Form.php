@@ -313,7 +313,7 @@ final class Form extends Element
 .tl-form, .tl-form-done { scroll-margin-top: 6rem; }
 .tl-field { display: grid; gap: var(--tl-space-2xs); margin: 0; }
 .tl-field > label { font-weight: 600; }
-.tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-field select, .tl-field textarea { box-sizing: border-box; width: 100%; padding: 0.7em 0.9em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
+.tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-field select, .tl-field textarea { box-sizing: border-box; width: 100%; padding: 0.7em 0.9em; border: 1px solid color-mix(in oklab, var(--tl-color-text) 60%, var(--tl-color-background)); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
 .tl-field textarea { min-height: 8em; resize: vertical; }
 .tl-field :focus-visible { outline: 2px solid var(--tl-color-primary); outline-offset: 1px; }
 .tl-field-consent label { display: flex; gap: var(--tl-space-xs); align-items: flex-start; }

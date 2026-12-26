@@ -76,7 +76,7 @@ final class Booking extends Element
 .tl-booking-step:disabled, .tl-booking [type="submit"]:disabled { opacity: .55; cursor: not-allowed; }
 .tl-booking .tl-field { display: grid; gap: var(--tl-space-2xs); margin: 0; }
 .tl-booking .tl-field > label { font-weight: 600; }
-.tl-booking .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-booking .tl-field select, .tl-booking .tl-field textarea { box-sizing: border-box; width: 100%; padding: 0.7em 0.9em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
+.tl-booking .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-booking .tl-field select, .tl-booking .tl-field textarea { box-sizing: border-box; width: 100%; padding: 0.7em 0.9em; border: 1px solid color-mix(in oklab, var(--tl-color-text) 60%, var(--tl-color-background)); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
 .tl-booking .tl-field-consent label { display: flex; gap: var(--tl-space-xs); align-items: flex-start; font-weight: 400; }
 .tl-booking .tl-field-consent input { margin-block-start: 0.3em; accent-color: var(--tl-color-primary); }
 .tl-booking .tl-required { color: var(--tl-color-primary); }

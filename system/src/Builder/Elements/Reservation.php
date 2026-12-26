@@ -60,7 +60,7 @@ final class Reservation extends Element
 .tl-reservation-chip small { font-size: var(--tl-step--1, 0.85em); }
 .tl-reservation-suggested { border-color: var(--tl-color-primary, #1a56db); border-width: 2px; }
 .tl-reservation-days { align-items: stretch; }
-.tl-reservation-date { box-sizing: border-box; min-block-size: 2.75rem; padding: 0.4em 0.7em; border: 1px solid var(--tl-color-line, #c9c9c9); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: inherit; font: inherit; }
+.tl-reservation-date { box-sizing: border-box; min-block-size: 2.75rem; padding: 0.4em 0.7em; border: 1px solid color-mix(in oklab, var(--tl-color-text, #1a1a1a) 60%, var(--tl-color-background, #fff)); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: inherit; font: inherit; }
 .tl-reservation-group { display: grid; gap: var(--tl-space-3xs, 0.35rem); }
 .tl-reservation-group-title { margin: 0; color: var(--tl-color-muted, #595959); font-size: var(--tl-step--1, 0.85em); font-weight: 600; }
 .tl-reservation-times { display: grid; gap: var(--tl-space-xs, 0.75rem); min-block-size: 2.75rem; }
@@ -73,7 +73,7 @@ final class Reservation extends Element
 .tl-reservation-request { margin: 0; padding: var(--tl-space-xs, 0.75rem); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-primary-soft, #e8effc); color: var(--tl-color-text, #1a1a1a); }
 .tl-reservation .tl-field { display: grid; gap: var(--tl-space-2xs, 0.5rem); margin: 0; }
 .tl-reservation .tl-field > label { font-weight: 600; }
-.tl-reservation .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-reservation .tl-field textarea, .tl-reservation-stepper input { box-sizing: border-box; inline-size: 100%; min-block-size: 2.75rem; padding: 0.6em 0.9em; border: 1px solid var(--tl-color-line, #c9c9c9); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: var(--tl-color-text, #1a1a1a); font: inherit; }
+.tl-reservation .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-reservation .tl-field textarea, .tl-reservation-stepper input { box-sizing: border-box; inline-size: 100%; min-block-size: 2.75rem; padding: 0.6em 0.9em; border: 1px solid color-mix(in oklab, var(--tl-color-text, #1a1a1a) 60%, var(--tl-color-background, #fff)); border-radius: var(--tl-radius, 0.5rem); background: var(--tl-color-background, #fff); color: var(--tl-color-text, #1a1a1a); font: inherit; }
 .tl-reservation .tl-field input:focus-visible, .tl-reservation .tl-field textarea:focus-visible, .tl-reservation-stepper input:focus-visible, .tl-reservation-date:focus-visible, .tl-reservation summary:focus-visible { outline: 3px solid var(--tl-color-primary, #1a56db); outline-offset: 2px; }
 .tl-reservation .tl-field input[aria-invalid="true"], .tl-reservation .tl-field textarea[aria-invalid="true"] { border-color: #b3261e; }
 .tl-reservation .tl-required { color: var(--tl-color-primary, #1a56db); }

@@ -81,15 +81,15 @@ final class CssColor
             }
             throw new \InvalidArgumentException('Unknown token ' . $m[1]);
         }
-        if (preg_match('/^color-mix\(in oklch,(.*)\)$/s', $value, $m)) {
-            [$a, $b] = self::splitTop($m[1]);
+        if (preg_match('/^color-mix\(in (oklch|oklab),(.*)\)$/s', $value, $m)) {
+            [$a, $b] = self::splitTop($m[2]);
             [$colorA, $pa] = self::weighted($a);
             [$colorB, $pb] = self::weighted($b);
             $pa ??= $pb !== null ? 100 - $pb : 50;
             $pb ??= 100 - $pa;
             $sum = $pa + $pb;
 
-            return self::mix(self::resolve($colorA, $tokens), self::resolve($colorB, $tokens), $pb / $sum, min(1.0, $sum / 100));
+            return self::mix(self::resolve($colorA, $tokens), self::resolve($colorB, $tokens), $pb / $sum, min(1.0, $sum / 100), $m[1] === 'oklab');
         }
         throw new \InvalidArgumentException('Cannot resolve ' . $value);
     }
@@ -180,18 +180,24 @@ final class CssColor
 
     /**
      * color-mix in OKLCh (CSS Color 5): premultiplied alpha, the shorter hue arc, a hue without chroma is missing and takes the other one's;
-     * the result is clipped into sRGB as the browser paints it.
+     * in OKLab the straight line between the two. The result is clipped into sRGB as the browser paints it.
      *
      * @param array{0: float, 1: float, 2: float, 3: float} $a @param array{0: float, 1: float, 2: float, 3: float} $b
      * @return array{0: float, 1: float, 2: float, 3: float}
      */
-    private static function mix(array $a, array $b, float $t, float $alphaScale): array
+    private static function mix(array $a, array $b, float $t, float $alphaScale, bool $lab = false): array
     {
+        $alpha = $a[3] * (1 - $t) + $b[3] * $t;
+        if ($lab) {
+            [$pa, $pb] = [self::toOklab($a), self::toOklab($b)];
+            $at = fn (int $i): float => $alpha > 0 ? ($pa[$i] * $a[3] * (1 - $t) + $pb[$i] * $b[3] * $t) / $alpha : 0.0;
+
+            return [...self::fromOklab($at(0), $at(1), $at(2)), $alpha * $alphaScale];
+        }
         [$la, $ca, $ha] = self::toOklch($a);
         [$lb, $cb, $hb] = self::toOklch($b);
         $ha ??= $hb ?? 0.0;
         $hb ??= $ha;
-        $alpha = $a[3] * (1 - $t) + $b[3] * $t;
         $l = $alpha > 0 ? ($la * $a[3] * (1 - $t) + $lb * $b[3] * $t) / $alpha : 0.0;
         $c = $alpha > 0 ? ($ca * $a[3] * (1 - $t) + $cb * $b[3] * $t) / $alpha : 0.0;
         $d = $hb - $ha;
@@ -209,14 +215,20 @@ final class CssColor
     /** @param array{0: float, 1: float, 2: float, 3: float} $c @return array{0: float, 1: float, 2: float|null} */
     private static function toOklch(array $c): array
     {
-        $rgb = array_map(fn (float $v): float => self::linear($v / 255), array_slice($c, 0, 3));
-        $xyz = self::times(self::RGB_XYZ, $rgb);
-        $lms = array_map(fn (float $v): float => $v < 0 ? -((-$v) ** (1 / 3)) : $v ** (1 / 3), self::times(self::XYZ_LMS, $xyz));
-        [$L, $A, $B] = self::times(self::LMS_LAB, $lms);
+        [$L, $A, $B] = self::toOklab($c);
         $chroma = sqrt($A * $A + $B * $B);
 
         // a colour this close to grey has no hue (powerless, as the browser treats it): the mix takes the other colour's
         return [$L, $chroma, $chroma < 0.02 ? null : fmod(rad2deg(atan2($B, $A)) + 360, 360)];
+    }
+
+    /** @param array{0: float, 1: float, 2: float, 3: float} $c @return list<float> L, a, b */
+    private static function toOklab(array $c): array
+    {
+        $rgb = array_map(fn (float $v): float => self::linear($v / 255), array_slice($c, 0, 3));
+        $lms = array_map(fn (float $v): float => $v < 0 ? -((-$v) ** (1 / 3)) : $v ** (1 / 3), self::times(self::XYZ_LMS, self::times(self::RGB_XYZ, $rgb)));
+
+        return self::times(self::LMS_LAB, $lms);
     }
 
     /** @return array{0: float, 1: float, 2: float} */

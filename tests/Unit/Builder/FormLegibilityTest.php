@@ -79,4 +79,39 @@ final class FormLegibilityTest extends TestCase
         }
         $this->assertSame([], $weak, 'messages of forms need 4.5 : 1');
     }
+
+    /**
+     * The outline of an input field (contact form, password page and member sign-in, newsletter, booking, table reservation) has 3 : 1
+     * against the field and against the page or a surface around it, in every look, light and dark. It comes from the text and
+     * background colours, not from the line colour, which stays faint for dividers, cards and tables.
+     */
+    public function testFieldOutlinesAreVisible(): void
+    {
+        $fields = [
+            'form' => [\Talea\Builder\Elements\Form::baseCss(), '.tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-field select, .tl-field textarea'],
+            'booking' => [\Talea\Builder\Elements\Booking::baseCss(), '.tl-booking .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-booking .tl-field select, .tl-booking .tl-field textarea'],
+            'newsletter' => [\Talea\Builder\Elements\Newsletter::baseCss(), '.tl-newsletter input[type="email"]'],
+            'reservation' => [\Talea\Builder\Elements\Reservation::baseCss(), '.tl-reservation .tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-reservation .tl-field textarea, .tl-reservation-stepper input'],
+            'reservation date' => [\Talea\Builder\Elements\Reservation::baseCss(), '.tl-reservation-date'],
+        ];
+        $weak = [];
+        foreach ($fields as $what => [$css, $selector]) {
+            $border = CssColor::declaration($css, $selector, 'border');
+            $this->assertMatchesRegularExpression('/^1px solid /', $border, $what . ': a border');
+            $this->assertStringNotContainsString('--tl-color-line', $border, $what . ': not the faint line colour');
+            $color = substr($border, strlen('1px solid '));
+            foreach (CssColor::designSystems() as $name => $ds) {
+                foreach ([false, true] as $dark) {
+                    $t = CssColor::tokens($ds, $dark);
+                    foreach (['background', 'surface'] as $around) {
+                        $ratio = CssColor::contrast(CssColor::resolve($color, $t), CssColor::resolve('var(--tl-color-' . $around . ')', $t));
+                        if ($ratio < 3) {
+                            $weak[] = sprintf('%s on %s, %s %s: %.2f', $what, $around, $name, $dark ? 'dark' : 'light', $ratio);
+                        }
+                    }
+                }
+            }
+        }
+        $this->assertSame([], $weak, 'the outline of a field needs 3 : 1');
+    }
 }
