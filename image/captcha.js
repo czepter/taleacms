@@ -35,16 +35,16 @@
 		var forms = [];
 
 		function api(c) { return window[c.provider]; }
+		// the live region is in the form from the start, empty (it takes no room then, image/web.css): a screen reader announces the text put into it later
+		function addStatus(c) {
+			c.status = document.createElement('p');
+			c.status.className = 'tl-captcha-status';
+			c.status.setAttribute('aria-live', 'polite');
+			var anchor = c.button ? c.button.parentElement : c.box;
+			(anchor && anchor !== c.form ? anchor : c.box).after(c.status);
+		}
 		function setStatus(c, text, error) {
-			if (!c.status) {
-				c.status = document.createElement('p');
-				c.status.className = 'tl-captcha-status';
-				c.status.setAttribute('aria-live', 'polite');
-				var anchor = c.button ? c.button.parentElement : c.box;
-				(anchor && anchor !== c.form ? anchor : c.box).after(c.status);
-			}
 			c.status.textContent = text;
-			c.status.hidden = text === '';
 			c.status.classList.toggle('tl-captcha-status--error', !!error);
 			if (error) { c.status.setAttribute('role', 'alert'); } else { c.status.removeAttribute('role'); }
 		}
@@ -177,6 +177,7 @@
 				submitter: null, resolve: null, timer: 0, asking: false, status: null, // the button that sends, not one that only asks for free times again (formnovalidate, GET)
 				button: form.querySelector('button[type=submit]:not([formnovalidate]):not([formmethod="get"]), input[type=submit], button:not([type])') };
 			if (!TOKEN_LIFETIME[c.provider] || !SCRIPTS[c.provider]) { return; } // another value loads nothing
+			addStatus(c);
 			forms.push(c);
 			form.addEventListener('focusin', function () { load(c); });
 			if ('IntersectionObserver' in window) {

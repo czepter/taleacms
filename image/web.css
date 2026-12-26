@@ -40,7 +40,7 @@ figure.gallery figcaption { grid-column: 1 / -1; }
 :where(form) :where(button, input)[aria-busy="true"] { cursor: progress; opacity: 0.7; }
 :where(.tl-captcha-status) { margin: var(--tl-space-xs, 0.5em) 0 0; font-size: var(--tl-step--1, 0.9em); color: var(--tl-color-muted, inherit); }
 :where(.tl-captcha-status--error) { padding: var(--tl-space-s, 0.75em); border-radius: var(--tl-radius, 4px); background: color-mix(in oklch, #c4281c 12%, var(--tl-color-background, Canvas)); color: color-mix(in oklch, #c4281c 45%, var(--tl-color-text, CanvasText)); }
-:where(.tl-captcha-status)[hidden] { display: none; }
+:where(.tl-captcha-status):empty { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* the live region waits in the form without taking room */
 
 
 /* ---------- editing a page or news item right on the site (only for signed-in users) ---------- */

@@ -125,9 +125,27 @@ if (PROVIDER === 'turnstile') {
     await page.goto(`${BASE}/captcha-form`);
     await fillContact(page);
     await past(page);
+    // the live region is in the form, empty, before the first send, and takes no room (a screen reader then announces the text put into it)
+    const region = await form(page).evaluate((f) => {
+      const status = f.querySelector('.tl-captcha-status');
+      if (!status) { return null; }
+      status.tlMarked = true;
+      const before = f.getBoundingClientRect().height;
+      const next = status.nextSibling, parent = status.parentNode;
+      status.remove();
+      const without = f.getBoundingClientRect().height;
+      parent.insertBefore(status, next);
+      return { text: status.textContent, live: status.getAttribute('aria-live'), hidden: status.hidden, display: getComputedStyle(status).display, before, without };
+    });
+    check(region !== null, 'no live region before the first send');
+    if (region) {
+      check(region.text === '' && region.live === 'polite' && !region.hidden && region.display !== 'none', `the live region before the first send: ${JSON.stringify(region)}`);
+      check(Math.abs(region.before - region.without) < 0.5, `the empty live region takes ${region.before - region.without} px`);
+    }
     const button = form(page).locator('button[type=submit]');
     await button.click();
     await page.waitForTimeout(400);
+    check(await form(page).evaluate((f) => !!(f.querySelector('.tl-captcha-status') || {}).tlMarked), 'the text went into a new element, not into the one that was there');
     check(posts.length === 0, `sent before the token (${posts.join(', ')}, ${page.url()})`);
     check(/Checking/.test(await statusText(form(page))) && !/complete the spam check/.test(await statusText(form(page))), `no "Checking …" status: "${await statusText(form(page))}"`);
     check(await statusOf(form(page)).getAttribute('aria-live') === 'polite', 'the status is no live region');
@@ -586,6 +604,14 @@ if (PROVIDER === 'turnstile') {
   });
 
   // 11c. The table reservation sends by fetch: it waits for a late token and makes one request.
+  // A check another script asks for (window.taleaCaptcha.ready, as image/reservation.js does): the page stays, and the live region with it.
+  await scenario('live region: stays in the form after a check a script asked for', { mode: 'late', delay: 1500 }, async ({ page, check }) => {
+    await page.goto(`${BASE}/captcha-form`);
+    const ok = await form(page).evaluate((f) => window.taleaCaptcha.ready(f));
+    check(ok === true, 'the check did not pass');
+    const region = await form(page).evaluate((f) => { const s = f.querySelector('.tl-captcha-status'); return s ? { hidden: s.hidden, display: getComputedStyle(s).display, text: s.textContent } : null; });
+    check(region !== null && !region.hidden && region.display !== 'none' && region.text === '', `the live region after the check: ${JSON.stringify(region)}`);
+  });
   await scenario('reservation: a late token, one request', { mode: 'late', delay: 4000 }, async ({ page, check }) => {
     const sends = [];
     page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/_reservation')) { sends.push(r.url()); } });
@@ -603,6 +629,7 @@ if (PROVIDER === 'turnstile') {
     await page.locator('.tl-reservation-done').waitFor({ timeout: 15000 });
     await page.waitForTimeout(500);
     check(sends.length === 1, `${sends.length} requests`);
+    check(await page.locator('.tl-captcha-status[hidden]').count() === 0, 'the live region was hidden after the check');
   });
 
   // 12. The script loads only when a form comes near the screen.
