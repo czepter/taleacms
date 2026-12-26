@@ -21,6 +21,8 @@ namespace Talea\Core;
  * A "connection" is the service, key, list and webhook address; its target (target()) is what an address is transferred to. When a save changes the
  * target (connectionChanged()), the marks "transferred" go, waiting additions move to the new target, and waiting removals keep the connection they
  * were queued for: their action becomes `remove:N`, the connection is kept sealed under N in the setting newsletter_previous while such a task exists.
+ * A new key for the same target is mostly a renewed key of the same account: the marks stay, waiting removals keep the old key, and one the
+ * service refuses (401, 403) goes out with today's key instead.
  */
 final class Newsletter
 {
@@ -64,6 +66,19 @@ final class Newsletter
         return self::usable($c) ? hash('sha256', $c['service'] . "\n" . ($c['service'] === 'webhook' ? $c['webhook'] : $c['list'])) : '';
     }
 
+    /**
+     * The same target with the same key (a service without a key: the same target).
+     *
+     * @param array{service: string, key: string, list: string, webhook: string} $a
+     * @param array{service: string, key: string, list: string, webhook: string} $b
+     */
+    private static function sameAccount(array $a, array $b): bool
+    {
+        $target = self::target($a);
+
+        return $target !== '' && $target === self::target($b) && (!self::SERVICES[$a['service']][1] || hash_equals((string) $a['key'], (string) $b['key']));
+    }
+
     /** @param array{service: string, key: string, list: string, webhook: string} $c */
     private static function usable(array $c): bool
     {
@@ -75,8 +90,9 @@ final class Newsletter
     }
 
     /**
-     * After the connection was saved ($before = connection() of before the save): nothing happens unless the target changed. Nothing is sent
-     * from here; what is already queued goes out with the next run of the queue.
+     * After the connection was saved ($before = connection() of before the save): nothing happens unless the target or the key changed. A new
+     * key for the same target only keeps the waiting removals with the old key. Nothing is sent from here; what is already queued goes out with
+     * the next run of the queue.
      *
      * @param array{service: string, key: string, list: string, webhook: string} $before
      */
@@ -85,7 +101,8 @@ final class Newsletter
         $settings = $app->settings();
         $after = self::connection($settings);
         [$old, $new] = [self::target($before), self::target($after)];
-        if (Demo::active() || $old === $new) {
+        $renewed = $old !== '' && $old === $new && !self::sameAccount($before, $after);
+        if (Demo::active() || ($old === $new && !$renewed)) {
             return;
         }
         $db = $app->db();
@@ -94,6 +111,12 @@ final class Newsletter
             $previous = self::previous($settings);
             if ($old !== '') {
                 self::keepRemovals($db, $previous, $before);
+            }
+            if ($renewed) {
+                self::takeBackRemovals($db, $previous, $after);
+                self::savePrevious($settings, $previous);
+
+                return;
             }
             // waiting additions go to the new target, as new rows: a run that still works with the old settings cannot mark them as done
             foreach ($db->all("SELECT queue_id, email, created_at FROM {subscription_queue} WHERE action = 'add'") as $task) {
@@ -107,7 +130,7 @@ final class Newsletter
                 if (($old !== '' ? $old : $settings->get('newsletter_last_target')) !== $new) {
                     $db->run("UPDATE {subscribers} SET sync = '', sync_error = '' WHERE sync = 'ok'");
                 }
-                self::takeBackRemovals($db, $previous, $new);
+                self::takeBackRemovals($db, $previous, $after);
             }
             self::savePrevious($settings, $previous);
         } finally {
@@ -138,14 +161,16 @@ final class Newsletter
     }
 
     /**
-     * Back to a target whose removals still wait: they are ordinary removals again, except of those who are confirmed subscribers once more.
+     * Back to a connection (target and key) whose removals still wait: they are ordinary removals again, except of those who are confirmed
+     * subscribers once more. With another key they stay `remove:N`.
      *
      * @param array<int, array{service: string, key: string, list: string, webhook: string}> $previous
+     * @param array{service: string, key: string, list: string, webhook: string} $current
      */
-    private static function takeBackRemovals(Db $db, array &$previous, string $target): void
+    private static function takeBackRemovals(Db $db, array &$previous, array $current): void
     {
         foreach ($previous as $n => $connection) {
-            if (self::target($connection) !== $target) {
+            if (!self::sameAccount($connection, $current)) {
                 continue;
             }
             $db->run('DELETE FROM {subscription_queue} WHERE action = ? AND email IN (SELECT email FROM {subscribers} WHERE status = 1)', ['remove:' . $n]);
@@ -284,18 +309,32 @@ final class Newsletter
                 continue;
             }
             $subscriber = $db->one('SELECT status, source FROM {subscribers} WHERE email = ?', [$email]);
+            $connection = $earlier ? ($previous[(int) substr($action, 7)] ?? null) : $current;
             // checked right before sending: who is not a confirmed subscriber, or has left or was erased since, is never transferred
             if ($action === 'add' && ((int) ($subscriber['status'] ?? 0) !== 1 || $withdrawn($email))) {
                 $db->delete('subscription_queue', ['queue_id' => $u['queue_id']]);
                 $db->run("UPDATE {subscribers} SET sync = '', sync_error = '' WHERE email = ?", [$email]);
                 continue;
             }
+            // an earlier key of today's target: who subscribed again since is not removed from it
+            $sameTarget = $earlier && $connection !== null && $enabled && self::target($connection) === self::target($current);
+            if ($sameTarget && (int) ($subscriber['status'] ?? 0) === 1) {
+                $db->delete('subscription_queue', ['queue_id' => $u['queue_id']]);
+                continue;
+            }
             try {
-                $connection = $earlier ? ($previous[(int) substr($action, 7)] ?? null) : $current;
                 if ($connection === null) {
                     throw new \RuntimeException('The mailing service is not set up.');
                 }
-                self::apply($s, $connection, $email, $action === 'add' ? 'add' : 'remove', (string) ($subscriber['source'] ?? ''));
+                try {
+                    self::apply($s, $connection, $email, $action === 'add' ? 'add' : 'remove', (string) ($subscriber['source'] ?? ''));
+                } catch (\RuntimeException $e) {
+                    // the old key refused (renewed and revoked): the same removal with today's key of the same target
+                    if (!$sameTarget || !in_array($e->getCode(), [401, 403], true) || self::sameAccount($connection, $current)) {
+                        throw $e;
+                    }
+                    self::apply($s, $current, $email, 'remove');
+                }
                 // only while the task is still there (not replaced by a later one meanwhile), and before it goes: nobody sees "no task and not ok"
                 if (!$earlier) {
                     $db->run("UPDATE {subscribers} SET sync = 'ok', sync_error = '' WHERE email = ? AND EXISTS (SELECT 1 FROM {subscription_queue} WHERE queue_id = ?)", [$email, $u['queue_id']]);
@@ -331,7 +370,8 @@ final class Newsletter
     }
 
     /**
-     * One add or remove in the service. A service error = RuntimeException with the code and the start of the response (without the key).
+     * One add or remove in the service. A service error = RuntimeException with the code and the start of the response (without the key); its
+     * code is the HTTP status (0 = no response).
      *
      * @param array{service: string, key: string, list: string, webhook: string} $connection
      */
@@ -368,7 +408,7 @@ final class Newsletter
             return; // removing an address the service does not know is fine
         }
         // the error text is stored with the subscriber; the admin translates 'The service did not respond.' when displaying it
-        throw new \RuntimeException($code === 0 ? 'The service did not respond.' : 'HTTP ' . $code . ($response !== '' ? ': ' . mb_substr(trim(strip_tags($response)), 0, 180) : ''));
+        throw new \RuntimeException($code === 0 ? 'The service did not respond.' : 'HTTP ' . $code . ($response !== '' ? ': ' . mb_substr(trim(strip_tags($response)), 0, 180) : ''), $code);
     }
 
     /** Mailchimp: the data center is after the dash in the key (…-us21). */
