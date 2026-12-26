@@ -22,6 +22,9 @@ final class CollectionPages
      * Collection item page (/<collection>/<item>) by the item template from the builder. In the editor the administrator
      * sees the template draft (?build=draft&editor=1), and when the collection has no items yet, a sample with field
      * labels (/<collection>/_sample).
+     *
+     * Hidden items: the administrator with the template draft and the whole-site preview see every one; a signed link of the
+     * template (target collection:…) shows its draft on visible items only.
      */
     public function showCollectionItem(string $collectionSlug, string $seo): Response
     {
@@ -36,9 +39,11 @@ final class CollectionPages
         if ($collection === null || (!$collection['detail'] && !$draft)) {
             return $this->kernel->notFound();
         }
-        $item = $db->one('SELECT * FROM {collection_items} WHERE collection_id = ? AND slug = ? AND language = ? AND deleted_at IS NULL' . ($draft ? '' : ' AND visible = TRUE'), [$collection['collection_id'], $seo, Language::siteColumn()]);
+        // every hidden item: the administrator (the builder's canvas) and the whole-site preview; a template's own link does not open them
+        $allHidden = $draft && ($this->app->auth()->isAdmin() || $this->kernel->inSitePreview());
+        $item = $db->one('SELECT * FROM {collection_items} WHERE collection_id = ? AND slug = ? AND language = ? AND deleted_at IS NULL' . ($allHidden ? '' : ' AND visible = TRUE'), [$collection['collection_id'], $seo, Language::siteColumn()]);
         // a hidden or deleted item (a person who left, 2.10): its old address leads to the chosen page instead of a 404
-        if ($item === null && !$draft && !$this->kernel->hasExactRedirect() && ($redirect = \Talea\Builder\Collections::hiddenRedirect($this->app, $collection, $seo)) !== null) {
+        if ($item === null && !$allHidden && !$this->kernel->hasExactRedirect() && ($redirect = \Talea\Builder\Collections::hiddenRedirect($this->app, $collection, $seo)) !== null) {
             return $redirect;
         }
         if ($item === null && !($draft && $seo === '_sample')) {

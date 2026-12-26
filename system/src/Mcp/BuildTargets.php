@@ -324,7 +324,9 @@ trait BuildTargets
         }
         if ($target['kind'] === 'collection') {
             $language = $r['template_language'];
-            $item = $this->app->db()->value('SELECT slug FROM {collection_items} WHERE collection_id = ? AND language = ? AND deleted_at IS NULL ORDER BY visible DESC, sort_order, item_id LIMIT 1', [$r['collection_id'], $language]);
+            // a visible, unrestricted item: the template's preview link opens no hidden one (Front\CollectionPages) and passes no member gate;
+            // the sample stands in when there is none
+            $item = $this->app->db()->value('SELECT slug FROM {collection_items} WHERE collection_id = ? AND language = ? AND visible = TRUE AND deleted_at IS NULL AND ' . \Talea\Core\Members::notGated('item', 'item_id') . ' ORDER BY sort_order, item_id LIMIT 1', [$r['collection_id'], $language]);
 
             return $this->app->request->origin() . $this->app->url(($language !== '' ? $language . '/' : '') . $r['slug'] . '/' . ($item ?? '_sample'));
         }

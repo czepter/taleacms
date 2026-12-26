@@ -344,6 +344,8 @@ final class Kernel
             ->add('ANY', '/_f/' . $token, [FormLinkPages::class, 'linkForm'])
             ->add('POST', '/_comment', [Endpoints::class, 'comment'])
             ->add('ANY', '/' . $collection . '/_compare', [CollectionPages::class, 'compareProducts'])
+            // the template's sample with the field labels (an item slug never starts with an underscore): only with the template draft
+            ->add('ANY', '/{collection:(?!news/)[a-z0-9-]{1,110}}/{item:_sample}', [CollectionPages::class, 'showCollectionItem'])
             ->add('ANY', '/{collection:(?!news/)[a-z0-9-]{1,110}}/' . $item, [CollectionPages::class, 'showCollectionItem'])
             ->add('ANY', '/{collection:(?!news/)[a-z0-9-]{1,110}}/' . $item . '/latest', [CollectionPages::class, 'latest']);
     }
@@ -764,6 +766,12 @@ final class Kernel
         if ($tried !== null && $ds !== null) {
             \Talea\Core\Look::tryOn($ds, ['header' => $tried['header'], 'footer' => $tried['footer']]);
         }
+    }
+
+    /** Is the whole-site preview on (Core\Preview target "web": the signed link or its cookie)? */
+    public function inSitePreview(): bool
+    {
+        return $this->sitePreview;
     }
 
     /** Draft instead of the published build: the builder and single previews (?build=draft), or the whole-site preview. */
