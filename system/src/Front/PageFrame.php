@@ -192,17 +192,21 @@ final class PageFrame
         }
         // elements with a display condition (date, sign-in) are assembled anew every time – the cache would show them as they
         // were at the moment of saving
+        $etag = null;
         if ($status === 200 && empty($meta['noindex']) && $this->app->request->get('preview') === '' && !($this->context?->withoutCache ?? false)) {
-            Cache::save($this->app, $html, $newsItem === null ? null : (int) $newsItem['news_id'], $this->paged);
+            $etag = Cache::save($this->app, $html, $newsItem === null ? null : (int) $newsItem['news_id'], $this->paged);
         }
 
         if ($private) {
             return new Response($html, $status, ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'private, no-store',
                 'Referrer-Policy' => 'same-origin', 'X-Robots-Tag' => 'noindex', 'Content-Security-Policy' => Kernel::PREVIEW_POLICY]);
         }
+        if ($this->gated) {
+            return new Response($html, $status, ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'private, no-store', 'X-Robots-Tag' => 'noindex']);
+        }
 
-        return $this->gated
-            ? new Response($html, $status, ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'private, no-store', 'X-Robots-Tag' => 'noindex'])
+        return $etag !== null
+            ? new Response($html, $status, ['Content-Type' => 'text/html; charset=utf-8', 'ETag' => $etag, 'Cache-Control' => 'no-cache'])
             : Response::html($html, $status);
     }
 

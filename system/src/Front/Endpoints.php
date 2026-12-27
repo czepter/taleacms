@@ -22,7 +22,11 @@ final class Endpoints
     /** The web app manifest (/manifest.webmanifest). */
     public function manifest(): Response
     {
-        return new Response(SiteIdentity::manifest($this->app->settings(), $this->app->request->basePath()), 200, ['Content-Type' => 'application/manifest+json; charset=utf-8']);
+        return Cache::conditionalResponse(
+            SiteIdentity::manifest($this->app->settings(), $this->app->request->basePath()),
+            'application/manifest+json; charset=utf-8',
+            Cache::ifNoneMatch($this->app),
+        );
     }
 
     /** /favicon.ico */
@@ -46,7 +50,7 @@ final class Endpoints
     {
         $seo = new Seo($this->app);
 
-        return new Response($seo->robotsTxt(), 200, ['Content-Type' => 'text/plain; charset=utf-8']);
+        return Cache::conditionalResponse($seo->robotsTxt(), 'text/plain; charset=utf-8', Cache::ifNoneMatch($this->app));
     }
 
     /** /sitemap.xml */
@@ -54,7 +58,7 @@ final class Endpoints
     {
         $seo = new Seo($this->app);
 
-        return new Response(Cache::text($this->app, 'sitemap', $seo->sitemapXml(...)), 200, ['Content-Type' => 'application/xml; charset=utf-8']);
+        return Cache::conditionalResponse(Cache::text($this->app, 'sitemap', $seo->sitemapXml(...)), 'application/xml; charset=utf-8', Cache::ifNoneMatch($this->app));
     }
 
     /** /feed.json, the JSON feed of news */
@@ -63,7 +67,7 @@ final class Endpoints
         $seo = new Seo($this->app);
         $json = Cache::text($this->app, 'feed.json|' . Language::siteColumn(), fn (): string => (string) json_encode($seo->jsonFeed($this->news->listPublished(1, 20, true)[0]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
-        return new Response($json, 200, ['Content-Type' => 'application/feed+json; charset=utf-8']);
+        return Cache::conditionalResponse($json, 'application/feed+json; charset=utf-8', Cache::ifNoneMatch($this->app));
     }
 
     /** /.well-known/security.txt, only with the setting security_contact */
@@ -81,7 +85,7 @@ final class Endpoints
     {
         $seo = new Seo($this->app);
 
-        return new Response(Cache::text($this->app, 'llms|' . Language::siteColumn(), $seo->llmsTxt(...)), 200, ['Content-Type' => 'text/plain; charset=utf-8']);
+        return Cache::conditionalResponse(Cache::text($this->app, 'llms|' . Language::siteColumn(), $seo->llmsTxt(...)), 'text/plain; charset=utf-8', Cache::ifNoneMatch($this->app));
     }
 
     /** The IndexNow key file /<indexnow_key>.txt; null for any other .txt */
