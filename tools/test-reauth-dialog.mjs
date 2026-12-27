@@ -27,7 +27,11 @@ async function open({ stale = false, javaScript = true, viewport = { width: 1280
   await page.fill('input[name="password"]', PASSWORD);
   if (stale) { await page.check('input[name="remember"]'); }
   await Promise.all([page.waitForNavigation(), page.press('input[name="password"]', 'Enter')]);
-  if (stale) { await context.clearCookies({ name: 'talea' }); } // the session ends, "stay signed in" brings the person back without a proof
+  if (stale) { // the session ends, "stay signed in" brings the person back without a proof
+    await page.waitForLoadState('networkidle');
+    await page.goto('about:blank'); // nothing of the old page is still on its way: a late request would start a second session and its token
+    await context.clearCookies({ name: 'talea' });
+  }
   return page;
 }
 const shot = async (page, name) => { if (SHOTS) { await page.screenshot({ path: `${SHOTS}/reauth-${name}.png` }); } };
