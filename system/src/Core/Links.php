@@ -30,15 +30,15 @@ final class Links
     public static function runInBackground(App $app): void
     {
         $s = $app->settings();
-        if (!$s->bool('link_check') || !function_exists('curl_init') || time() - $s->int('link_check_time') < 300) {
+        if (!$s->bool('link_check') || !function_exists('curl_init') || time() - $s->int('link_check_time') < 270) {
             return;
         }
-        $s->set('link_check_time', (string) time());
         $db = $app->db();
         $source = self::nextSource($app);
         if ($source === null) {
             return;
         }
+        $s->set('link_check_time', (string) time());
         [$table, $idColumn, $checkedColumn] = self::KINDS[$source['kind']];
         $db->update($table, [$checkedColumn => date('Y-m-d H:i:s')], [$idColumn => $source['id']]);
         $db->delete('broken_links', ['kind' => $source['kind'], 'target_id' => $source['id']]);
@@ -64,10 +64,12 @@ final class Links
         $db = $app->db();
         $due = '(%1$s IS NULL OR %1$s < NOW() - INTERVAL 30 DAY) ORDER BY %1$s IS NOT NULL, %1$s';
         $rows = [
-            'news' => $db->one('SELECT news_id AS id, intro, text, links_checked_at AS checked FROM {news} WHERE visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL AND ' . sprintf($due, 'links_checked_at') . ', published_at DESC LIMIT 1'),
             'page' => $db->one('SELECT page_id AS id, text, build, links_checked AS checked FROM {pages} WHERE visible = TRUE AND deleted_at IS NULL AND ' . sprintf($due, 'links_checked') . ', page_id LIMIT 1'),
             'item' => $db->one('SELECT item_id AS id, data, links_checked AS checked FROM {collection_items} WHERE visible = TRUE AND deleted_at IS NULL AND ' . sprintf($due, 'links_checked') . ', item_id LIMIT 1'),
         ];
+        if (Extensions::isEnabled($app->settings(), 'news')) {
+            $rows = ['news' => $db->one('SELECT news_id AS id, intro, text, links_checked_at AS checked FROM {news} WHERE visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL AND ' . sprintf($due, 'links_checked_at') . ', published_at DESC LIMIT 1')] + $rows;
+        }
         $kind = null;
         $row = null;
         foreach ($rows as $k => $r) {

@@ -201,6 +201,35 @@ final class GoogleBusiness
     }
 
     /**
+     * The PATCH body for gbp.hours as of $today, or null when the exceptions could not be read.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function hoursPayload(App $app, ?\DateTimeImmutable $today = null): ?array
+    {
+        $exceptions = Hours::exceptionsForPage($app->db());
+        if ($exceptions === null) {
+            return null;
+        }
+        $body = ['regularHours' => self::regularHours(Hours::week($app->settings())), 'specialHours' => self::specialHours($exceptions, $today ?? new \DateTimeImmutable('today'))];
+        if (!Hours::understood($app->settings())) {
+            unset($body['regularHours']); // unreadable is not "closed all week": the listing keeps the hours it has
+        }
+
+        return $body;
+    }
+
+    /**
+     * Fingerprint of a location's hours payload so the daily job skips queueing unchanged hours.
+     *
+     * @param array<string, mixed> $body
+     */
+    public static function hoursHash(string $location, array $body): string
+    {
+        return hash('sha256', (string) json_encode(['location' => $location, 'body' => $body], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    }
+
+    /**
      * The hours changed (Business details, an exception saved or deleted, update_settings): the profile gets them with
      * the next delivery run. One pending delivery is enough however many times the hours were saved.
      */
@@ -261,16 +290,15 @@ final class GoogleBusiness
             return ''; // disconnected or the location unset in the meantime: nothing to deliver any more
         }
         if ($action === 'gbp.hours') {
-            $exceptions = Hours::exceptionsForPage($db);
-            if ($exceptions === null) {
+            $body = self::hoursPayload($app);
+            if ($body === null) {
                 // an empty list would delete the holidays on Google: the delivery waits in the queue
                 return 'The exceptions to the opening hours could not be read; nothing was sent.';
             }
-            $body = ['regularHours' => self::regularHours(Hours::week($app->settings())), 'specialHours' => self::specialHours($exceptions, new \DateTimeImmutable('today'))];
-            if (!Hours::understood($app->settings())) {
-                unset($body['regularHours']); // unreadable is not "closed all week": the listing keeps the hours it has
-            }
             $answer = Connectors::request($app, Google::KEY, 'PATCH', self::INFORMATION_URL . (string) substr($location, (int) strpos($location, '/locations/') + 1) . '?updateMask=' . implode(',', array_keys($body)), $body, [], 'gbp.hours');
+            if ($answer['error'] === '') {
+                $app->settings()->set('google_hours_hash', self::hoursHash($location, $body));
+            }
 
             return $answer['error'];
         }
@@ -295,18 +323,24 @@ final class GoogleBusiness
     /* ---------- reviews ← the profile ---------- */
 
     /**
-     * The daily job: the hours go out (through the queue), the latest reviews and the rating come in. Skipped quietly
-     * when Google is not connected or no location is chosen.
+     * The daily job: the hours go out (through the queue) when the payload for today differs from what was last
+     * delivered, and the latest reviews and rating come in. Skipped quietly when Google is not connected or no
+     * location is chosen.
      */
     public static function run(App $app): string
     {
         if (!self::ready($app->db())) {
             return 'not connected';
         }
-        self::hoursChanged($app);
+        $location = self::location($app->db());
+        $body = self::hoursPayload($app);
+        $hoursQueued = $body === null || self::hoursHash($location, $body) !== $app->settings()->get('google_hours_hash');
+        if ($hoursQueued) {
+            self::hoursChanged($app);
+        }
         $error = self::pullReviews($app);
 
-        return $error ?? 'hours queued, reviews ' . (int) $app->db()->value('SELECT COUNT(*) FROM {google_reviews}');
+        return $error ?? ($hoursQueued ? 'hours queued' : 'hours unchanged') . ', reviews ' . (int) $app->db()->value('SELECT COUNT(*) FROM {google_reviews}');
     }
 
     /**
@@ -323,23 +357,52 @@ final class GoogleBusiness
             return $answer['error'];
         }
         $now = date('Y-m-d H:i:s');
-        $kept = [];
+        $existing = [];
+        foreach ($db->all('SELECT review_id, author, stars, comment, reviewed_at, reply, replied_at FROM {google_reviews}') as $e) {
+            $existing[(string) $e['review_id']] = [
+                'review_id' => (string) $e['review_id'], 'author' => (string) $e['author'], 'stars' => (int) $e['stars'],
+                'comment' => (string) ($e['comment'] ?? ''), 'reviewed_at' => (string) $e['reviewed_at'],
+                'reply' => $e['reply'] !== null ? (string) $e['reply'] : null, 'replied_at' => $e['replied_at'] !== null ? (string) $e['replied_at'] : null,
+            ];
+        }
+        $incoming = [];
         foreach (array_slice((array) ($answer['json']['reviews'] ?? []), 0, self::KEEP_REVIEWS) as $r) {
             $row = self::reviewRow(is_array($r) ? $r : [], $now);
-            if ($row === null) {
-                continue;
+            if ($row !== null) {
+                $incoming[$row['review_id']] = $row;
             }
-            $kept[] = $row['review_id'];
-            $db->upsert('google_reviews', ['review_id' => $row['review_id'], 'author' => $row['author'], 'stars' => $row['stars'], 'comment' => $row['comment'], 'reviewed_at' => $row['reviewed_at'], 'reply' => $row['reply'], 'replied_at' => $row['replied_at'], 'fetched_at' => $now], ['review_id']);
+        }
+        $changed = false;
+        foreach ($incoming as $id => $row) {
+            if (($existing[$id] ?? null) !== $row) {
+                $db->upsert('google_reviews', $row + ['fetched_at' => $now], ['review_id']);
+                $changed = true;
+            }
         }
         // everything Google did not return this time goes (by id – two fetches within one second must not keep a deleted review)
-        $db->run('DELETE FROM {google_reviews}' . ($kept !== [] ? ' WHERE review_id NOT IN (' . implode(', ', array_fill(0, count($kept), '?')) . ')' : ''), $kept);
+        $removed = array_values(array_diff(array_keys($existing), array_keys($incoming)));
+        if ($removed !== []) {
+            foreach (array_chunk($removed, 200) as $chunk) {
+                $db->run('DELETE FROM {google_reviews} WHERE review_id IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')', $chunk);
+            }
+            $changed = true;
+        }
         $s = $app->settings();
-        $rating = $answer['json']['averageRating'] ?? null;
-        $s->set('google_rating', is_numeric($rating) ? (string) round((float) $rating, 1) : '');
-        $s->set('google_reviews', (string) max(0, (int) ($answer['json']['totalReviewCount'] ?? count($kept))));
+        $ratingRaw = $answer['json']['averageRating'] ?? null;
+        $rating = is_numeric($ratingRaw) ? (string) round((float) $ratingRaw, 1) : '';
+        $count = (string) max(0, (int) ($answer['json']['totalReviewCount'] ?? count($incoming)));
+        if ($s->get('google_rating') !== $rating) {
+            $s->set('google_rating', $rating);
+            $changed = true;
+        }
+        if ($s->get('google_reviews') !== $count) {
+            $s->set('google_reviews', $count);
+            $changed = true;
+        }
         $s->set('google_reviews_synced', $now);
-        \Talea\Front\Cache::clear();
+        if ($changed) {
+            \Talea\Front\Cache::clear();
+        }
 
         return null;
     }
@@ -421,7 +484,7 @@ final class GoogleBusiness
             // before the 2.13 migration
         }
         $s = $app->settings();
-        foreach (['google_rating', 'google_reviews', 'google_reviews_synced', 'google_locations'] as $key) {
+        foreach (['google_rating', 'google_reviews', 'google_reviews_synced', 'google_locations', 'google_hours_hash'] as $key) {
             $s->set($key, '');
         }
         \Talea\Front\Cache::clear();
