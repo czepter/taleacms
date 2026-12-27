@@ -21,8 +21,9 @@ final class App
      * @param array<string, mixed> $config contents of config.php
      * @param array<string, mixed>|null $site the site row (Sites::resolve) this request is routed to; null with multisite off
      */
-    public function __construct(public readonly array $config, ?Request $request = null, public readonly ?array $site = null)
+    public function __construct(public readonly array $config, ?Request $request = null, public readonly ?array $site = null, ?Db $db = null)
     {
+        $this->db = $db;
         $this->request = $request ?? Request::fromGlobals();
         $this->session = new Session($this->request->isHttps(), $this->request->basePath() . '/', (string) ($config['db']['owner_prefix'] ?? $config['db']['prefix'] ?? 'tl_'), (string) ($config['db']['prefix'] ?? 'tl_'));
         $this->view = new View([TALEA_SYSTEM . '/views']);
@@ -65,8 +66,9 @@ final class App
             exit('<!doctype html><meta charset="utf-8"><title>Update in progress</title><body style="font:16px system-ui,sans-serif;margin:3em"><h1 style="font-size:22px">The site is being updated</h1><p>Please try again in a minute.</p>');
         }
         $site = null;
+        $siteDb = null;
         if ($sitePrefix === null && PHP_SAPI !== 'cli' && Sites::enabled()) {
-            $site = self::routeHost($config);
+            [$site, $db] = self::routeHost($config);
             if ($site['owner_prefix'] !== ($config['db']['prefix'] ?? 'tl_')) {
                 $config['db']['owner_prefix'] = $site['owner_prefix'];
                 MediaFolder::useOwner($site['owner_public_id']);
@@ -76,8 +78,9 @@ final class App
                 \Talea\Front\Cache::useSite($site['prefix']);
                 WpFile::useSite((string) $site['public_id']);
             }
+            $siteDb = $db->forOwner($site['owner_prefix'])->forSite($site['prefix']);
         }
-        $app = new self($config, null, $site);
+        $app = new self($config, null, $site, $siteDb);
         $app->installErrorHandler();
 
         return $app;
@@ -88,7 +91,7 @@ final class App
      * site 1's content), a site cron has not set up yet a 503, a secondary domain with "redirect to primary" a 301; /health answers for the install (site 1) on any host.
      *
      * @param array<string, mixed> $config
-     * @return array<string, mixed>
+     * @return array{0: array<string, mixed>, 1: Db}
      */
     private static function routeHost(array $config): array
     {
@@ -140,7 +143,7 @@ final class App
             exit;
         }
 
-        return $site;
+        return [$site, $db];
     }
 
     public function db(): Db

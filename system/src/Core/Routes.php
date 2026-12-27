@@ -39,7 +39,7 @@ final class Routes
     /** Settings::set keeps the value current; null forgets it (read again from the database). */
     public static function setNewsSlug(?string $slug): void
     {
-        self::$news = $slug;
+        self::$news = $slug === null ? null : (self::systemSlugError($slug) === null ? $slug : '');
     }
 
     /** Does a page or collection slug collide with the custom news slug? An unreadable setting is an error, never "free". */

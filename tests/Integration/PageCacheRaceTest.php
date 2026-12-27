@@ -8,8 +8,10 @@ use PHPUnit\Framework\Attributes\Group;
 use Talea\Core\App;
 use Talea\Core\ImportRecheck;
 use Talea\Core\Request;
+use Talea\Core\Routes;
 use Talea\Core\Settings;
 use Talea\Front\Cache;
+use Talea\Front\Kernel;
 use Talea\Tests\Support\DatabaseTestCase;
 use Talea\Tests\Support\HookedFiles;
 
@@ -130,5 +132,75 @@ final class PageCacheRaceTest extends DatabaseTestCase
 
         $this->assertSame(1, $state['changed'] ?? 0);
         $this->assertSame([], $this->stored());
+    }
+
+    public function testCanonicalCacheHitSkipsRedirectsAndNewsSlugQueries(): void
+    {
+        $db = $this->db();
+        $db->upsert('settings', ['name' => 'site_url', 'value' => 'https://example.com'], ['name']);
+        $db->upsert('settings', ['name' => 'page_cache', 'value' => '1'], ['name']);
+        $db->upsert('settings', ['name' => 'url_slash', 'value' => 'none'], ['name']);
+        $homeId = $db->insert('pages', ['slug' => 'home', 'title' => 'Home', 'text' => '<p>Home</p>', 'visible' => 1, 'language' => '']);
+        $db->insert('pages', ['slug' => 'about', 'title' => 'About', 'text' => '<p>About</p>', 'visible' => 1, 'language' => '']);
+        $db->upsert('settings', ['name' => 'home_page', 'value' => (string) $homeId], ['name']);
+        $db->insert('redirects', ['from_path' => 'old', 'to_path' => 'about', 'type' => 301, 'match_type' => 'exact', 'active' => 1, 'created_at' => date('Y-m-d H:i:s')]);
+
+        $savedServer = $_SERVER;
+        $savedGet = $_GET;
+        $savedCookie = $_COOKIE;
+        $_GET = [];
+        $_COOKIE = [];
+        try {
+            // Warm cache for / and /about using the same DB transaction
+            foreach (['/', '/about'] as $uri) {
+                $_SERVER = ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => $uri, 'HTTP_HOST' => 'example.com', 'HTTPS' => 'on'];
+                Routes::setNewsSlug(null);
+                $warmApp = new App(['db' => $this->dbConfig()], Request::fromGlobals(), null, $db);
+                $this->assertSame(200, (new Kernel($warmApp))->handle()->status);
+            }
+
+            // Canonical cache hits must issue only the single {settings} load query
+            foreach (['/', '/about'] as $uri) {
+                $_SERVER = ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => $uri, 'HTTP_HOST' => 'example.com', 'HTTPS' => 'on'];
+                Routes::setNewsSlug(null);
+                $db->queryCount = 0;
+                $app = new App(['db' => $this->dbConfig()], Request::fromGlobals(), null, $db);
+                $response = (new Kernel($app))->handle();
+                $this->assertSame(200, $response->status);
+                $this->assertSame('talea', $response->headers['X-Cache'] ?? null);
+                $this->assertSame(1, $db->queryCount, 'canonical cache hit on ' . $uri . ' only loads settings');
+            }
+
+            // Non-canonical trailing slash without a redirect rule still gets a 301 slash redirect
+            $_SERVER = ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/about/', 'HTTP_HOST' => 'example.com', 'HTTPS' => 'on'];
+            Routes::setNewsSlug(null);
+            $slashApp = new App(['db' => $this->dbConfig()], Request::fromGlobals(), null, $db);
+            $slashResponse = (new Kernel($slashApp))->handle();
+            $this->assertSame(301, $slashResponse->status);
+            $this->assertSame('/about', $slashResponse->headers['Location'] ?? null);
+
+            // Non-canonical trailing slash WITH an exact redirect rule still goes to the rule target in one hop
+            $_SERVER = ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/old/', 'HTTP_HOST' => 'example.com', 'HTTPS' => 'on'];
+            Routes::setNewsSlug(null);
+            $ruleApp = new App(['db' => $this->dbConfig()], Request::fromGlobals(), null, $db);
+            $ruleResponse = (new Kernel($ruleApp))->handle();
+            $this->assertSame(301, $ruleResponse->status);
+            $this->assertSame('/about', $ruleResponse->headers['Location'] ?? null);
+
+            // Tampered DB news_slug = '/mcp' or 'mcp' is rejected when Kernel seeds Routes
+            foreach (['/mcp', 'mcp'] as $tampered) {
+                $db->upsert('settings', ['name' => 'news_slug', 'value' => $tampered], ['name']);
+                $_SERVER = ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/about', 'HTTP_HOST' => 'example.com', 'HTTPS' => 'on'];
+                Routes::setNewsSlug(null);
+                $tamperedApp = new App(['db' => $this->dbConfig()], Request::fromGlobals(), null, $db);
+                new Kernel($tamperedApp);
+                $this->assertSame('', Routes::newsSlug(null), 'tampered DB news_slug rejected: ' . $tampered);
+            }
+        } finally {
+            $_SERVER = $savedServer;
+            $_GET = $savedGet;
+            $_COOKIE = $savedCookie;
+            Routes::setNewsSlug(null);
+        }
     }
 }
