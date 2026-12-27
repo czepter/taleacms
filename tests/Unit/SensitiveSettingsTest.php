@@ -59,18 +59,9 @@ final class SensitiveSettingsTest extends TestCase
         $settings = FakeSettings::site(['head_code' => "<script>a</script>\n", 'webhook_url' => 'https://a.example', 'site_name' => 'x']);
         $before = SensitiveSettings::snapshot($settings, ['head_code', 'webhook_url', 'site_name']);
         $this->assertSame(['head_code', 'webhook_url'], array_keys($before), 'the site name is not watched');
-        $this->assertSame([], SensitiveSettings::changed($settings, $before));
-        $this->put($settings, 'head_code', "<script>a</script>\r\n");
-        $this->assertSame([], SensitiveSettings::changed($settings, $before), 'a browser posts CRLF: line endings alone are no change');
-        $this->put($settings, 'webhook_url', 'https://evil.example');
-        $this->assertSame(['webhook_url'], SensitiveSettings::changed($settings, $before));
-    }
-
-    /** A value written without a database. */
-    private function put(\Talea\Core\Settings $settings, string $key, string $value): void
-    {
-        $property = new \ReflectionProperty(\Talea\Core\Settings::class, 'values');
-        $property->setValue($settings, [$key => $value] + (array) $property->getValue($settings));
+        $this->assertSame([], SensitiveSettings::changed($before, []), 'nothing to write is no change');
+        $this->assertSame([], SensitiveSettings::changed($before, ['head_code' => "<script>a</script>\r\n", 'site_name' => 'y']), 'a browser posts CRLF: line endings alone are no change, and the site name is not watched');
+        $this->assertSame(['webhook_url'], SensitiveSettings::changed($before, ['webhook_url' => 'https://evil.example']));
     }
 
     public function testRefusalNamesTheGroups(): void

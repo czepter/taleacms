@@ -125,6 +125,10 @@ $phase = [
 <?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'export-proof', 'watch' => [], 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'), 'button' => t('Create export')]) ?>
 <p><button class="btn" type="submit"><?= e(t('Create export')) ?></button></p></form>
 <?php if ($exports !== []): ?>
+<?php /* the Download buttons send a form of their own, so that its dialog downloads and the Delete buttons never ask in it */ ?>
+<form id="export-download-form" method="post" action="<?= e($module->url('download')) ?>"><?= $csrf ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'export-download-proof', 'watch' => [], 'rules' => ['data-reauth-download' => ''], 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'), 'button' => t('Download'), 'carry' => ['name' => 'file', 'allowed' => array_column($exports, 'file')]]) ?>
+</form>
 <div class="tab-wrap">
 <table class="listing">
 <thead><tr><th scope="col"><?= e(t('File')) ?></th><th scope="col"><?= e(t('Size')) ?></th><th scope="col"><?= e(t('Created')) ?></th><th scope="col"><?= e(t('Actions')) ?></th></tr></thead>
@@ -134,7 +138,7 @@ $phase = [
 	<td><?= e($x['file']) ?></td>
 	<td class="number"><?= e(Talea\Core\Files::size($x['size'])) ?></td>
 	<td class="number"><?= e(format_date(date('Y-m-d H:i:s', $x['time']), true)) ?></td>
-	<td class="actions"><form class="inline" method="post" action="<?= e($module->url('download')) ?>"><?= $csrf ?><input type="hidden" name="file" value="<?= e($x['file']) ?>"><button class="navigation" type="submit"><?= e(t('Download')) ?></button></form>
+	<td class="actions"><button class="navigation" type="submit" form="export-download-form" formaction="<?= e($module->url('download')) ?>" name="file" value="<?= e($x['file']) ?>"><?= e(t('Download')) ?></button>
 		<form class="inline" method="post" action="<?= e($module->url('delete_export')) ?>" data-confirm="<?= e(t('Delete the export %s?', $x['file'])) ?>"><?= $csrf ?><input type="hidden" name="file" value="<?= e($x['file']) ?>"><button class="navigation danger" type="submit"><?= e(t('Delete')) ?></button></form></td>
 </tr>
 <?php endforeach ?>

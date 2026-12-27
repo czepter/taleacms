@@ -3617,6 +3617,7 @@ return [
     'Nothing tracks whether subscribers open the e-mail. Links to the site carry utm parameters, so Statistics show the visits the newsletter brought.' => 'Es wird nicht erfasst, ob Abonnenten die E-Mail öffnen. Links zur Website enthalten utm-Parameter, sodass die Statistik die Besuche zeigt, die der Newsletter gebracht hat.',
     'Nothing waits for you right now.' => 'Gerade wartet nichts auf Sie.',
     'Nothing was connected: %s' => 'Es wurde nichts verbunden: %s',
+    'Nothing was downloaded: %s' => 'Es wurde nichts heruntergeladen: %s',
     'Nothing was emptied: the export before it could not be made.' => 'Es wurde nichts geleert: Der Export davor konnte nicht erstellt werden.',
     'Nothing was exported: %s' => 'Es wurde nichts exportiert: %s',
     'Nothing was imported or exported: %s' => 'Es wurde nichts importiert oder exportiert: %s',

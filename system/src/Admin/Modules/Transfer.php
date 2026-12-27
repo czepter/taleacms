@@ -854,6 +854,9 @@ final class Transfer extends Module
         if (!$this->request->isPost()) {
             return $this->back(); // a button, not a link: the archive holds the whole site, so it is downloaded only on purpose
         }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was downloaded: %s', t($refusal)), '', [], 'error'); // and with a fresh proof, like a backup
+        }
         $path = SiteExport::path($this->request->post('file'));
         if ($path === null) {
             return $this->error('The export does not exist.', 404);

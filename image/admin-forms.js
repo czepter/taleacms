@@ -67,6 +67,7 @@
 	//   data-reauth-when="f=v"  the form asks only while the chosen option of the field f is v (a new site from a file)
 	//   data-reauth-every="n" data-reauth-had="1"   a role form: asks when every box of that name is ticked, unless it was so before
 	//   data-reauth-grants="admin|every|"           a user form: asks when the person becomes an administrator or gets every section
+	//   data-reauth-download   the form downloads a file: the page stays, so the dialog closes after the confirmed send
 	// The button that sent the form is kept for the confirmed send. A dialog that comes open with the page (a refused confirmation, or
 	// the page of a browser without scripts) is shown as a modal, with the focus in the field.
 	var reauthChanged = function (field) {
@@ -125,7 +126,11 @@
 		// confirmed with a passkey already (image/passkeys.js): nothing to type
 		if (e.target.elements.passkey_confirmed) { return; }
 		var fresh = Number(dialog.getAttribute('data-fresh') || 0);
-		if (password.value !== '' || (fresh > 0 && performance.now() / 1000 < fresh)) { return; }
+		if (password.value !== '' || (fresh > 0 && performance.now() / 1000 < fresh)) {
+			// the answer to a download is the file and the page stays: the dialog closes and forgets the password once the form is sent
+			if (dialog.hasAttribute('data-reauth-download') && dialog.open) { setTimeout(function () { dialog.close(); password.value = ''; }, 0); }
+			return;
+		}
 		var only = dialog.getAttribute('data-reauth-submitter');
 		if (only && !(e.submitter && e.submitter.matches(only))) { return; }
 		if (!reauthAsks(e.target, dialog)) { return; }
