@@ -18,6 +18,7 @@ $onDashboard = $active === '' && (string) $app->request->get('action') === ''; /
 // command palette (Ctrl/⌘+K): only where the signed-in user may go – the module list already follows permissions
 $statements = [];
 $collections = []; // every collection by name: the palette finds each one, the sidebar lists those with "Show in the admin menu"
+$owners = [];
 if ($username !== null) {
     $collections = isset($modules['collections']) ? Talea\Admin\Modules\Collections::navigation($app) : [];
     $adminUrl = fn (string $query = ''): string => $app->url('admin.php' . ($query !== '' ? '?' . $query : ''));
@@ -77,7 +78,8 @@ if ($username !== null) {
     foreach (isset($modules['sites']) ? (Talea\Admin\Modules\Sites::switcher($app)['others'] ?? []) : [] as $other) {
         $statements[] = ['n' => t('Switch to %s', $other['name']), 'u' => $adminUrl('module=sites'), 's' => t('Site') . ' · ' . $other['host'], 'f' => 'switch-' . $other['public_id']];
     }
-    foreach (isset($modules['sites']) ? Talea\Admin\Modules\Sites::otherOwners($app, $modules) : [] as $owner) { // agency mode, operators
+    $owners = isset($modules['sites']) ? Talea\Admin\Modules\Sites::otherOwners($app, $modules) : [];
+    foreach ($owners as $owner) { // agency mode, operators
         $statements[] = ['n' => $owner['name'], 'u' => $adminUrl('module=owners&action=edit&id=' . $owner['public_id']), 's' => t('Owner')];
     }
     $statements[] = ['n' => t('My account'), 'u' => $adminUrl('action=account'), 's' => ''];
@@ -193,7 +195,7 @@ $userName = $username['name'] ?: $username['username'];
 				<li><form id="switch-<?= e($other['public_id']) ?>" method="post" action="<?= e($app->url('admin.php?module=sites&action=handoff')) ?>"><?= $app->session->csrfField() ?><input type="hidden" name="id" value="<?= e($other['public_id']) ?>"><?php if ($landing !== ''): ?><input type="hidden" name="to" value="<?= e($landing) ?>"><?php endif ?><button type="submit"><span class="sites-name"><?= Talea\Admin\Modules\Sites::mark($other['name'], $other['public_id']) ?><span><?= bdi($other['name']) ?><small><?= bdi($other['host']) ?></small></span></span><span class="sites-side"><span class="sites-count" data-site-count="<?= e($other['public_id']) ?>"></span><?= $siteStatus($other['status']) ?></span></button></form></li>
 <?php endforeach ?>
 			</ul>
-<?php if (($owners = Talea\Admin\Modules\Sites::otherOwners($app, $modules)) !== []): // agency mode: the operator's other owners, each opens its page with its sites ?>
+<?php if ($owners !== []): // agency mode: the operator's other owners, each opens its page with its sites ?>
 			<p class="waiting-group"><?= e(t('Other owners')) ?></p>
 			<ul class="sites-owners">
 <?php foreach ($owners as $owner): ?>

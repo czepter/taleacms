@@ -211,10 +211,19 @@ final class Collections
         return strlen($value) > 10 ? format_date($value, true) : format_date($value);
     }
 
+    /** Columns of a collection row without the template build blobs (build, build_draft). */
+    public const string META_COLUMNS = 'collection_id, public_id, name, slug, fields, detail, admin_menu, hidden_redirect, preset, schema_org, updated_at';
+
     /** @return list<array<string, mixed>> */
     public static function all(Db $db): array
     {
         return array_map(self::extract(...), $db->all('SELECT * FROM {collections} ORDER BY name'));
+    }
+
+    /** All collections with decoded fields, without the template build blobs (build, build_draft). @return list<array<string, mixed>> */
+    public static function meta(Db $db): array
+    {
+        return array_map(self::extract(...), $db->all('SELECT ' . self::META_COLUMNS . ' FROM {collections} ORDER BY name'));
     }
 
     /** @return array<string, mixed>|null */
