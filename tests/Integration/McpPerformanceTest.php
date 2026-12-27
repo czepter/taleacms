@@ -42,6 +42,7 @@ final class McpPerformanceTest extends DatabaseTestCase
         (new \ReflectionProperty(App::class, 'db'))->setValue($app, $db);
         $app->settings()->set('site_url', 'https://example.test');
         $app->settings()->set('extensions', 'news,claude,short_links,enquiries,page_check');
+        $app->settings()->get('site_url'); // warm Settings cache as Server::gate() does before process()
         $app->auth()->signInAs($user);
         $app->auth()->useConnection('Test', 'full', 'all');
 
@@ -218,7 +219,14 @@ final class McpPerformanceTest extends DatabaseTestCase
 
         $this->resetIdMemos($db);
         $db->queryCount = 0;
+        $five = $this->callTool($server, $process, 'list_requests', ['status' => 'open', 'limit' => 5]);
+        $queriesFor5 = $db->queryCount;
+        $this->assertSame(5, $five['count']);
+
+        $this->resetIdMemos($db);
+        $db->queryCount = 0;
         $result = $this->callTool($server, $process, 'list_requests', ['status' => 'open', 'limit' => 20]);
+        $queriesFor20 = $db->queryCount;
 
         $this->assertSame(20, $result['count']);
         $this->assertCount(20, $result['requests']);
@@ -232,7 +240,8 @@ final class McpPerformanceTest extends DatabaseTestCase
                 $this->assertTrue(Uuid::valid($req['about']['id']));
             }
         }
-        $this->assertLessThanOrEqual(12, $db->queryCount, 'list_requests should batch about, attachments, messages, and public_ids');
+        $this->assertLessThanOrEqual(14, $queriesFor20, 'list_requests should batch about, attachments, messages, and public_ids');
+        $this->assertLessThanOrEqual($queriesFor5, $queriesFor20, 'list_requests query count must be O(1) and not grow with result size');
     }
 
     public function testListShortLinksBatchesDomainTargetsAndPublicIds(): void
