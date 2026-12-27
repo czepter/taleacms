@@ -127,8 +127,9 @@
 		if (e.target.elements.passkey_confirmed) { return; }
 		var fresh = Number(dialog.getAttribute('data-fresh') || 0);
 		if (password.value !== '' || (fresh > 0 && performance.now() / 1000 < fresh)) {
-			// the answer to a download is the file and the page stays: the dialog closes and forgets the password once the form is sent
-			if (dialog.hasAttribute('data-reauth-download') && dialog.open) { setTimeout(function () { dialog.close(); password.value = ''; }, 0); }
+			// the answer to a download is the file and the page stays: the dialog closes and forgets the password once the form is sent –
+			// another script may hold the send back and send it again (image/admin-account.js checks the sign-in), and then needs what was typed
+			if (dialog.hasAttribute('data-reauth-download') && dialog.open) { setTimeout(function () { if (!e.defaultPrevented) { dialog.close(); password.value = ''; } }, 0); }
 			return;
 		}
 		var only = dialog.getAttribute('data-reauth-submitter');

@@ -1,13 +1,16 @@
 // Talea – the confirmation dialog of protected changes, in Chrome (run by tests/Browser/BrowserWalkTest.php::testProtectedChangesAskInADialog,
 // TALEA-148). The server decides alone; this walk is about the dialog: it opens when the form is sent and only then, it never leads into a
 // dead end after a wrong password, nothing the person chose is lost by opening it, and a browser without scripts can still confirm.
-// Env: BASE, PASSWORD, CHROME, NODE_PATH, MODE (settings | sites | users | actions | emptyconfirm), ARCHIVE (a file to choose, MODE=sites), SHOTS (a folder for screenshots).
+// Env: BASE, PASSWORD, CHROME, NODE_PATH, MODE (settings | sites | users | actions | emptyconfirm), ARCHIVE (a file to choose, MODE=sites), ROOT (the installation's folder, MODE=actions), SHOTS (a folder for screenshots).
 // Fails on any script or console error.
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { gunzipSync } from 'node:zlib';
 
 const require = createRequire(`${process.env.NODE_PATH}/`);
 const { chromium } = require('playwright-core');
-const { BASE, PASSWORD, CHROME, MODE = 'settings', ARCHIVE, SHOTS } = process.env;
+const { BASE, PASSWORD, CHROME, MODE = 'settings', ARCHIVE, SHOTS, ROOT } = process.env;
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 const failures = [];
@@ -37,6 +40,107 @@ async function open({ stale = false, javaScript = true, viewport = { width: 1280
 const shot = async (page, name) => { if (SHOTS) { await page.screenshot({ path: `${SHOTS}/reauth-${name}.png` }); } };
 const visit = (page, path) => page.goto(`${BASE}${path}`, { waitUntil: 'networkidle' });
 const stored = (page, name) => page.evaluate(async (n) => (await (await fetch(`/admin.php?module=settings&tab=mail`)).text()).includes(n), name);
+
+/** The file of the installation behind a download (backups and exports keep their name in storage/). */
+function serverFile(name, dir = `${ROOT}/storage`) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const found = entry.isDirectory() ? serverFile(name, `${dir}/${entry.name}`) : (entry.name === name ? `${dir}/${name}` : null);
+    if (found) { return found; }
+  }
+  return null;
+}
+
+/** The downloaded file is whole and readable: the size the server announced, a ZIP or gzip that tests clean, and the same bytes as the
+ *  installation's own file (the media ZIP is packed for the request and removed after it: its entries are compared with media/ instead). */
+async function complete(name, download, size) {
+  const file = await download.path();
+  const got = readFileSync(file);
+  const told = `${download.suggestedFilename()}, ${got.length} bytes`;
+  check(await download.failure() === null && got.length > 0 && got.length === size, `${name}: ${told} of ${size} announced`);
+  if (download.suggestedFilename().endsWith('.zip')) {
+    execFileSync('unzip', ['-tqq', file]);
+    const entries = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).split('\n').filter((e) => e !== '' && !e.endsWith('/'));
+    check(entries.length > 0, `${name}: the ZIP tests clean (unzip -t), ${entries.length} entries`);
+    if (!serverFile(download.suggestedFilename())) {
+      const differ = entries.filter((e) => !execFileSync('unzip', ['-p', file, e], { maxBuffer: 1 << 28 }).equals(readFileSync(`${ROOT}/${e.startsWith('media/') ? e : `media/${e}`}`)));
+      check(differ.length === 0, `${name}: every entry has the bytes of its file in media/${differ.length ? ` (not ${differ.join(', ')})` : ''}`);
+      return;
+    }
+  } else if (download.suggestedFilename().endsWith('.gz')) {
+    execFileSync('gzip', ['-t', file]);
+    const sql = gunzipSync(got).toString('utf8');
+    check(sql.trimEnd().endsWith(';'), `${name}: the gzip tests clean (gzip -t), ${sql.length} characters of SQL to the last statement`);
+  }
+  const own = serverFile(download.suggestedFilename());
+  check(own !== null && got.equals(readFileSync(own)), `${name}: byte for byte the file on the server (${own ? statSync(own).size : 'missing'} bytes)`);
+}
+
+/** Every download behind a dialog: without a confirmation or with a wrong password no file leaves – neither through the dialog nor by a
+ *  request past it; confirmed, by the mouse and by Enter, the whole file arrives, and so does the next one right after. `button` is the form
+ *  id of the page's Download buttons, `id` the dialog's. */
+async function downloads(name, path, button, id) {
+  const page = await open({ stale: true });
+  let files = 0;
+  let size = null;
+  page.on('download', () => { files += 1; });
+  page.on('response', (r) => { if (/^attachment/.test(r.headers()['content-disposition'] ?? '')) { size = Number(r.headers()['content-length']); } });
+  const download = page.locator(`button[form="${button}"]:not(.default-sending)`).first();
+  const press = () => download.click();
+  const isOpen = () => page.locator(`#${id}-dialog`).evaluate((d) => d.open && d.matches(':modal'));
+  const arrives = async (label, confirm) => {
+    const [got] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }).catch(() => null), confirm()]);
+    check(got !== null, `${name}: ${label}, the file arrives`);
+    if (got !== null) { await complete(name, got, size); }
+  };
+  try {
+    // in a browser of its own: the server remembers a refusal for the session, and the next page would open the dialog by itself
+    const past = await open({ stale: true });
+    await visit(past, path);
+    const request = await past.locator(`button[form="${button}"]:not(.default-sending)`).first().evaluate((b) => ({ url: b.formAction, form: Object.fromEntries(new FormData(b.form, b)) }));
+    delete request.form.current_password;
+    for (const [label, password] of [['no password', null], ['a wrong password', 'not-the-password']]) {
+      const answer = await past.request.post(request.url, { form: password === null ? request.form : { ...request.form, current_password: password }, maxRedirects: 0 });
+      const told = answer.status() === 302 ? await (await past.request.get(new URL(answer.headers().location, request.url).href)).text() : '';
+      check(!answer.headers()['content-disposition'] && told.includes('Nothing was downloaded'), `${name}: a direct request with ${label} gets no file, the server says so (${answer.status()})`);
+    }
+    await past.context().close();
+    await visit(page, path);
+    await press();
+    const asked = await isOpen();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    check(asked && files === 0, `${name}: asks first, and Esc sends no file`);
+    await press();
+    await page.fill(`#${id}-password`, 'not-the-password');
+    await Promise.all([page.waitForNavigation({ timeout: 10000 }).catch(() => null), page.press(`#${id}-password`, 'Enter')]);
+    check(files === 0 && (await page.locator('body').innerText()).includes('The password is not correct.'), `${name}: a wrong password reaches the server and sends no file`);
+    await visit(page, path); // loaded afresh: no dialog was closed on this page
+    await press();
+    await page.fill(`#${id}-password`, PASSWORD);
+    await arrives('confirmed by the mouse', () => page.locator(`#${id}-dialog button[type="submit"]`).click());
+    await press(); // the page was loaded without a proof, so it asks again
+    const again = await isOpen();
+    check(again, `${name}: the next download right after asks again`);
+    if (again) {
+      await page.fill(`#${id}-password`, PASSWORD);
+      await arrives('the next one, confirmed by Enter', () => page.press(`#${id}-password`, 'Enter'));
+    }
+  } catch (e) {
+    check(false, `${name}: ${e.message.split('\n')[0]}`);
+  }
+  await page.context().close();
+}
+
+/** Makes the file a Download button needs, confirming with the password where the page asks. */
+async function make(path, label, id) {
+  const page = await open({ stale: true });
+  await visit(page, path);
+  const button = page.locator(`p > button.btn:has-text("${label}")`); // the button of the page, not the one of the closed dialog
+  await button.click();
+  await page.fill(`#${id}-password`, PASSWORD);
+  await Promise.all([page.waitForNavigation(), page.press(`#${id}-password`, 'Enter')]);
+  await page.context().close();
+}
 
 async function settings() {
   const MAIL = '/admin.php?module=settings&tab=mail';
@@ -404,6 +508,12 @@ async function actions() {
     await shot(page, 'secret-done');
     await page.context().close();
   }
+
+  // ---- the downloads of the site
+  await downloads('database backup', BACKUPS, 'download-form', 'download-proof');
+  await downloads('media ZIP', BACKUPS, 'media-download-form', 'media-download-proof');
+  await make('/admin.php?module=transfer', 'Create export', 'export-proof');
+  await downloads('site export', '/admin.php?module=transfer', 'export-download-form', 'export-download-proof');
   {
     const page = await open({ stale: true });
     await visit(page, HOOKS);

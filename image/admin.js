@@ -868,7 +868,7 @@
 		var form = e.target, button = e.submitter;
 		if (form.pending) { e.preventDefault(); return; }
 		setTimeout(function () {
-			if (e.defaultPrevented || form.target === '_blank' || (button && button.getAttribute('formtarget') === '_blank') || !button || button.tagName !== 'BUTTON') { return; }
+			if (e.defaultPrevented || form.target === '_blank' || (button && button.getAttribute('formtarget') === '_blank') || !button || button.tagName !== 'BUTTON' || form.querySelector('dialog[data-reauth-download]')) { return; }
 			form.pending = true;
 			button.style.minWidth = button.offsetWidth + 'px';
 			button.setAttribute('aria-busy', 'true');

@@ -272,7 +272,11 @@ final class BrowserWalkTest extends TestCase
             $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
         }
         try {
-            $this->reauthWalk($site, $chrome, $modules, 'actions');
+            // originals for the media ZIP, one of them large enough to arrive in pieces
+            mkdir($site->path('media/walk'), 0775, true);
+            file_put_contents($site->path('media/walk/note.txt'), 'A file for the media ZIP.');
+            file_put_contents($site->path('media/walk/large.bin'), random_bytes(3 * 1024 * 1024));
+            $this->reauthWalk($site, $chrome, $modules, 'actions', ['ROOT' => $site->root]);
         } finally {
             $site->close();
         }
