@@ -39,8 +39,16 @@ final class Server
     /** The public id of the site this server instance was built for by onSite(); null = the site the connection called. */
     private ?string $siteId = null;
 
+    /** Reused across every message of a JSON-RPC batch so the tool map is built once. */
+    private ?Tools $tools = null;
+
     public function __construct(private readonly App $app)
     {
+    }
+
+    private function tools(): Tools
+    {
+        return $this->tools ??= new Tools($this->app);
     }
 
     /**
@@ -155,7 +163,7 @@ final class Server
             }
         }
         $ok = fn (array $result): array => ['jsonrpc' => '2.0', 'id' => $id, 'result' => $result];
-        $tools = new Tools($this->app);
+        $tools = $this->tools();
 
         return match ($method) {
             'initialize' => $ok([
@@ -249,7 +257,8 @@ final class Server
             }
         }
         try {
-            $items = $tools->listAll();
+            $definition = $tools->definition($name);
+            $items = $definition !== null ? [$definition] : [];
             $arguments = self::extractJson($items, $name, $arguments);
             // #334: only a connection with full access makes the site download from an address (upload_* with url)
             if (($fetch = Catalog::fetchRefusal($this->access(), $name, $arguments)) !== null) {
@@ -264,15 +273,16 @@ final class Server
             // rows are named by their public id (HF-16): the tools below work with the numbers, so the guardrails and the journal see them
             $given = $arguments;
             $ownTool = \Talea\Extension\Registry::get()->tool($name) === null;
+            $unresolved = false;
             if ($ownTool) {
-                $arguments = \Talea\Mcp\PublicIds::in($this->app->db(), $name, $arguments, false);
+                $arguments = \Talea\Mcp\PublicIds::in($this->app->db(), $name, $arguments, false, $unresolved);
             }
             // the site owner's guardrails (2.15) hold for every connection, on top of its access
             $refusal = \Talea\Core\Guardrails::refusal($this->app, $name, Catalog::access($name), $arguments);
             if ($refusal !== null) {
                 return ['content' => [['type' => 'text', 'text' => $refusal]], 'isError' => true];
             }
-            if ($ownTool) {
+            if ($ownTool && $unresolved) {
                 $arguments = \Talea\Mcp\PublicIds::in($this->app->db(), $name, $given); // now an id that names no row is refused
             }
             // #334: a call that e-mails people or erases for good runs only with the code an earlier identical call answered with
@@ -366,7 +376,7 @@ final class Server
             throw new \InvalidArgumentException('An add-on\'s tool works on the site the connection calls; it cannot take the site argument.');
         }
         if ((int) $row['site_id'] === \Talea\Core\Sites::currentId($db)) {
-            return $this->call(new Tools($this->app), $name, $arguments); // the site this connection calls anyway
+            return $this->call($this->tools(), $name, $arguments); // the site this connection calls anyway
         }
         $config = $this->app->config;
         $config['db']['site_prefix'] = (string) $row['prefix'];

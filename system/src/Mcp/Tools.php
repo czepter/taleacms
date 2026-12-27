@@ -42,6 +42,17 @@ final class Tools
      */
     private const string MCP_SETTINGS = '/^(site_name|site_description|footer_text|home_page|news_slug|social_(facebook|instagram|x|youtube|linkedin)|news_per_page|share_buttons|article_outline|related_news_auto|company_[a-z_]+|security_contact|claude_instructions|lead_attribution|agency_(name|url|email|phone|logo)|dark_mode|theme_switcher|german_register|site_(name|description)_[a-z]{2}(-[a-z]{2,4})?|indexing|schema_org|llms_txt|markdown_versions|indexnow|ai_crawlers|url_slash|robots_extra|seo_(separator|title_(home|page|news|item|category|tag)|description_(page|news|item)|capitalize|robots|hide_empty_terms|card)|verification_(google|bing)|cookies_(mode|text|policy_url|log|log_months)|stats|ga4_id|plausible_domain|screen_(mode|seconds|news|hours|clock)|redirect_auto(_threshold)?|redirect_to_site_url|booking_(lead_hours|horizon_days|cancel_hours|reminder_hours|hold_hours)|message_[a-z_]+(-[a-z]{2,4})?)$/';
 
+    /** @var list<array<string, mixed>>|null static memo of definitions() */
+    private static ?array $definitionsCache = null;
+
+    /** @var list<array<string, mixed>>|null */
+    private ?array $listedCache = null;
+
+    /** @var array<string, array<string, mixed>>|null */
+    private ?array $byName = null;
+
+    private ?string $listCacheKey = null;
+
     public function __construct(private readonly App $app)
     {
     }
@@ -49,8 +60,52 @@ final class Tools
     /** @return list<array<string, mixed>> tool definitions for tools/list: the tools of switched-off extensions are left out */
     public function listAll(): array
     {
-        return [...array_values(array_filter(self::definitions(), fn (array $n): bool => (($extension = Catalog::extension($n['name'])) === ''
-            || \Talea\Core\Extensions::isEnabled($this->app->settings(), $extension)) && (!in_array($n['name'], Catalog::SITE_TOOLS, true) || \Talea\Core\Sites::enabled()))), ...\Talea\Extension\Registry::get()->toolDefinitions()];
+        $this->warmList();
+
+        return $this->listedCache ?? [];
+    }
+
+    /**
+     * O(1) lookup of one available tool definition by name, or null when the tool does not exist or its feature is switched off.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function definition(string $name): ?array
+    {
+        $this->warmList();
+
+        return $this->byName[$name] ?? null;
+    }
+
+    private function warmList(): void
+    {
+        $extensionsRaw = $this->app->settings()->get('extensions');
+        $sites = \Talea\Core\Sites::enabled();
+        $addonDefs = \Talea\Extension\Registry::get()->toolDefinitions();
+        $key = $extensionsRaw . '|' . ($sites ? '1' : '0') . '|' . count($addonDefs);
+        if ($this->listCacheKey === $key && $this->listedCache !== null && $this->byName !== null) {
+            return;
+        }
+        $enabled = array_flip(\Talea\Core\Extensions::fromValue($extensionsRaw));
+        $siteTools = array_flip(Catalog::SITE_TOOLS);
+        $listed = [];
+        $byName = [];
+        foreach (self::definitions() as $definition) {
+            $toolName = (string) $definition['name'];
+            $extension = Catalog::extension($toolName);
+            if (($extension !== '' && !isset($enabled[$extension])) || (isset($siteTools[$toolName]) && !$sites)) {
+                continue;
+            }
+            $listed[] = $definition;
+            $byName[$toolName] = $definition;
+        }
+        foreach ($addonDefs as $definition) {
+            $listed[] = $definition;
+            $byName[(string) $definition['name']] = $definition;
+        }
+        $this->listedCache = $listed;
+        $this->byName = $byName;
+        $this->listCacheKey = $key;
     }
 
     /**
@@ -61,6 +116,9 @@ final class Tools
      */
     public static function definitions(): array
     {
+        if (self::$definitionsCache !== null) {
+            return self::$definitionsCache;
+        }
         $s = fn (array $properties, array $required = []): array => ['type' => 'object', 'properties' => $properties === [] ? new \stdClass() : $properties, 'required' => $required];
         $text = fn (string $description): array => ['type' => 'string', 'description' => $description];
         $number = fn (string $description): array => ['type' => 'integer', 'description' => $description];
@@ -467,7 +525,7 @@ final class Tools
                     'links' => ['type' => 'array', 'items' => ['type' => 'object'], 'description' => 'the drafts you made: [{"label": "Services – draft build", "url": "https://…/preview…"}] or plain strings (a URL, or a label such as "page About us")']], ['id', 'status', 'summary'])],
         ];
 
-        return array_map(fn (array $n): array => Confirmation::withParameter(['name' => $n[0], 'description' => $n[1], 'inputSchema' => $n[2]]), [...$tools, ...self::siteDefinitions($s, $text, $pid)]);
+        return self::$definitionsCache = array_map(fn (array $n): array => Confirmation::withParameter(['name' => $n[0], 'description' => $n[1], 'inputSchema' => $n[2]]), [...$tools, ...self::siteDefinitions($s, $text, $pid)]);
     }
 
     /** @return list<string> names of all tools (including those of disabled extensions) */
