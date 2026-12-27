@@ -37,8 +37,14 @@ figure.gallery figcaption { grid-column: 1 / -1; }
 .tl-form button.tl-btn-secondary, .tl-btn.tl-btn-secondary { background: transparent; color: inherit; border-color: rgb(128 128 128 / 0.6); }
 
 /* ---------- a form waiting for its spam check (image/captcha.js, image/forms.js): the button stays focusable, the status is read out ---------- */
-:where(form) :where(button, input)[aria-busy="true"] { cursor: progress; opacity: 0.7; }
+/* not faded (a site's own button colours would fall under 4.5 : 1): a spinner in the label's own colour shows the waiting */
+:where(form) :where(button, input)[aria-busy="true"] { cursor: progress; }
+:where(form) :where(button)[aria-busy="true"]::after { content: ""; display: inline-block; inline-size: 0.85em; block-size: 0.85em; margin-inline-start: 0.5em; vertical-align: -0.1em; box-sizing: border-box; border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: tl-busy 0.8s linear infinite; }
+@keyframes tl-busy { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: reduce) { :where(form) :where(button)[aria-busy="true"]::after { animation-duration: 2.4s; } }
 :where(.tl-captcha-status) { margin: var(--tl-space-xs, 0.5em) 0 0; font-size: var(--tl-step--1, 0.9em); color: var(--tl-color-muted, inherit); }
+/* a ground of the page's own, so that the muted text reads in a section or footer of any colour; drawn as a shadow, it takes no room */
+:where(.tl-captcha-status:not(.tl-captcha-status--error)) { border-radius: var(--tl-radius, 4px); background: var(--tl-color-background, Canvas); box-shadow: 0 0 0 0.3em var(--tl-color-background, Canvas); }
 :where(.tl-captcha-status--error) { padding: var(--tl-space-s, 0.75em); border-radius: var(--tl-radius, 4px); background: color-mix(in oklch, #c4281c 12%, var(--tl-color-background, Canvas)); color: color-mix(in oklch, #c4281c 45%, var(--tl-color-text, CanvasText)); }
 :where(.tl-captcha-status):empty { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* the live region waits in the form without taking room */
 

@@ -40,6 +40,9 @@ final class Forms
     /** The result code on the page for the state a course registration got. */
     private const array RESULTS = ['confirmed' => 'registered', 'waiting' => 'request', 'waitlisted' => 'waitlisted'];
 
+    /** Refusals of the bot protection after which image/captcha.js puts the entries back – a chosen file it cannot, so the page says so (&file=1). */
+    private const array REFUSED = ['captcha', 'verification', 'too_fast', 'limit', 'expired'];
+
     /**
      * Where a lead came from (2.3): the first page of the visit, its campaign and the site that sent the visitor. The cookie
      * bar fills these fields only when the visitor allowed marketing (views/front/cookies.php); otherwise they stay empty.
@@ -66,6 +69,18 @@ final class Forms
 
     public function __construct(private readonly App $app)
     {
+    }
+
+    /** @param array<string, mixed> $element whether the refused send carried a file in one of the form's file fields */
+    private static function fileSent(array $element): bool
+    {
+        foreach ($element['content']['fields'] as $i => $f) {
+            if ($f['type'] === 'file' && (int) ($_FILES[Form::fieldName($f, $i)]['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -104,7 +119,8 @@ final class Forms
         if ($element === null) {
             return Response::redirect($back, 303);
         }
-        $redirectUri = fn (string $result, int $field = -1): Response => Response::redirect($back . '?form=' . rawurlencode($element['id']) . '&result=' . $result . ($field >= 0 ? '&field=' . $field : '') . '#' . Form::anchor($element), 303);
+        $redirectUri = fn (string $result, int $field = -1): Response => Response::redirect($back . '?form=' . rawurlencode($element['id']) . '&result=' . $result . ($field >= 0 ? '&field=' . $field : '')
+            . (in_array($result, self::REFUSED, true) && self::fileSent($element) ? '&file=1' : '') . '#' . Form::anchor($element), 303);
         $antispam = new Antispam($this->app->db(), $this->app->settings());
         $fingerprint = $this->fingerprint($antispam, $element, $source, $back);
         if ($fingerprint === '') {
@@ -257,8 +273,8 @@ final class Forms
             return $redirectUri('ok'); // the robot does not learn that it failed
         }
         if ($reason !== null) {
-            // a too-fast submission (autofill) has its own message: waiting a moment is enough, no need to reload the page
-            return $redirectUri($reason === 'too_fast' ? 'too_fast' : 'verification');
+            // a too-fast submission (autofill) and a form open too long have their own message: waiting a moment or sending again is enough, no need to reload the page
+            return $redirectUri($reason === 'too_fast' ? 'too_fast' : ($reason === 'expired' ? 'expired' : 'verification'));
         }
         if ($antispam->count(Antispam::limitKey($r, $this->app->settings()), 'form', 0, 10) >= self::LIMIT) {
             return $redirectUri('limit');

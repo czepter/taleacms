@@ -46,7 +46,7 @@ final class Section extends Element
     {
         return '.tl-wrap { width: min(100% - 2 * var(--tl-margin, var(--tl-space-m)), var(--tl-width)); margin-inline: auto; }
 .tl-wrap--narrow { width: min(100% - 2 * var(--tl-margin, var(--tl-space-m)), var(--tl-text-width)); }
-:where(.build) a:focus-visible { outline: 3px solid var(--tl-color-secondary); outline-offset: 2px; }
+:where(.build) a:focus-visible { outline: 3px solid var(--tl-form-focus, var(--tl-color-secondary)); outline-offset: var(--tl-focus-offset, 2px); }
 .tl-wrap > * + * { margin-block-start: var(--tl-space-m); }
 .tl-with-video { position: relative; isolation: isolate; overflow: hidden; }
 .tl-video-background { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; object-position: var(--tl-bg-focal, center); }
