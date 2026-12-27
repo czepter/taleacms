@@ -178,6 +178,28 @@ final class Experiments
     }
 
     /**
+     * Running experiments that either run on this page (version A) or count reaching this page as their goal, fetched in one query.
+     * An experiment whose goal is its own page appears in both lists.
+     *
+     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>}
+     */
+    public static function onPage(Db $db, int $pageId): array
+    {
+        $running = [];
+        $reaching = [];
+        foreach ($db->all("SELECT * FROM {experiments} WHERE status = 'running' AND (page_id = ? OR goal_page_id = ?) ORDER BY experiment_id", [$pageId, $pageId]) as $row) {
+            if ((int) $row['page_id'] === $pageId) {
+                $running[] = $row;
+            }
+            if ($row['goal_page_id'] !== null && (int) $row['goal_page_id'] === $pageId) {
+                $reaching[] = $row;
+            }
+        }
+
+        return [$running, $reaching];
+    }
+
+    /**
      * The page build with the variants of its running experiments in it: B stands next to A (after it, or after the last root of
      * the page), each marked through the render context (data-experiment, data-variant). Anything that cannot be found is left alone.
      *

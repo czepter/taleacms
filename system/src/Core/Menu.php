@@ -110,13 +110,66 @@ final class Menu
      */
     public static function items(App $app, string $location, string $language, int $home): array
     {
+        return self::itemsByLocations($app, [$location], $language, $home)[$location] ?? [];
+    }
+
+    /**
+     * Items to render for several locations of one language, sharing a single {pages} query and at most one {menus} query.
+     * Checks Look::activeMenu() independently per location before falling back to the preloaded database rows.
+     *
+     * @param list<string> $locations
+     * @return array<string, list<array{text: string, url: string, new_window: bool, children: list<array<string, mixed>>, news?: bool, auto?: bool, icon?: string, description?: string}>>
+     */
+    public static function itemsByLocations(App $app, array $locations, string $language, int $home): array
+    {
+        if ($locations === []) {
+            return [];
+        }
         $db = $app->db();
         $pages = [];
         foreach ($db->all('SELECT page_id, title, slug, in_menu FROM {pages} WHERE visible = TRUE AND deleted_at IS NULL AND language = ? ORDER BY sort_order, title', [$language]) as $s) {
             $pages[(int) $s['page_id']] = $s;
         }
+        /** @var array<string, array{0: bool, 1: ?array}> $drafts */
+        $drafts = [];
+        $needDb = [];
+        foreach ($locations as $loc) {
+            [$inDraft, $draftItems] = Look::activeMenu($loc, $language);
+            $drafts[$loc] = [$inDraft, $draftItems];
+            if (!$inDraft) {
+                $needDb[] = $loc;
+            }
+        }
+        /** @var array<string, string> $rawRows */
+        $rawRows = [];
+        if ($needDb !== []) {
+            $placeholders = implode(', ', array_fill(0, count($needDb), '?'));
+            foreach ($db->all('SELECT location, items FROM {menus} WHERE location IN (' . $placeholders . ') AND language = ?', [...$needDb, $language]) as $row) {
+                $rawRows[(string) $row['location']] = (string) $row['items'];
+            }
+        }
+        $result = [];
+        foreach ($locations as $loc) {
+            [$inDraft, $draftItems] = $drafts[$loc];
+            $saved = match (true) {
+                $inDraft => $draftItems === null ? null : self::sanitize($draftItems),
+                array_key_exists($loc, $rawRows) => self::sanitize(json_decode($rawRows[$loc], true)),
+                default => null,
+            };
+            $result[$loc] = self::resolveItems($app, $loc, $home, $pages, $saved);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $pages
+     * @param list<array<string, mixed>>|null $saved
+     * @return list<array{text: string, url: string, new_window: bool, children: list<array<string, mixed>>, news?: bool, auto?: bool, icon?: string, description?: string}>
+     */
+    private static function resolveItems(App $app, string $location, int $home, array $pages, ?array $saved): array
+    {
         $url = fn (array $s): string => $app->url((int) $s['page_id'] === $home ? '' : $s['slug']);
-        $saved = self::load($db, $location, $language);
         if ($saved === null) {
             if ($location !== 'main') {
                 return [];
