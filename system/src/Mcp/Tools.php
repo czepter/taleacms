@@ -894,14 +894,17 @@ final class Tools
         $library = Library::listAll(\Talea\Core\Extensions::enabled($siteSettings));
 
         return $out + [
-            'components' => array_map(fn (array $k): array => ['id' => $this->pid('components', $k['component_id']), 'name' => $k['name'], 'properties' => self::fieldTypes($k['properties'], false)], \Talea\Builder\Components::all($db))
+            'components' => array_map(
+                fn (array $k): array => ['id' => (string) $k['public_id'], 'name' => $k['name'], 'properties' => self::fieldTypes(json_decode((string) $k['properties'], true) ?: [], false)],
+                $db->all('SELECT component_id, public_id, name, properties FROM {components} WHERE ' . \Talea\Core\Sites::visible($db) . ' ORDER BY name'),
+            )
                 + ['note' => 'Use: {"type":"component","content":{"component":"<id>","values":{"<key>":"value"}}}; an empty value = the default. Edit a component with the *_build tools and component: <id>.'],
             'site_parts' => ['header' => 'the header of every page', 'footer' => 'the footer of every page', 'news_item' => 'the wrapper of a news item', 'news_list' => 'the wrapper of the news list',
                 'not_found' => 'the wrapper of the 404 page', 'form_link' => 'the wrapper of a form opened from a personal link', 'note' => 'The elements logo, navigation, company_details and page_content belong only in site parts; a wrapper (news_item, news_list, not_found, form_link) must contain exactly one page_content element. '
                 . 'news_item can place parts of the news item itself: {{title}}, {{date}}, {{category}}, {{category_url}} (a link), {{image}} (src of an image element; an empty alt takes the description of the cover, no cover = no image) and {{image_caption}}, in the wrapper itself or in the values of its components; '
                 . 'the display condition filled knows the same keys (conditions: {"filled":["image"]}). To place the title and cover yourself set page_content content {"without_header":true} and print the title once as a heading with the tag h1 and the text {{title}}.'],
             'library' => array_column(array_map(fn (array $k): array => ['key' => $k['key'], 'description' => $admin($k['name']) . ' – ' . $admin($k['description'])], $library), 'description', 'key'),
-            'saved_sections' => array_map(fn (array $r): array => ['id' => $this->pid('sections', $r['section_id']), 'name' => $r['name']], $db->all('SELECT section_id, name FROM {sections} ORDER BY name LIMIT 200'))
+            'saved_sections' => array_map(fn (array $r): array => ['id' => (string) $r['public_id'], 'name' => $r['name']], $db->all('SELECT section_id, public_id, name FROM {sections} ORDER BY name LIMIT 200'))
                 + ['note' => 'Sections saved in the builder: insert_section with saved_section: <id>.'],
             'part_templates' => array_map(fn (string $type): array => array_column(array_map(fn (array $t): array => ['key' => $t['key'], 'text' => $admin($t['name']) . ' – ' . $admin($t['description'])],
                 \Talea\Builder\PartTemplates::forType($type, \Talea\Core\Extensions::enabled($siteSettings))), 'text', 'key'), self::PART_NAMES)
