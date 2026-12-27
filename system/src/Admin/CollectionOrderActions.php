@@ -33,11 +33,8 @@ trait CollectionOrderActions
             }
         }
         $rows = [];
-        foreach (array_chunk(array_keys($wanted), 500) as $chunk) {
-            $in = implode(',', array_fill(0, count($chunk), '?'));
-            foreach ($this->db->all("SELECT item_id, sort_order, visible, publish_at FROM {collection_items} WHERE item_id IN ({$in}) AND collection_id = ? AND deleted_at IS NULL", [...$chunk, $k['collection_id']]) as $row) {
-                $rows[(int) $row['item_id']] = $row;
-            }
+        foreach ($this->db->allIn('SELECT item_id, sort_order, visible, publish_at FROM {collection_items} WHERE item_id IN (:in) AND collection_id = ? AND deleted_at IS NULL', array_keys($wanted), [$k['collection_id']]) as $row) {
+            $rows[(int) $row['item_id']] = $row;
         }
         $changed = 0;
         foreach ($wanted as $itemId => $number) {

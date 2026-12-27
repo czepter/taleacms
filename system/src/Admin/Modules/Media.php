@@ -325,16 +325,15 @@ final class Media extends Module
         preg_match_all('#media/' . \Talea\Core\MediaFolder::OWNER . '\d{4}/\d{2}/[A-Za-z0-9._-]+\.[a-z0-9]{2,5}#', $all, $paths); // images and attachments (PDF, documents…)
         $uniquePaths = array_values(array_unique($paths[0]));
         foreach (array_chunk($uniquePaths, 400) as $chunk) {
-            $in = implode(',', array_fill(0, count($chunk), '?'));
-            foreach ($db->all("SELECT media_id FROM {media} WHERE image_path IN ({$in}) OR thumb_path IN ({$in})", [...$chunk, ...$chunk]) as $row) {
+            $in = \Talea\Core\Db::placeholders(count($chunk));
+            foreach ($db->all('SELECT media_id FROM {media} WHERE image_path IN (' . $in . ') OR thumb_path IN (' . $in . ')', [...$chunk, ...$chunk]) as $row) {
                 $ids[] = (int) $row['media_id'];
             }
         }
         $db->delete('media_usage', ['news_id' => $idc]);
         $uniqueIds = array_values(array_unique(array_filter($ids, static fn (int $id): bool => $id > 0)));
         foreach (array_chunk($uniqueIds, 500) as $chunk) {
-            $in = implode(',', array_fill(0, count($chunk), '?'));
-            $db->insertIgnoreSelect('media_usage', ['media_id', 'news_id'], "SELECT media_id, ? FROM {media} WHERE media_id IN ({$in})", [$idc, ...$chunk]);
+            $db->insertIgnoreSelect('media_usage', ['media_id', 'news_id'], 'SELECT media_id, ? FROM {media} WHERE media_id IN (' . \Talea\Core\Db::placeholders(count($chunk)) . ')', [$idc, ...$chunk]);
         }
     }
 
@@ -566,11 +565,8 @@ final class Media extends Module
         $isAdmin = $this->app->auth()->isAdmin();
         $owners = [];
         if (!$isAdmin && $resolved !== []) {
-            foreach (array_chunk(array_keys($resolved), 500) as $chunk) {
-                $in = implode(',', array_fill(0, count($chunk), '?'));
-                foreach ($this->db->pairs("SELECT media_id, owner_id FROM {media} WHERE media_id IN ({$in})", $chunk) as $id => $owner) {
-                    $owners[(int) $id] = (int) $owner;
-                }
+            foreach ($this->db->allIn('SELECT media_id, owner_id FROM {media} WHERE media_id IN (:in)', array_keys($resolved)) as $row) {
+                $owners[(int) $row['media_id']] = (int) $row['owner_id'];
             }
         }
         $userId = $this->app->auth()->id();
