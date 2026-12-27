@@ -76,6 +76,24 @@ final class Audit
     /** @var list<array<string, mixed>>|null visible collection items with their collections, loaded once per run */
     private ?array $cachedItems = null;
 
+    /** @var array<string, true>|null lowercased "language|slug" of visible non-deleted pages */
+    private ?array $visiblePageSlugs = null;
+
+    /** @var array<string, true>|null lowercased "language|collection|slug" of visible detail collection items */
+    private ?array $detailItemSlugs = null;
+
+    /** @var array<string, true>|null lowercased slugs of visible non-deleted news items */
+    private ?array $visibleNewsSlugs = null;
+
+    /** @var array<string, true>|null lowercased "language|slug" of news categories */
+    private ?array $categorySlugs = null;
+
+    /** @var array<string, true>|null lowercased slugs of news tags */
+    private ?array $tagSlugs = null;
+
+    /** @var array<string, true>|null lowercased from_path of active exact redirects */
+    private ?array $exactRedirects = null;
+
     public function __construct(private readonly App $app)
     {
     }
@@ -86,10 +104,17 @@ final class Audit
     public function run(): array
     {
         $this->findings = [];
+        $this->resolved = [];
         $this->collectionFields = null;
         $this->cachedPages = null;
         $this->cachedNews = null;
         $this->cachedItems = null;
+        $this->visiblePageSlugs = null;
+        $this->detailItemSlugs = null;
+        $this->visibleNewsSlugs = null;
+        $this->categorySlugs = null;
+        $this->tagSlugs = null;
+        $this->exactRedirects = null;
         $this->pages();
         $this->parts();
         $this->forms();
@@ -180,6 +205,8 @@ final class Audit
         $home = (int) $this->app->settings()->get('home_page');
         $titles = [];
         $components = Components::builds($db);
+        // Load visible items before scanning page links so resolves() can index cached items without a duplicate query.
+        $visibleItems = $this->visibleItems();
         foreach ($this->activePages() as $p) {
             $where = t('Page “%s”', $p['title']);
             $target = ['page' => (int) $p['page_id']];
@@ -213,7 +240,7 @@ final class Audit
             $titles[$p['language'] . '|' . mb_strtolower(trim($p['seo_title'] !== '' ? (string) $p['seo_title'] : (string) $p['title']))][] = [$where, $edit, $url, $target];
         }
         $decodedFields = [];
-        foreach ($this->visibleItems() as $p) {
+        foreach ($visibleItems as $p) {
             if (!$p['detail'] || $p['noindex']) {
                 continue;
             }
@@ -795,8 +822,6 @@ final class Audit
         }
         // /en/contact and /contact may be two pages: the lookup stays in the link's version, and a redirect may be stored
         // with the prefix (en/old) or, from before, without it (Front\Kernel looks up both)
-        [$sameLanguage, $languageParams] = Slug::scope($language);
-        [$sameItemLanguage] = Slug::scope($language, 'p.language');
         $rest = '/' . implode('/', $segments);
         $redirects = array_values(array_unique([trim($path, '/'), trim($rest, '/')]));
         [$internal] = Routes::internalPath($rest, $db);
@@ -807,10 +832,10 @@ final class Audit
             // like /@fs/../../proc/self/environ
             Files::isFile(ltrim($path, '/')) || Files::isFile(ltrim($path, '/'), MediaStaging::root(true)) => true,
             in_array($s[0], ['search', 'rss.xml', 'feed.json', 'sitemap.xml', 'robots.txt', 'llms.txt', 'admin.php', 'admin', 'mcp'], true) => true,
-            $s[0] === 'news' => $this->newsPathExists(array_slice($s, 1), $sameLanguage, $languageParams),
-            $db->value('SELECT 1 FROM {pages} WHERE slug = ? AND visible = TRUE AND deleted_at IS NULL' . $sameLanguage, [implode('/', $s), ...$languageParams]) !== null => true,
-            count($s) === 2 && $db->value('SELECT 1 FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.slug = ? AND k.detail = TRUE AND p.slug = ? AND p.visible = TRUE AND p.deleted_at IS NULL' . $sameItemLanguage, [$s[0], $s[1], ...$languageParams]) !== null => true,
-            $db->value('SELECT 1 FROM {redirects} WHERE from_path IN (' . implode(',', array_fill(0, count($redirects), '?')) . ') AND active = TRUE AND match_type = \'exact\'', $redirects) !== null => true,
+            $s[0] === 'news' => $this->newsPathExists(array_slice($s, 1), $language),
+            $this->hasVisiblePage($language, implode('/', $s)) => true,
+            count($s) === 2 && $this->hasDetailItem($language, $s[0], $s[1]) => true,
+            $this->hasExactRedirect($redirects) => true,
             default => false,
         };
 
@@ -842,19 +867,118 @@ final class Audit
 
     /**
      * @param list<string> $s the path after /news
-     * @param list<string> $languageParams
      */
-    private function newsPathExists(array $s, string $sameLanguage = '', array $languageParams = []): bool
+    private function newsPathExists(array $s, string $language = ''): bool
     {
-        $db = $this->app->db();
-
         return match (true) {
             $s === [] => true,
-            count($s) === 1 => $db->value('SELECT 1 FROM {news} WHERE slug = ? AND visible = TRUE AND deleted_at IS NULL', [$s[0]]) !== null,
-            count($s) === 2 && $s[0] === 'category' => $db->value('SELECT 1 FROM {categories} WHERE slug = ?' . $sameLanguage, [$s[1], ...$languageParams]) !== null,
-            count($s) === 2 && $s[0] === 'tag' => $db->value('SELECT 1 FROM {tags} WHERE slug = ?', [$s[1]]) !== null,
+            count($s) === 1 => $this->hasVisibleNews($s[0]),
+            count($s) === 2 && $s[0] === 'category' => $this->hasCategory($language, $s[1]),
+            count($s) === 2 && $s[0] === 'tag' => $this->hasTag($s[1]),
             default => false,
         };
+    }
+
+    private function hasVisiblePage(string $language, string $slug): bool
+    {
+        if ($this->visiblePageSlugs === null) {
+            $set = [];
+            if ($this->cachedPages !== null) {
+                foreach ($this->cachedPages as $row) {
+                    if ((int) $row['visible'] === 1) {
+                        $set[mb_strtolower((string) $row['language'], 'UTF-8') . '|' . mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+                    }
+                }
+            } else {
+                foreach ($this->app->db()->all('SELECT language, slug FROM {pages} WHERE visible = TRUE AND deleted_at IS NULL') as $row) {
+                    $set[mb_strtolower((string) $row['language'], 'UTF-8') . '|' . mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+                }
+            }
+            $this->visiblePageSlugs = $set;
+        }
+
+        return isset($this->visiblePageSlugs[mb_strtolower($language, 'UTF-8') . '|' . mb_strtolower($slug, 'UTF-8')]);
+    }
+
+    private function hasDetailItem(string $language, string $collection, string $slug): bool
+    {
+        if ($this->detailItemSlugs === null) {
+            $set = [];
+            if ($this->cachedItems !== null) {
+                foreach ($this->cachedItems as $row) {
+                    if (!empty($row['detail'])) {
+                        $set[mb_strtolower((string) $row['language'], 'UTF-8') . '|' . mb_strtolower((string) $row['collection'], 'UTF-8') . '|' . mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+                    }
+                }
+            } else {
+                foreach ($this->app->db()->all('SELECT p.language, k.slug AS collection, p.slug FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.detail = TRUE AND p.visible = TRUE AND p.deleted_at IS NULL') as $row) {
+                    $set[mb_strtolower((string) $row['language'], 'UTF-8') . '|' . mb_strtolower((string) $row['collection'], 'UTF-8') . '|' . mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+                }
+            }
+            $this->detailItemSlugs = $set;
+        }
+
+        return isset($this->detailItemSlugs[mb_strtolower($language, 'UTF-8') . '|' . mb_strtolower($collection, 'UTF-8') . '|' . mb_strtolower($slug, 'UTF-8')]);
+    }
+
+    private function hasVisibleNews(string $slug): bool
+    {
+        if ($this->visibleNewsSlugs === null) {
+            $set = [];
+            foreach ($this->app->db()->all('SELECT slug FROM {news} WHERE visible = TRUE AND deleted_at IS NULL') as $row) {
+                $set[mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+            }
+            $this->visibleNewsSlugs = $set;
+        }
+
+        return isset($this->visibleNewsSlugs[mb_strtolower($slug, 'UTF-8')]);
+    }
+
+    private function hasCategory(string $language, string $slug): bool
+    {
+        if ($this->categorySlugs === null) {
+            $set = [];
+            foreach ($this->app->db()->all('SELECT language, slug FROM {categories}') as $row) {
+                $set[mb_strtolower((string) $row['language'], 'UTF-8') . '|' . mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+            }
+            $this->categorySlugs = $set;
+        }
+
+        return isset($this->categorySlugs[mb_strtolower($language, 'UTF-8') . '|' . mb_strtolower($slug, 'UTF-8')]);
+    }
+
+    private function hasTag(string $slug): bool
+    {
+        if ($this->tagSlugs === null) {
+            $set = [];
+            foreach ($this->app->db()->all('SELECT slug FROM {tags}') as $row) {
+                $set[mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+            }
+            $this->tagSlugs = $set;
+        }
+
+        return isset($this->tagSlugs[mb_strtolower($slug, 'UTF-8')]);
+    }
+
+    /**
+     * @param list<string> $candidates
+     */
+    private function hasExactRedirect(array $candidates): bool
+    {
+        if ($this->exactRedirects === null) {
+            $set = [];
+            foreach ($this->app->db()->all("SELECT from_path FROM {redirects} WHERE active = TRUE AND match_type = 'exact'") as $row) {
+                $set[mb_strtolower((string) $row['from_path'], 'UTF-8')] = true;
+            }
+            $this->exactRedirects = $set;
+        }
+        foreach ($candidates as $candidate) {
+            if (isset($this->exactRedirects[mb_strtolower($candidate, 'UTF-8')])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /* ---------- helpers ---------- */
