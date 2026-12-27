@@ -333,11 +333,13 @@ async function actions() {
     check(await proofOpen(page, 'settings-proof'), '"Save settings" asks in the dialog of the settings');
     await shot(page, 'restore-save');
     await page.keyboard.press('Escape');
-    const download = page.waitForEvent('download', { timeout: 5000 }).catch(() => null);
-    await page.locator('button:has-text("Download"):not(:has-text("media"))').first().click();
-    check(await page.locator('#restore-proof-dialog').evaluate((d) => !d.open) && await page.locator('#settings-proof-dialog').evaluate((d) => !d.open), 'Download does not ask');
-    await download;
-    await visit(page, BACKUPS); // a download keeps the form busy for a while (image/admin.js): the next button is a fresh page
+    // the visible button of a row: the first one in the document is the disabled, hidden default button of the download form
+    const downloadButton = () => page.locator('table.listing button[form="download-form"]').first();
+    await downloadButton().click();
+    check(await page.locator('#restore-proof-dialog').evaluate((d) => !d.open) && await page.locator('#settings-proof-dialog').evaluate((d) => !d.open), 'Download does not ask in the restore or the settings dialog');
+    check(await proofOpen(page, 'download-proof'), 'Download asks in a dialog of its own');
+    await page.keyboard.press('Escape');
+    await visit(page, BACKUPS);
     await Promise.all([page.waitForNavigation(), page.locator('button:has-text("Create backup now")').click()]);
     check(await page.locator('dialog[open]').count() === 0, '"Create backup now" does not ask');
     await page.context().close();
