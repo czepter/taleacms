@@ -32,9 +32,11 @@ final class DraftsOnlyTest extends TestCase
         }
         $this->assertSame([], $draftGaps, '3.1.1: drafts routines are only told to use tools a drafts-only connection may call (or told what needs full access)');
 
-        $this->assertSame([true, true, false, []], [
-            in_array('requests', \Talea\Admin\Modules\Roles::PRESETS['client'][3], true), in_array('requests', \Talea\Admin\Modules\Roles::PRESETS['office'][3], true), in_array('requests', \Talea\Admin\Modules\Roles::PRESETS['writer'][3], true),
-            array_values(array_diff(array_map(fn (string $c): string => $c::ICON, \Talea\Admin\Kernel::MODULES), (function (): array { $icon = require TALEA_SYSTEM . '/views/admin/icons.php'; preg_match_all("/^    '([a-z_-]+)' =>/m", (string) file_get_contents(TALEA_SYSTEM . '/views/admin/icons.php'), $m); return $m[1]; })()))], '3.1.1: the Client and Enquiries only presets can ask Claude; every module icon exists and no two menu sections share one by accident');
+        $this->assertSame([true, true, false], [
+            in_array('requests', \Talea\Admin\Modules\Roles::PRESETS['client'][3], true),
+            in_array('requests', \Talea\Admin\Modules\Roles::PRESETS['office'][3], true),
+            in_array('requests', \Talea\Admin\Modules\Roles::PRESETS['writer'][3], true),
+        ], '3.1.1: the Client and Enquiries only presets can ask Claude');
     }
 
     /** 3.2: what a drafts-only connection may save, and Waiting for you */

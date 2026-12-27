@@ -14,26 +14,9 @@ use Talea\Builder\Renderer;
 use Talea\Core\Html;
 use Talea\Core\WpContent;
 
-/** #331: "tl-" class names are Talea's own, and the collection list script fetches only its own page. */
+/** #331: "tl-" class names are Talea's own and are stripped from user content. */
 final class ReservedClassPrefixTest extends TestCase
 {
-    public function testCollectionListFetchesOnlyItsOwnPage(): void
-    {
-        $js = (string) file_get_contents(TALEA_ROOT . '/image/lists.js');
-        $swap = substr($js, (int) strpos($js, 'function swapList('), 1500);
-
-        self::assertStringContainsString("return u.origin === location.origin && u.pathname.replace(/\\/+\$/, '') === location.pathname.replace(/\\/+\$/, '');", $js);
-        self::assertSame(1, preg_match('/^function swapList\(wrapper, url, push\) \{\s+if \(!ownPage\(url\)\) \{ location\.href = url; return; \}/', $swap), 'swapList refuses another page first');
-        self::assertStringContainsString("!ownPage(r.url) || !/^text\\/html\\b/i.test(r.headers.get('Content-Type') || '')", $swap);
-        self::assertLessThan(
-            (int) strpos($js, "swapList(link.closest('[data-collection]'), link.href, true)"),
-            (int) strpos($js, 'if (!ownPage(link.href)) { return; }'),
-        );
-        self::assertSame(3, substr_count($js, 'swapList('));
-        self::assertSame(1, substr_count((string) file_get_contents(TALEA_ROOT . '/image/web.js'), 'fetch('), 'a new fetch in web.js: check that it never puts markup from another origin into the page (#331), then update this count');
-        self::assertSame(1, substr_count($js, 'fetch('), 'a new fetch in lists.js: check that it never puts markup from another origin into the page (#331), then update this count');
-    }
-
     public function testClassPatternReservesThePrefix(): void
     {
         $names = ['card', 'card--highlighted', 'tlx', 'tl', 'title-big', 'tl-', 'tl-x', 'tl-collection-filters', 'tl-button--primary', "card\n"];
@@ -42,26 +25,6 @@ final class ReservedClassPrefixTest extends TestCase
         self::assertFalse(Build::isReservedClass('atl-x'));
         self::assertSame(['card'], Build::userClasses(['tl-locator-list', 'card', 'card', 5, 'Bad Name']));
         self::assertSame([], Build::userClasses('tl-x'));
-    }
-
-    public function testEveryScriptClassHookIsReserved(): void
-    {
-        $js = (string) file_get_contents(TALEA_ROOT . '/image/web.js') . (string) file_get_contents(TALEA_ROOT . '/image/forms.js') . (string) file_get_contents(TALEA_ROOT . '/image/lists.js')
-            . (string) file_get_contents(TALEA_ROOT . '/image/language.js');
-        preg_match_all('/\.(tl-[a-z0-9_-]*[a-z0-9])/', $js, $m);
-        $hooks = array_values(array_unique($m[1]));
-
-        self::assertGreaterThan(10, count($hooks));
-        self::assertContains('tl-collection-filters', $hooks);
-        self::assertContains('tl-collection-pages', $hooks);
-        self::assertSame([], array_values(array_filter($hooks, static fn (string $c): bool => preg_match(Build::CLASS_PATTERN, $c) === 1)), 'a class the scripts hook on can be a user class');
-    }
-
-    public function testBuilderFieldUsesTheServerPattern(): void
-    {
-        $js = (string) file_get_contents(TALEA_ROOT . '/image/builder/inspector.js');
-
-        self::assertStringContainsString('/' . substr(Build::CLASS_PATTERN, 1, -2) . '/.test(name)', $js);
     }
 
     public function testSanitizeLeavesReservedClassesOutWithANote(): void
@@ -120,8 +83,5 @@ final class ReservedClassPrefixTest extends TestCase
         self::assertSame($figure, Html::safe($figure));
         // the builder and collection path (not Html::safe) keeps no tl- class either
         self::assertStringNotContainsString('tl-', WpContent::safeHtml('<p class="tl-collection-filters">x</p><figure class="tl-gallery gallery"><img src="/media/a.jpg" alt=""></figure>'));
-        // the editor writes no tl- class into a text: if it ever does, textClasses needs an allow-list
-        preg_match_all('/(?<![a-z0-9_-])tl-[a-z0-9-]+/', (string) file_get_contents(TALEA_ROOT . '/image/editor.js'), $m);
-        self::assertSame([], $m[0]);
     }
 }

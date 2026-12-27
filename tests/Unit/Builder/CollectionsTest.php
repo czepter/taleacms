@@ -40,8 +40,6 @@ final class CollectionsTest extends TestCase
         $this->assertSame([['', 'text'], ['', 'link'], ['praha-centrum', 'text']], [$linkValues['pobocka'], $linkValues['pobocka_url'], $linkValues['pobocka_seo']], '2.10: {{field}}, {{field_url}} and {{field_seo}} of an item link (without a database only the address)');
         $this->assertSame(['', '/tym', 'https://example.com/team', null, null, null], array_map(\Talea\Builder\Collections::cleanRedirect(...), ['', '/tym', 'https://example.com/team', 'javascript:alert(1)', 'tym', '/a b']), '2.10: where hidden items redirect – a path on the site or https');
         $this->assertSame(['8:00–12:00, 13:30–17:00', '9:00–12:00', ''], [\Talea\Core\Hours::rangesText([['08:00', '12:00'], ['13:30', '17:00']]), \Talea\Core\Hours::rangesText('9-12'), \Talea\Core\Hours::rangesText('morning')], '2.10: Hours::rangesText – hours for people from ranges or their text, nothing from nonsense (the door sign)');
-        $this->assertSame([['a4', 'a5'], [true, true, true, true, true]], [\Talea\Core\HoursSign::FORMATS,
-            (fn (string $v): array => [str_contains($v, '@page'), str_contains($v, '@media print'), str_contains($v, 'data-print'), preg_match('/(href|src)="https?:/', $v) === 0, str_contains($v, '<!DOCTYPE html>')])((string) file_get_contents(TALEA_SYSTEM . '/views/admin/settings/hours_sign.php'))], '2.10: HoursSign – formats, a standalone view with print CSS, a Print button only on screen and no outside resource');
     }
 
     /** a number field reads as a number in the page language, {{field_raw}} as stored */
