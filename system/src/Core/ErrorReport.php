@@ -492,14 +492,26 @@ final class ErrorReport
             }
             self::$deprecations[$log . $key] = true;
             $memo = dirname($log) . '/deprecations.json';
+            $today = date('Y-m-d');
+            // Lock-free fast path: once today's memo already records this deprecation (or the daily cap), skip fopen/flock.
+            $raw = @file_get_contents($memo);
+            if (is_string($raw)) {
+                $seen = json_decode($raw, true);
+                if (is_array($seen) && (($seen[$key] ?? null) === $today || ($seen['full'] ?? null) === $today)) {
+                    return;
+                }
+            }
             if (!is_dir(dirname($log))) {
                 @mkdir(dirname($log), 0775, true);
             }
             $f = @fopen($memo, 'c+');
             if ($f === false || !flock($f, LOCK_EX)) {
+                if ($f !== false) {
+                    fclose($f);
+                }
+
                 return;
             }
-            $today = date('Y-m-d');
             $seen = json_decode((string) stream_get_contents($f), true);
             $seen = is_array($seen) ? array_filter($seen, fn ($day): bool => $day === $today) : [];
             $new = !isset($seen[$key]);

@@ -388,7 +388,7 @@ final class Seo
         $generated = null;
         if (($meta['image'] ?? '') === '' && $s->get('share_image') !== '') {
             $h[] = '<meta property="og:image" content="' . e($this->absoluteUrl($s->get('share_image'))) . '">';
-        } elseif (($meta['image'] ?? '') === '' && ($generated = ShareImage::url($this->app, $title)) !== null) {
+        } elseif (($meta['image'] ?? '') === '' && empty($meta['noindex']) && !$private && ($generated = ShareImage::url($this->app, $title)) !== null) {
             // nothing to share at all: a picture with the title in the site's colours, drawn by the site (2.12)
             $h[] = '<meta property="og:image" content="' . e($generated) . '">';
             $h[] = '<meta property="og:image:width" content="' . ShareImage::WIDTH . '">';

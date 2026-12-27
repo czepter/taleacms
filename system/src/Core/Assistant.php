@@ -617,6 +617,9 @@ class Assistant
         return $what === 'models' ? (string) preg_replace('#/(messages|chat/completions)$#', '/models', $url) : $url;
     }
 
+    /** Minimum system prompt length (bytes) to attach Anthropic ephemeral prompt caching. */
+    public const int PROMPT_CACHE_MIN_BYTES = 4000;
+
     /**
      * Calls the model. Both the request and the answer have the shape of the Claude API ({model, max_tokens, system, messages} → {content, stop_reason});
      * for other providers they are converted. Protected because of tests that replace it (tests/Unit/AssistantTest.php).
@@ -628,6 +631,10 @@ class Assistant
     {
         $provider = $this->provider();
         if ($provider === 'anthropic') {
+            if (isset($body['system']) && is_string($body['system']) && strlen($body['system']) >= self::PROMPT_CACHE_MIN_BYTES) {
+                $body['system'] = [['type' => 'text', 'text' => $body['system'], 'cache_control' => ['type' => 'ephemeral']]];
+            }
+
             return $this->fetch($this->url('messages'), $body);
         }
 
