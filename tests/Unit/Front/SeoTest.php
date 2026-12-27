@@ -34,4 +34,52 @@ final class SeoTest extends TestCase
             "Contact: https://example.com/security\nExpires: 2027-03-23T00:00:00Z\nCanonical: https://example.com/web/.well-known/security.txt\n"], [\Talea\Front\Seo::securityTxt('security@example.com', 'https://example.com/', ['en', 'de'], 1790000000),
             \Talea\Front\Seo::securityTxt('https://example.com/security', 'https://example.com/web', [], 1790000000)], '2.1: security.txt');
     }
+
+    public function testHeadSkipsShareImageGenerationOnNoindexAndPrivatePages(): void
+    {
+        if (!\Talea\Front\ShareImage::available()) {
+            $this->markTestSkipped('GD with FreeType is required for ShareImage');
+        }
+        $db = (new \ReflectionClass(\Talea\Core\Db::class))->newInstanceWithoutConstructor();
+        (new \ReflectionProperty(\Talea\Core\Db::class, 'prefix'))->setValue($db, 'tl_');
+        (new \ReflectionProperty(\Talea\Core\Db::class, 'installPrefix'))->setValue($db, 'tl_');
+        $settings = (new \ReflectionClass(\Talea\Core\Settings::class))->newInstanceWithoutConstructor();
+        (new \ReflectionProperty(\Talea\Core\Settings::class, 'values'))->setValue($settings, [
+            'site_name' => 'Share Image Test',
+            'secret_key' => str_repeat('cd', 32),
+            'share_image_auto' => '1',
+            'share_image' => '',
+            'schema_org' => '0',
+            'indexing' => '1',
+            'cookies_mode' => 'none',
+            'seo_card' => 'large',
+        ]);
+        $request = new \Talea\Core\Request([], [], ['HTTP_HOST' => 'example.test', 'REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/', 'SCRIPT_NAME' => '/index.php']);
+        $app = new \Talea\Core\App(['db' => ['prefix' => 'tl_']], $request, null, $db);
+        (new \ReflectionProperty(\Talea\Core\App::class, 'settings'))->setValue($app, $settings);
+
+        $ogDir = TALEA_ROOT . '/storage/cache/og';
+        $before = glob($ogDir . '/*.json') ?: [];
+        $seo = new Seo($app);
+        $tag = bin2hex(random_bytes(4));
+        try {
+            $noindexHead = $seo->head('Not found ' . $tag, ['noindex' => true], null);
+            $this->assertStringNotContainsString('property="og:image"', $noindexHead, 'noindex page skips generated ShareImage');
+            $this->assertStringContainsString('<meta name="twitter:card" content="summary">', $noindexHead);
+            $this->assertSame([], array_values(array_diff(glob($ogDir . '/*.json') ?: [], $before)), 'noindex page writes no og brief file');
+
+            $privateHead = $seo->head('Private booking ' . $tag, ['private' => true], null);
+            $this->assertStringNotContainsString('property="og:image"', $privateHead, 'private page skips generated ShareImage');
+            $this->assertSame([], array_values(array_diff(glob($ogDir . '/*.json') ?: [], $before)), 'private page writes no og brief file');
+
+            $publicHead = $seo->head('Public page ' . $tag, [], null);
+            $this->assertStringContainsString('property="og:image"', $publicHead, 'public indexable page still generates ShareImage');
+            $this->assertStringContainsString('<meta name="twitter:card" content="summary_large_image">', $publicHead);
+            $this->assertCount(1, array_values(array_diff(glob($ogDir . '/*.json') ?: [], $before)), 'public indexable page writes one og brief file');
+        } finally {
+            foreach (array_diff(glob($ogDir . '/*.json') ?: [], $before) as $created) {
+                @unlink($created);
+            }
+        }
+    }
 }

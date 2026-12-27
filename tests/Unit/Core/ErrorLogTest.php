@@ -167,6 +167,70 @@ final class ErrorLogTest extends TestCase
         $this->assertCount(1, ErrorReport::entries(40, $file), 'still one line the same day');
     }
 
+    public function testDeprecationFastPathSkipsLockWhenAlreadySeenOrFull(): void
+    {
+        $file = $this->dir . '/errors.log';
+        $memo = $this->dir . '/deprecations.json';
+        ErrorReport::deprecation('Function x() is deprecated', TALEA_ROOT . '/system/src/a.php', 10, $file);
+        $this->assertCount(1, ErrorReport::entries(40, $file));
+
+        // Hold an exclusive lock on deprecations.json in a child process so any LOCK_EX attempt would block until timeout.
+        $locker = proc_open(
+            [PHP_BINARY, '-r', '$f = fopen($argv[1], "r+"); flock($f, LOCK_EX); echo "locked\n"; flush(); $r = [STDIN]; $w = $e = null; stream_select($r, $w, $e, 2); flock($f, LOCK_UN); fclose($f);', $memo],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        $this->assertIsResource($locker);
+        try {
+            $this->assertSame("locked\n", fgets($pipes[1]));
+
+            ErrorReport::reset();
+            $start = hrtime(true);
+            ErrorReport::deprecation('Function x() is deprecated', TALEA_ROOT . '/system/src/a.php', 10, $file);
+            $elapsedMs = (hrtime(true) - $start) / 1e6;
+            $this->assertLessThan(500.0, $elapsedMs, 'already-seen deprecation returns without waiting for LOCK_EX');
+            $this->assertCount(1, ErrorReport::entries(40, $file));
+        } finally {
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            proc_close($locker);
+        }
+
+        // Once the lock is released, a genuinely new deprecation still persists to the memo and log.
+        ErrorReport::reset();
+        ErrorReport::deprecation('Function y() is deprecated', TALEA_ROOT . '/system/src/a.php', 20, $file);
+        $this->assertCount(2, ErrorReport::entries(40, $file), 'new deprecation is still written');
+
+        // Daily cap ("full" for today) also takes the lock-free fast path.
+        $full = ['full' => date('Y-m-d')];
+        for ($i = 0; $i < 500; $i++) {
+            $full[sha1('seen' . $i)] = date('Y-m-d');
+        }
+        file_put_contents($memo, json_encode($full));
+        $locker = proc_open(
+            [PHP_BINARY, '-r', '$f = fopen($argv[1], "r+"); flock($f, LOCK_EX); echo "locked\n"; flush(); $r = [STDIN]; $w = $e = null; stream_select($r, $w, $e, 2); flock($f, LOCK_UN); fclose($f);', $memo],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        $this->assertIsResource($locker);
+        try {
+            $this->assertSame("locked\n", fgets($pipes[1]));
+
+            ErrorReport::reset();
+            $start = hrtime(true);
+            ErrorReport::deprecation('Function z() is deprecated', TALEA_ROOT . '/system/src/a.php', 30, $file);
+            $elapsedMs = (hrtime(true) - $start) / 1e6;
+            $this->assertLessThan(500.0, $elapsedMs, 'full memo for today returns without waiting for LOCK_EX');
+            $this->assertCount(2, ErrorReport::entries(40, $file));
+        } finally {
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            proc_close($locker);
+        }
+    }
+
     public function testCountsSeparateDeprecations(): void
     {
         $file = $this->dir . '/errors.log';
