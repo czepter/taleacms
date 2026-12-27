@@ -89,7 +89,7 @@ final class CollectionPages
             $k->withoutCache = true; // an event's page says whether it is full or over – that changes without an edit (2.11)
         }
         $k->editor = $draft && $r->get('editor') === '1';
-        $k->source = 'collection:' . $this->app->db()->publicId('collections', (int) $collection['collection_id']);
+        $k->source = 'collection:' . (string) $collection['public_id'];
         $this->frame->pageCollection = (string) $collection['slug'];
         $html = \Talea\Builder\Renderer::html($build, $k);
         [$k->item, $k->editor] = [null, false];

@@ -69,6 +69,7 @@ abstract class DatabaseTestCase extends TestCase
             // SQLite reuses rolled-back auto-increment keys on the shared Db instance across tests
             (new \ReflectionProperty(Db::class, 'publicIds'))->setValue(self::$db, []);
             (new \ReflectionProperty(Db::class, 'internalIds'))->setValue(self::$db, []);
+            \Talea\Core\Hours::forget(self::$db);
         }
         parent::tearDown();
     }
