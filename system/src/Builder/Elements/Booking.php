@@ -127,12 +127,42 @@ final class Booking extends Element
      * (the form offers the others). The form (render) and the booking (Front\Booking::process) both ask here, so they never disagree.
      *
      * @param array<string, mixed> $content
+     * @param list<array<string, mixed>>|null $services already loaded active services (avoids reloading them)
+     * @param list<array<string, mixed>>|null $staff already loaded active staff (avoids reloading them)
      * @return array{0: array<string, mixed>|null, 1: array<string, mixed>|null}
      */
-    public static function fixed(\Talea\Core\Db $db, array $content): array
+    public static function fixed(\Talea\Core\Db $db, array $content, ?array $services = null, ?array $staff = null): array
     {
-        return [(int) ($content['service'] ?? 0) > 0 ? Bookings::service($db, (int) $content['service'], true) : null,
-            (int) ($content['staff_member'] ?? 0) > 0 ? Bookings::member($db, (int) $content['staff_member'], true) : null];
+        $serviceId = (int) ($content['service'] ?? 0);
+        $staffId = (int) ($content['staff_member'] ?? 0);
+        $fixedService = null;
+        if ($serviceId > 0) {
+            if ($services !== null) {
+                foreach ($services as $s) {
+                    if ($s['id'] === $serviceId && ($s['active'] ?? true)) {
+                        $fixedService = $s;
+                        break;
+                    }
+                }
+            } else {
+                $fixedService = Bookings::service($db, $serviceId, true);
+            }
+        }
+        $fixedStaff = null;
+        if ($staffId > 0) {
+            if ($staff !== null) {
+                foreach ($staff as $m) {
+                    if ($m['id'] === $staffId && ($m['active'] ?? true)) {
+                        $fixedStaff = $m;
+                        break;
+                    }
+                }
+            } else {
+                $fixedStaff = Bookings::member($db, $staffId, true);
+            }
+        }
+
+        return [$fixedService, $fixedStaff];
     }
 
     public static function render(array $p, string $a, string $children, Context $k): string
@@ -157,19 +187,28 @@ final class Booking extends Element
         }
         $services = Bookings::services($db);
         $staff = Bookings::staff($db);
-        [$fixedService, $fixedStaff] = self::fixed($db, $o);
+        $serviceKeys = [];
+        foreach ($services as $s) {
+            $serviceKeys[$s['id']] = (string) $s['public_id'];
+        }
+        $offeredServices = [];
+        foreach ($staff as $m) {
+            foreach ($m['services'] as $sid) {
+                $offeredServices[$sid] = true;
+            }
+        }
+        [$fixedService, $fixedStaff] = self::fixed($db, $o, $services, $staff);
         if ($fixedService !== null) {
             $services = [$fixedService];
         }
-        $services = array_values(array_filter($services, fn (array $s): bool => Bookings::staffFor($db, $s['id']) !== []));
+        $services = array_values(array_filter($services, fn (array $s): bool => isset($offeredServices[$s['id']])));
         if ($services === []) {
             return $k->editor ? '<div' . Text::withClass($a, 'tl-booking-empty') . '><p>' . e(t('Add a service and a person who offers it in Administration → Bookings; the form appears here.')) . '</p></div>' : '';
         }
         // the plain form (no script) shows the next free times of one service: the only one, the fixed one, or the one asked for
         $asked = $r->get('booking') === $p['id'] ? $db->internalId('booking_services', $r->get('service')) : 0;
         $chosen = $asked > 0 ? $asked : (count($services) === 1 ? $services[0]['id'] : 0);
-        $serviceKey = fn (int $id): string => $db->publicId('booking_services', $id); // what the page shows: public ids, never the row numbers
-        $staffKey = fn (int $id): string => $db->publicId('booking_staff', $id);
+        $serviceKey = fn (int $id): string => $serviceKeys[$id] ?? $db->publicId('booking_services', $id); // what the page shows: public ids, never the row numbers
         $chosenService = null;
         foreach ($services as $s) {
             if ($s['id'] === $chosen) {
@@ -185,7 +224,7 @@ final class Booking extends Element
         // 1. the service – a single one is plain text (or, slim, less or nothing), there is nothing to choose
         $serviceText = fn (array $s, bool $description = true): string => '<span>' . e($s['name']) . '<small>' . e(implode(' · ', array_filter([t('%d min', $s['duration_min']), $s['price_text']])))
             . ($description && $s['description'] !== '' ? ' – ' . e($s['description']) : '') . '</small></span>';
-        $serviceInput = fn (array $s, string $type): string => '<input type="' . $type . '" name="service" value="' . $serviceKey($s['id']) . '"' . ($type === 'radio' ? ' required' : '')
+        $serviceInput = fn (array $s, string $type): string => '<input type="' . $type . '" name="service" value="' . (string) $s['public_id'] . '"' . ($type === 'radio' ? ' required' : '')
             . (!empty($s['requires_confirmation']) ? ' data-confirmation="1"' : '');
         if (count($services) === 1) {
             $s = $services[0];
@@ -205,12 +244,12 @@ final class Booking extends Element
         // 2. the person – only when there is a choice
         $offering = array_values(array_filter($staff, fn (array $m): bool => array_intersect($m['services'], array_column($services, 'id')) !== []));
         if ($fixedStaff !== null) {
-            $html .= '<input type="hidden" name="staff" value="' . $staffKey($fixedStaff['id']) . '">';
+            $html .= '<input type="hidden" name="staff" value="' . (string) $fixedStaff['public_id'] . '">';
         } elseif (count($offering) > 1) {
             $html .= '<fieldset class="tl-booking-step" data-step="person"><legend>' . e(t('Who')) . '</legend><div class="tl-booking-options">'
                 . '<label><input type="radio" name="staff" value="0" checked><span>' . e(t('Anyone available')) . '</span></label>';
             foreach ($offering as $m) {
-                $html .= '<label data-services="' . e(implode(',', array_map($serviceKey, $m['services']))) . '"><input type="radio" name="staff" value="' . $staffKey($m['id']) . '"><span>' . e($m['name']) . '</span></label>';
+                $html .= '<label data-services="' . e(implode(',', array_map($serviceKey, $m['services']))) . '"><input type="radio" name="staff" value="' . (string) $m['public_id'] . '"><span>' . e($m['name']) . '</span></label>';
             }
             $html .= '</div></fieldset>';
         } else {
@@ -226,7 +265,7 @@ final class Booking extends Element
         if ($chosenService !== null) {
             $options = '';
             $staffId = $fixedStaff !== null ? $fixedStaff['id'] : 0;
-            foreach (self::nextSlots($k->app, $chosenService, $staffId) as $slot) {
+            foreach (Bookings::nextSlots($k->app, $chosenService, $staffId, self::FALLBACK_SLOTS, staff: $staff) as $slot) {
                 $options .= '<option value="' . e($slot) . '">' . e(format_date($slot, true)) . '</option>';
             }
             $html .= '<label for="' . $name . '-slot">' . e(t('Free times')) . ' <span class="tl-required" aria-hidden="true">*</span></label>'
@@ -267,29 +306,5 @@ final class Booking extends Element
             . $html
             . Form::captcha($k)
             . '<p class="tl-field"><button class="tl-button tl-button--primary" type="submit"' . $buttonData . $off . '>' . e($buttonText) . '</button></p></form>';
-    }
-
-    /**
-     * The next free times of a service for the plain form: day by day from today until enough are found or the horizon ends.
-     *
-     * @param array<string, mixed> $service
-     * @return list<string> "YYYY-MM-DD HH:MM"
-     */
-    private static function nextSlots(\Talea\Core\App $app, array $service, int $staffId): array
-    {
-        $out = [];
-        $now = new \DateTimeImmutable();
-        $horizon = $app->settings()->int('booking_horizon_days');
-        for ($i = 0; $i <= $horizon && count($out) < self::FALLBACK_SLOTS; $i++) {
-            $day = $now->modify('+' . $i . ' days')->format('Y-m-d');
-            foreach (array_keys(Bookings::availability($app, $service, $staffId, $day, $now)) as $time) {
-                $out[] = $day . ' ' . $time;
-                if (count($out) >= self::FALLBACK_SLOTS) {
-                    break;
-                }
-            }
-        }
-
-        return $out;
     }
 }
