@@ -70,7 +70,7 @@ final class Booking
     /* ---------- set-up: services and people ---------- */
 
     /**
-     * @return list<array{id: int, name: string, duration_min: int, buffer_min: int, price_text: string, description: string, active: bool, requires_confirmation: bool, sort_order: int, staff: list<int>}>
+     * @return list<array{id: int, public_id: string, name: string, duration_min: int, buffer_min: int, price_text: string, description: string, active: bool, requires_confirmation: bool, sort_order: int, staff: list<int>}>
      */
     public static function services(Db $db, bool $activeOnly = true): array
     {
@@ -87,7 +87,7 @@ final class Booking
         return $out;
     }
 
-    /** @return array{id: int, name: string, duration_min: int, buffer_min: int, price_text: string, description: string, active: bool, requires_confirmation: bool, sort_order: int, staff: list<int>}|null */
+    /** @return array{id: int, public_id: string, name: string, duration_min: int, buffer_min: int, price_text: string, description: string, active: bool, requires_confirmation: bool, sort_order: int, staff: list<int>}|null */
     public static function service(Db $db, int $id, bool $activeOnly = false): ?array
     {
         foreach (self::services($db, $activeOnly) as $s) {
@@ -100,7 +100,7 @@ final class Booking
     }
 
     /**
-     * @return list<array{id: int, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}>
+     * @return list<array{id: int, public_id: string, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}>
      */
     public static function staff(Db $db, bool $activeOnly = true): array
     {
@@ -116,7 +116,7 @@ final class Booking
         return $out;
     }
 
-    /** @return array{id: int, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}|null */
+    /** @return array{id: int, public_id: string, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}|null */
     public static function member(Db $db, int $id, bool $activeOnly = false): ?array
     {
         foreach (self::staff($db, $activeOnly) as $m) {
@@ -131,7 +131,7 @@ final class Booking
     /**
      * The people who offer a service (active ones).
      *
-     * @return list<array{id: int, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}>
+     * @return list<array{id: int, public_id: string, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}>
      */
     public static function staffFor(Db $db, int $serviceId): array
     {
