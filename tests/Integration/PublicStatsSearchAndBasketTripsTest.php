@@ -166,61 +166,81 @@ final class PublicStatsSearchAndBasketTripsTest extends DatabaseTestCase
     {
         $db = $this->db();
         $now = date('Y-m-d H:i:s');
-        $catId = $db->insert('categories', ['name' => 'General', 'slug' => 'general', 'description' => '', 'language' => '']);
-        $colId = $db->insert('collections', [
-            'name' => 'Items',
-            'slug' => 'items',
-            'fields' => json_encode([['key' => 'summary', 'label' => 'Summary', 'type' => 'text']]),
-            'detail' => 1,
-            'updated_at' => $now,
-        ]);
-
-        for ($i = 1; $i <= 3; $i++) {
-            $db->insert('pages', ['slug' => 'q-page-' . $i, 'title' => 'Quantum Page ' . $i, 'text' => '<p>quantum</p>', 'visible' => true, 'language' => '', 'updated_at' => $now]);
-        }
-        for ($i = 1; $i <= 2; $i++) {
-            $db->insert('collection_items', [
-                'collection_id' => $colId, 'name' => 'Quantum Item ' . $i, 'slug' => 'q-item-' . $i,
-                'data' => json_encode(['summary' => 'quantum item']), 'visible' => true, 'language' => '', 'created_at' => $now, 'updated_at' => $now,
+        $marks = [
+            'collection_items' => ['item_id', (int) $db->value('SELECT COALESCE(MAX(item_id), 0) FROM {collection_items}')],
+            'collections' => ['collection_id', (int) $db->value('SELECT COALESCE(MAX(collection_id), 0) FROM {collections}')],
+            'news' => ['news_id', (int) $db->value('SELECT COALESCE(MAX(news_id), 0) FROM {news}')],
+            'categories' => ['category_id', (int) $db->value('SELECT COALESCE(MAX(category_id), 0) FROM {categories}')],
+            'pages' => ['page_id', (int) $db->value('SELECT COALESCE(MAX(page_id), 0) FROM {pages}')],
+        ];
+        try {
+            $catId = $db->insert('categories', ['name' => 'General', 'slug' => 'general', 'description' => '', 'language' => '']);
+            $colId = $db->insert('collections', [
+                'name' => 'Items',
+                'slug' => 'items',
+                'fields' => json_encode([['key' => 'summary', 'label' => 'Summary', 'type' => 'text']]),
+                'detail' => 1,
+                'updated_at' => $now,
             ]);
-            $db->insert('news', [
-                'slug' => 'q-news-' . $i, 'title' => 'Quantum News ' . $i, 'intro' => '<p>quantum</p>', 'text' => '',
-                'category_id' => $catId, 'published_at' => '2026-01-01 10:00:00', 'visible' => true, 'language' => '',
-            ]);
+
+            for ($i = 1; $i <= 3; $i++) {
+                $db->insert('pages', ['slug' => 'q-page-' . $i, 'title' => 'Quantum Page ' . $i, 'text' => '<p>quantum</p>', 'visible' => true, 'language' => '', 'updated_at' => $now]);
+            }
+            for ($i = 1; $i <= 2; $i++) {
+                $db->insert('collection_items', [
+                    'collection_id' => $colId, 'name' => 'Quantum Item ' . $i, 'slug' => 'q-item-' . $i,
+                    'data' => json_encode(['summary' => 'quantum item']), 'visible' => true, 'language' => '', 'created_at' => $now, 'updated_at' => $now,
+                ]);
+                $db->insert('news', [
+                    'slug' => 'q-news-' . $i, 'title' => 'Quantum News ' . $i, 'intro' => '<p>quantum</p>', 'text' => '',
+                    'category_id' => $catId, 'published_at' => '2026-01-01 10:00:00', 'visible' => true, 'language' => '',
+                ]);
+            }
+            // Exactly CANDIDATES (100) matching pages for one term, and CANDIDATES + 5 (105) for another term
+            for ($i = 1; $i <= SiteSearch::CANDIDATES + 5; $i++) {
+                $extra = $i <= SiteSearch::CANDIDATES ? ' exacthundred' : '';
+                $db->insert('pages', [
+                    'slug' => 'bulk-page-' . $i, 'title' => 'Bulk Page ' . $i,
+                    'text' => '<p>overflowterm' . $extra . '</p>', 'visible' => true, 'language' => '', 'updated_at' => $now,
+                ]);
+            }
+            Search::complete($db, 500);
+            // InnoDB FULLTEXT indexes only see committed rows on MySQL 8.4; commit before searching and clean up in finally
+            if ($db->pdo()->inTransaction()) {
+                $db->pdo()->commit();
+            }
+
+            $search = new SiteSearch($db, true);
+            $db->lockName('warm'); // populate Db::$lockScope once before counting SiteSearch queries
+
+            // Under cap across all 3 kinds: 3 Search::complete probes + 3 candidate SELECTs = 6 queries (0 COUNT(*) queries)
+            $before = $db->queryCount;
+            $small = $search->run('quantum', '');
+            $this->assertSame(6, $db->queryCount - $before, 'search under candidate cap skips all three COUNT(*) queries');
+            $this->assertSame(7, $small['total']);
+            $this->assertSame(7, $small['shown']);
+
+            // Exactly at cap (100 rows): LIMIT CANDIDATES+1 returns 100 rows -> still skips COUNT(*)
+            $before = $db->queryCount;
+            $exact = $search->run('exacthundred', '');
+            $this->assertSame(6, $db->queryCount - $before, 'exactly CANDIDATES hits still skips COUNT(*) thanks to +1 fetch');
+            $this->assertSame(SiteSearch::CANDIDATES, $exact['total']);
+            $this->assertSame(SiteSearch::CANDIDATES, $exact['shown']);
+
+            // Above cap (105 pages): runs COUNT(*) only for pages (+1 query => 7) and slices shown to CANDIDATES (100)
+            $before = $db->queryCount;
+            $overflow = $search->run('overflowterm', '');
+            $this->assertSame(7, $db->queryCount - $before, 'overflowing kind runs COUNT(*) while other kinds skip it');
+            $this->assertSame(SiteSearch::CANDIDATES + 5, $overflow['total']);
+            $this->assertSame(SiteSearch::CANDIDATES, $overflow['shown']);
+        } finally {
+            if (!$db->pdo()->inTransaction()) {
+                foreach ($marks as $table => [$column, $after]) {
+                    $db->run("DELETE FROM {{$table}} WHERE {$column} > ?", [$after]);
+                }
+                $db->pdo()->beginTransaction();
+            }
         }
-        // Exactly CANDIDATES (100) matching pages for one term, and CANDIDATES + 5 (105) for another term
-        for ($i = 1; $i <= SiteSearch::CANDIDATES + 5; $i++) {
-            $extra = $i <= SiteSearch::CANDIDATES ? ' exacthundred' : '';
-            $db->insert('pages', [
-                'slug' => 'bulk-page-' . $i, 'title' => 'Bulk Page ' . $i,
-                'text' => '<p>overflowterm' . $extra . '</p>', 'visible' => true, 'language' => '', 'updated_at' => $now,
-            ]);
-        }
-        Search::complete($db, 500);
-
-        $search = new SiteSearch($db, true);
-        $db->lockName('warm'); // populate Db::$lockScope once before counting SiteSearch queries
-
-        // Under cap across all 3 kinds: 3 Search::complete probes + 3 candidate SELECTs = 6 queries (0 COUNT(*) queries)
-        $before = $db->queryCount;
-        $small = $search->run('quantum', '');
-        $this->assertSame(6, $db->queryCount - $before, 'search under candidate cap skips all three COUNT(*) queries');
-        $this->assertSame(7, $small['total']);
-        $this->assertSame(7, $small['shown']);
-
-        // Exactly at cap (100 rows): LIMIT CANDIDATES+1 returns 100 rows -> still skips COUNT(*)
-        $before = $db->queryCount;
-        $exact = $search->run('exacthundred', '');
-        $this->assertSame(6, $db->queryCount - $before, 'exactly CANDIDATES hits still skips COUNT(*) thanks to +1 fetch');
-        $this->assertSame(SiteSearch::CANDIDATES, $exact['total']);
-        $this->assertSame(SiteSearch::CANDIDATES, $exact['shown']);
-
-        // Above cap (105 pages): runs COUNT(*) only for pages (+1 query => 7) and slices shown to CANDIDATES (100)
-        $before = $db->queryCount;
-        $overflow = $search->run('overflowterm', '');
-        $this->assertSame(7, $db->queryCount - $before, 'overflowing kind runs COUNT(*) while other kinds skip it');
-        $this->assertSame(SiteSearch::CANDIDATES + 5, $overflow['total']);
-        $this->assertSame(SiteSearch::CANDIDATES, $overflow['shown']);
     }
 
     public function testNewsRepositoryAndCollectionsItemsSkipCountOnSingleAndFinalPages(): void
