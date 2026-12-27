@@ -25,7 +25,7 @@ final class NewsletterConnectionChangeTest extends SiteTestCase
         return $this->site()->workDir('service');
     }
 
-    /** The fake service: logs every request; answers 500 while the file `fail` exists. */
+    /** The fake service: logs every request; answers 500 while the file `fail` exists, 401 to a key with "revoked" and 403 to one with "forbidden". */
     private function startService(): void
     {
         if (self::$servicePort !== 0) {
@@ -36,6 +36,9 @@ final class NewsletterConnectionChangeTest extends SiteTestCase
 $h = array_change_key_case(getallheaders());
 file_put_contents(__DIR__ . '/requests.log', $_SERVER['REQUEST_METHOD'] . ' ' . $_SERVER['REQUEST_URI'] . ' ' . ($h['api-key'] ?? $h['authorization'] ?? '-') . ' ' . file_get_contents('php://input') . "\n", FILE_APPEND);
 if (is_file(__DIR__ . '/fail')) { http_response_code(500); echo '{"message":"Down"}'; return true; }
+$auth = $h['api-key'] ?? $h['authorization'] ?? '';
+if (str_contains($auth, 'revoked')) { http_response_code(401); echo '{"message":"Key not valid"}'; return true; }
+if (str_contains($auth, 'forbidden')) { http_response_code(403); echo '{"message":"Forbidden"}'; return true; }
 http_response_code(201); header('Content-Type: application/json'); echo '{}'; return true;
 PHP);
         self::$servicePort = $this->site()->startPhp($this->serviceDir(), 'router.php');
@@ -129,16 +132,99 @@ PHP);
         $this->assertSame('a@example.cz=', $this->marks(), 'another webhook address');
     }
 
-    public function testAPlainSaveANewKeyOrAnUnusedWebhookAddressChangeNothing(): void
+    public function testAPlainSaveTheSameKeyOrAnUnusedWebhookAddressChangeNothing(): void
     {
         $this->connect();
         $this->subscriber('a@example.cz');
         $this->task('b@example.cz', 'remove');
-        foreach ([[], ['newsletter_key' => 'key-new'], ['newsletter_webhook' => 'https://hook.example.com/unused']] as $fields) {
+        foreach ([[], ['newsletter_key' => 'key-a'], ['newsletter_webhook' => 'https://hook.example.com/unused']] as $fields) {
             $this->save($fields);
             $this->assertSame(['a@example.cz=ok', 'remove:b@example.cz'], [$this->marks(), $this->queue()]);
         }
-        $this->assertSame('key-new', $this->site()->settingValue('newsletter_key'));
+    }
+
+    public function testANewKeyKeepsTheMarksAndAWaitingRemovalKeepsTheOldKey(): void
+    {
+        $this->connect();
+        $this->subscriber('a@example.cz');
+        $this->subscriber('c@example.cz', 1, 'pending');
+        $this->task('b@example.cz', 'remove');
+        $this->task('c@example.cz', 'add');
+        $this->save(['newsletter_key' => 'key-b']);
+        $this->assertSame('key-b', $this->site()->settingValue('newsletter_key'));
+        $expected = ['a@example.cz=ok c@example.cz=pending', 'remove:1:b@example.cz add:c@example.cz'];
+        $this->assertSame($expected, [$this->marks(), $this->queue()], 'a renewed key: the marks stay, the removal keeps the old key');
+        foreach ([[], ['newsletter_key' => 'key-b']] as $fields) {
+            $this->save($fields);
+            $this->assertSame($expected, [$this->marks(), $this->queue()], 'the same key saved again changes nothing');
+        }
+
+        $this->button('retry');
+        $this->assertStringContainsString('POST /brevo/v3/contacts/lists/7/contacts/remove key-a {"emails":["b@example.cz"]}', $this->log(), 'the removal with the old key');
+        $this->assertStringContainsString('POST /brevo/v3/contacts key-b {"email":"c@example.cz"', $this->log(), 'the addition with today\'s key');
+        $this->assertStringNotContainsString('a@example.cz', $this->log(), 'nobody is sent again');
+        $this->assertSame(['', 'a@example.cz=ok c@example.cz=ok'], [$this->queue(), $this->marks()]);
+    }
+
+    public function testAnOldKeyTheServiceRefusesGivesWayToTodaysKeyOnTheSameList(): void
+    {
+        foreach (['old-revoked' => '401', 'old-forbidden' => '403'] as $old => $code) {
+            $this->connect('brevo', $old);
+            $this->task('gone@example.cz', 'remove');
+            $this->save(['newsletter_key' => 'key-b']);
+            $this->assertSame('remove:1:gone@example.cz', $this->queue());
+            $this->button('retry');
+            $this->assertSame("POST /brevo/v3/contacts/lists/7/contacts/remove $old {\"emails\":[\"gone@example.cz\"]}\n"
+                . "POST /brevo/v3/contacts/lists/7/contacts/remove key-b {\"emails\":[\"gone@example.cz\"]}\n", $this->log(), "HTTP $code: the same removal with today's key");
+            $this->assertSame(['', ''], [$this->queue(), $this->site()->settingValue('newsletter_previous')]);
+        }
+    }
+
+    public function testAnOldKeyTheServiceRefusesIsNotReplacedForAnotherTarget(): void
+    {
+        $this->connect('brevo', 'old-revoked');
+        $this->task('gone@example.cz', 'remove');
+        $this->save(['newsletter_service' => 'mailerlite', 'newsletter_key' => 'key-b', 'newsletter_list' => '99']);
+        $this->button('retry');
+        $this->assertStringContainsString('POST /brevo/v3/contacts/lists/7/contacts/remove old-revoked', $this->log());
+        $this->assertStringNotContainsString('key-b', $this->log(), 'never to another service or list');
+        $this->assertSame('1|HTTP 401|waits', $this->onlyTask());
+    }
+
+    public function testTwoNewKeysInARowEachRemovalKeepsItsOwnKey(): void
+    {
+        $this->connect();
+        $this->task('b@example.cz', 'remove');
+        $this->save(['newsletter_key' => 'key-b']);
+        $this->task('c@example.cz', 'remove');
+        $this->save(['newsletter_key' => 'key-c']);
+        $this->assertSame('remove:1:b@example.cz remove:2:c@example.cz', $this->queue());
+        $this->button('retry');
+        $this->assertStringContainsString('remove key-a {"emails":["b@example.cz"]}', $this->log());
+        $this->assertStringContainsString('remove key-b {"emails":["c@example.cz"]}', $this->log());
+        $this->assertSame(['', ''], [$this->queue(), $this->site()->settingValue('newsletter_previous')]);
+    }
+
+    public function testBackToTheOldKeyTheKeptRemovalsReturnButNotOfThoseWhoSubscribedAgain(): void
+    {
+        $this->connect();
+        $this->task('again@example.cz', 'remove');
+        $this->task('gone@example.cz', 'remove');
+        $this->save(['newsletter_key' => 'key-b']);
+        $this->subscriber('again@example.cz', 1, '');
+        $this->save(['newsletter_key' => 'key-a']);
+        $this->assertSame(['remove:gone@example.cz', ''], [$this->queue(), $this->site()->settingValue('newsletter_previous')]);
+    }
+
+    public function testWhoSubscribedAgainAfterANewKeyIsNotRemovedWithTheOldOne(): void
+    {
+        $this->connect();
+        $this->task('again@example.cz', 'remove');
+        $this->save(['newsletter_key' => 'key-b']);
+        $this->subscriber('again@example.cz', 1, '');
+        $this->button('retry');
+        $this->assertStringNotContainsString('/contacts/remove', $this->log(), 'the same list: the subscriber stays');
+        $this->assertSame(['', ''], [$this->queue(), $this->site()->settingValue('newsletter_previous')]);
     }
 
     public function testSwitchedOffAndOnAgainWithTheSameListSendsNothingAgain(): void
@@ -154,6 +240,32 @@ PHP);
         $this->save(['newsletter_service' => '']);
         $this->save(['newsletter_service' => 'mailerlite']);
         $this->assertSame('a@example.cz=', $this->marks(), 'switched off and then on with another service');
+    }
+
+    public function testSwitchedOffAndOnAgainWithAnotherKeyKeepsTheMarksAndTheOldKeysRemoval(): void
+    {
+        $this->connect();
+        $this->subscriber('a@example.cz');
+        $this->task('b@example.cz', 'remove');
+        $this->save(['newsletter_service' => '']);
+        $this->save(['newsletter_service' => 'brevo', 'newsletter_key' => 'key-b']);
+        $this->assertSame(['a@example.cz=ok', 'remove:1:b@example.cz'], [$this->marks(), $this->queue()]);
+        $this->button('sync');
+        $this->button('retry');
+        $this->assertStringNotContainsString('a@example.cz', $this->log(), 'nobody is sent again');
+        $this->assertStringContainsString('remove key-a {"emails":["b@example.cz"]}', $this->log());
+    }
+
+    public function testWhatAnEarlierVersionStoredChangesNothing(): void
+    {
+        $this->connect();
+        $this->subscriber('a@example.cz');
+        $this->site()->setting('newsletter_service', '');
+        $this->site()->setting('newsletter_last_target', hash('sha256', "brevo\n7")); // stored when the service was switched off
+        $this->save(['newsletter_service' => 'brevo']);
+        $this->save(['newsletter_key' => 'key-b']);
+        $this->button('sync');
+        $this->assertSame(['a@example.cz=ok', '', ''], [$this->marks(), $this->queue(), $this->log()]);
     }
 
     public function testASaveRefusedForWantOfAProofChangesNothing(): void

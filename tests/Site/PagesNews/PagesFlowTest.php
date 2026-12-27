@@ -156,7 +156,7 @@ final class PagesFlowTest extends SiteTestCase
         $this->noCache();
         $body = $this->visitor()->get('/')->body;
         $this->assertMatchesRegularExpression('/<header id="s-[a-z0-9]*" class="tl-header-scroll tl-header-scroll--transparent">/', $body, 'header carries the scroll classes');
-        $this->assertStringContainsString('position: sticky; background-color: var(--tl-color-background); position: fixed; top: 0; inset-inline: 0; animation: tl-header-light linear both, tl-header-smaller linear both; animation-timeline: scroll(root); animation-range: 0 120px;', $body, 'header animation follows the page scroll');
+        $this->assertMatchesRegularExpression('/position: sticky; background-color: var\(--tl-color-background\); [^}]*position: fixed; top: 0; inset-inline: 0; animation: tl-header-light linear both, tl-header-smaller linear both; animation-timeline: scroll\(root\); animation-range: 0 120px;/', $body, 'header animation follows the page scroll');
         $this->assertStringContainsString('@keyframes tl-header-light', $body, 'header keyframes');
         $this->assertStringContainsString('prefers-reduced-motion: reduce) { .tl-header-scroll { animation: none !important; } }', $body, 'reduced motion switches the header animation off');
 

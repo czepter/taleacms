@@ -54,7 +54,7 @@ final class MoreElementsTest extends SiteTestCase
         sleep(1); // the form refuses a submit faster than its minimum time (data-wait="1" under TALEA_ANTISPAM_MIN)
         $answer = $this->visitor()->post('/subscribe', ['email' => 'Subscriber@Example.com', 'back' => '/z-html', 'anchor' => 'x', 'as_signature' => $signature[1] ?? '', 'as_time' => $time[1] ?? '', 'website' => '']);
         $this->assertSame(303, $answer->status, 'signing up for the newsletter redirects');
-        $this->assertStringEndsWith('/z-html?subscription=ok#x', $answer->redirect, 'signing up for the newsletter');
+        $this->assertStringEndsWith('/z-html?subscription=ok&signup=x#x', $answer->redirect, 'signing up for the newsletter');
 
         $token = (string) $site->value("SELECT token FROM tl_subscribers WHERE email = 'subscriber@example.com' AND status = 0");
         $this->assertPage('/subscribe?confirm=' . $token, 200, 'Confirm subscription', message: 'the link from the e-mail only offers the confirmation');

@@ -40,7 +40,7 @@ final class Button extends Element
 .tl-button--outline:hover { background: color-mix(in oklch, currentColor 8%, transparent); }
 .tl-button--link { padding-inline: 0; color: var(--tl-color-primary); text-decoration: underline; text-underline-offset: 0.2em; }
 .tl-button svg { flex: none; width: var(--tl-button-icon, 1.15em); height: var(--tl-button-icon, 1.15em); }
-.tl-button:focus-visible { outline: 3px solid var(--tl-color-secondary); outline-offset: 2px; }';
+.tl-button:focus-visible { outline: 3px solid var(--tl-form-focus, var(--tl-color-secondary)); outline-offset: var(--tl-focus-offset, 2px); }';
     }
 
     public static function render(array $p, string $a, string $children, Context $k): string

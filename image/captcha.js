@@ -6,10 +6,14 @@
 
 	/* texts: English in the code, the translation in the data-texts attribute of this <script> tag (Front\Seo::CAPTCHA_SCRIPT_TEXTS) */
 	var texts = {};
+	var tag = document.currentScript;
 	try {
-		var tag = document.currentScript;
 		texts = JSON.parse((tag && tag.getAttribute('data-texts')) || '{}') || {};
 	} catch (e) { texts = {}; }
+	/* the providers' script addresses are named here. A local test site
+	   puts a stand-in on this very <script> tag (Front\Seo, TALEA_CAPTCHA_SCRIPT); a real site never has it. */
+	var SCRIPTS = { turnstile: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', hcaptcha: 'https://js.hcaptcha.com/1/api.js?render=explicit' };
+	var standIn = (tag && tag.getAttribute('data-captcha-script')) || '';
 	function T(text) { return typeof texts[text] === 'string' && texts[text] !== '' ? texts[text] : text; }
 
 	/* ---------- CAPTCHA widgets (Turnstile, hCaptcha; Core\Captcha::widget): the provider's script loads once, when a form with a widget
@@ -21,7 +25,7 @@
 	   time limit waits. The server checks the token either way: this only spares the visitor a refused send.
 	   image/reservation.js, which sends by fetch, asks window.taleaCaptcha.ready(form) first and .used(form) after its request. ---------- */
 	(function () {
-		var boxes = Array.prototype.slice.call(document.querySelectorAll('[data-captcha][data-script]'));
+		var boxes = Array.prototype.slice.call(document.querySelectorAll('[data-captcha]'));
 		if (!boxes.length) { return; }
 		var CHECK_TIMEOUT = 20000;
 		// a token holds 300 s at Turnstile and 120 s at hCaptcha; one older than this is renewed before it is sent
@@ -31,16 +35,16 @@
 		var forms = [];
 
 		function api(c) { return window[c.provider]; }
+		// the live region is in the form from the start, empty (it takes no room then, image/web.css): a screen reader announces the text put into it later
+		function addStatus(c) {
+			c.status = document.createElement('p');
+			c.status.className = 'tl-captcha-status';
+			c.status.setAttribute('aria-live', 'polite');
+			var anchor = c.button ? c.button.parentElement : c.box;
+			(anchor && anchor !== c.form ? anchor : c.box).after(c.status);
+		}
 		function setStatus(c, text, error) {
-			if (!c.status) {
-				c.status = document.createElement('p');
-				c.status.className = 'tl-captcha-status';
-				c.status.setAttribute('aria-live', 'polite');
-				var anchor = c.button ? c.button.parentElement : c.box;
-				(anchor && anchor !== c.form ? anchor : c.box).after(c.status);
-			}
 			c.status.textContent = text;
-			c.status.hidden = text === '';
 			c.status.classList.toggle('tl-captcha-status--error', !!error);
 			if (error) { c.status.setAttribute('role', 'alert'); } else { c.status.removeAttribute('role'); }
 		}
@@ -104,10 +108,14 @@
 			c.resolve = resolve || null;
 			c.state = 'pending';
 			busy(c, true);
-			if (c.token !== '') { renew(c); } else { load(c); }
-			if (c.provider === 'hcaptcha' && c.widget !== null && api(c) && api(c).execute) { c.asking = true; try { api(c).execute(c.widget); } catch (e) { /* the widget shows its own box */ } }
+			// "Checking…" until the widget really asks the visitor (Turnstile before-interactive, hCaptcha open-callback), which also stops the time
+			// limit: a puzzle the visitor solves has none. The limit starts first, so a widget that asks at once stops it.
 			setStatus(c, waitText(c));
-			if (!(c.provider === 'turnstile' && c.asking)) { startTimer(c); } // a puzzle the visitor solves has no time limit
+			// the status stands below the button: when that was at the bottom edge of the window it comes into view (the focus stays)
+			c.status.scrollIntoView({ block: 'nearest' });
+			if (!c.asking) { startTimer(c); }
+			if (c.token !== '') { renew(c); } else { load(c); }
+			if (c.provider === 'hcaptcha' && c.widget !== null && api(c) && api(c).execute) { try { api(c).execute(c.widget); } catch (e) { /* the widget shows its own box */ } }
 		}
 
 		function render(c) {
@@ -141,9 +149,7 @@
 				if (scripts[provider] !== 'ready') { fail(c, 'script'); return; }
 				render(c);
 				if (c.state === 'pending' && c.provider === 'hcaptcha' && c.widget !== null && api(c).execute) {
-					c.asking = true;
-					setStatus(c, waitText(c));
-					try { api(c).execute(c.widget); } catch (e) { /* the widget shows its own box */ }
+					try { api(c).execute(c.widget); } catch (e) { /* the widget shows its own box (its open-callback says so) */ }
 				}
 			});
 		}
@@ -158,7 +164,7 @@
 			var ready = 'taleaCaptchaReady_' + provider;
 			window[ready] = function () { scripts[provider] = 'ready'; settle(provider); };
 			var tag = document.createElement('script');
-			var src = c.box.getAttribute('data-script');
+			var src = standIn || SCRIPTS[provider];
 			tag.src = src + (src.indexOf('?') === -1 ? '?' : '&') + 'onload=' + ready;
 			tag.async = true;
 			tag.onload = function () { if (scripts[provider] === 'loading' && window[provider]) { window[ready](); } };
@@ -172,7 +178,8 @@
 			var c = { form: form, box: box, provider: box.getAttribute('data-captcha'), field: box.getAttribute('data-field') || '', widget: null, token: '', issued: 0, state: 'idle',
 				submitter: null, resolve: null, timer: 0, asking: false, status: null, // the button that sends, not one that only asks for free times again (formnovalidate, GET)
 				button: form.querySelector('button[type=submit]:not([formnovalidate]):not([formmethod="get"]), input[type=submit], button:not([type])') };
-			if (!TOKEN_LIFETIME[c.provider]) { return; }
+			if (!TOKEN_LIFETIME[c.provider] || !SCRIPTS[c.provider]) { return; } // another value loads nothing
+			addStatus(c);
 			forms.push(c);
 			form.addEventListener('focusin', function () { load(c); });
 			if ('IntersectionObserver' in window) {
@@ -226,16 +233,42 @@
 		};
 	}());
 
+	/* ---------- a sign-up sent within the shortest time the bot protection allows (Core\Antispam, data-wait) would be refused as too fast:
+	   it waits for the rest of that time and then goes once by itself, as the builder forms do in image/forms.js (which is not on a page
+	   with only a sign-up). The button says it is busy (aria-disabled, so the focus stays); further presses meanwhile send nothing. ---------- */
+	Array.prototype.forEach.call(document.querySelectorAll('form.tl-newsletter'), function (form) {
+		var wait = form.querySelector('input[data-wait]'), held = false;
+		if (!wait) { return; }
+		form.addEventListener('submit', function (e) {
+			if (held) { e.preventDefault(); return; }
+			// counted from the server's first response (the page was drawn before it), as in image/forms.js
+			var navigation = performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null;
+			var remaining = parseInt(wait.getAttribute('data-wait'), 10) * 1000 + 250 - (performance.now() - (navigation ? navigation.responseStart : 0));
+			if (!(remaining > 0)) { return; }
+			e.preventDefault();
+			held = true;
+			var submitter = e.submitter && e.submitter.form === form ? e.submitter : null, button = submitter || form.querySelector('[type=submit]');
+			if (button) { button.setAttribute('aria-disabled', 'true'); button.setAttribute('aria-busy', 'true'); }
+			setTimeout(function () {
+				held = false;
+				if (button) { button.removeAttribute('aria-disabled'); button.removeAttribute('aria-busy'); }
+				// requestSubmit: the send passes the submit listeners again (the CAPTCHA's token above, the copy below)
+				if (form.requestSubmit) { form.requestSubmit(submitter); } else { form.submit(); }
+			}, remaining);
+		});
+	});
+
 	/* ---------- a send the server refused for its bot protection (a check that failed, a form that ran out, too fast, too many) comes back
 	   as a new page: what the visitor typed, ticked and chose is put back once into that very form – typed text into fields that are still
 	   empty, the consent too (it was given for this send, which never arrived); a booking chooses its service and person again and asks
 	   image/web.js for its day and time, which says so when the time was taken meanwhile. A browser cannot put a file back: the file field
-	   says to choose it again. The copy is written on every send into this tab's sessionStorage (tl-refused-<form>) and read only by the
-	   next page: this script removes every copy when it starts, image/web.js on every page that reports a successful send (data-sent,
-	   ?sent=). Two forms of one page with the same key (the same form twice, two sign-ups with one anchor)
-	   keep no copy, so nothing ever lands in the other one. image/forms.js keeps the answers of a builder form as before. ---------- */
+	   says to choose it again. The copy is written on every send into this tab's sessionStorage (tl-refused-<form>) with its time, a new send
+	   replaces it. It stays only while the address still shows the refusal of its own form and for at most KEPT, so a reload (which the
+	   message asks for) puts the same back again: this script removes every other copy when it starts (any other page, another form's
+	   refusal, an older one), image/web.js every copy on a page that reports a successful send (data-sent, ?sent=). Two forms of one page with the same key (the same form twice, two sign-ups with one
+	   anchor) keep no copy, so nothing ever lands in the other one. image/forms.js keeps the answers of a builder form as before. ---------- */
 	(function () {
-		var REFUSED = ['captcha', 'verification', 'too_fast', 'limit', 'expired'], PREFIX = 'tl-refused-';
+		var REFUSED = ['captcha', 'verification', 'too_fast', 'limit', 'expired'], PREFIX = 'tl-refused-', KEPT = 10 * 60 * 1000;
 		var query = new URLSearchParams(location.search);
 		function baseKey(form) {
 			if (form.hasAttribute('data-form')) { return 'form:' + form.getAttribute('data-form'); }
@@ -248,8 +281,8 @@
 		function keyOf(form) { var k = keys.get(form) || ''; return k && count[k] === 1 ? k : ''; }
 		function refused(key) {
 			var kind = key.split(':')[0], id = key.slice(kind.length + 1);
-			// a sign-up comes back to its own anchor (Front\Endpoints): only that one form was sent
-			if (kind === 'newsletter') { return REFUSED.indexOf(query.get('subscription') || '') !== -1 && location.hash === '#' + id; }
+			// a sign-up comes back naming its own anchor (Front\Endpoints, signup): only that one form was sent; a wrong address comes back to be corrected
+			if (kind === 'newsletter') { return REFUSED.concat('error').indexOf(query.get('subscription') || '') !== -1 && query.get('signup') === id; }
 			return query.get(kind) === id && REFUSED.indexOf(query.get('result') || '') !== -1;
 		}
 		function typed(el) { return el.name && !el.disabled && /^(text|email|tel|number|date|url|textarea|select-one)$/.test(el.type); }
@@ -257,8 +290,12 @@
 		try {
 			Object.keys(sessionStorage).forEach(function (k) {
 				if (k.indexOf(PREFIX) !== 0) { return; }
-				try { stored[k.slice(PREFIX.length)] = JSON.parse(sessionStorage.getItem(k) || 'null'); } catch (e) { /* a broken copy is dropped */ }
-				sessionStorage.removeItem(k);
+				var key = k.slice(PREFIX.length);
+				try { stored[key] = JSON.parse(sessionStorage.getItem(k) || 'null'); } catch (e) { /* a broken copy is dropped */ }
+				// kept for a reload of this very refusal, of one form here only
+				var age = stored[key] ? Date.now() - (+stored[key].at || 0) : KEPT;
+				if (!(age >= 0 && age < KEPT)) { stored[key] = null; }
+				if (!stored[key] || count[key] !== 1 || !refused(key)) { sessionStorage.removeItem(k); }
 			});
 		} catch (e) { stored = {}; }
 		keys.forEach(function (base, form) {
@@ -287,7 +324,7 @@
 		document.addEventListener('submit', function (e) {
 			var form = e.target, key = keyOf(form);
 			if (!key) { return; }
-			var copy = { order: [], values: [], ticked: [], files: [] };
+			var copy = { at: Date.now(), order: [], values: [], ticked: [], files: [] };
 			Array.prototype.forEach.call(form.elements, function (el) {
 				if ((el.type === 'checkbox' || el.type === 'radio') && el.checked && el.name) { copy.ticked.push(el.name + '=' + el.value); }
 				if (el.type === 'file' && el.files && el.files.length) { copy.files.push(el.name); }

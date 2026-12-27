@@ -17,9 +17,10 @@ final class Agency
         return $level === Deployment::AGENCY || $switch || $role;
     }
 
-    public static function visible(Settings $s): bool
+    /** @param ?bool $switch the switch as a save is about to store it; null = as stored */
+    public static function visible(Settings $s, ?bool $switch = null): bool
     {
-        $switch = $s->bool('agency_enabled');
+        $switch ??= $s->bool('agency_enabled');
 
         return self::decide(Deployment::level(), $switch, !$switch && self::roleExists($s->db()));
     }

@@ -272,7 +272,11 @@ final class BrowserWalkTest extends TestCase
             $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
         }
         try {
-            $this->reauthWalk($site, $chrome, $modules, 'actions');
+            // originals for the media ZIP, one of them large enough to arrive in pieces
+            mkdir($site->path('media/walk'), 0775, true);
+            file_put_contents($site->path('media/walk/note.txt'), 'A file for the media ZIP.');
+            file_put_contents($site->path('media/walk/large.bin'), random_bytes(3 * 1024 * 1024));
+            $this->reauthWalk($site, $chrome, $modules, 'actions', ['ROOT' => $site->root]);
         } finally {
             $site->close();
         }
@@ -516,6 +520,8 @@ final class BrowserWalkTest extends TestCase
             $publish('captcha-news', [['type' => 'newsletter_signup']]);
             $publish('captcha-lazy', [['type' => 'text', 'content' => ['html' => str_repeat('<p>A long text before the form.</p>', 120)]], $contact('Far below')]);
             $publish('captcha-news-two', [['type' => 'newsletter_signup'], ['type' => 'text', 'content' => ['html' => '<p>Between the two sign-ups.</p>']], ['type' => 'newsletter_signup']]);
+            // image/captcha.js names the providers' script addresses itself: the page of that scenario of the walk
+            $publish('captcha-addresses', [['type' => 'custom_html', 'content' => ['code' => '<form method="post" action="/nowhere"><div class="tl-captcha" data-captcha="turnstile" data-sitekey="test-site" data-field="cf-turnstile-response" data-script="https://other.invalid/api.js"></div><label>Question <input name="q"></label><button>Ask</button></form>']]]);
             $publish('captcha-thanks', [['type' => 'text', 'content' => ['html' => '<p>Thank you, we have your message.</p>']]]);
             $publish('captcha-thanked', [['type' => 'form', 'content' => ['name' => 'With a thank-you page', 'thank_you_page' => '/captcha-thanks', 'fields' => [['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true]]]]]);
             // a pop-up with a form, opened by time on its own page: its widget is rendered only when it opens
@@ -555,7 +561,149 @@ final class BrowserWalkTest extends TestCase
                 $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
                 $this->assertSame(0, proc_close($process), $provider . ":\n" . $output . "\nverification log:\n" . @file_get_contents($verify . '/verify.log'));
             }
+            // the waiting status in view: long pages under a sticky header of two rows, with a sign-up in the footer (added last, so the scenarios
+            // above see their pages as they are)
+            $long = ['type' => 'text', 'content' => ['html' => str_repeat('<p>A long text around the form, as on many pages.</p>', 60)]];
+            $publish('view-form', [$long, ['id' => 'cf9', 'type' => 'form', 'content' => ['name' => 'In view', 'fields' => [
+                ['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true], ['label' => 'Message', 'type' => 'textarea', 'name' => 'message'],
+                ['label' => 'I agree to the processing of my data.', 'type' => 'checkbox', 'name' => 'consent', 'required' => true]]]], $long]);
+            $publish('view-news', [$long, ['id' => 'nl9', 'type' => 'newsletter_signup'], $long]);
+            $publish('view-booking', [$long, ['id' => 'bk9', 'type' => 'booking', 'content' => ['button_text' => 'Book', 'thank_you' => 'Thank you.', 'consent' => 'I agree.']], $long]);
+            $site->mcpResult('save_build', ['part' => 'header', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'tag' => 'header',
+                'style' => ['base' => ['position' => 'sticky', 'top' => '0', 'z_index' => '10', 'background' => 'background', 'padding_y' => 'm', 'min_height' => '13rem']], 'children' => [
+                    ['type' => 'text', 'content' => ['html' => '<p>Open Monday to Friday, 9 to 17 – call us any time</p>']],
+                    ['type' => 'heading', 'tag' => 'p', 'content' => ['text' => 'Browser Test Ltd']],
+                ]]]]]);
+            $site->mcpResult('save_build', ['part' => 'footer', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'tag' => 'footer', 'children' => [['id' => 'nlf', 'type' => 'newsletter_signup']]]]]]);
+            $site->setting('captcha_provider', 'turnstile');
+            $site->clearPageCache();
+            $process = proc_open(['node', $project . '/tools/test-form-captcha.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
+                array_merge(getenv(), ['BASE' => $site->base, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'FAKE' => $fixtures . '/fake-widget.js', 'PROVIDER' => 'turnstile', 'PHASE' => 'view']));
+            $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+            $this->assertSame(0, proc_close($process), "view:\n" . $output);
             $this->assertStringNotContainsString('refused short-', (string) file_get_contents($verify . '/verify.log'), 'an expired token was never sent');
+            $log = $site->path('storage/log/errors.log');
+            $this->assertSame('', is_file($log) ? (string) file_get_contents($log) : '', 'application error log');
+        } finally {
+            $site->close();
+        }
+    }
+
+    /**
+     * The newsletter sign-up under the product's own minimum time of the bot protection (no TALEA_ANTISPAM_MIN): sent at once it waits and
+     * signs up once; a refusal as too fast says so and keeps the address (tools/test-newsletter-signup.mjs).
+     */
+    public function testNewsletterSignUps(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en', 'extensions' => ['enquiries', 'newsletter_signup', 'claude'], 'enabledExtensions' => 'enquiries,newsletter_signup,claude',
+                'env' => ['TALEA_TRUSTED_PROXIES' => '127.0.0.1', 'TALEA_ANTISPAM_MIN' => '']]);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            // no page cache: a stored page carries the time it was drawn, so its four seconds may be over before it is opened
+            foreach (['mail_mode' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => '9', 'smtp_encryption' => 'none', 'smtp_user' => '', 'page_cache' => '0'] as $name => $value) {
+                $site->setting($name, $value);
+            }
+            $publish = function (string $slug, array $children) use ($site): void {
+                $site->mcpResult('create_page', ['title' => $slug, 'slug' => $slug, 'visible' => true]);
+                $saved = $site->mcpResult('save_build', ['id' => $site->value('SELECT public_id FROM tl_pages WHERE slug = ?', [$slug]), 'publish' => true,
+                    'build' => ['v' => 1, 'children' => [['type' => 'section', 'children' => $children]]]]);
+                $this->assertEmpty($saved['errors'] ?? null, $slug . ': ' . json_encode($saved['errors'] ?? null));
+            };
+            $publish('signup-one', [['type' => 'newsletter_signup']]);
+            // three sign-ups and a contact form: above and below the form, and one in the footer
+            $publish('signup-many', [['type' => 'newsletter_signup'], ['type' => 'form', 'content' => ['name' => 'Contact', 'fields' => [['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true]]]], ['type' => 'newsletter_signup']]);
+            $site->mcpResult('save_build', ['part' => 'footer', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'tag' => 'footer', 'children' => [['type' => 'newsletter_signup']]]]]]);
+            $site->clearPageCache();
+            $this->assertStringContainsString('data-wait="4"', $site->client()->get('/signup-one')->body, 'the product’s four seconds');
+
+            $project = dirname(__DIR__, 2);
+            $process = proc_open(['node', $project . '/tools/test-newsletter-signup.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
+                array_merge(getenv(), ['BASE' => $site->base, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules']));
+            $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+            $this->assertSame(0, proc_close($process), $output);
+            $count = fn (string $email): int => (int) $site->value('SELECT COUNT(*) FROM tl_subscribers WHERE email = ?', [$email]);
+            $this->assertSame([1, 1, 0, 1], [$count('quick@example.org'), $count('again@example.org'), $count('nojs@example.org'), $count('footer@example.org')], 'one sign-up each, none without the wait');
+            $log = $site->path('storage/log/errors.log');
+            $this->assertSame('', is_file($log) ? (string) file_get_contents($log) : '', 'application error log');
+        } finally {
+            $site->close();
+        }
+    }
+
+    /**
+     * The answer to a sent form (a refusal, a file too large, the thanks) is in view under a sticky site header of two rows, after the send and
+     * after a reload, and a refusal takes the focus (tools/test-form-answer.mjs); without a sticky header an anchor link keeps its usual gap.
+     */
+    public function testTheAnswerOfASentFormIsInView(): void
+    {
+        [$chrome, $modules] = $this->playwright();
+        try {
+            $site = Site::boot(['web' => 'business', 'siteName' => 'Browser Test Ltd', 'language' => 'en', 'extensions' => ['enquiries', 'newsletter_signup', 'bookings', 'reservations', 'claude'], 'enabledExtensions' => 'enquiries,newsletter_signup,bookings,reservations,claude']);
+        } catch (\PDOException $e) {
+            $this->markTestSkipped('No MySQL reachable: ' . $e->getMessage());
+        }
+        try {
+            $long = ['type' => 'text', 'content' => ['html' => str_repeat('<p>A long text before the form, as on many pages.</p>', 60)]];
+            $publish = function (string $slug, array $children) use ($site): void {
+                $site->mcpResult('create_page', ['title' => $slug, 'slug' => $slug, 'visible' => true]);
+                $saved = $site->mcpResult('save_build', ['id' => $site->value('SELECT public_id FROM tl_pages WHERE slug = ?', [$slug]), 'publish' => true,
+                    'build' => ['v' => 1, 'children' => [['type' => 'section', 'children' => $children]]]]);
+                $this->assertEmpty($saved['errors'] ?? null, $slug . ': ' . json_encode($saved['errors'] ?? null));
+            };
+            $header = fn (bool $sticky): array => ['part' => 'header', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'tag' => 'header',
+                'style' => ['base' => ($sticky ? ['position' => 'sticky', 'top' => '0', 'z_index' => '10'] : []) + ['background' => 'background', 'padding_y' => 'm', 'min_height' => '13rem']], 'children' => [
+                    ['type' => 'text', 'content' => ['html' => '<p>Open Monday to Friday, 9 to 17 – call us any time</p>']],
+                    ['type' => 'heading', 'tag' => 'p', 'content' => ['text' => 'Browser Test Ltd']],
+                ]]]]];
+            $site->mcpResult('save_build', $header(true));
+            $site->mcpResult('save_build', ['part' => 'footer', 'publish' => true, 'build' => ['v' => 1, 'children' => [['type' => 'section', 'tag' => 'footer', 'children' => [['id' => 'nlf', 'type' => 'newsletter_signup']]]]]]);
+            $publish('answer-form', [['type' => 'heading', 'tag' => 'h2', 'anchor' => 'topic', 'content' => ['text' => 'A heading to link to']], $long, ['id' => 'cf1', 'type' => 'form', 'content' => ['name' => 'Contact', 'fields' => [
+                ['label' => 'Email', 'type' => 'email', 'name' => 'mail', 'required' => true], ['label' => 'Plan', 'type' => 'file', 'name' => 'plan'],
+                ['label' => 'I agree to the processing of my data.', 'type' => 'checkbox', 'name' => 'consent', 'required' => true]]]]]);
+            $publish('answer-news', [$long, ['id' => 'nl2', 'type' => 'newsletter_signup'], $long]);
+            $site->exec("INSERT INTO tl_booking_services (id, name, duration_min) VALUES (900, 'Browser consultation', 60)");
+            $site->exec("INSERT INTO tl_booking_staff (id, name) VALUES (900, 'Browser Staff')");
+            $site->exec('INSERT INTO tl_booking_staff_services VALUES (900, 900)');
+            $publish('answer-booking', [$long, ['id' => 'bk2', 'type' => 'booking', 'content' => ['button_text' => 'Book', 'thank_you' => 'Thank you.', 'consent' => 'I agree.']]]);
+            $booking = \Talea\Builder\Elements\Booking::anchor(['id' => 'bk2']);
+            // a table reservation answers in the page (sent by fetch): one area open every day
+            $admin = $site->admin();
+            $csrf = $admin->get('/admin.php?module=reservations&action=area_edit')->csrf();
+            $admin->post('/admin.php?module=reservations&action=area_save', ['_csrf' => $csrf, 'id' => '', 'name' => 'Dining room', 'active' => '1', 'capacity' => '10', 'max_per_slot' => '', 'slot_step_min' => '30', 'duration_min' => '90',
+                'min_party' => '1', 'max_party' => '12', 'confirm_from_party' => '6', 'lead_min' => '0', 'horizon_days' => '365', 'cancel_hours' => '1', 'notify' => '1', 'notify_email' => 'host@example.org',
+                'hours' => array_fill(1, 7, '12:00-14:00, 18:00-22:00')]);
+            $this->assertNotSame('', (string) $site->value("SELECT public_id FROM tl_reservation_areas WHERE name = 'Dining room'"), 'the reservation area');
+            $publish('answer-reserve', [$long, ['id' => 'rs2', 'type' => 'reservation', 'content' => new \stdClass()], $long]);
+            $answers = [
+                ['name' => 'contact form, refused', 'url' => '/answer-form?form=cf1&result=captcha#form-cf1', 'selector' => '.tl-form-error', 'refused' => true],
+                ['name' => 'contact form, file too large', 'url' => '/answer-form?form=cf1&result=too_large#form-cf1', 'selector' => '.tl-form-error', 'refused' => true],
+                ['name' => 'contact form, sent', 'url' => '/answer-form?form=cf1&result=ok#form-cf1', 'selector' => '.tl-form-done', 'refused' => false],
+                ['name' => 'sign-up, refused', 'url' => '/answer-news?subscription=error&signup=nl-nl2#nl-nl2', 'selector' => '#nl-nl2 .tl-newsletter-notice', 'refused' => true],
+                ['name' => 'sign-up, sent', 'url' => '/answer-news?subscription=ok&signup=nl-nl2#nl-nl2', 'selector' => '#nl-nl2 .tl-newsletter-notice', 'refused' => false],
+                ['name' => 'footer sign-up, refused', 'url' => '/answer-news?subscription=expired&signup=nl-nlf#nl-nlf', 'selector' => '#nl-nlf .tl-newsletter-notice', 'refused' => true],
+                ['name' => 'footer sign-up, sent', 'url' => '/answer-news?subscription=ok&signup=nl-nlf#nl-nlf', 'selector' => '#nl-nlf .tl-newsletter-notice', 'refused' => false],
+                ['name' => 'booking, refused', 'url' => '/answer-booking?booking=bk2&result=captcha#' . $booking, 'selector' => '.tl-booking-error', 'refused' => true],
+                ['name' => 'booking, sent', 'url' => '/answer-booking?booking=bk2&result=ok#' . $booking, 'selector' => '.tl-booking-done', 'refused' => false],
+            ];
+            $site->clearPageCache();
+            $project = dirname(__DIR__, 2);
+            foreach (['sticky', 'static'] as $phase) {
+                if ($phase === 'static') {
+                    $site->mcpResult('save_build', $header(false));
+                    $site->clearPageCache();
+                }
+                $process = proc_open(['node', $project . '/tools/test-form-answer.mjs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project,
+                    array_merge(getenv(), ['BASE' => $site->base, 'CHROME' => $chrome, 'NODE_PATH' => $modules . '/node_modules', 'ANSWERS' => json_encode($answers), 'PHASE' => $phase]));
+                $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+                if (getenv('MEASURES')) {
+                    fwrite(STDERR, $output);
+                }
+                $this->assertSame(0, proc_close($process), $phase . ":\n" . $output);
+            }
             $log = $site->path('storage/log/errors.log');
             $this->assertSame('', is_file($log) ? (string) file_get_contents($log) : '', 'application error log');
         } finally {

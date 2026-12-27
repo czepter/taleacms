@@ -311,6 +311,34 @@ final class TranslationsTest extends TestCase
         $this->assertSame([], $found, 'The administration has no Czech examples (Seznam, Mapy.cz, .cz addresses)');
     }
 
+    /** the steps of the booking form are named in every site language; the administration keeps its own words for the same keys */
+    public function testBookingStepsAreTranslated(): void
+    {
+        $untranslated = [];
+        foreach (array_keys(Language::AVAILABLE) as $code) {
+            if (Language::base($code) === 'en' || !is_file(TALEA_SYSTEM . '/languages/' . Language::base($code) . '.php')) {
+                continue; // English is the source; a language without a dictionary of its own shows the English texts
+            }
+            Language::set($code);
+            foreach (['Service', 'Who', 'Day and time', 'Your details'] as $legend) {
+                if (t($legend) === $legend) {
+                    $untranslated[] = $code . ': ' . $legend;
+                }
+            }
+        }
+        $this->assertSame([], $untranslated, 'the legends of the booking steps must not stay English');
+        Language::set('de');
+        $this->assertSame(['Leistung', 'Bei wem?', 'Leistung'], [t('Service'), t('Who'), Language::runWith('de', fn (): string => t('Service'))], 'German booking form and booking e-mail');
+        Language::set('de', 'admin-');
+        $this->assertSame(['Dienst', 'Wer'], [t('Service'), t('Who')], 'the administration keeps "Dienst" and "Wer" (change log, newsletter, connectors)');
+        foreach (glob(TALEA_SYSTEM . '/languages/admin-*.php') ?: [] as $file) {
+            $admin = require $file;
+            $this->assertSame([], array_intersect([$admin['Service'] ?? '', $admin['Who'] ?? ''], ['Leistung', 'Bei wem?']), basename($file) . ': the words of the booking form stay out of the administration');
+        }
+        Language::set('cs');
+        $this->assertSame(['Služba', 'Kdo'], [t('Service'), t('Who')], 'Czech unchanged'); // check-english: allow
+    }
+
     /** 2.4: German administration */
     public function testGermanAdministration(): void
     {

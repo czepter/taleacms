@@ -32,6 +32,7 @@ final class CachedFormAgeTest extends SiteTestCase
             ['type' => 'form', 'content' => ['name' => 'Aged', 'fields' => [
                 ['label' => 'Email', 'type' => 'email', 'name' => 'mail'],
                 ['label' => 'Message', 'type' => 'textarea', 'name' => 'message'],
+                ['label' => 'Attachment', 'type' => 'file', 'name' => 'attachment'],
             ]]],
             ['type' => 'newsletter_signup'],
         ]]]]]);
@@ -112,8 +113,44 @@ final class CachedFormAgeTest extends SiteTestCase
         $page = $this->cachedAged(60);
         $forged = new Response($page->status, (string) preg_replace('/name="as_signature" value="[0-9a-f]{8}/', 'name="as_signature" value="00000000', $page->body), $page->redirect, $page->headers);
         $this->assertSame('verification', preg_match('/result=(\w+)/', $this->sendForm($forged, 'forged@example.org'), $m) ? $m[1] : '?');
-        $this->assertSame('error', preg_match('/subscription=(\w+)/', $this->subscribe($forged, 'forged-news@example.org'), $m) ? $m[1] : '?');
+        $this->assertSame('verification', preg_match('/subscription=(\w+)/', $this->subscribe($forged, 'forged-news@example.org'), $m) ? $m[1] : '?', 'a wrong signature is not a wrong address');
+        $this->assertSame(0, (int) $this->site()->value("SELECT COUNT(*) FROM tl_subscribers WHERE email = 'forged-news@example.org'"), 'no subscriber stored');
         $this->assertSame(0, (int) $this->site()->value("SELECT COUNT(*) FROM tl_enquiries WHERE email = 'forged@example.org'"), 'nothing stored');
+    }
+
+    #[Depends('testSetUpThePage')]
+    public function testARefusedSendWithAFileAsksForTheFileAgain(): void
+    {
+        $site = $this->site();
+        $page = $this->cachedAged(60);
+        $forged = new Response($page->status, (string) preg_replace('/name="as_signature" value="[0-9a-f]{8}/', 'name="as_signature" value="00000000', $page->body), $page->redirect, $page->headers);
+        $file = $site->path('storage/plan.txt');
+        file_put_contents($file, 'A plan.');
+        $form = $this->formOf($forged, '/form');
+        $element = $this->hidden($form, 'element');
+        $fields = ['source' => $this->hidden($form, 'source'), 'element' => $element, 'back' => '/aged', 'as_time' => $this->hidden($form, 'as_time'), 'as_signature' => $this->hidden($form, 'as_signature')]
+            + FormNames::map(['p0' => 'file@example.org'], FormNames::of($forged->body, $element));
+        $back = $site->client()->upload('/form?form=' . rawurlencode($element), $fields, [FormNames::of($forged->body, $element)[2] => [$file, 'text/plain', 'plan.txt']])->redirect;
+        $this->assertStringContainsString('result=verification&file=1', $back, 'the refusal says a file came along');
+        $this->assertStringContainsString('Please choose your file again too.', $site->client()->get(parse_url($back, PHP_URL_PATH) . '?' . parse_url($back, PHP_URL_QUERY))->body, 'and the message above the form asks for it');
+        $this->assertStringNotContainsString('file=1', $this->sendForm($forged, 'nofile@example.org'), 'without a file nothing is asked');
+        $this->assertStringNotContainsString('Please choose your file again too.', $site->client()->get('/aged?form=' . rawurlencode($element) . '&result=verification')->body);
+    }
+
+    #[Depends('testSetUpThePage')]
+    public function testAnExpiredContactFormAsksOnlyToSendItAgain(): void
+    {
+        $site = $this->site();
+        $site->exec('DELETE FROM tl_ip_checks');
+        $site->clearPageCache();
+        $page = $site->client()->get('/aged');
+        $old = new Response($page->status, $this->drawnEarlier($page->body, 5 * 3600), $page->redirect, $page->headers);
+        $back = $this->sendForm($old, 'late@example.org');
+        $this->assertStringContainsString('result=expired', $back, 'a form open too long has its own code');
+        $this->assertSame(0, (int) $site->value("SELECT COUNT(*) FROM tl_enquiries WHERE email = 'late@example.org'"), 'and is still refused');
+        $shown = $site->client()->get(parse_url($back, PHP_URL_PATH) . '?' . parse_url($back, PHP_URL_QUERY))->body;
+        $this->assertStringContainsString('The form was open too long. Your entries are still there, please send it again.', $shown);
+        $this->assertStringNotContainsString('Reload the page', $shown, 'sending again is enough, no reload');
     }
 
     #[Depends('testSetUpThePage')]
@@ -125,7 +162,7 @@ final class CachedFormAgeTest extends SiteTestCase
         $old = new Response($page->status, $this->drawnEarlier($page->body, 5 * 3600), $page->redirect, $page->headers);
         $back = $this->subscribe($old, 'late-news@example.org');
         $this->assertStringContainsString('subscription=expired', $back);
-        $this->assertStringContainsString('The form has expired. Reload the page and try again.', $site->client()->get('/aged?subscription=expired')->body);
+        $this->assertStringContainsString('The form has expired. Reload the page and try again.', $site->client()->get((string) preg_replace('/^https?:\/\/[^\/]+|#.*$/', '', $back))->body, 'at the sign-up that was sent');
     }
 
     /** The contact form and the newsletter of the page both go through on the first try. $cache: 'talea' from the cache, '' drawn anew. */

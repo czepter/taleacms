@@ -305,7 +305,8 @@ PHP);
         $site->exec("DELETE FROM tl_ip_checks WHERE type IN ('formular','odber')");
 
         $form = $this->loadForm();
-        $this->assertStringContainsString('<div class="tl-captcha" data-captcha="turnstile" data-sitekey="test-site" data-field="cf-turnstile-response" data-script="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></div>', $form->body, 'CAPTCHA: the box of the Turnstile widget in the form');
+        $this->assertStringContainsString('<div class="tl-captcha" data-captcha="turnstile" data-sitekey="test-site" data-field="cf-turnstile-response"></div>', $form->body, 'CAPTCHA: the box of the Turnstile widget in the form');
+        $this->assertStringNotContainsString('data-captcha-script', $form->body, 'CAPTCHA: no stand-in for the provider’s script on a site without TALEA_CAPTCHA_SCRIPT');
         $this->assertSame(0, substr_count($form->body, '<script src="https://challenges.cloudflare.com'), 'CAPTCHA: its script is not on the page: image/captcha.js loads it when the form comes near');
         $this->assertStringContainsString('/image/captcha.js', $form->body, 'CAPTCHA: the script that renders the widget and waits for its token');
         sleep(1);

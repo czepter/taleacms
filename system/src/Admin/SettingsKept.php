@@ -29,25 +29,22 @@ trait SettingsKept
     }
 
     /**
-     * Sensitive settings that came without a proof (SensitiveSettings): the old values stay, and what the person typed goes back into
+     * Sensitive settings that came without a proof (SensitiveSettings): they were not written, and what the person typed goes back into
      * the form – except a secret, which is never printed back.
      *
      * @param list<string> $keys
-     * @param array<string, string> $before
-     * @param array<string, string> $stored the sealed secrets as they were stored (SensitiveSettings::stored): one that cannot be opened reads as empty
+     * @param array<string, string> $typed the values the save would have written
      */
-    private function keepRefused(string $tab, array $keys, array $before, array $stored): void
+    private function keepRefused(string $tab, array $keys, array $typed): void
     {
-        $settings = $this->app->settings();
         $types = $this->fields($tab);
-        $typed = [];
+        $shown = [];
         foreach ($keys as $key) {
             if (!str_starts_with($types[$key] ?? '', 'secret')) {
-                $typed[$key] = $settings->get($key);
+                $shown[$key] = $typed[$key];
             }
         }
-        SensitiveSettings::restore($settings, $keys, $before, $stored);
-        $this->retain($tab, $keys, $typed, forProof: true);
+        $this->retain($tab, $keys, $shown, forProof: true);
     }
 
     /** Invalid values: a message with the field names as the user sees them, and the entered values back into the highlighted fields. */

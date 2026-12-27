@@ -42,7 +42,8 @@
 		if (mode === 'never') { return; }
 		if (mode === 'error') { w.timer = setTimeout(function () { call(w.params['error-callback'], '300030'); }, 300); return; }
 		if (mode === 'interactive') {
-			call(w.params['before-interactive-callback']);
+			// the widget asks the visitor: Turnstile says so before it shows its box, hCaptcha when its challenge opens
+			call(w.params[provider === 'hcaptcha' ? 'open-callback' : 'before-interactive-callback']);
 			w.box.lastChild.hidden = false;
 			return;
 		}
@@ -65,7 +66,7 @@
 		widgets[id] = w;
 		box.lastChild.addEventListener('click', function () {
 			box.lastChild.hidden = true;
-			call(params['after-interactive-callback']);
+			if (provider === 'turnstile') { call(params['after-interactive-callback']); }
 			issue(w);
 		});
 		window.tlFakeCaptchaLog.push('render ' + id);
