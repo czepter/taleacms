@@ -140,11 +140,12 @@ final class SitesAllowsHereTest extends DatabaseTestCase
         $this->assertSame(1, $this->countTableQueries($db, $queriesSite1, 'user_sites'));
         $this->assertSame(0, $this->countTableQueries($db, $queriesSite1, 'sites'));
 
-        // Site 2 (cold currentId()): 1 {user_sites} query plus the one-time currentId() lookup.
+        // Site 2 (cold currentId()): 1 {user_sites} query plus the one-time tableExists('sites') and {sites} lookup.
         Sites::setUserSites($db, (int) $editor['user_id'], [$secondSiteId], true);
         Sites::forgetCurrent();
         [$allowedSite2Cold, $queriesSite2Cold] = $this->recordQueries($site2, static fn (): bool => Sites::allowsHere($site2, $editor));
         $this->assertTrue($allowedSite2Cold);
+        $this->assertSame(3, $site2->queryCount);
         $this->assertSame(1, $this->countTableQueries($site2, $queriesSite2Cold, 'user_sites'));
         $this->assertSame(1, $this->countTableQueries($site2, $queriesSite2Cold, 'sites'));
 
@@ -180,6 +181,7 @@ final class SitesAllowsHereTest extends DatabaseTestCase
         Sites::forgetCurrent();
         [$deniedSite2Cold, $queriesSite2Cold] = $this->recordQueries($site2, static fn (): bool => Sites::allowsHere($site2, $editor));
         $this->assertFalse($deniedSite2Cold);
+        $this->assertSame(3, $site2->queryCount);
         $this->assertSame(1, $this->countTableQueries($site2, $queriesSite2Cold, 'user_sites'));
         $this->assertSame(1, $this->countTableQueries($site2, $queriesSite2Cold, 'sites'));
 
@@ -196,6 +198,39 @@ final class SitesAllowsHereTest extends DatabaseTestCase
         $this->assertSame(1, $db->queryCount);
         $this->assertSame(1, $this->countTableQueries($db, $queriesEmpty, 'user_sites'));
         $this->assertSame(0, $this->countTableQueries($db, $queriesEmpty, 'sites'));
+    }
+
+    public function testUnregisteredPrefixFailsClosedForSiteLimitedUsersAndShortCircuitsForUnrestrictedUsers(): void
+    {
+        $db = $this->db();
+        putenv('TALEA_MULTISITE=1');
+        $unregistered = $db->forSite('tl99_');
+
+        $admin = $this->createUser('sites_unreg_admin', Auth::ADMIN, true);
+        $unrestricted = $this->createUser('sites_unreg_editor_all', Auth::EDITOR, false);
+        $limited = $this->createUser('sites_unreg_editor_limited', Auth::EDITOR, true);
+
+        foreach (['admin' => $admin, 'unrestricted editor' => $unrestricted, 'guest' => null] as $label => $user) {
+            Sites::forgetCurrent();
+            [$allowed, $queries] = $this->recordQueries($unregistered, static fn (): bool => Sites::allowsHere($unregistered, $user));
+
+            $this->assertTrue($allowed, $label . ' must short-circuit on unregistered prefix');
+            $this->assertSame(0, $unregistered->queryCount, $label . ' must not call currentId()');
+            $this->assertSame(0, $this->countTableQueries($unregistered, $queries, 'user_sites'));
+            $this->assertSame(0, $this->countTableQueries($unregistered, $queries, 'sites'));
+        }
+
+        foreach (['assigned to site 1' => [1], 'with no assigned sites' => []] as $label => $assignedSites) {
+            Sites::setUserSites($db, (int) $limited['user_id'], $assignedSites, true);
+            Sites::forgetCurrent();
+            try {
+                $this->recordQueries($unregistered, static fn (): bool => Sites::allowsHere($unregistered, $limited));
+                $this->fail('Site-limited editor ' . $label . ' must fail closed on unregistered prefix.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('tl99_', $e->getMessage());
+                $this->assertSame(3, $unregistered->queryCount, 'Failed currentId() lookup must run 3 queries for editor ' . $label);
+            }
+        }
     }
 }
 
