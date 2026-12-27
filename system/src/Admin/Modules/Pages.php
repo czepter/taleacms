@@ -29,6 +29,9 @@ final class Pages extends Module
     /** Pages in the trash last this many days, then they are deleted permanently (like news). */
     public const int TRASH_DAYS = 30;
 
+    /** Columns read by the pages overview: omits large text, build, build_draft, search_text, head_code and password_hash blobs. */
+    private const string LIST_COLUMNS = 'page_id, public_id, title, slug, language, visible, in_menu, parent_id, sort_order, deleted_at, updated_at, publish_at, valid_until, review_by, noindex, seo_score, focus_keywords, layout_pending, seo_title, description, key_page, translation_of, CASE WHEN build IS NOT NULL THEN 1 ELSE NULL END AS build, CASE WHEN build_draft IS NOT NULL THEN 1 ELSE NULL END AS build_draft';
+
     protected function actionList(): Response
     {
         $status = $this->request->get('status');
@@ -70,13 +73,16 @@ final class Pages extends Module
             array_push($params, $pattern, $pattern);
         }
 
-        $pages = $this->db->all('SELECT * FROM {pages} WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . ($trash ? 'deleted_at DESC' : 'language, sort_order, title'), $params);
+        $pages = $this->db->all('SELECT ' . self::LIST_COLUMNS . ' FROM {pages} WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . ($trash ? 'deleted_at DESC' : 'language, sort_order, title'), $params);
 
-        // column "V navigaci" (In navigation): with a custom menu by the menu items (the page or a link to its URL), otherwise the flag v_menu
-        foreach ($pages as &$s) {
-            $s['in_menu'] = \Talea\Core\Menu::hasPage($this->db, (int) $s['page_id'], (string) $s['language'], (string) $s['slug']) ?? (bool) $s['in_menu'];
+        // "In navigation" column: with a custom menu by its items (the page or a link to its URL), otherwise the in_menu flag
+        if ($pages !== []) {
+            $inMenu = \Talea\Core\Menu::mainMenuLookup($this->db);
+            foreach ($pages as &$s) {
+                $s['in_menu'] = $inMenu((int) $s['page_id'], (string) $s['language'], (string) $s['slug']) ?? (bool) $s['in_menu'];
+            }
+            unset($s);
         }
-        unset($s);
 
         $pages = $status !== '' || $search !== '' || $score !== '' ? $pages : \Talea\Core\PageTree::sorted($pages);
         // "Edit titles in the list" works on one page of rows at a time, so its form stays under max_input_vars
@@ -249,10 +255,11 @@ final class Pages extends Module
     {
         $home = $this->app->settings()->int('home_page');
         $pages = $this->db->all("SELECT page_id, public_id, title, slug, language, visible, in_menu, parent_id, seo_score, COALESCE(focus_keywords, '') <> '' AS has_keyword, build_draft IS NOT NULL AS has_draft FROM {pages} WHERE deleted_at IS NULL AND language = '' ORDER BY sort_order, title");
+        $inMenu = \Talea\Core\Menu::mainMenuLookup($this->db);
         $groups = ['menu' => [], 'other' => []];
         foreach (\Talea\Core\PageTree::sorted($pages) as $page) {
-            $inMenu = \Talea\Core\Menu::hasPage($this->db, (int) $page['page_id'], '', (string) $page['slug']) ?? (bool) $page['in_menu'];
-            $groups[$inMenu ? 'menu' : 'other'][] = $page + ['home' => (int) $page['page_id'] === $home];
+            $inMain = $inMenu((int) $page['page_id'], '', (string) $page['slug']) ?? (bool) $page['in_menu'];
+            $groups[$inMain ? 'menu' : 'other'][] = $page + ['home' => (int) $page['page_id'] === $home];
         }
         $chosen = $this->idParam('id', null, true);
         // the full row: a language version opens here too (from the Page tab), it is only not in the tree
@@ -288,7 +295,7 @@ final class Pages extends Module
             'hasBuild' => $build !== null,
             'parents' => $tab !== 'page' ? [] : array_values(array_filter($this->db->all('SELECT page_id, public_id, title, slug FROM {pages} WHERE language = ? AND deleted_at IS NULL AND page_id <> ? ORDER BY slug', [$language, $id]),
                 fn (array $s): bool => !str_starts_with($s['slug'] . '/', $current['slug'] . '/'))),
-            'inMenu' => \Talea\Core\Menu::hasPage($this->db, $id, $language) ?? (bool) $current['in_menu'],
+            'inMenu' => $inMenu($id, $language, (string) $current['slug']) ?? (bool) $current['in_menu'],
             // the language versions the page form offered: each additional language with this page's translation or a way to create it
             'translations' => $tab !== 'page' || $language !== '' ? [] : array_map(fn (string $code): array => ['code' => $code, 'name' => \Talea\Core\Language::AVAILABLE[$code][0] ?? $code,
                 'page' => $this->db->one('SELECT public_id, visible FROM {pages} WHERE translation_of = ? AND language = ? AND deleted_at IS NULL', [$id, $code])], \Talea\Core\Language::additional($this->app->settings())),
@@ -405,7 +412,7 @@ final class Pages extends Module
         return array_intersect_key($page, array_flip(['title', 'slug', 'description', 'seo_title', 'image', 'noindex', 'visible', 'sort_order', 'language', 'valid_until', 'review_by', 'head_code', ...\Talea\Core\SeoFields::COLUMNS])) + [
             'parent_id' => $this->publicId((int) $page['parent_id']),
             'translation_of' => $this->publicId((int) $page['translation_of']),
-            'in_menu' => \Talea\Core\Menu::hasPage($this->db, (int) $page['page_id'], (string) $page['language']) ?? (bool) $page['in_menu'],
+            'in_menu' => \Talea\Core\Menu::hasPage($this->db, (int) $page['page_id'], (string) $page['language'], (string) $page['slug']) ?? (bool) $page['in_menu'],
         ];
     }
 
