@@ -35,17 +35,24 @@ final class Component extends Element
     public static function inner(array $p, Context $k, callable $render): string
     {
         $id = (int) $p['content']['component'];
-        if (!array_key_exists($id, $k->components)) {
-            $k->components[$id] = $id > 0 ? Components::byId($k->app->db(), $id) : null;
-        }
-        $component = $k->components[$id];
         // "Edit here" (Admin\Modules\Components): the chosen use shows the component's draft with editor markers – only once, ids stay unique
         $focused = $k->focus !== null && $k->focus[0] === $id && $k->focus[1] === (string) ($p['id'] ?? '');
+        if (!array_key_exists($id, $k->components)) {
+            $needsDraft = $k->allDrafts || ($k->focus !== null && $k->focus[0] === $id);
+            $k->components[$id] = $id > 0 ? Components::byId($k->app->db(), $id, $needsDraft) : null;
+        }
+        $component = $k->components[$id];
         if ($focused) {
             $k->focus = null;
         }
         // the whole-site preview shows every draft, so a component's too (a component never published has only its draft anyway)
-        $build = $component === null ? null : \Talea\Builder\Build::fromJson($focused || $k->allDrafts ? ($component['build_draft'] ?? $component['build']) : ($component['build'] ?? $component['build_draft']));
+        $useDraft = $focused || $k->allDrafts;
+        $buildKey = $id . ':' . ($useDraft ? '1' : '0');
+        if (!array_key_exists($buildKey, $k->componentBuilds)) {
+            $json = $component === null ? null : ($useDraft ? ($component['build_draft'] ?? $component['build'] ?? null) : ($component['build'] ?? $component['build_draft'] ?? null));
+            $k->componentBuilds[$buildKey] = \Talea\Builder\Build::fromJson($json);
+        }
+        $build = $k->componentBuilds[$buildKey];
         if ($build === null) {
             return $k->editor ? '<p>' . e(t('Choose a component in the Content panel.')) . '</p>' : '';
         }
