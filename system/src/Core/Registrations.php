@@ -214,6 +214,56 @@ final class Registrations
         return ['taken' => (int) $row['taken'], 'requested' => (int) $row['requested'], 'waitlisted' => (int) $row['waitlisted']];
     }
 
+    /**
+     * Seat counts for several courses of one collection in a single query (chunked at 500 slugs for SQLite's bind limit).
+     * Shares seats across all versions of each slug (any language, including trashed items), matching group() and counts().
+     *
+     * @param list<string> $slugs
+     * @return array<string, array{taken: int, requested: int, waitlisted: int, confirmed: int, waiting: int, waitlisted_seats: int, declined: int, cancelled: int}>
+     */
+    public static function countsMany(Db $db, int $collectionId, array $slugs): array
+    {
+        $unique = array_values(array_unique(array_filter(array_map('strval', $slugs), fn (string $s): bool => $s !== '')));
+        if ($unique === []) {
+            return [];
+        }
+        $zero = ['taken' => 0, 'requested' => 0, 'waitlisted' => 0, 'confirmed' => 0, 'waiting' => 0, 'waitlisted_seats' => 0, 'declined' => 0, 'cancelled' => 0];
+        $out = array_fill_keys($unique, $zero);
+        foreach (array_chunk($unique, 500) as $chunk) {
+            $in = implode(',', array_fill(0, count($chunk), '?'));
+            $rows = $db->all(
+                "SELECT ci.slug,
+                    COALESCE(SUM(CASE WHEN e.seat_state = 'confirmed' THEN e.seats ELSE 0 END), 0) AS confirmed,
+                    COALESCE(SUM(CASE WHEN e.seat_state = 'waiting' THEN e.seats ELSE 0 END), 0) AS waiting,
+                    COALESCE(SUM(CASE WHEN e.seat_state = 'waitlisted' THEN 1 ELSE 0 END), 0) AS waitlisted,
+                    COALESCE(SUM(CASE WHEN e.seat_state = 'waitlisted' THEN e.seats ELSE 0 END), 0) AS waitlisted_seats,
+                    COALESCE(SUM(CASE WHEN e.seat_state = 'declined' THEN e.seats ELSE 0 END), 0) AS declined,
+                    COALESCE(SUM(CASE WHEN e.seat_state = 'cancelled' THEN e.seats ELSE 0 END), 0) AS cancelled
+                 FROM {enquiries} e
+                 JOIN {collection_items} ci ON e.item_id = ci.item_id
+                 WHERE ci.collection_id = ? AND ci.slug IN ($in) AND e.deleted_at IS NULL AND e.category <> 'spam'
+                 GROUP BY ci.slug",
+                [$collectionId, ...$chunk],
+            );
+            foreach ($rows as $row) {
+                $confirmed = (int) $row['confirmed'];
+                $waiting = (int) $row['waiting'];
+                $out[(string) $row['slug']] = [
+                    'taken' => $confirmed + $waiting,
+                    'requested' => $waiting,
+                    'waitlisted' => (int) $row['waitlisted'],
+                    'confirmed' => $confirmed,
+                    'waiting' => $waiting,
+                    'waitlisted_seats' => (int) $row['waitlisted_seats'],
+                    'declined' => (int) $row['declined'],
+                    'cancelled' => (int) $row['cancelled'],
+                ];
+            }
+        }
+
+        return $out;
+    }
+
     /** The status kind (admin/list/status) and label of a registration state. @return array{0: string, 1: string} */
     public static function stateBadge(string $state): array
     {

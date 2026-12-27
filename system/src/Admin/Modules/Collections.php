@@ -223,11 +223,18 @@ final class Collections extends Module
         $seats = null;
         if (!$trash && Calendar::fields($k) !== null) {
             $seats = [];
+            $courses = [];
+            $slugs = [];
             foreach ($items as $p) {
                 $p['data'] = json_decode((string) $p['data'], true) ?: [];
                 if (($course = Registrations::course($k, $p)) !== null) {
-                    $seats[(int) $p['item_id']] = ['course' => $course] + Registrations::counts($this->db, (int) $p['item_id']);
+                    $courses[(int) $p['item_id']] = ['course' => $course, 'slug' => (string) $p['slug']];
+                    $slugs[] = (string) $p['slug'];
                 }
+            }
+            $counts = Registrations::countsMany($this->db, (int) $k['collection_id'], $slugs);
+            foreach ($courses as $itemId => $entry) {
+                $seats[$itemId] = ['course' => $entry['course']] + ($counts[$entry['slug']] ?? ['taken' => 0, 'requested' => 0, 'waitlisted' => 0]);
             }
         }
 
@@ -341,11 +348,12 @@ final class Collections extends Module
         $affected = ['confirmed' => $held('confirmed'), 'waiting' => $held('waiting'), 'waitlisted' => $counts['waitlisted'],
             'mails' => (int) $this->db->value("SELECT COUNT(*) FROM {enquiries} WHERE deleted_at IS NULL AND category <> 'spam' AND seat_state IN ('confirmed', 'waiting', 'waitlisted') AND email <> '' AND item_id IN ($in)", $ids)];
         $fields = \Talea\Core\Calendar::fields($k);
-        $list = array_map(function (array $o) use ($k, $fields): array {
+        $offerCounts = Registrations::countsMany($this->db, (int) $k['collection_id'], array_map(fn (array $o): string => (string) $o['slug'], $offers));
+        $list = array_map(function (array $o) use ($k, $fields, $offerCounts): array {
             $data = (array) $o['data'];
             $start = trim((string) ($data[$fields['start']] ?? ''));
             $c = Registrations::course($k, $o);
-            $free = $c['capacity'] > 0 ? max(0, $c['capacity'] - Registrations::taken($this->db, (int) $o['item_id'])) : null;
+            $free = $c['capacity'] > 0 ? max(0, $c['capacity'] - ($offerCounts[(string) $o['slug']]['taken'] ?? 0)) : null;
 
             return ['id' => $o['public_id'], 'name' => (string) $o['name'], 'info' => implode(' · ', array_filter([trim((string) ($data['schedule'] ?? '')), $start !== '' ? t('from %s', \Talea\Builder\Collections::formatDateTime($start)) : '',
                 $free === null ? '' : ($free > 0 ? t('%d seats free', $free) : ($c['waiting_list'] ? t('full, waiting list') : t('full, waiting list off')))]))];

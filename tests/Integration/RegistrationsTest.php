@@ -594,4 +594,224 @@ final class RegistrationsTest extends DatabaseTestCase
         $this->assertSame(1, Registrations::promote($this->app(), $c, $item, '2029-12-02 00:00'));
         $this->assertNull($this->db()->value('SELECT reminded_at FROM {enquiries} WHERE enquiry_id = ?', [$id]));
     }
+
+    public function testCountsManyMatchesCountsAcrossLanguagesTrashAndSpam(): void
+    {
+        $c = $this->collection('courses', 'courses');
+        $other = $this->collection('courses', 'other-courses');
+        $en = $this->item($c, 'salsa', ['start' => '2030-01-01 10:00', 'capacity' => '10']);
+        $de = $this->item($c, 'salsa', ['start' => '2030-01-01 10:00', 'capacity' => '10'], 'de');
+        $fr = $this->item($c, 'salsa', ['start' => '2030-01-01 10:00', 'capacity' => '10'], 'fr');
+        $this->db()->update('collection_items', ['deleted_at' => date('Y-m-d H:i:s')], ['item_id' => $fr['item_id']]);
+        $empty = $this->item($c, 'tango', ['start' => '2030-01-01 10:00', 'capacity' => '10']);
+        $foreign = $this->item($other, 'salsa', ['start' => '2030-01-01 10:00', 'capacity' => '10']);
+
+        $this->enquiry($en['item_id'], 'confirmed', 2);
+        $this->enquiry($de['item_id'], 'waiting', 3);
+        $this->enquiry($fr['item_id'], 'confirmed', 1); // trashed sibling still holds seats
+        $this->enquiry($en['item_id'], 'waitlisted', 2);
+        $this->enquiry($de['item_id'], 'waitlisted', 3); // 2 waitlisted rows = 5 waitlisted seats
+        $this->enquiry($en['item_id'], 'declined', 4);
+        $this->enquiry($de['item_id'], 'cancelled', 2);
+        $this->enquiry($en['item_id'], 'confirmed', 7, 'spam'); // excluded
+        $this->enquiry($en['item_id'], 'confirmed', 9, '', '2026-10-01 10:00:00'); // excluded
+        $this->enquiry($foreign['item_id'], 'confirmed', 5); // another collection: excluded
+
+        $many = Registrations::countsMany($this->db(), (int) $c['collection_id'], ['salsa', 'tango', 'salsa']);
+        $single = Registrations::counts($this->db(), (int) $en['item_id']);
+
+        $this->assertSame([
+            'taken' => 6,
+            'requested' => 3,
+            'waitlisted' => 2,
+            'confirmed' => 3,
+            'waiting' => 3,
+            'waitlisted_seats' => 5,
+            'declined' => 4,
+            'cancelled' => 2,
+        ], $many['salsa']);
+        foreach ($single as $key => $value) {
+            $this->assertSame($value, $many['salsa'][$key], 'countsMany matches counts() for ' . $key);
+        }
+        $this->assertSame([
+            'taken' => 0,
+            'requested' => 0,
+            'waitlisted' => 0,
+            'confirmed' => 0,
+            'waiting' => 0,
+            'waitlisted_seats' => 0,
+            'declined' => 0,
+            'cancelled' => 0,
+        ], $many['tango']);
+        $this->assertSame([], Registrations::countsMany($this->db(), (int) $c['collection_id'], []));
+
+        // repeating events ignore precomputed course counts and keep the per-occurrence page LIKE count
+        $events = $this->collection('events', 'events');
+        $weekly = $this->item($events, 'yoga', ['start' => date('Y-m-d H:i', time() + 86400), 'repeat' => 'weekly', 'capacity' => '5']);
+        $this->db()->insert('enquiries', ['created_at' => date('Y-m-d H:i:s'), 'source' => 'collection:' . $events['collection_id'], 'page' => '/events/yoga', 'data' => '[]', 'category' => '']);
+        $vals = Calendar::values($this->db(), $events, $weekly, fn (string $p): string => '/' . $p, date('Y-m-d H:i'), ['taken' => 99]);
+        $this->assertSame('4', $vals['places_left'][0]);
+        $this->assertSame('open', $vals['_registration'][0]);
+
+        // unlimited capacity skips seat queries altogether; bounded capacity without precomputed counts calls taken() only once (3 queries, not 6)
+        $unlimited = $this->item($c, 'free-talk', ['start' => '2030-01-01 10:00', 'capacity' => '0']);
+        $q0 = $this->db()->queryCount;
+        $uVals = Calendar::values($this->db(), $c, $unlimited, fn (string $p): string => '/' . $p, date('Y-m-d H:i'));
+        $this->assertSame(0, $this->db()->queryCount - $q0, 'unlimited course issues zero seat queries');
+        $this->assertSame('', $uVals['waiting_list'][0]);
+
+        $full = $this->item($c, 'full-course', ['start' => '2030-01-01 10:00', 'capacity' => '2', 'waiting_list' => 'on']);
+        $this->enquiry($full['item_id'], 'confirmed', 2);
+        $q1 = $this->db()->queryCount;
+        $fVals = Calendar::values($this->db(), $c, $full, fn (string $p): string => '/' . $p, date('Y-m-d H:i'));
+        $this->assertLessThanOrEqual(3, $this->db()->queryCount - $q1, 'single taken() call, not duplicated');
+        $this->assertSame(t('Full · waiting list open'), $fVals['waiting_list'][0]);
+    }
+
+    /** Creates an administrator row and returns an App signed in as that user on the test DB connection. */
+    private function adminApp(array $query = []): \Talea\Core\App
+    {
+        $id = $this->db()->insert('users', [
+            'username' => 'admin-' . bin2hex(random_bytes(4)),
+            'password' => password_hash('secret', PASSWORD_DEFAULT),
+            'name' => 'Admin',
+            'email' => 'admin@example.com',
+            'admin' => 2,
+            'confirmed_at' => date('Y-m-d H:i:s'),
+        ]);
+        $user = (array) $this->db()->one('SELECT * FROM {users} WHERE user_id = ?', [$id]);
+        $app = new \Talea\Core\App($this->dbConfig(), new \Talea\Core\Request($query, [], ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/admin.php', 'HTTP_HOST' => 'localhost']));
+        (new \ReflectionProperty($app, 'db'))->setValue($app, $this->db());
+        $app->auth()->signInAs($user);
+
+        return $app;
+    }
+
+    public function testPublicCollectionListQueriesAreBounded(): void
+    {
+        $c = $this->collection('courses', 'courses-list');
+        $start = date('Y-m-d', time() + 30 * 86400) . ' 18:00';
+        for ($i = 1; $i <= 30; $i++) {
+            $slug = 'course-' . str_pad((string) $i, 2, '0', STR_PAD_LEFT);
+            $item = $this->item($c, $slug, ['start' => $start, 'capacity' => '2', 'waiting_list' => 'on']);
+            $this->db()->update('collection_items', ['visible' => 1, 'sort_order' => $i], ['item_id' => $item['item_id']]);
+            if ($i === 1) {
+                $this->enquiry($item['item_id'], 'confirmed', 2);
+            } elseif ($i % 2 === 0) {
+                $this->enquiry($item['item_id'], 'confirmed', 1);
+            }
+        }
+        [$build] = \Talea\Builder\Build::sanitize(['v' => 1, 'children' => [[
+            'id' => 'sec1',
+            'type' => 'section',
+            'children' => [[
+                'id' => 'lst1',
+                'type' => 'collection_list',
+                'content' => ['collection' => 'courses-list', 'count' => 30],
+                'children' => [[
+                    'id' => 'crd1',
+                    'type' => 'container',
+                    'children' => [
+                        ['id' => 'h1', 'type' => 'heading', 'content' => ['text' => '{{name}}']],
+                        ['id' => 't1', 'type' => 'text', 'content' => ['html' => '<p>{{places_left_line}} {{waiting_list}}</p>']],
+                    ],
+                ]],
+            ]],
+        ]]]);
+
+        $app = $this->app();
+        $before = $this->db()->queryCount;
+        $rendered = \Talea\Builder\Build::render($app, $build);
+        $queries = $this->db()->queryCount - $before;
+
+        $this->assertLessThanOrEqual(10, $queries, '30 courses must not trigger per-item seat queries');
+        $this->assertStringContainsString(t('Full · waiting list open'), $rendered['html']);
+        $this->assertStringContainsString(t('%d places left', 2), $rendered['html']);
+        $this->assertStringContainsString(t('%d places left', 1), $rendered['html']);
+    }
+
+    public function testAdminCollectionItemsQueriesAreBounded(): void
+    {
+        $c = $this->collection('courses', 'courses-admin');
+        $start = date('Y-m-d', time() + 30 * 86400) . ' 18:00';
+        for ($i = 1; $i <= 30; $i++) {
+            $slug = 'course-' . str_pad((string) $i, 2, '0', STR_PAD_LEFT);
+            $item = $this->item($c, $slug, ['start' => $start, 'capacity' => '2', 'registration' => 'confirm']);
+            $this->db()->update('collection_items', ['visible' => 1, 'sort_order' => $i], ['item_id' => $item['item_id']]);
+            if ($i === 1) {
+                $this->enquiry($item['item_id'], 'confirmed', 1);
+                $this->enquiry($item['item_id'], 'waiting', 1);
+                $this->enquiry($item['item_id'], 'waitlisted', 2);
+            }
+        }
+        $pid = $this->db()->publicId('collections', (int) $c['collection_id']);
+        $app = $this->adminApp(['module' => 'collections', 'action' => 'items', 'id' => $pid]);
+        // seed CSRF without starting a PHP session in CLI output
+        (new \ReflectionProperty($app->session, 'started'))->setValue($app->session, true);
+        $_SESSION['_csrf'] = 'test-csrf';
+        $mod = new \Talea\Admin\Modules\Collections(new \Talea\Admin\Kernel($app));
+
+        $before = $this->db()->queryCount;
+        $response = $mod->handle('items');
+        $queries = $this->db()->queryCount - $before;
+
+        $this->assertSame(200, $response->status);
+        $this->assertLessThanOrEqual(15, $queries, '30 admin course rows must use one batched counts query');
+        $this->assertStringContainsString(t('%d of %d', 2, 2), $response->body);
+        $this->assertStringContainsString(t('Requests wait'), $response->body);
+        $this->assertStringContainsString(t('%d waiting', 1), $response->body);
+    }
+
+    public function testMcpListCollectionItemsQueriesAreBoundedAndAccurate(): void
+    {
+        $c = $this->collection('courses', 'courses-mcp');
+        $start = date('Y-m-d', time() + 30 * 86400) . ' 18:00';
+        for ($i = 1; $i <= 200; $i++) {
+            $slug = 'course-' . str_pad((string) $i, 3, '0', STR_PAD_LEFT);
+            $item = $this->item($c, $slug, [
+                'start' => $start,
+                'capacity' => '10',
+                'registration' => 'confirm',
+                'waiting_list' => 'on',
+                'schedule' => $i === 137 ? 'Fridays' : 'Mondays',
+            ]);
+            $this->db()->update('collection_items', ['visible' => 1, 'sort_order' => $i], ['item_id' => $item['item_id']]);
+            if ($i === 1) {
+                $this->enquiry($item['item_id'], 'confirmed', 2);
+                $this->enquiry($item['item_id'], 'waiting', 1);
+                $this->enquiry($item['item_id'], 'waitlisted', 2);
+                $this->enquiry($item['item_id'], 'waitlisted', 3); // 2 rows = 5 waitlisted seats
+            } elseif ($i <= 50) {
+                $this->enquiry($item['item_id'], 'confirmed', 1);
+            }
+        }
+        $app = $this->adminApp();
+        $tools = new \Talea\Mcp\Tools($app);
+
+        $before = $this->db()->queryCount;
+        $page1 = $tools->call('list_collection_items', ['collection' => 'courses-mcp', 'page' => 1]);
+        $queries = $this->db()->queryCount - $before;
+
+        $this->assertLessThanOrEqual(10, $queries, '50 of 200 courses must paginate in SQL and batch seat counts');
+        $this->assertSame(200, $page1['total']);
+        $this->assertSame(1, $page1['page']);
+        $this->assertSame(4, $page1['pages']);
+        $this->assertCount(50, $page1['items']);
+
+        $first = $page1['items'][0];
+        $this->assertSame('course-001', $first['slug']);
+        $this->assertSame(3, $first['registration']['registered']);
+        $this->assertSame(7, $first['registration']['places_left']);
+        $this->assertSame(3, $first['registration']['taken']);
+        $this->assertSame(1, $first['registration']['waiting']);
+        $this->assertSame(5, $first['registration']['waitlisted'], 'MCP reports waitlisted seat sum, not row count');
+
+        $page2 = $tools->call('list_collection_items', ['collection' => 'courses-mcp', 'page' => 2]);
+        $this->assertCount(50, $page2['items']);
+        $this->assertSame('course-051', $page2['items'][0]['slug']);
+
+        $filtered = $tools->call('list_collection_items', ['collection' => 'courses-mcp', 'field' => 'schedule', 'value' => 'Fridays']);
+        $this->assertSame(1, $filtered['total']);
+        $this->assertSame('course-137', $filtered['items'][0]['slug']);
+    }
 }
