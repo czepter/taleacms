@@ -61,6 +61,17 @@ final class ClaudeConnection
      */
     public static function facts(Db $db, Settings $settings): array
     {
+        if (!Extensions::isEnabled($settings, 'claude')) {
+            return [
+                'enabled' => false,
+                'connections' => 0,
+                'last_call' => null,
+                'expires' => null,
+                'schedules' => [],
+                'waiting' => 0,
+                'oldest_waiting' => null,
+            ];
+        }
         // live rows of accounts that can call: personal tokens and refresh tokens are the connections, access tokens count
         // for the last call only
         $live = $db->one("SELECT SUM(CASE WHEN t.kind <> 'access' THEN 1 ELSE 0 END) AS n, MIN(CASE WHEN t.kind <> 'access' THEN t.expires_at END) AS expires, MAX(t.used_at) AS last
@@ -76,7 +87,7 @@ final class ClaudeConnection
         $waiting = $db->one("SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM {requests} WHERE status = 'new'") ?? [];
 
         return [
-            'enabled' => Extensions::isEnabled($settings, 'claude'),
+            'enabled' => true,
             'connections' => $connections,
             'last_call' => isset($live['last']) ? (string) $live['last'] : null,
             'expires' => isset($live['expires']) ? (string) $live['expires'] : null,
