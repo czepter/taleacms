@@ -253,8 +253,8 @@ final class Menu
     }
 
     /**
-     * Is the page in the saved main menu – as a page, or as a link to its URL (/sluzby, /de/leistungen)?
-     * null = the menu is automatic (the v_menu column applies).
+     * Is the page in the saved main menu – as a page, or as a link to its URL (/services, /de/leistungen)?
+     * null = the menu is automatic (the in_menu column applies).
      */
     public static function hasPage(Db $db, int $ids, string $language, ?string $seo = null): ?bool
     {
@@ -271,6 +271,57 @@ final class Menu
         }
 
         return false;
+    }
+
+    /**
+     * Preloads every saved main menu in one query for checking many pages (Pages list, Website mode) without a query per row.
+     * Returns `(int $pageId, string $language, string $slug): ?bool` with the same semantics as hasPage(), including draft
+     * menus of an active Look.
+     *
+     * @return \Closure(int, string, string): ?bool
+     */
+    public static function mainMenuLookup(Db $db): \Closure
+    {
+        $raw = [];
+        foreach ($db->all("SELECT language, items FROM {menus} WHERE location = 'main'") as $row) {
+            $raw[(string) $row['language']] = (string) $row['items'];
+        }
+        /** @var array<string, array{pages: array<int, true>, urls: array<string, true>}|null> */
+        $index = [];
+
+        return static function (int $pageId, string $language, string $slug) use ($raw, &$index): ?bool {
+            if (!array_key_exists($language, $index)) {
+                [$inDraft, $draftItems] = Look::activeMenu('main', $language);
+                $items = match (true) {
+                    $inDraft => $draftItems === null ? null : self::sanitize($draftItems),
+                    array_key_exists($language, $raw) => self::sanitize(json_decode($raw[$language], true)),
+                    default => null,
+                };
+                if ($items === null) {
+                    $index[$language] = null;
+                } else {
+                    $pages = [];
+                    $urls = [];
+                    foreach (self::flatten($items) as $item) {
+                        if ($item['type'] === 'page') {
+                            $pages[(int) $item['page_id']] = true;
+                        } elseif ($item['type'] === 'link') {
+                            $urls[rtrim((string) $item['url'], '/')] = true;
+                        }
+                    }
+                    $index[$language] = ['pages' => $pages, 'urls' => $urls];
+                }
+            }
+            $entry = $index[$language];
+            if ($entry === null) {
+                return null;
+            }
+            if (isset($entry['pages'][$pageId])) {
+                return true;
+            }
+
+            return $slug !== '' && isset($entry['urls']['/' . ($language !== '' ? $language . '/' : '') . $slug]);
+        };
     }
 
     /**
