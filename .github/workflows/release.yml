@@ -12,11 +12,11 @@ on:
   release:
     types: [published]
 
+# Every job names the rights of its own token (a job's block sets every right it leaves out to none): the test jobs read only, so
+# they cannot write the image or its build cache; build pushes by digest and the cache, image tags and signs (OIDC for cosign),
+# release edits the release notes.
 permissions:
-  contents: write
-  packages: write
-  id-token: write
-  actions: read
+  contents: read
 
 concurrency:
   group: release-${{ github.event.release.tag_name }}
@@ -26,6 +26,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      # the gate reads CI's runs and jobs
+      actions: read
     services:
       db:
         image: mysql:8.4
@@ -78,6 +82,7 @@ jobs:
           if by=$(tested "$SHA" 'Tests on MySQL 8.4'); then echo "CI passed for the content of $SHA (at $by): the tests are not run again"; echo "tested=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.gate.outputs.tested != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - if: steps.gate.outputs.tested != 'true'
         uses: ./.github/actions/php-composer
       - if: steps.gate.outputs.tested != 'true'
@@ -89,6 +94,8 @@ jobs:
   postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
     services:
       db:
         image: postgres:18
@@ -97,6 +104,7 @@ jobs:
         options: --health-cmd="pg_isready -U postgres" --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: ./.github/actions/php-composer
       - name: PHPUnit on PostgreSQL (integration and whole installed sites)
         run: vendor/bin/paratest --processes 4 --testsuite integration,site
@@ -105,8 +113,11 @@ jobs:
   sqlite:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: ./.github/actions/php-composer
       - name: PHPUnit on SQLite (integration and whole installed sites)
         run: vendor/bin/paratest --processes 4 --testsuite integration,site
@@ -116,6 +127,8 @@ jobs:
     needs: [test, postgres, sqlite]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       image: ${{ steps.tags.outputs.image }}
       version: ${{ steps.tags.outputs.version }}
@@ -124,7 +137,7 @@ jobs:
       tags: ${{ steps.tags.outputs.tags }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }
       - id: tags
         name: Version and image tags
         env:
@@ -157,6 +170,10 @@ jobs:
           - { arch: arm64, runner: '"ubuntu-24.04-arm"', builder: '' }
     runs-on: ${{ fromJSON(matrix.runner) }}
     timeout-minutes: 90
+    permissions:
+      contents: read
+      # push by digest with provenance and SBOM, read and write the registry cache
+      packages: write
     steps:
       - name: Registry login of this job only
         # the runners on the host share one HOME: a parallel run's logout would remove this job's login from ~/.docker. The buildx
@@ -165,6 +182,7 @@ jobs:
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
           echo "BUILDX_CONFIG=$HOME/.docker/buildx" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - id: buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
@@ -205,6 +223,10 @@ jobs:
     needs: [meta, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      # the index with its tags and the signature go to the registry; cosign signs with the run's OIDC token
+      packages: write
+      id-token: write
     outputs:
       image: ${{ needs.meta.outputs.image }}
       version: ${{ needs.meta.outputs.version }}
@@ -254,6 +276,9 @@ jobs:
     needs: image
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      # gh release view and edit
+      contents: write
     steps:
       - name: Add the image to the release, set its "latest" mark
         env:
