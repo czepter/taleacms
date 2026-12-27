@@ -1225,13 +1225,14 @@ final class Booking
     {
         $db = $app->db();
         $sent = 0;
-        $rows = $db->all("SELECT id FROM {bookings} WHERE status = 'pending' AND hold_reminded_at IS NULL AND hold_until < NOW() AND ends_at > NOW() ORDER BY starts_at LIMIT 50");
-        foreach ($rows as $r) {
-            if ($db->run('UPDATE {bookings} SET hold_reminded_at = NOW() WHERE id = ? AND hold_reminded_at IS NULL', [(int) $r['id']])->rowCount() === 0) {
+        $rows = $db->all("SELECT b.*, s.name AS service, p.name AS staff, p.email AS staff_email FROM {bookings} b LEFT JOIN {booking_services} s ON s.id = b.service_id LEFT JOIN {booking_staff} p ON p.id = b.staff_id WHERE b.status = 'pending' AND b.hold_reminded_at IS NULL AND b.hold_until < NOW() AND b.ends_at > NOW() ORDER BY b.starts_at LIMIT 50");
+        foreach ($rows as $booking) {
+            $id = (int) $booking['id'];
+            if ($db->run('UPDATE {bookings} SET hold_reminded_at = NOW() WHERE id = ? AND hold_reminded_at IS NULL', [$id])->rowCount() === 0) {
                 continue;
             }
-            $booking = self::find($db, (int) $r['id']);
-            if ($booking !== null && BookingMails::notifyStaff($app, $booking, 'hold_expired')) {
+            $db->rememberPublicId('bookings', $id, (string) ($booking['public_id'] ?? ''));
+            if (BookingMails::notifyStaff($app, $booking, 'hold_expired')) {
                 $sent++;
             }
         }
@@ -1258,14 +1259,15 @@ final class Booking
         }
         $db = $app->db();
         $sent = 0;
-        $rows = $db->all("SELECT id FROM {bookings} WHERE status = 'confirmed' AND reminded_at IS NULL AND email <> '' AND starts_at > NOW() AND starts_at <= NOW() + INTERVAL ? HOUR AND created_at <= starts_at - INTERVAL ? HOUR ORDER BY starts_at LIMIT 50", [$hours, $hours]);
-        foreach ($rows as $r) {
+        $rows = $db->all("SELECT b.*, s.name AS service, p.name AS staff, p.email AS staff_email FROM {bookings} b LEFT JOIN {booking_services} s ON s.id = b.service_id LEFT JOIN {booking_staff} p ON p.id = b.staff_id WHERE b.status = 'confirmed' AND b.reminded_at IS NULL AND b.email <> '' AND b.starts_at > NOW() AND b.starts_at <= NOW() + INTERVAL ? HOUR AND b.created_at <= b.starts_at - INTERVAL ? HOUR ORDER BY b.starts_at LIMIT 50", [$hours, $hours]);
+        foreach ($rows as $booking) {
+            $id = (int) $booking['id'];
             // mark first: a failing mail server must not send the reminder again and again
-            if ($db->run('UPDATE {bookings} SET reminded_at = NOW() WHERE id = ? AND reminded_at IS NULL', [(int) $r['id']])->rowCount() === 0) {
+            if ($db->run('UPDATE {bookings} SET reminded_at = NOW() WHERE id = ? AND reminded_at IS NULL', [$id])->rowCount() === 0) {
                 continue;
             }
-            $booking = self::find($db, (int) $r['id']);
-            if ($booking !== null && BookingMails::sendReminder($app, $booking)) {
+            $db->rememberPublicId('bookings', $id, (string) ($booking['public_id'] ?? ''));
+            if (BookingMails::sendReminder($app, $booking)) {
                 $sent++;
             }
         }

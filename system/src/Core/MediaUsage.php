@@ -124,6 +124,7 @@ final class MediaUsage
         $after = 0;
         do {
             $news = $db->all('SELECT news_id, image, intro, text FROM {news} WHERE news_id > ? ORDER BY news_id LIMIT ' . self::STEP, [$after]);
+            $pairs = [];
             foreach ($news as $n) {
                 $after = (int) $n['news_id'];
                 $used = [];
@@ -137,8 +138,11 @@ final class MediaUsage
                     }
                 }
                 foreach (array_keys(array_intersect_key($used, $known)) as $id) {
-                    $db->insertIgnore('media_usage', ['media_id' => $id, 'news_id' => $after]);
+                    $pairs[] = [(int) $id, $after];
                 }
+            }
+            if ($pairs !== []) {
+                $db->insertIgnoreBatch('media_usage', ['media_id', 'news_id'], $pairs);
             }
         } while (count($news) === self::STEP);
     }

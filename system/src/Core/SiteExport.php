@@ -229,7 +229,21 @@ final class SiteExport
         // become public on the new site; the members themselves are personal data and are invited again
         self::fields($f, 'member_groups', $all('member_groups', 'SELECT group_id, public_id, name FROM {member_groups} ORDER BY group_id'));
         self::fields($f, 'content_groups', (function () use ($db): \Generator {
-            foreach ($db->all('SELECT content_type, content_id, group_id FROM {content_groups} ORDER BY content_type, content_id, group_id') as $row) {
+            $rows = $db->all('SELECT content_type, content_id, group_id FROM {content_groups} ORDER BY content_type, content_id, group_id');
+            $byTable = [];
+            $groupIds = [];
+            foreach ($rows as $row) {
+                $table = self::GATED[$row['content_type']] ?? null;
+                if ($table !== null) {
+                    $byTable[$table][] = (int) $row['content_id'];
+                    $groupIds[] = (int) $row['group_id'];
+                }
+            }
+            foreach ($byTable as $table => $ids) {
+                $db->preloadPublicIds($table, $ids);
+            }
+            $db->preloadPublicIds('member_groups', $groupIds);
+            foreach ($rows as $row) {
                 $table = self::GATED[$row['content_type']] ?? null;
                 $content = $table === null ? '' : $db->publicId($table, (int) $row['content_id']);
                 if ($content !== '') {
@@ -255,12 +269,45 @@ final class SiteExport
      */
     private static function articles(Db $db, string $authors): \Generator
     {
-        foreach (self::streamRows($db, "SELECT c.*, {$authors} FROM {news} c WHERE c.news_id > ? AND c.deleted_at IS NULL ORDER BY c.news_id LIMIT 100", 'news_id') as $c) {
-            $newsItem = array_diff_key($c, array_flip(self::EXCLUDED_ARTICLE_COLUMNS));
-            $newsItem['author'] = (string) ($c['author_name'] ?? '');
-            $newsItem['tags'] = array_values(array_filter(array_map(fn (array $t): string => $db->publicId('tags', (int) $t['tag_id']), $db->all('SELECT tag_id FROM {news_tags} WHERE news_id = ?', [$c['news_id']]))));
-            yield self::row($db, 'news', $newsItem, ['category_id' => 'categories', 'translation_of' => 'news']);
-        }
+        $from = 0;
+        do {
+            $rows = $db->all("SELECT c.*, {$authors} FROM {news} c WHERE c.news_id > ? AND c.deleted_at IS NULL ORDER BY c.news_id LIMIT 100", [$from]);
+            if ($rows === []) {
+                break;
+            }
+            $newsIds = [];
+            $categoryIds = [];
+            $translationIds = [];
+            foreach ($rows as $c) {
+                $newsId = (int) $c['news_id'];
+                $newsIds[] = $newsId;
+                $db->rememberPublicId('news', $newsId, (string) ($c['public_id'] ?? ''));
+                if ((int) ($c['category_id'] ?? 0) > 0) {
+                    $categoryIds[] = (int) $c['category_id'];
+                }
+                if ((int) ($c['translation_of'] ?? 0) > 0) {
+                    $translationIds[] = (int) $c['translation_of'];
+                }
+            }
+            $tagsByNews = [];
+            $tagIds = [];
+            foreach ($db->all('SELECT news_id, tag_id FROM {news_tags} WHERE news_id IN (' . Db::placeholders(count($newsIds)) . ') ORDER BY news_id, tag_id', $newsIds) as $t) {
+                $tagId = (int) $t['tag_id'];
+                $tagsByNews[(int) $t['news_id']][] = $tagId;
+                $tagIds[] = $tagId;
+            }
+            $db->preloadPublicIds('tags', $tagIds);
+            $db->preloadPublicIds('categories', $categoryIds);
+            $db->preloadPublicIds('news', $translationIds);
+            foreach ($rows as $c) {
+                $newsId = (int) $c['news_id'];
+                $from = $newsId;
+                $newsItem = array_diff_key($c, array_flip(self::EXCLUDED_ARTICLE_COLUMNS));
+                $newsItem['author'] = (string) ($c['author_name'] ?? '');
+                $newsItem['tags'] = array_values(array_filter(array_map(fn (int $tagId): string => $db->publicId('tags', $tagId), $tagsByNews[$newsId] ?? [])));
+                yield self::row($db, 'news', $newsItem, ['category_id' => 'categories', 'translation_of' => 'news']);
+            }
+        } while (count($rows) === 100);
     }
 
     /**
@@ -276,7 +323,11 @@ final class SiteExport
     {
         $public = fn (string $to, mixed $id): ?string => (int) $id > 0 ? ($db->publicId($to, (int) $id) ?: null) : null;
         if (isset(Db::PRIMARY_KEYS[$table])) {
-            unset($row[Db::PRIMARY_KEYS[$table]]);
+            $pk = Db::PRIMARY_KEYS[$table];
+            if (isset($row[$pk], $row['public_id'])) {
+                $db->rememberPublicId($table, (int) $row[$pk], (string) $row['public_id']);
+            }
+            unset($row[$pk]);
         }
         foreach ($refs as $column => $to) {
             if (array_key_exists($column, $row)) {
