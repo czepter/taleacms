@@ -150,8 +150,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/php-composer
+        with:
+          browser: 'true'
       - name: Admin, builder, editors and public site in Chrome
-        # Chromium and Node live in the ci image (.github/actions/php-composer): the path is the one inside the container
+        # Chromium and Node live in the ci-browser image (.github/actions/php-composer): the path is the one inside the container
         run: vendor/bin/phpunit --testsuite browser
         env: { CHROME: /usr/bin/chromium, TALEA_CI_NETWORK: "${{ job.services.db.network }}", TALEA_TEST_DB_HOST: db, TALEA_TEST_DB_PORT: 3306, TALEA_TEST_DB_USER: root, TALEA_TEST_DB_PASSWORD: root }
 
