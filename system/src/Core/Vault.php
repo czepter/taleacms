@@ -114,6 +114,17 @@ final class Vault
         if (self::installKey($settings) === null) {
             return 0;
         }
+        $hasPlain = false;
+        foreach (self::SETTINGS as $name) {
+            $stored = $settings->raw($name);
+            if ($stored !== '' && !self::isSealed($stored)) {
+                $hasPlain = true;
+                break;
+            }
+        }
+        if (!$hasPlain && $db->value("SELECT 1 FROM {users} WHERE totp_secret <> '' AND totp_secret NOT LIKE 'sealed:%' LIMIT 1") === null) {
+            return 0;
+        }
         $lock = 'vault-seal-' . $db->prefix;
         if (!$db->lock($lock, $wait)) {
             return 0; // another process is still sealing: it does the same (after the wait: nothing plain is left for us)

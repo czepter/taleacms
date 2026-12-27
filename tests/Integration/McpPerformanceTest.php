@@ -303,4 +303,59 @@ final class McpPerformanceTest extends DatabaseTestCase
         }
         $this->assertLessThanOrEqual(10, $db->queryCount, 'list_short_links should batch target resolution and public_id lookups');
     }
+
+    public function testValidMcpTokenSkipsIpChecksWhileInvalidTokensStillCapAtTwenty(): void
+    {
+        [$app, $server, , $userId] = $this->bootServer();
+        $db = $app->db();
+        $rawToken = 'talea_' . bin2hex(random_bytes(24));
+        $db->insert('api_tokens', [
+            'user_id' => $userId,
+            'name' => 'Perf token',
+            'token_hash' => hash('sha256', $rawToken),
+            'access' => 'full',
+            'tool_set' => 'all',
+            'kind' => 'personal',
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $userMethod = new \ReflectionMethod(Server::class, 'user');
+        $previousHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? null;
+        try {
+            // Valid token: 1 query (token + user join), 0 {ip_checks} queries
+            $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $rawToken;
+            $db->queryCount = 0;
+            $authenticated = $userMethod->invoke($server);
+            $this->assertIsArray($authenticated);
+            $this->assertSame($userId, (int) $authenticated['user_id']);
+            $this->assertSame(1, $db->queryCount, 'valid MCP token must not query {ip_checks}');
+            $this->assertSame(0, (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp'"));
+
+            // Invalid tokens: recorded up to the 20-row cap per 15 minutes
+            $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer talea_' . str_repeat('a', 48);
+            for ($i = 0; $i < 25; $i++) {
+                $this->assertNull($userMethod->invoke($server));
+            }
+            $this->assertSame(20, (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp' AND target = 0"), 'invalid MCP tokens cap {ip_checks} writes at 20');
+
+            // After hitting the cap, another invalid attempt runs token lookup + ip_checks count only (no insert)
+            $db->queryCount = 0;
+            $this->assertNull($userMethod->invoke($server));
+            $this->assertSame(2, $db->queryCount, 'capped invalid token skips {ip_checks} insert');
+
+            // A valid token from the same IP still succeeds in 1 query (never refused, 0 {ip_checks} queries)
+            $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $rawToken;
+            $db->queryCount = 0;
+            $afterCap = $userMethod->invoke($server);
+            $this->assertIsArray($afterCap);
+            $this->assertSame($userId, (int) $afterCap['user_id']);
+            $this->assertSame(1, $db->queryCount, 'valid MCP token still skips {ip_checks} after invalid attempts');
+        } finally {
+            if ($previousHeader === null) {
+                unset($_SERVER['HTTP_AUTHORIZATION']);
+            } else {
+                $_SERVER['HTTP_AUTHORIZATION'] = $previousHeader;
+            }
+        }
+    }
 }
