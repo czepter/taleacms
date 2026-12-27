@@ -45,8 +45,9 @@ final class Media extends Module
     protected function actionList(): Response
     {
         [$where, $params, $filter] = $this->filter(true);
-        $total = (int) $this->db->value("SELECT COUNT(*) FROM {media} o WHERE {$where}", $params);
         $show = max(self::SHOW_STEP, min(self::MAX_SHOW, $this->request->getInt('show', self::SHOW_STEP)));
+        $images = $this->load($where, $params, 0, $show);
+        $total = $this->pageTotal($where, $params, 0, $show, count($images));
         $all = \Talea\Core\MediaFolders::all($this->db);
         $current = null;
         foreach ($all as $folder) {
@@ -56,7 +57,7 @@ final class Media extends Module
         $item = $this->idParam('item') ?: null;
 
         return $this->view('list', 'Media', [
-            'images' => $this->load($where, $params, 0, $show),
+            'images' => $images,
             'total' => $total,
             'show' => $show,
             'limit' => \Talea\Core\Files::limitText(),
@@ -136,6 +137,21 @@ final class Media extends Module
         return $given === '' || $given === '0' ? null : false;
     }
 
+    /**
+     * Resolves the total matching row count for a loaded page, skipping COUNT(*) when the page
+     * itself proves the end of the result set (fewer than $limit rows, unless $offset > 0 returned none).
+     *
+     * @param list<int|string> $params
+     */
+    private function pageTotal(string $where, array $params, int $offset, int $limit, int $loaded): int
+    {
+        if ($loaded < $limit && ($loaded > 0 || $offset === 0)) {
+            return $offset + $loaded;
+        }
+
+        return (int) $this->db->value("SELECT COUNT(*) FROM {media} o WHERE {$where}", $params);
+    }
+
     /** @return array{total: int, recent: int, missing: int, waiting: int, unused: int} the numbers of the left menu */
     private function counts(): array
     {
@@ -144,10 +160,11 @@ final class Media extends Module
                     SUM(CASE WHEN thumb_path <> \'\' AND name = \'\' THEN 1 ELSE 0 END) AS missing, SUM(CASE WHEN staged_at IS NOT NULL THEN 1 ELSE 0 END) AS waiting
              FROM {media}',
         ) ?? [];
+        $total = (int) ($row['total'] ?? 0);
 
         return [
-            'total' => (int) ($row['total'] ?? 0), 'recent' => (int) ($row['recent'] ?? 0), 'missing' => (int) ($row['missing'] ?? 0), 'waiting' => (int) ($row['waiting'] ?? 0),
-            'unused' => (int) $this->db->value('SELECT COUNT(*) FROM {media} o WHERE ' . $this->unusedCondition()),
+            'total' => $total, 'recent' => (int) ($row['recent'] ?? 0), 'missing' => (int) ($row['missing'] ?? 0), 'waiting' => (int) ($row['waiting'] ?? 0),
+            'unused' => max(0, $total - count($this->usages())),
         ];
     }
 
