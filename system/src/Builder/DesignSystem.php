@@ -427,7 +427,7 @@ final class DesignSystem
         } else {
             $fonts = [];
             foreach (array_unique($slugs) as $slug) {
-                if (is_string($slug) && ($font = self::readLibraryFont($slug)) !== null) {
+                if (($font = self::readLibraryFont($slug)) !== null) {
                     $fonts[$slug] = $font;
                 }
             }
