@@ -171,6 +171,11 @@ final class MySql extends Dialect
         return 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?';
     }
 
+    public function listTablesSql(): string
+    {
+        return 'SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE ?';
+    }
+
     public function autoKeyColumn(): string
     {
         return 'BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY';

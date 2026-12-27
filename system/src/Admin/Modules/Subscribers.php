@@ -107,18 +107,29 @@ final class Subscribers extends Module
         return $this->back('The failed transfers were tried again – see the result in the Service column.');
     }
 
+    /** Rows per keyset-paginated batch when streaming CSV exports. */
+    private const int CSV_CHUNK = 500;
+
     /** Confirmed subscribers to CSV (UTF-8 with BOM, semicolon) with an unsubscribe link. */
     protected function actionCsv(): Response
     {
         $f = fopen('php://temp', 'w+');
         fwrite($f, "\xEF\xBB\xBF");
         fputcsv($f, [t('Email'), t('Subscribed'), t('Confirmed'), t('Unsubscribe link'), t('Consent: wording'), t('Consent: page'), t('Consent: form')], ';', '"', '');
-        foreach ($this->db->all('SELECT * FROM {subscribers} WHERE status = 1 ORDER BY subscriber_id') as $o) {
-            $row = array_map(fn (string $v): string => preg_match('/^[=+\-@\t\r]/', $v) ? "'" . $v : $v,
-                [(string) $o['email'], (string) $o['created_at'], (string) $o['confirmed_at'], \Talea\Front\Subscription::unsubscribeLink($this->app, (string) $o['token'], (string) $o['language']),
-                    (string) $o['consent_text'], (string) $o['consent_page'], (string) $o['consent_form']]);
-            fputcsv($f, $row, ';', '"', '');
-        }
+        $after = 0;
+        do {
+            $rows = $this->db->all(
+                'SELECT subscriber_id, email, created_at, confirmed_at, token, language, consent_text, consent_page, consent_form FROM {subscribers} WHERE status = 1 AND subscriber_id > ? ORDER BY subscriber_id LIMIT ' . self::CSV_CHUNK,
+                [$after],
+            );
+            foreach ($rows as $o) {
+                $after = (int) $o['subscriber_id'];
+                $row = array_map(fn (string $v): string => preg_match('/^[=+\-@\t\r]/', $v) ? "'" . $v : $v,
+                    [(string) $o['email'], (string) $o['created_at'], (string) $o['confirmed_at'], \Talea\Front\Subscription::unsubscribeLink($this->app, (string) $o['token'], (string) $o['language']),
+                        (string) $o['consent_text'], (string) $o['consent_page'], (string) $o['consent_form']]);
+                fputcsv($f, $row, ';', '"', '');
+            }
+        } while (count($rows) === self::CSV_CHUNK);
         rewind($f);
         $csv = (string) stream_get_contents($f);
         fclose($f);

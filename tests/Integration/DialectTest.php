@@ -158,9 +158,14 @@ final class DialectTest extends DatabaseTestCase
 
     public function testTableExistsAndDatabaseName(): void
     {
-        $this->assertTrue($this->db()->tableExists('users'));
-        $this->assertFalse($this->db()->tableExists('no_such_table'));
-        $this->assertStringStartsWith('talea_phpunit_', basename($this->db()->databaseName()), 'SQLite: the path of the file');
+        $db = $this->db();
+        $this->assertTrue($db->tableExists('users'));
+        $this->assertFalse($db->tableExists('no_such_table'));
+        $listed = array_column($db->all($db->dialect()->listTablesSql(), [addcslashes($db->prefix, '_%\\') . '%']), 'name');
+        $this->assertContains($db->table('users'), $listed);
+        $this->assertContains($db->table('pages'), $listed);
+        $this->assertNotContains($db->table('no_such_table'), $listed);
+        $this->assertStringStartsWith('talea_phpunit_', basename($db->databaseName()), 'SQLite: the path of the file');
     }
 
     public function testUpsertWithExpressionsCountsOnTheExistingRow(): void

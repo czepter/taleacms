@@ -451,27 +451,38 @@ final class Enquiries extends Module
         return $this->view('personal', t('Personal data request'), ['email' => $email ?? '', 'found' => $email !== null ? \Talea\Core\PersonalData::find($this->db, $email) : null]);
     }
 
+    /** Rows per keyset-paginated batch when streaming CSV exports. */
+    private const int CSV_CHUNK = 500;
+
     /** All enquiries (not those in the trash) to CSV (UTF-8 with BOM, semicolon – opens directly in Excel). */
     protected function actionCsv(): Response
     {
         $f = fopen('php://temp', 'w+');
         fwrite($f, "\xEF\xBB\xBF");
         fputcsv($f, [t('Number'), t('Date'), t('Form'), t('Status'), t('Email'), t('Page'), t('Campaign'), t('Content'), t('Answers by technical name')], ';', '"', '');
-        foreach ($this->db->all('SELECT * FROM {enquiries} WHERE deleted_at IS NULL ORDER BY enquiry_id') as $p) {
-            $answers = json_decode((string) $p['data'], true) ?: [];
-            $content = implode("\n", array_map(fn (array $d): string => $d[0] . ': ' . $d[1], $answers));
-            $byName = []; // the technical name of a field and its answer, for a machine reading the file
-            foreach ($answers as $d) {
-                if ((string) ($d['name'] ?? '') !== '') {
-                    $byName[(string) $d['name']] = (string) $d[1];
+        $after = 0;
+        do {
+            $rows = $this->db->all(
+                'SELECT enquiry_id, created_at, form, status, email, page, campaign, data FROM {enquiries} WHERE deleted_at IS NULL AND enquiry_id > ? ORDER BY enquiry_id LIMIT ' . self::CSV_CHUNK,
+                [$after],
+            );
+            foreach ($rows as $p) {
+                $after = (int) $p['enquiry_id'];
+                $answers = json_decode((string) $p['data'], true) ?: [];
+                $content = implode("\n", array_map(fn (array $d): string => $d[0] . ': ' . $d[1], $answers));
+                $byName = []; // the technical name of a field and its answer, for a machine reading the file
+                foreach ($answers as $d) {
+                    if ((string) ($d['name'] ?? '') !== '') {
+                        $byName[(string) $d['name']] = (string) $d[1];
+                    }
                 }
+                // a cell starting with = + - @ would run as a formula in a spreadsheet
+                $row = array_map(fn (string $v): string => preg_match('/^[=+\-@\t\r]/', $v) ? "'" . $v : $v,
+                    [(string) $p['enquiry_id'], (string) $p['created_at'], (string) $p['form'], t(self::STATUSES[(int) $p['status']] ?? ''), (string) $p['email'], (string) $p['page'], \Talea\Front\Forms::campaignText((string) ($p['campaign'] ?? '')), $content,
+                        $byName === [] ? '' : (string) json_encode($byName, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+                fputcsv($f, $row, ';', '"', '');
             }
-            // a cell starting with = + - @ would run as a formula in a spreadsheet
-            $row = array_map(fn (string $v): string => preg_match('/^[=+\-@\t\r]/', $v) ? "'" . $v : $v,
-                [(string) $p['enquiry_id'], (string) $p['created_at'], (string) $p['form'], t(self::STATUSES[(int) $p['status']] ?? ''), (string) $p['email'], (string) $p['page'], \Talea\Front\Forms::campaignText((string) ($p['campaign'] ?? '')), $content,
-                    $byName === [] ? '' : (string) json_encode($byName, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
-            fputcsv($f, $row, ';', '"', '');
-        }
+        } while (count($rows) === self::CSV_CHUNK);
         rewind($f);
         $csv = (string) stream_get_contents($f);
         fclose($f);

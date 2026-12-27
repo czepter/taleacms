@@ -116,6 +116,8 @@ final class DialectSqliteTest extends TestCase
     public function testUnknownDriversAreRefusedAndSqliteIsKnown(): void
     {
         $this->assertSame('sqlite', Dialect::forDriver('sqlite')->name());
+        $this->assertStringContainsString('sqlite_master', $this->d->listTablesSql());
+        $this->assertStringContainsString("ESCAPE '\\'", $this->d->listTablesSql());
         $this->expectException(\InvalidArgumentException::class);
         Dialect::forDriver('oracle');
     }

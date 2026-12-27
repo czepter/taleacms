@@ -132,8 +132,11 @@ abstract class Dialect
 
     abstract public function unlock(PDO $pdo, string $name): void;
 
-    /** SQL (? = table name without prefix, not expanded) counting the table of the current database. */
+    /** SQL (? = real table name) counting the table of the current database. */
     abstract public function tableExistsSql(): string;
+
+    /** SQL (? = LIKE pattern for real table names, backslash-escaped) listing existing tables of the current database, one column `name`. */
+    abstract public function listTablesSql(): string;
 
     abstract public function currentDatabaseSql(): string;
 
