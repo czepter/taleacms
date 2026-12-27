@@ -556,10 +556,12 @@ class Settings extends Module
                 }
             }
             \Talea\Front\Cache::clear();
+            \Talea\Admin\Kernel::forgetMigrationsCheck($this->app->session);
 
             return $this->back(t('Restore failed: %s', t($e->getMessage())) . ' ' . ($reverted ? t('The database is back in its state before the restore.') : (isset($safetyBackup) ? t('The state before the restore is in backup %s – please restore it.', $safetyBackup) : '')), '', ['tab' => 'backups'], 'error');
         }
         \Talea\Front\Cache::clear();
+        \Talea\Admin\Kernel::forgetMigrationsCheck($this->app->session);
         ChangeLog::backup($this->app, 'settings', 'backup_restore', $file);
 
         return $this->back(t('The database has been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $report['statements'], $safetyBackup) . \Talea\Core\RestoreGuard::summary($report), '', ['tab' => 'backups']);
@@ -820,7 +822,7 @@ class Settings extends Module
     /** Is the tab offered: a tab of a feature only while the feature is on. */
     public static function tabAvailable(string $tab, \Talea\Core\Settings $settings, ?\Talea\Core\Db $db = null): bool
     {
-        return $tab === 'messages' ? $db === null || Messages::groups($db, $settings) !== [] : !isset(self::TAB_EXTENSIONS[$tab]) || Extensions::isEnabled($settings, self::TAB_EXTENSIONS[$tab]);
+        return $tab === 'messages' ? $db === null || Messages::hasAny($db, $settings) : !isset(self::TAB_EXTENSIONS[$tab]) || Extensions::isEnabled($settings, self::TAB_EXTENSIONS[$tab]);
     }
 
     /**

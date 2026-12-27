@@ -124,6 +124,7 @@ final class MediaUsage
         $after = 0;
         do {
             $news = $db->all('SELECT news_id, image, intro, text FROM {news} WHERE news_id > ? ORDER BY news_id LIMIT ' . self::STEP, [$after]);
+            $pairs = [];
             foreach ($news as $n) {
                 $after = (int) $n['news_id'];
                 $used = [];
@@ -137,8 +138,11 @@ final class MediaUsage
                     }
                 }
                 foreach (array_keys(array_intersect_key($used, $known)) as $id) {
-                    $db->insertIgnore('media_usage', ['media_id' => $id, 'news_id' => $after]);
+                    $pairs[] = [(int) $id, $after];
                 }
+            }
+            if ($pairs !== []) {
+                $db->insertIgnoreBatch('media_usage', ['media_id', 'news_id'], $pairs);
             }
         } while (count($news) === self::STEP);
     }
@@ -155,18 +159,25 @@ final class MediaUsage
     private static function scan(Db $db, array $sources, int $step = self::STEP): \Generator
     {
         $files = self::files($db);
-        foreach (self::sites($db) as $turn => [$suffix, $site]) {
+        $tablesByPrefix = [];
+        $exists = static function (Db $site, string $table) use (&$tablesByPrefix): bool {
+            $prefix = $site->tablePrefix($table);
+            $tablesByPrefix[$prefix] ??= self::existingTables($site, $prefix);
+
+            return isset($tablesByPrefix[$prefix][$site->table($table)]);
+        };
+        foreach (self::sites($db, $exists) as $turn => [$suffix, $site, $siteId]) {
             foreach ($sources as $source) {
                 [$kind, $table, $key, $name, $columns] = $source;
                 $where = $source[5] ?? '1 = 1';
                 $shared = in_array($table, Db::OWNER_TABLES, true);
                 // the owner's shared tables: their rows are read once, and each site's own components and facts on its turn
                 if ($table === 'components' || $table === 'facts') {
-                    $where = $turn === 0 ? Sites::visible($site, 't') : 't.site_id = ' . Sites::currentId($site);
-                } elseif ($shared && ($turn > 0 || !$site->tableExists($table))) {
+                    $where = $turn === 0 ? Sites::visible($site, 't') : 't.site_id = ' . $siteId;
+                } elseif ($shared && ($turn > 0 || !$exists($site, $table))) {
                     continue;
                 }
-                if (!$shared && $turn > 0 && !$site->tableExists($table)) {
+                if (!$shared && $turn > 0 && !$exists($site, $table)) {
                     continue; // a site without its tables yet
                 }
                 $select = 'SELECT ' . ($key === '' ? '' : 't.' . $key . ' AS row_key, ') . ($source[6] ?? ($key === '' ? $name : 't.' . $key)) . ' AS place, '
@@ -185,55 +196,73 @@ final class MediaUsage
         }
     }
 
+    /** @return array<string, true> real table names matching $prefix in one catalogue query */
+    private static function existingTables(Db $db, string $prefix): array
+    {
+        return array_fill_keys(
+            array_map('strval', array_column($db->all($db->dialect()->listTablesSql(), [addcslashes($prefix, '_%\\') . '%']), 'name')),
+            true,
+        );
+    }
+
     /**
      * This site and every other site of the owner, also one still being imported (or whose import failed), paused, archived or
      * in the trash: it can come back, and its files must still be there.
      *
-     * @return list<array{string, Db}> what follows the name of a place, and the site
+     * @param \Closure(Db, string): bool $exists
+     * @return list<array{string, Db, int}> what follows the name of a place, the site, and its site_id (0 on turn 0)
      */
-    private static function sites(Db $db): array
+    private static function sites(Db $db, \Closure $exists): array
     {
-        $sites = [['', $db]];
-        if (Sites::enabled() && $db->tableExists('sites')) {
-            foreach ($db->all('SELECT name, prefix FROM {sites} WHERE prefix <> ? ORDER BY site_id', [$db->prefix]) as $r) {
-                $sites[] = [' (' . $r['name'] . ')', $db->forSite((string) $r['prefix'])];
+        $sites = [['', $db, 0]];
+        if (Sites::enabled() && $exists($db, 'sites')) {
+            foreach ($db->all('SELECT site_id, name, prefix FROM {sites} WHERE prefix <> ? ORDER BY site_id', [$db->prefix]) as $r) {
+                $sites[] = [' (' . $r['name'] . ')', $db->forSite((string) $r['prefix']), (int) $r['site_id']];
             }
         }
 
         return $sites;
     }
 
-    /** @return array{array<string, list<int>>, array<string, list<int>>} media numbers by file path, and the images by the public id of their folder */
+    /** @return array{array<string, list<int>>, array<string, list<int>>, array<int, true>} media numbers by file path, images by the public id of their folder, and existing media ids */
     private static function files(Db $db): array
     {
-        $paths = $folders = [];
+        $paths = $folders = $known = [];
         foreach ($db->all('SELECT m.media_id, m.image_path, m.thumb_path, f.public_id AS folder FROM {media} m LEFT JOIN {media_folders} f ON f.folder_id = m.folder_id') as $m) {
+            $id = (int) $m['media_id'];
+            $known[$id] = true;
             // the thumbnail of x.gif is x-nahled.png, which a text's paths() reads as x.png
             foreach (array_filter([(string) $m['image_path'], (string) $m['thumb_path'], ...MediaHygiene::paths((string) $m['thumb_path'])]) as $path) {
-                $paths[$path][] = (int) $m['media_id'];
+                $paths[$path][] = $id;
             }
             if ($m['folder'] !== null && preg_match('#\.(jpe?g|png|webp|gif)$#i', (string) $m['image_path'])) { // as Gallery shows a folder
-                $folders[(string) $m['folder']][] = (int) $m['media_id'];
+                $folders[(string) $m['folder']][] = $id;
             }
         }
 
-        return [$paths, $folders];
+        return [$paths, $folders, $known];
     }
 
     /**
      * @param array<string, mixed> $row
      * @param list<string> $columns
-     * @param array{array<string, list<int>>, array<string, list<int>>} $files
+     * @param array{array<string, list<int>>, array<string, list<int>>, array<int, true>} $files
      * @return array<int, int> the media numbers the row names
      */
     private static function named(array $row, array $columns, array $files): array
     {
-        [$paths, $folders] = $files;
+        [$paths, $folders, $known] = $files;
         $found = [];
         foreach ($columns as $column) {
             $value = (string) $row[$column];
             if ($column === 'media_id' || $column === 'attachments') {
-                $found[] = array_map(intval(...), (array) json_decode($value));
+                $ids = [];
+                foreach ((array) json_decode($value) as $raw) {
+                    if (is_scalar($raw) && isset($known[(int) $raw])) {
+                        $ids[] = (int) $raw;
+                    }
+                }
+                $found[] = $ids;
                 continue;
             }
             foreach (MediaHygiene::paths($value) as $path) {

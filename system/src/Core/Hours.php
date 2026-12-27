@@ -77,6 +77,27 @@ final class Hours
     }
 
     /**
+     * Per-Db memo of exceptionsForPage() (scoped to one Db instance = one request and one site).
+     * Only successful reads are stored; failed reads (null) are never cached.
+     *
+     * @var \WeakMap<Db, array<string, list<array{id: int, from: string, to: string, closed: bool, hours: string, note: string, notice_days: int}>>>|null
+     */
+    private static ?\WeakMap $pageExceptions = null;
+
+    /** Clears the per-Db memo of exceptionsForPage() after writes or in tests. */
+    public static function forget(?Db $db = null): void
+    {
+        if (self::$pageExceptions === null) {
+            return;
+        }
+        if ($db === null) {
+            self::$pageExceptions = null;
+        } else {
+            unset(self::$pageExceptions[$db]);
+        }
+    }
+
+    /**
      * The same for the pages of the site and the Google sync: null = they cannot be read (logged), so nothing is claimed about the hours,
      * nothing is sent and the page is not cached. $yesterday as in exceptions().
      *
@@ -84,7 +105,19 @@ final class Hours
      */
     public static function exceptionsForPage(Db $db, bool $yesterday = false): ?array
     {
-        return \Talea\Front\Cache::readable(fn (): array => self::exceptions($db, false, $yesterday));
+        $key = ($yesterday ? '1:' : '0:') . date('Y-m-d');
+        if (self::$pageExceptions !== null && isset(self::$pageExceptions[$db][$key])) {
+            return self::$pageExceptions[$db][$key];
+        }
+        $rows = \Talea\Front\Cache::readable(fn (): array => self::exceptions($db, false, $yesterday));
+        if ($rows !== null) {
+            self::$pageExceptions ??= new \WeakMap();
+            $entries = self::$pageExceptions[$db] ?? [];
+            $entries[$key] = $rows;
+            self::$pageExceptions[$db] = $entries;
+        }
+
+        return $rows;
     }
 
     /**
@@ -448,6 +481,7 @@ final class Hours
         } else {
             $db->insert('hours_exceptions', $row + ['created_at' => date('Y-m-d H:i:s')]);
         }
+        self::forget();
         \Talea\Admin\ChangeLog::write($app, 'settings', $row['proposed'] === 1 ? 'hours_exception_proposed' : 'hours_exception', $from . '–' . $to);
         if ($row['proposed'] === 0) {
             \Talea\Front\Cache::clear();
@@ -464,6 +498,7 @@ final class Hours
         if ($proposal === null || $app->db()->update('hours_exceptions', ['proposed' => 0], ['id' => $id, 'proposed' => 1]) === 0) {
             return false;
         }
+        self::forget();
         \Talea\Admin\ChangeLog::write($app, 'settings', 'hours_exception_applied', $proposal['from'] . '–' . $proposal['to']);
         \Talea\Front\Cache::clear();
         GoogleBusiness::hoursChanged($app);
@@ -476,6 +511,7 @@ final class Hours
     {
         $discarded = $app->db()->delete('hours_exceptions', ['id' => $id, 'proposed' => 1]) > 0;
         if ($discarded) {
+            self::forget();
             \Talea\Admin\ChangeLog::write($app, 'settings', 'hours_exception_discarded', '#' . $id);
         }
 
@@ -486,6 +522,7 @@ final class Hours
     {
         $deleted = $app->db()->delete('hours_exceptions', ['id' => $id]) > 0;
         if ($deleted) {
+            self::forget();
             \Talea\Admin\ChangeLog::write($app, 'settings', 'hours_exception_delete', '#' . $id);
             \Talea\Front\Cache::clear();
             GoogleBusiness::hoursChanged($app);

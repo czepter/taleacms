@@ -168,7 +168,7 @@ final class LinksTest extends \Talea\Tests\Site\Support\SiteTestCase
         $site->exec('UPDATE tl_collection_items SET links_checked = NOW()');
         $site->exec("UPDATE tl_settings SET value = '0' WHERE name = 'link_check_time'");
         $site->exec('DELETE FROM tl_broken_links');
-        $site->runTasks();
+        $this->runJob('links');
         $this->assertSame("page|$id|$element|0", $site->value("SELECT CONCAT(kind, '|', target_id, '|', element, '|', status) FROM tl_broken_links WHERE url = 'http://127.0.0.1:1/partner'"), 'the link check finds the dead link in the page build with its element');
 
         $json = $this->mcpJson('list_broken_links');

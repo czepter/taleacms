@@ -211,9 +211,9 @@ final class Sqlite extends Dialect
         return sprintf('INSERT OR IGNORE INTO {%s} (%s) %s', $this->identifier($table), $this->quoteAll($columns), $select);
     }
 
-    public function insertIgnore(string $table, array $columns): string
+    public function insertIgnore(string $table, array $columns, int $rows = 1): string
     {
-        return sprintf('INSERT INTO {%s} (%s) VALUES (%s) ON CONFLICT DO NOTHING', $this->identifier($table), $this->quoteAll($columns), implode(', ', array_fill(0, count($columns), '?')));
+        return sprintf('INSERT INTO {%s} (%s) VALUES %s ON CONFLICT DO NOTHING', $this->identifier($table), $this->quoteAll($columns), $this->valuePlaceholders(count($columns), $rows));
     }
 
     /** As text, like MySQL's JSON_UNQUOTE: json_extract() hands numbers back as numbers (which never equal a string parameter) and true as 1. */
@@ -332,6 +332,11 @@ final class Sqlite extends Dialect
     public function tableExistsSql(): string
     {
         return "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?";
+    }
+
+    public function listTablesSql(): string
+    {
+        return "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ? ESCAPE '\\'";
     }
 
     public function currentDatabaseSql(): string

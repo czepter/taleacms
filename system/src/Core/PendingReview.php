@@ -71,7 +71,7 @@ final class PendingReview
     private static function find(App $app, string $kind): ?array
     {
         $db = $app->db();
-        $limit = ' LIMIT ' . self::EXAMPLES;
+        $fetchLimit = ' LIMIT ' . (self::EXAMPLES + 1);
         $titles = fn (array $rows, string $column): array => array_values(array_map(fn (array $r): string => (string) $r[$column], $rows));
 
         switch ($kind) {
@@ -81,18 +81,25 @@ final class PendingReview
                 }
 
                 // the service and the time only, never the customer (Claude reads this list too)
-                return [BookingRequests::waitingCount($db), 'admin.php?module=bookings&status=pending&view=all',
-                    array_map(fn (array $b): string => $b['service'] . ' · ' . format_date((string) $b['starts_at'], true), BookingRequests::waiting($db, self::EXAMPLES))];
+                $rows = BookingRequests::waiting($db, self::EXAMPLES + 1);
+                $count = count($rows) > self::EXAMPLES ? BookingRequests::waitingCount($db) : count($rows);
+
+                return [$count, 'admin.php?module=bookings&status=pending&view=all',
+                    array_map(fn (array $b): string => $b['service'] . ' · ' . format_date((string) $b['starts_at'], true), array_slice($rows, 0, self::EXAMPLES))];
             case 'requests_done':
                 // marked done with a note from Claude: the requester reviews the drafts it links
                 $where = "FROM {requests} r WHERE r.status = 'done' AND r.done_at >= NOW() - INTERVAL " . self::REQUEST_DAYS . ' DAY'
                     . " AND EXISTS (SELECT 1 FROM {request_messages} m WHERE m.request_id = r.id AND m.sender = 'claude')";
+                $rows = $db->all('SELECT r.title ' . $where . ' ORDER BY r.done_at DESC' . $fetchLimit);
+                $count = count($rows) > self::EXAMPLES ? (int) $db->value('SELECT COUNT(*) ' . $where) : count($rows);
 
-                return [(int) $db->value('SELECT COUNT(*) ' . $where), 'admin.php?module=requests&status=done', $titles($db->all('SELECT r.title ' . $where . ' ORDER BY r.done_at DESC' . $limit), 'title')];
+                return [$count, 'admin.php?module=requests&status=done', $titles(array_slice($rows, 0, self::EXAMPLES), 'title')];
             case 'page_drafts':
                 $where = 'FROM {pages} WHERE build_draft IS NOT NULL AND deleted_at IS NULL';
+                $rows = $db->all('SELECT title ' . $where . ' ORDER BY updated_at DESC' . $fetchLimit);
+                $count = count($rows) > self::EXAMPLES ? (int) $db->value('SELECT COUNT(*) ' . $where) : count($rows);
 
-                return [(int) $db->value('SELECT COUNT(*) ' . $where), 'admin.php?module=pages', $titles($db->all('SELECT title ' . $where . ' ORDER BY updated_at DESC' . $limit), 'title')];
+                return [$count, 'admin.php?module=pages', $titles(array_slice($rows, 0, self::EXAMPLES), 'title')];
             case 'draft_comments':
                 $counts = DraftComments::unresolvedCounts($db);
                 if ($counts === []) {
@@ -112,30 +119,48 @@ final class PendingReview
                 }
                 $where = 'FROM {news} c WHERE c.visible = FALSE AND c.deleted_at IS NULL' . $auth->articleScope('c.')
                     . ' AND (COALESCE(c.edited_at, c.published_at) >= NOW() - INTERVAL ' . self::ITEM_DAYS . ' DAY OR ' . \Talea\Admin\Modules\News::AWAITING_PUBLICATION . ')';
+                $rows = $db->all('SELECT c.title ' . $where . ' ORDER BY COALESCE(c.edited_at, c.published_at) DESC' . $fetchLimit);
+                $count = count($rows) > self::EXAMPLES ? (int) $db->value('SELECT COUNT(*) ' . $where) : count($rows);
 
-                return [(int) $db->value('SELECT COUNT(*) ' . $where), 'admin.php?module=news&status=drafts', $titles($db->all('SELECT c.title ' . $where . ' ORDER BY COALESCE(c.edited_at, c.published_at) DESC' . $limit), 'title')];
+                return [$count, 'admin.php?module=news&status=drafts', $titles(array_slice($rows, 0, self::EXAMPLES), 'title')];
             case 'hidden_items':
                 // hidden and not scheduled: a draft of an item (Claude's, a testimonial that arrived, a colleague's)
                 $where = 'FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.visible = FALSE AND p.deleted_at IS NULL AND p.publish_at IS NULL'
                     . ' AND COALESCE(p.updated_at, p.created_at) >= NOW() - INTERVAL ' . self::ITEM_DAYS . ' DAY';
-                $collections = array_map(intval(...), array_column($db->all('SELECT DISTINCT p.collection_id ' . $where), 'collection_id'));
+                $rows = $db->all('SELECT p.name, k.name AS collection, k.public_id AS collection_public_id ' . $where . ' ORDER BY COALESCE(p.updated_at, p.created_at) DESC' . $fetchLimit);
+                $collections = array_values(array_unique(array_map(static fn (array $r): string => (string) $r['collection_public_id'], $rows)));
+                if (count($rows) <= self::EXAMPLES) {
+                    $count = count($rows);
+                    $singleCollection = count($collections) === 1 ? $collections[0] : null;
+                } elseif (count($collections) >= 2) {
+                    $count = (int) $db->value('SELECT COUNT(*) ' . $where);
+                    $singleCollection = null;
+                } else {
+                    $totals = $db->one('SELECT COUNT(*) AS n, COUNT(DISTINCT p.collection_id) AS cols ' . $where) ?? [];
+                    $count = (int) ($totals['n'] ?? 0);
+                    $singleCollection = (int) ($totals['cols'] ?? 0) === 1 ? $collections[0] : null;
+                }
 
-                return [(int) $db->value('SELECT COUNT(*) ' . $where), count($collections) === 1 ? 'admin.php?module=collections&action=items&id=' . $db->publicId('collections', $collections[0]) : 'admin.php?module=collections',
-                    array_map(fn (array $r): string => $r['name'] . ' (' . $r['collection'] . ')', $db->all('SELECT p.name, k.name AS collection ' . $where . ' ORDER BY COALESCE(p.updated_at, p.created_at) DESC' . $limit))];
+                return [$count, $singleCollection !== null ? 'admin.php?module=collections&action=items&id=' . $singleCollection : 'admin.php?module=collections',
+                    array_map(fn (array $r): string => $r['name'] . ' (' . $r['collection'] . ')', array_slice($rows, 0, self::EXAMPLES))];
             case 'waiting_files':
                 if (!$app->auth()->canPublish()) {
                     return null; // approving makes a file public: whoever may publish does it (Core\MediaStaging)
                 }
+                $rows = $db->all('SELECT name, image_path FROM {media} WHERE staged_at IS NOT NULL ORDER BY media_id DESC' . $fetchLimit);
+                $count = count($rows) > self::EXAMPLES ? MediaStaging::count($db) : count($rows);
 
-                return [MediaStaging::count($db), 'admin.php?module=media&waiting=1',
-                    array_map(fn (array $r): string => $r['name'] !== '' ? (string) $r['name'] : basename((string) $r['image_path']), $db->all('SELECT name, image_path FROM {media} WHERE staged_at IS NOT NULL ORDER BY media_id DESC' . $limit))];
+                return [$count, 'admin.php?module=media&waiting=1',
+                    array_map(fn (array $r): string => $r['name'] !== '' ? (string) $r['name'] : basename((string) $r['image_path']), array_slice($rows, 0, self::EXAMPLES))];
             case 'proposed_hours':
                 $proposed = Hours::proposed($db);
 
                 return [count($proposed), 'admin.php?module=business#proposed-hours', array_map(Hours::describe(...), $proposed)];
             case 'notebook_proposals':
-                return [(int) $db->value('SELECT COUNT(*) FROM {notebook} WHERE proposal = TRUE'), 'admin.php?module=notebook',
-                    $titles($db->all('SELECT title FROM {notebook} WHERE proposal = TRUE ORDER BY updated_at DESC' . $limit), 'title')];
+                $rows = $db->all('SELECT title FROM {notebook} WHERE proposal = TRUE ORDER BY updated_at DESC' . $fetchLimit);
+                $count = count($rows) > self::EXAMPLES ? (int) $db->value('SELECT COUNT(*) FROM {notebook} WHERE proposal = TRUE') : count($rows);
+
+                return [$count, 'admin.php?module=notebook', $titles(array_slice($rows, 0, self::EXAMPLES), 'title')];
             case 'part_drafts':
                 $rows = $db->all('SELECT type, language, variant, name FROM {site_parts} WHERE build_draft IS NOT NULL ORDER BY updated_at DESC');
 

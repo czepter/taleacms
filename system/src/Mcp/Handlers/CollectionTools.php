@@ -44,11 +44,13 @@ trait CollectionTools
     private function toolListCollections(string $name, array $a): mixed
     {
         $db = $this->app->db();
+        $collections = Collections::meta($db);
+        $counts = $collections === [] ? [] : array_map('intval', $db->pairs('SELECT collection_id, COUNT(*) AS n FROM {collection_items} WHERE deleted_at IS NULL GROUP BY collection_id'));
 
         return array_map(fn (array $k): array => ['collection' => $k['slug'], 'id' => (string) ($k['public_id'] ?? ''), 'name' => $k['name'], 'item_pages' => (bool) $k['detail'], 'admin_menu' => (bool) $k['admin_menu'], 'redirect_hidden_to' => (string) ($k['hidden_redirect'] ?? ''), 'fields' => self::fieldTypes($k['fields'], false),
             'preset' => (string) ($k['preset'] ?? ''),
-            'items' => (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE collection_id = ? AND deleted_at IS NULL', [$k['collection_id']])]
-            + (($sd = \Talea\Builder\CollectionSchema::of($k)) !== null ? ['structured_data' => ['type' => $sd['type'], 'fields' => $sd['fields'], 'currency' => $sd['currency']]] : []), Collections::all($db));
+            'items' => $counts[(int) $k['collection_id']] ?? 0]
+            + (($sd = \Talea\Builder\CollectionSchema::of($k)) !== null ? ['structured_data' => ['type' => $sd['type'], 'fields' => $sd['fields'], 'currency' => $sd['currency']]] : []), $collections);
     }
 
     /** list_collection_presets (2.11) */

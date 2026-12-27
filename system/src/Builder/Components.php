@@ -25,10 +25,14 @@ final class Components
         return array_map(self::extract(...), $db->all('SELECT * FROM {components} WHERE ' . Sites::visible($db) . ' ORDER BY name'));
     }
 
+    /** Columns for published-only rendering: falls back to build_draft via COALESCE without transferring both build blobs. */
+    private const string PUBLISHED_COLUMNS = 'component_id, public_id, name, properties, COALESCE(build, build_draft) AS build, kit_key, site_id, updated_at';
+
     /** @return array<string, mixed>|null */
-    public static function byId(Db $db, int $idm): ?array
+    public static function byId(Db $db, int $idm, bool $withDraft = true): ?array
     {
-        $r = $db->one('SELECT * FROM {components} WHERE component_id = ? AND ' . Sites::visible($db), [$idm]); // another site's own component is not found
+        $columns = $withDraft ? '*' : self::PUBLISHED_COLUMNS;
+        $r = $db->one('SELECT ' . $columns . ' FROM {components} WHERE component_id = ? AND ' . Sites::visible($db), [$idm]); // another site's own component is not found
 
         return $r === null ? null : self::extract($r);
     }
@@ -42,8 +46,8 @@ final class Components
     public static function builds(Db $db): array
     {
         $builds = [];
-        foreach ($db->all('SELECT component_id, properties, build, build_draft FROM {components} WHERE ' . Sites::visible($db)) as $r) {
-            $build = Build::fromJson($r['build'] ?? $r['build_draft']);
+        foreach ($db->all('SELECT component_id, properties, COALESCE(build, build_draft) AS build FROM {components} WHERE ' . Sites::visible($db)) as $r) {
+            $build = Build::fromJson($r['build']);
             if ($build !== null) {
                 $builds[(int) $r['component_id']] = $build + ['properties' => json_decode((string) $r['properties'], true) ?: []];
             }

@@ -211,10 +211,19 @@ final class Collections
         return strlen($value) > 10 ? format_date($value, true) : format_date($value);
     }
 
+    /** Columns of a collection row without the template build blobs (build, build_draft). */
+    public const string META_COLUMNS = 'collection_id, public_id, name, slug, fields, detail, admin_menu, hidden_redirect, preset, schema_org, updated_at';
+
     /** @return list<array<string, mixed>> */
     public static function all(Db $db): array
     {
         return array_map(self::extract(...), $db->all('SELECT * FROM {collections} ORDER BY name'));
+    }
+
+    /** All collections with decoded fields, without the template build blobs (build, build_draft). @return list<array<string, mixed>> */
+    public static function meta(Db $db): array
+    {
+        return array_map(self::extract(...), $db->all('SELECT ' . self::META_COLUMNS . ' FROM {collections} ORDER BY name'));
     }
 
     /** @return array<string, mixed>|null */
@@ -415,15 +424,19 @@ final class Collections
         return $data;
     }
 
+    /** Columns of a collection item for public listings: omits the search_text blob and admin-only SEO/audit fields. */
+    public const string ITEM_LIST_COLUMNS = 'item_id, public_id, collection_id, name, slug, data, seo_title, description, image, noindex, sort_order, visible, publish_at, valid_until, language, created_at, updated_at';
+
     /**
      * Visible items of a collection in the site language: filter by field value, sorting (also by a custom field) and pagination.
      *
      * @param array{0: string, 1: string}|null $filter [field key, value]
      * @param array{0: string, 1: string, 2: string}|null $period [PERIODS key, start field, end field] (2.11)
      * @param int $exceptId the item_id of an item to leave out (the one being shown), 0 = none
+     * @param bool $countTotal when false, skips SELECT COUNT(*) and returns count($items) as the total
      * @return array{0: list<array<string, mixed>>, 1: int} [items, total]
      */
-    public static function items(Db $db, int $idk, string $language, int $count, string $sort = 'order', ?array $filter = null, int $pageNumber = 1, string $sortField = '', ?array $period = null, int $exceptId = 0): array
+    public static function items(Db $db, int $idk, string $language, int $count, string $sort = 'order', ?array $filter = null, int $pageNumber = 1, string $sortField = '', ?array $period = null, int $exceptId = 0, bool $countTotal = true): array
     {
         $field = fn (string $key): string => $db->dialect()->jsonExtract('data', '$.' . $key); // the key passed KEY_PATTERN
         $whereParts = 'collection_id = ? AND visible = TRUE AND language = ? AND ' . \Talea\Core\Members::notGated('item', 'item_id'); // gated items are never in a list (Core\Members)
@@ -451,12 +464,20 @@ final class Collections
             default => 'sort_order, name, item_id',
         };
         $count = max(1, min(100, $count));
-        $total = (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE ' . $whereParts, $params);
+        $pageNumber = max(1, $pageNumber);
+        $offset = ($pageNumber - 1) * $count;
         $items = array_map(function (array $r): array {
             $r['data'] = json_decode((string) $r['data'], true) ?: [];
 
             return $r;
-        }, $db->all('SELECT * FROM {collection_items} WHERE ' . $whereParts . ' ORDER BY ' . $order . ' LIMIT ? OFFSET ?', [...$params, $count, (max(1, $pageNumber) - 1) * $count]));
+        }, $db->all('SELECT ' . self::ITEM_LIST_COLUMNS . ' FROM {collection_items} WHERE ' . $whereParts . ' ORDER BY ' . $order . ' LIMIT ? OFFSET ?', [...$params, $count, $offset]));
+        if (!$countTotal) {
+            $total = count($items);
+        } elseif (count($items) < $count && ($pageNumber === 1 || $items !== [])) {
+            $total = $offset + count($items);
+        } else {
+            $total = (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE ' . $whereParts, $params);
+        }
 
         return [$items, $total];
     }

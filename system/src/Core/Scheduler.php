@@ -19,7 +19,7 @@ final class Scheduler
 {
     /**
      * name => [interval in seconds, 'any' (also on visits) | 'cron' (only from cron), label]. Interval 0 = on every trigger:
-     * the queues decide themselves what is due, and backups, links and the clean-up keep their own pace.
+     * the queues decide themselves what is due, and the clean-up keeps its own pace.
      */
     public const array JOBS = [
         'notifications' => [0, 'any', 'Scheduled publishing and announcements'],
@@ -29,8 +29,8 @@ final class Scheduler
         'newsletter_sync' => [0, 'any', 'Subscribers to the mailing service'],
         'newsletter_mailing' => [0, 'cron', 'Sending newsletters'],
         'media_sync' => [0, 'any', 'Off-site copy of the media'],
-        'backup' => [0, 'any', 'Automatic backups'],
-        'links' => [0, 'any', 'Checking links'],
+        'backup' => [3600, 'any', 'Automatic backups'],
+        'links' => [300, 'any', 'Checking links'],
         'redirects' => [86400, 'any', 'Redirects for addresses visitors could not find'],
         // #161: the previous month's report is stored once the month has turned – before the clean-up deletes its oldest sources,
         // and before the monthly e-mail, which is written from it
@@ -110,7 +110,7 @@ final class Scheduler
             },
             'backup' => function (App $app, string $source): string {
                 if (!self::backupMayRun($source)) {
-                    return 'waits for cron'; // a visitor never waits for a dump
+                    return self::WAITING; // a visitor never waits for a dump; leave it due for cron
                 }
                 Backup::createAutomatic($app->db(), $app->settings());
 

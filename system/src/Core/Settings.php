@@ -134,6 +134,7 @@ final class Settings
         'indexnow' => '0',            // report new, changed and removed addresses to the search engines that take IndexNow (Core\IndexNow, job indexnow)
         'indexnow_key' => '',
         'indexnow_state' => '',       // JSON written by Core\IndexNow: the last report, the last error, the failures in a row, the wait
+        'google_hours_hash' => '',    // sha256 of the last hours payload delivered to Google Business Profile (Core\GoogleBusiness)
         // analytics
         'ga4_id' => '',
         'gtm_id' => '',                // Google Tag Manager container GTM-… (2.6): consent mode and conversion events in the data layer

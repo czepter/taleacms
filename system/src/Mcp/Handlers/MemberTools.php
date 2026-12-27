@@ -83,8 +83,19 @@ trait MemberTools
             throw new \DomainException('Only editors and administrators can change who may read a visible or scheduled ' . $type . '.');
         }
         $groups = array_values(array_filter(array_map('intval', is_array($a['groups'] ?? null) ? $a['groups'] : [])));
-        foreach ($groups as $groupId) {
-            if ($db->value('SELECT 1 FROM {member_groups} WHERE group_id = ?', [$groupId]) === null) {
+        $unique = array_values(array_unique($groups));
+        if ($unique !== []) {
+            foreach ($unique as $groupId) {
+                if ($groupId <= 0) {
+                    throw new \InvalidArgumentException('A group does not exist. Use list_member_groups.');
+                }
+            }
+            $count = 0;
+            foreach (array_chunk($unique, 500) as $chunk) {
+                $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+                $count += (int) $db->value('SELECT COUNT(*) FROM {member_groups} WHERE group_id IN (' . $placeholders . ')', $chunk);
+            }
+            if ($count !== count($unique)) {
                 throw new \InvalidArgumentException('A group does not exist. Use list_member_groups.');
             }
         }

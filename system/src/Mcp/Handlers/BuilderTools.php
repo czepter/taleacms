@@ -442,8 +442,16 @@ trait BuilderTools
         if ($variantName === '') {
             throw new \InvalidArgumentException('The variant needs a name.');
         }
-        $pages = array_values(array_filter(array_map('intval', is_array($a['pages'] ?? null) ? $a['pages'] : []),
-            fn (int $pageId): bool => $db->value('SELECT page_id FROM {pages} WHERE page_id = ? AND language = ? AND deleted_at IS NULL', [$pageId, $language]) !== null));
+        $rawPages = array_map('intval', is_array($a['pages'] ?? null) ? $a['pages'] : []);
+        $uniquePages = array_values(array_unique(array_filter($rawPages, static fn (int $pageId): bool => $pageId > 0)));
+        $validPages = [];
+        foreach (array_chunk($uniquePages, 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            foreach ($db->all('SELECT page_id FROM {pages} WHERE page_id IN (' . $placeholders . ') AND language = ? AND deleted_at IS NULL', [...$chunk, $language]) as $row) {
+                $validPages[(int) $row['page_id']] = true;
+            }
+        }
+        $pages = array_values(array_filter($rawPages, static fn (int $pageId): bool => isset($validPages[$pageId])));
         $variant = SiteParts::saveVariant($db, $type, $language, $variant, $variantName, $pages, Language::ofContent($siteSettings, $language));
         \Talea\Front\Cache::clear();
 

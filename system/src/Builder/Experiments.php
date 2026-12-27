@@ -152,8 +152,38 @@ final class Experiments
     /** @return list<array<string, mixed>> */
     public static function all(Db $db): array
     {
-        return array_map(fn (array $r): array => self::describe($db, $r), $db->all(
-            'SELECT x.*, p.title AS page_title, p.public_id AS page_public_id FROM {experiments} x INNER JOIN {pages} p ON p.page_id = x.page_id ORDER BY x.experiment_id DESC'));
+        $rows = $db->all(
+            'SELECT x.*, p.title AS page_title, p.public_id AS page_public_id FROM {experiments} x INNER JOIN {pages} p ON p.page_id = x.page_id ORDER BY x.experiment_id DESC');
+        if ($rows === []) {
+            return [];
+        }
+        $empty = ['a' => ['views' => 0, 'goals' => 0], 'b' => ['views' => 0, 'goals' => 0]];
+        $counts = [];
+        $ids = [];
+        foreach ($rows as $row) {
+            $id = (int) $row['experiment_id'];
+            $ids[] = $id;
+            $db->rememberPublicId('experiments', $id, (string) $row['public_id']);
+            $db->rememberPublicId('pages', (int) $row['page_id'], (string) $row['page_public_id']);
+        }
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            foreach ($db->all('SELECT experiment_id, variant, SUM(views) AS views, SUM(goals) AS goals FROM {stats_experiments} WHERE experiment_id IN (' . $placeholders . ') GROUP BY experiment_id, variant', $chunk) as $r) {
+                $id = (int) $r['experiment_id'];
+                $variant = (string) $r['variant'];
+                if (isset($empty[$variant])) {
+                    $counts[$id] ??= $empty;
+                    $counts[$id][$variant] = ['views' => (int) $r['views'], 'goals' => (int) $r['goals']];
+                }
+            }
+        }
+        foreach ($rows as &$row) {
+            $row['counts'] = $counts[(int) $row['experiment_id']] ?? $empty;
+            $row['verdict'] = self::verdict($row['counts'], self::daysRunning($row));
+        }
+        unset($row);
+
+        return $rows;
     }
 
     public static function byId(Db $db, int $id): ?array
@@ -175,6 +205,28 @@ final class Experiments
     public static function goalsOnPage(Db $db, int $pageId): array
     {
         return $db->all("SELECT * FROM {experiments} WHERE goal_page_id = ? AND status = 'running' ORDER BY experiment_id", [$pageId]);
+    }
+
+    /**
+     * Running experiments that either run on this page (version A) or count reaching this page as their goal, fetched in one query.
+     * An experiment whose goal is its own page appears in both lists.
+     *
+     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>}
+     */
+    public static function onPage(Db $db, int $pageId): array
+    {
+        $running = [];
+        $reaching = [];
+        foreach ($db->all("SELECT * FROM {experiments} WHERE status = 'running' AND (page_id = ? OR goal_page_id = ?) ORDER BY experiment_id", [$pageId, $pageId]) as $row) {
+            if ((int) $row['page_id'] === $pageId) {
+                $running[] = $row;
+            }
+            if ($row['goal_page_id'] !== null && (int) $row['goal_page_id'] === $pageId) {
+                $reaching[] = $row;
+            }
+        }
+
+        return [$running, $reaching];
     }
 
     /**

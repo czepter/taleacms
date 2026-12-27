@@ -734,10 +734,24 @@ final class Sites
      */
     public static function hubCards(Db $db, int $exceptSiteId): array
     {
+        $rows = $db->all("SELECT site_id, name, slug, card_summary, card_image FROM {sites} WHERE ready_at IS NOT NULL AND status = 'live' AND show_in_hub = TRUE AND site_id <> ? ORDER BY site_id", [$exceptSiteId]);
+        if ($rows === []) {
+            return [];
+        }
+        $ids = array_map(static fn (array $r): int => (int) $r['site_id'], $rows);
+        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+        $hosts = [];
+        foreach ($db->all('SELECT site_id, host FROM {site_domains} WHERE site_id IN (' . $placeholders . ') ORDER BY CASE WHEN verified_at IS NULL THEN 1 ELSE 0 END, is_primary DESC, domain_id', $ids) as $d) {
+            $siteId = (int) $d['site_id'];
+            if (!isset($hosts[$siteId])) {
+                $hosts[$siteId] = (string) $d['host'];
+            }
+        }
         $cards = [];
-        foreach ($db->all("SELECT site_id, name, slug, card_summary, card_image FROM {sites} WHERE ready_at IS NOT NULL AND status = 'live' AND show_in_hub = TRUE AND site_id <> ? ORDER BY site_id", [$exceptSiteId]) as $r) {
-            if (($host = self::primaryHost($db, (int) $r['site_id'])) !== null) {
-                $cards[] = ['name' => $r['name'] !== '' ? (string) $r['name'] : (string) $r['slug'], 'summary' => (string) $r['card_summary'], 'image' => (string) $r['card_image'], 'host' => $host];
+        foreach ($rows as $r) {
+            $siteId = (int) $r['site_id'];
+            if (isset($hosts[$siteId])) {
+                $cards[] = ['name' => $r['name'] !== '' ? (string) $r['name'] : (string) $r['slug'], 'summary' => (string) $r['card_summary'], 'image' => (string) $r['card_image'], 'host' => $hosts[$siteId]];
             }
         }
 

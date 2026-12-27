@@ -130,14 +130,37 @@ final class ReservationDay
     {
         $now ??= new \DateTimeImmutable();
         $tz = $now->getTimezone();
+        $areas = Reservations::areas($db, false);
+        if ($areaPublicId !== null) {
+            $areas = array_values(array_filter($areas, fn (array $area): bool => $area['public_id'] === $areaPublicId));
+        }
+        if ($areas === []) {
+            return [];
+        }
+        $from = $date . ' 00:00:00';
+        $to = (new \DateTimeImmutable($date, $tz))->modify('+1 day')->format('Y-m-d 00:00:00');
+        $params = [$from, $to];
+        $areaFilter = '';
+        if ($areaPublicId !== null) {
+            $areaFilter = ' AND area_id = ?';
+            $params[] = (int) $areas[0]['id'];
+        }
+        $hasAny = [];
+        $byArea = [];
+        foreach ($db->all('SELECT area_id, starts_at, ends_at, party_size, status, hold_until FROM {reservations} WHERE starts_at >= ? AND starts_at < ?' . $areaFilter . ' ORDER BY starts_at, id', $params) as $r) {
+            $areaId = (int) $r['area_id'];
+            $hasAny[$areaId] = true;
+            if (in_array($r['status'], ['pending', 'confirmed', 'done'], true)) {
+                $byArea[$areaId][] = $r;
+            }
+        }
         $out = [];
-        foreach (Reservations::areas($db, false) as $area) {
-            if (($areaPublicId !== null && $area['public_id'] !== $areaPublicId) || (!$area['active'] && !self::hasAny($db, (int) $area['id'], $date))) {
+        foreach ($areas as $area) {
+            $areaId = (int) $area['id'];
+            if (!$area['active'] && !isset($hasAny[$areaId])) {
                 continue;
             }
-            $from = $date . ' 00:00:00';
-            $to = (new \DateTimeImmutable($date, $tz))->modify('+1 day')->format('Y-m-d 00:00:00');
-            $rows = $db->all("SELECT starts_at, ends_at, party_size, status, hold_until FROM {reservations} WHERE area_id = ? AND status IN ('pending', 'confirmed', 'done') AND starts_at >= ? AND starts_at < ? ORDER BY starts_at, id", [(int) $area['id'], $from, $to]);
+            $rows = $byArea[$areaId] ?? [];
             $holding = array_values(array_filter($rows, fn (array $r): bool => $r['status'] !== 'pending' || ($r['hold_until'] !== null && new \DateTimeImmutable((string) $r['hold_until'], $tz) > $now)));
             $peak = 0;
             foreach ($holding as $r) {
@@ -190,11 +213,6 @@ final class ReservationDay
         }
 
         return array_values($out);
-    }
-
-    private static function hasAny(Db $db, int $areaId, string $date): bool
-    {
-        return $db->value('SELECT 1 FROM {reservations} WHERE area_id = ? AND starts_at >= ? AND starts_at < ?', [$areaId, $date . ' 00:00:00', (new \DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d 00:00:00')]) !== null;
     }
 
     /** @return list<array<string, mixed>> */

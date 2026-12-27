@@ -80,7 +80,7 @@ trait BuilderActions
         }
         $app = $this->app;
         $e = $this->describeTarget($target);
-        $collections = array_map(fn (array $k): array => ['id' => (string) $k['public_id'], 'slug' => $k['slug'], 'name' => $k['name'], 'fields' => $k['fields'], 'detail' => (bool) $k['detail']], Collections::all($this->db));
+        $collections = array_map(fn (array $k): array => ['id' => (string) $k['public_id'], 'slug' => $k['slug'], 'name' => $k['name'], 'fields' => $k['fields'], 'detail' => (bool) $k['detail']], Collections::meta($this->db));
         // the options of choice fields are stored as defined; a condition shows their translation (only where it differs)
         $optionLabels = [];
         foreach ([...array_column($collections, 'fields'), (array) ($e['collection']['fields'] ?? [])] as $fields) {
