@@ -20,10 +20,13 @@ final class Svg
         'fx', 'fy', 'clip-path', 'mask', 'font-family', 'font-size', 'font-weight', 'text-anchor', 'dominant-baseline', 'letter-spacing', 'preserveaspectratio',
         'xmlns', 'version', 'href', 'xlink:href', 'style', 'role', 'aria-label', 'aria-hidden', 'focusable', 'patternunits', 'vector-effect', 'color'];
 
+    /** The most an SVG may have; a larger file is not an SVG for the site (and is not even read from an import archive). */
+    public const int MAX_BYTES = 2_000_000;
+
     /** The cleaned SVG, or null when the file is not an SVG. */
     public static function sanitize(string $svg): ?string
     {
-        if (strlen($svg) > 2_000_000 || !str_contains($svg, '<svg')) {
+        if (strlen($svg) > self::MAX_BYTES || !str_contains($svg, '<svg')) {
             return null;
         }
         $dom = new \DOMDocument();

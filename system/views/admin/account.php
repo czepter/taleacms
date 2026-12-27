@@ -136,8 +136,8 @@ foreach (Talea\Core\Language::ADMIN_LANGUAGES as $languageCode => $languageName)
 <?= $csrf ?>
 <fieldset><legend><?= e(t('Passkeys')) ?></legend>
 <p><?= e($username['totp_secret'] !== ''
-	? t('Fingerprint, Face ID, Windows Hello or a security key instead of typing the code from the app. The code and the backup codes keep working – in case you do not have the device with you.')
-	: t('Fingerprint, Face ID, Windows Hello or a security key. A passkey turns on two-factor sign-in: you sign in with it alone or with your password and the passkey, and you get backup codes in case you do not have the device with you.')) ?></p>
+	? t('Fingerprint, face recognition or a security key instead of a code. The code and the backup codes keep working.')
+	: t('With it you sign in without a password. The first passkey turns on two-factor sign-in, and you get backup codes.')) ?></p>
 <?php if ($keys !== []): ?>
 <div class="tab-wrap">
 <table class="listing">
@@ -177,7 +177,7 @@ foreach (Talea\Core\Language::ADMIN_LANGUAGES as $languageCode => $languageName)
 <?= $csrf ?><input type="hidden" name="op" value="passkey_only">
 <fieldset><legend><?= e(t('Passkey-only sign-in')) ?></legend>
 <div class="row"><span class="caption"></span><div class="options"><label><input type="checkbox" name="passkey_only" value="1"<?= $passkeyOnlyWanted ? ' checked' : '' ?>> <?= e(t('Sign in with a passkey only')) ?></label>
-	<span class="help"><?= e(t('Your password alone or with the app code no longer signs you in: you sign in with a passkey, or with your password and a passkey or a backup code. It applies only while you have a passkey for this site.')) ?></span></div></div>
+	<span class="help"><?= e(t('Your password alone or with the app code is then no longer enough. You need the passkey, or password and backup code.')) ?></span></div></div>
 <?php if ($siteRequires): ?>
 <p class="help"><?= e(t('The site requires passkey-only sign-in for every account that has a passkey.')) ?></p>
 <?php endif ?>

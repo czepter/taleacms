@@ -36,6 +36,7 @@ final class App
      */
     public static function boot(?string $sitePrefix = null, ?string $ownerPrefix = null): self
     {
+        Mail::forgetSilence(); // a mail server that did not answer is remembered for one request or cron run, never longer
         $config = Config::load();
         if ($config !== null && $sitePrefix !== null) {
             $config['db']['site_prefix'] = $sitePrefix;

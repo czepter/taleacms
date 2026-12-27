@@ -81,8 +81,11 @@
 		}
 		function formError(text) {
 			var box = form.querySelector(':scope > .tl-reservation-error');
-			if (!box) { box = el('p', 'tl-reservation-error'); box.setAttribute('role', 'alert'); form.insertBefore(box, form.firstChild); }
+			if (!box) { box = el('p', 'tl-reservation-error'); box.setAttribute('role', 'alert'); box.tabIndex = -1; form.insertBefore(box, form.firstChild); }
 			box.textContent = text;
+			// it stands above the button that was pressed: it takes the focus and comes into view, clear of a sticky header at the top
+			box.focus({ preventScroll: true });
+			box.scrollIntoView({ block: 'center' });
 		}
 
 		function saveError() { // the send failed (network, 500): the entries stay, the button sends them again
@@ -268,16 +271,22 @@
 			clearErrors();
 			if (!navigator.onLine) { offline = null; connection(); return; }
 			if (!validate()) { return; }
-			busy = true; submit.disabled = true;
-			var body = new FormData(form);
-			fetch(form.action, { method: 'POST', body: body, credentials: 'same-origin', headers: { Accept: 'application/json' } }).then(function (r) {
-				return r.json().then(function (data) { return { status: r.status, data: data }; }, function () { return { status: r.status, data: null }; });
-			}).then(function (answer) {
-				busy = false; submit.disabled = !navigator.onLine;
-				if (answer.status === 201 && answer.data && answer.data.result === 'ok' && answer.data.title) { done(answer.data); } else { problem(answer.data, answer.status); }
-			}).catch(function () {
-				busy = false; submit.disabled = !navigator.onLine;
-				saveError();
+			// a CAPTCHA widget (image/captcha.js): the send waits for its token, which goes once – a refused send gets a new one
+			var captcha = window.taleaCaptcha;
+			(captcha ? captcha.ready(form) : Promise.resolve(true)).then(function (ok) {
+				if (!ok || busy) { return; }
+				busy = true; submit.disabled = true;
+				var body = new FormData(form);
+				fetch(form.action, { method: 'POST', body: body, credentials: 'same-origin', headers: { Accept: 'application/json' } }).then(function (r) {
+					return r.json().then(function (data) { return { status: r.status, data: data }; }, function () { return { status: r.status, data: null }; });
+				}).then(function (answer) {
+					busy = false; submit.disabled = !navigator.onLine;
+					if (answer.status === 201 && answer.data && answer.data.result === 'ok' && answer.data.title) { done(answer.data); } else { if (captcha) { captcha.used(form); } problem(answer.data, answer.status); }
+				}).catch(function () {
+					busy = false; submit.disabled = !navigator.onLine;
+					if (captcha) { captcha.used(form); }
+					saveError();
+				});
 			});
 		});
 

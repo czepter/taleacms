@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace Talea\Admin;
 
 use Talea\Core\Settings;
-use Talea\Core\Vault;
 
 /**
  * The settings a stolen session must not be able to change without proving who is at the keyboard (Auth::requireFresh): what runs
  * on every page (code and script hosts), where data and mail go (connections to outside services, webhooks), where the backups
- * go and the address of the site (the links of password resets are built from it). Admin\Modules\Settings::actionSave compares them before and after a save and keeps the old value when the proof is missing;
+ * go and the address of the site (the links of password resets are built from it). Admin\Modules\Settings::actionSave compares what a save would
+ * write with the stored values and writes none of the changed ones while the proof is missing;
  * the tab shows the confirmation row (views/admin/fresh_proof) while it holds one of them. Not among them: values that only
  * decide how a page looks or reads. `tests/Unit/SensitiveSettingsTest.php` guards the lists: every `code` and `secret` field is here.
  */
@@ -88,54 +88,29 @@ final class SensitiveSettings
     }
 
     /**
-     * The sealed secrets among $keys exactly as they are stored (the "before" of a save, next to snapshot()). A sealed value that cannot be
-     * opened reads as empty, so putting back what snapshot() read would erase it for good: restore() puts the stored value back instead.
+     * The watched keys a save would change: those of $pending (the values about to be written) that are not the one in $before.
      *
-     * @param list<string> $keys
-     * @return array<string, string>
-     */
-    public static function stored(Settings $settings, array $keys): array
-    {
-        $stored = [];
-        foreach (self::among($keys) as $key) {
-            if (in_array($key, Vault::SETTINGS, true) && Vault::isSealed($settings->raw($key))) {
-                $stored[$key] = $settings->raw($key);
-            }
-        }
-
-        return $stored;
-    }
-
-    /**
-     * Puts the "before" of a refused save back: a sealed secret as it was stored, any other value as snapshot() read it.
-     *
-     * @param list<string> $keys
      * @param array<string, string> $before from snapshot()
-     * @param array<string, string> $stored from stored()
-     */
-    public static function restore(Settings $settings, array $keys, array $before, array $stored): void
-    {
-        foreach ($keys as $key) {
-            if (isset($stored[$key])) {
-                $settings->setStored($key, $stored[$key]);
-            } else {
-                $settings->set($key, $before[$key]);
-            }
-        }
-    }
-
-    /**
-     * The watched keys whose value is not the one in $before.
-     *
-     * @param array<string, string> $before
+     * @param array<string, string> $pending
      * @return list<string>
      */
-    public static function changed(Settings $settings, array $before): array
+    public static function changed(array $before, array $pending): array
     {
-        // a browser posts code with CRLF line endings: code that only differs in them is not a change
-        $plain = static fn (string $value): string => str_replace("\r\n", "\n", $value);
+        return array_values(array_filter(array_keys($before), static fn (string $key): bool => array_key_exists($key, $pending)
+            && self::comparable($key, $pending[$key]) !== self::comparable($key, $before[$key])));
+    }
 
-        return array_values(array_filter(array_keys($before), static fn (string $key): bool => $plain($settings->get($key)) !== $plain($before[$key])));
+    /**
+     * A value as it counts in the comparison of changed(): what a form sends for "nothing chosen" is not a change.
+     * A browser posts code with CRLF line endings, so code that only differs in them is the same code. The mail service of the
+     * Mail tab is '' until the tab is saved for the first time, and the form always sends a choice – "other" for a server that is no
+     * mail service – which changes nothing about where mail goes (MailServices::server() returns null for it).
+     */
+    private static function comparable(string $key, string $value): string
+    {
+        $value = str_replace("\r\n", "\n", $value);
+
+        return $key === \Talea\Core\MailServices::SETTING && $value === \Talea\Core\MailServices::OTHER ? '' : $value;
     }
 
     /**

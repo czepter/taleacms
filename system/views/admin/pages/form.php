@@ -134,7 +134,7 @@ $error = fn (string $field): string => isset($errors[$field]) ? '<span class="er
 	<div><textarea class="textfield wide code" id="head_code" name="head_code" rows="4" spellcheck="false" placeholder="&lt;script&gt;…&lt;/script&gt;"><?= e((string) ($page['head_code'] ?? '')) ?></textarea>
 	<span class="help"><?= e(t('Only for this page, after the code for the whole site (Settings → Analytics) – e.g. the conversion tag of a landing page. Mind the cookie consent: code that tracks visitors belongs in the marketing code.')) ?></span></div>
 </div>
-<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'head-proof', 'watch' => ['head_code'], 'title' => t('Change the code of this page'), 'text' => t('This code runs in your visitors’ browsers. Confirm with your current password to save it.'), 'error' => isset($errors['current_password']) ? t($errors['current_password']) : null]) ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'head-proof', 'watch' => ['head_code'], 'title' => t('Change the code of this page'), 'text' => t('This code runs in your visitors’ browsers. Confirm with your current password to save it.'), 'error' => $errors['current_password'] ?? null]) ?>
 <?php endif ?>
 <?php if ($page['page_id']): ?>
 <?= $app->view->render('admin/content_check', ['results' => $contentCheck]) ?>

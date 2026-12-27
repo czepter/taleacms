@@ -2,7 +2,7 @@
 /** The "Features" tab. */
 use Talea\Core\Extensions;
 ?>
-<p class="notice"><?= e(t('Features are optional parts of Talea. All of them are part of the system and maintained by the Talea team – nothing is downloaded or installed. A switched-off feature disappears from the menu and the site; its data stays and returns when you switch it on again.')) ?></p>
+<p class="notice"><?= e(t('Switched-off features disappear from the menu and the site. Their data is kept.')) ?></p>
 <?php
 // where an enabled extension is configured – each lives elsewhere in the admin, so the card leads straight to that place
 $adminUrl = fn (string $query): string => $app->url('admin.php?' . $query);

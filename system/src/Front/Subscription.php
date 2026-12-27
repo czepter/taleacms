@@ -24,18 +24,23 @@ final class Subscription
     /**
      * POST from the element: saves or renews an unconfirmed address and sends the link.
      *
-     * @return string result for the element's message (ok | error | limit)
+     * @return string result for the element's message (ok | error | expired | too_fast | verification | limit | captcha)
      */
     public function subscribe(): string
     {
         $r = $this->app->request;
         $antispam = new Antispam($this->app->db(), $this->app->settings());
-        $reason = $antispam->verify($r, 'subscribe');
+        $reason = $antispam->reason($r, 'subscribe');
         if ($reason === 'robot') {
             return 'ok';
         }
         if ($reason !== null) {
-            return 'error';
+            // an old page, a send within the shortest time or a form that cannot be verified is not a wrong address
+            return match ($reason) {
+                'expired' => 'expired',
+                'too_fast' => 'too_fast',
+                default => 'verification',
+            };
         }
         $visitor = Antispam::limitKey($r, $this->app->settings());
         if ($antispam->count($visitor, 'subscribe', 0, 10) >= self::LIMIT) {
@@ -145,14 +150,18 @@ final class Subscription
         return [t('Subscription confirmed'), '<p>' . e(t('Thank you, we will send news to %s. You can unsubscribe using the link in every e-mail.', $o['email'])) . '</p>'];
     }
 
-    /** Unsubscribe link for the mailing tool (subscriber export). */
-    public static function unsubscribeLink(App $app, string $token): string
+    /**
+     * Unsubscribe link for a newsletter and the subscriber export, in the language the person subscribed in (`subscribers.language`, '' = the
+     * default; a version that is switched off falls back to it).
+     */
+    public static function unsubscribeLink(App $app, string $token, string $language): string
     {
-        return (new self($app))->address('subscribe?unsubscribe=' . $token);
+        return (new self($app))->address('subscribe?unsubscribe=' . $token, $language);
     }
 
-    private function address(string $path): string
+    /** @param ?string $language null = the language of this request */
+    private function address(string $path, ?string $language = null): string
     {
-        return rtrim($this->app->settings()->get('site_url') ?: $this->app->request->origin(), '/') . $this->app->url($path);
+        return rtrim($this->app->settings()->get('site_url') ?: $this->app->request->origin(), '/') . ($language === null ? $this->app->url($path) : $this->app->urlIn($path, $language));
     }
 }

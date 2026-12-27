@@ -13,6 +13,7 @@ use Talea\Builder\Library;
 use Talea\Builder\Collections;
 use Talea\Builder\Publisher;
 use Talea\Builder\Build;
+use Talea\Builder\ClassUsage;
 use Talea\Builder\ElementSchema;
 use Talea\Builder\ElementClipboard;
 use Talea\Builder\Style;
@@ -465,7 +466,7 @@ trait BuilderActions
             return Response::json(['ok' => false, 'error' => t('Class name: lowercase letters without accents, digits and hyphens (e.g. card, card--highlighted).')], 400);
         }
         if ($this->request->post('usage') === '1') {
-            return Response::json(['ok' => true, 'usage' => $this->findClassUsages($name)]);
+            return Response::json(['ok' => true, 'usage' => ClassUsage::find($this->db, $name)]);
         }
         if (!$this->app->auth()->isAdmin()) {
             // a shared class changes the look of all pages (through the draft look) – so only the administrator edits,
@@ -482,7 +483,8 @@ trait BuilderActions
             return $conflict;
         }
         if (($new = $this->request->post('new_name')) !== '') {
-            // renaming: the class row and all builds that use it (pages, site parts, collection item templates, components, my sections)
+            // renaming: the class row and every stored build that uses it (pages, site parts, collections and their item templates,
+            // pop-ups, forms, page templates, components, my sections, build versions, experiments' replaced builds)
             if (Build::isReservedClass($new)) {
                 return Response::json(['ok' => false, 'error' => t('Class names starting with “tl-” are reserved for Talea.')], 400);
             }
@@ -491,22 +493,7 @@ trait BuilderActions
             }
             $this->db->update('classes', ['name' => $new, 'updated_at' => date('Y-m-d H:i:s')], ['name' => $name]);
             \Talea\Core\Look::renameClass($this->app->settings(), $name, $new);
-            // components are shared by the sites of an owner: only this site's own are rewritten
-            foreach (self::BUILD_SOURCES as $table => [$key, $columns]) {
-                $keys = (array) $key; // site_parts: one row per type, language and variant – never write by the type alone
-                foreach ($this->db->all('SELECT ' . implode(', ', $keys) . ', ' . implode(', ', $columns) . ' FROM {' . $table . '} WHERE (' . implode(' OR ', array_map(fn (string $s): string => $s . ' LIKE ?', $columns)) . ')'
-                    . ($table === 'components' ? ' AND site_id = ' . \Talea\Core\Sites::currentId($this->db) : ''), array_fill(0, count($columns), '%"' . $name . '"%')) as $r) {
-                    $change = [];
-                    foreach ($columns as $s) {
-                        if ($r[$s] !== null && str_contains($r[$s], '"' . $name . '"')) {
-                            $change[$s] = self::renameClass((string) $r[$s], $name, $new);
-                        }
-                    }
-                    if ($change !== []) {
-                        $this->db->update($table, $change, array_intersect_key($r, array_flip($keys)));
-                    }
-                }
-            }
+            ClassUsage::rename($this->db, $name, $new);
             \Talea\Front\Cache::clear();
 
             return Response::json(['ok' => true, 'classes' => $this->loadBuilderClasses(), 'name' => $new]);
@@ -526,56 +513,6 @@ trait BuilderActions
         }
 
         return Response::json(['ok' => true, 'draft' => true, 'classes' => $this->loadBuilderClasses()]);
-    }
-
-    /** Tables with builds: table => [key (a column or the columns of a composite key), columns with the build JSON]. */
-    private const array BUILD_SOURCES = [
-        'pages' => ['page_id', ['build', 'build_draft']], 'site_parts' => [['type', 'language', 'variant'], ['build', 'build_draft']], 'collections' => ['collection_id', ['build', 'build_draft']],
-        'components' => ['component_id', ['build', 'build_draft']], 'sections' => ['section_id', ['element']],
-    ];
-
-    /** Renames the class in the "classes" array of all build elements (JSON) – other occurrences of the text stay. */
-    private static function renameClass(string $json, string $old, string $new): string
-    {
-        $data = json_decode($json, true);
-        if (!is_array($data)) {
-            return $json;
-        }
-        $walk = function (array $x) use (&$walk, $old, $new): array {
-            if (isset($x['classes']) && is_array($x['classes'])) {
-                $x['classes'] = array_map(fn (mixed $t): mixed => $t === $old ? $new : $t, $x['classes']);
-            }
-            foreach ($x as $k => $v) {
-                if (is_array($v)) {
-                    $x[$k] = $walk($v);
-                }
-            }
-
-            return $x;
-        };
-
-        return (string) json_encode($walk($data), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    }
-
-    /** @return list<string> where the class is used (names of pages, site parts, collections, components, my sections) */
-    private function findClassUsages(string $name): array
-    {
-        $pattern = '%"classes":[%"' . addcslashes($name, '%_\\') . '"%';
-        $whereParts = [];
-        foreach ($this->db->all('SELECT title FROM {pages} WHERE deleted_at IS NULL AND (build LIKE ? OR build_draft LIKE ?)', [$pattern, $pattern]) as $r) {
-            $whereParts[] = t('page') . ' ' . $r['title'];
-        }
-        foreach ($this->db->all('SELECT type, name FROM {site_parts} WHERE build LIKE ? OR build_draft LIKE ?', [$pattern, $pattern]) as $r) {
-            $whereParts[] = t('site part') . ' ' . ($r['name'] !== '' ? $r['name'] : $r['type']);
-        }
-        foreach ([['collections', 'name', 'collection'], ['components', 'name', 'component']] as [$table, $column, $kind]) {
-            $visible = $table === 'components' ? ' AND ' . \Talea\Core\Sites::visible($this->db) : '';
-            foreach ($this->db->all('SELECT ' . $column . ' AS n FROM {' . $table . '} WHERE (build LIKE ? OR build_draft LIKE ?)' . $visible, [$pattern, $pattern]) as $r) {
-                $whereParts[] = t($kind) . ' ' . $r['n'];
-            }
-        }
-
-        return array_values(array_unique($whereParts));
     }
 
     /** Published versions (JSON for the Versions dialog). */

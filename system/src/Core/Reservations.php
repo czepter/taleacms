@@ -181,10 +181,15 @@ final class Reservations
         if ($durationMin <= 0 || $stepMin <= 0) {
             return $out;
         }
+        $midnight = new \DateTimeImmutable($day . ' 00:00', $tz);
+        $dayEnd = Hours::moment($midnight, 1440);
         foreach ($ranges as [$from, $to]) {
-            $rangeStart = new \DateTimeImmutable($day . ' ' . $from, $tz);
-            $rangeEnd = $to === '24:00' ? (new \DateTimeImmutable($day . ' 00:00', $tz))->modify('+1 day') : new \DateTimeImmutable($day . ' ' . $to, $tz);
-            for ($t = $rangeStart; $t->modify('+' . $durationMin . ' minutes') <= $rangeEnd; $t = $t->modify('+' . $stepMin . ' minutes')) {
+            if (($extent = Hours::extent($from, $to)) === null) {
+                continue;
+            }
+            // a night runs past midnight: a stay that starts before it may end after it; what starts after it is the next day's
+            $rangeEnd = Hours::moment($midnight, $extent[1]);
+            for ($t = Hours::moment($midnight, $extent[0]); $t < $dayEnd && $t->modify('+' . $durationMin . ' minutes') <= $rangeEnd; $t = $t->modify('+' . $stepMin . ' minutes')) {
                 $out[] = $t;
             }
         }
@@ -333,7 +338,7 @@ final class Reservations
         $from = (new \DateTimeImmutable($fromDay))->modify('-1 day')->format('Y-m-d 00:00:00');
         $to = (new \DateTimeImmutable($toDay))->modify('+2 days')->format('Y-m-d 00:00:00');
 
-        return ['week' => self::hours($db, (int) $area['id']), 'site' => Hours::week($app->settings()), 'exceptions' => Hours::exceptions($db),
+        return ['week' => self::hours($db, (int) $area['id']), 'site' => Hours::week($app->settings()), 'exceptions' => Hours::exceptions($db, false, true),
             'off' => self::offs($db, (int) $area['id'], $from, $to), 'existing' => self::existing($db, (int) $area['id'], $from, $to, $exclude)];
     }
 
@@ -370,9 +375,10 @@ final class Reservations
         $end = $start->modify('+' . $duration . ' minutes');
         $ranges = self::rangesOf($cal, new \DateTimeImmutable($day, $tz));
         $inside = false;
+        $midnight = new \DateTimeImmutable($day . ' 00:00', $tz);
         foreach ($ranges as [$from, $to]) {
-            $rangeEnd = $to === '24:00' ? (new \DateTimeImmutable($day . ' 00:00', $tz))->modify('+1 day') : new \DateTimeImmutable($day . ' ' . $to, $tz);
-            $inside = $inside || ($start >= new \DateTimeImmutable($day . ' ' . $from, $tz) && $end <= $rangeEnd);
+            $extent = Hours::extent($from, $to);
+            $inside = $inside || ($extent !== null && $start >= Hours::moment($midnight, $extent[0]) && $end <= Hours::moment($midnight, $extent[1]));
         }
         if (!$inside || self::overlapsOff($cal['off'], $start, $end, $tz)) {
             return 'closed';
@@ -768,11 +774,7 @@ final class Reservations
     /** Pending requests whose hold ran out become expired (their seats were free since the hold ended). Returns how many. */
     public static function closeExpired(Db $db, ?\DateTimeImmutable $now = null): int
     {
-        try {
-            return $db->run("UPDATE {reservations} SET status = 'expired' WHERE status = 'pending' AND hold_until <= " . ($now === null ? 'NOW()' : '?'), $now === null ? [] : [$now->format('Y-m-d H:i:s')])->rowCount();
-        } catch (\Throwable) {
-            return 0; // before the migration
-        }
+        return $db->run("UPDATE {reservations} SET status = 'expired' WHERE status = 'pending' AND hold_until <= " . ($now === null ? 'NOW()' : '?'), $now === null ? [] : [$now->format('Y-m-d H:i:s')])->rowCount();
     }
 
     /** @return array<string, mixed>|null the reservation with the name of its area */
@@ -818,15 +820,11 @@ final class Reservations
         if ($months <= 0) {
             return 0;
         }
-        try {
-            if ($s->get('enquiries_expiry') === 'anonymise') {
-                return $app->db()->run("UPDATE {reservations} SET name = '', email = '', phone = '', note = '', anonymised_at = NOW() WHERE anonymised_at IS NULL AND ends_at < NOW() - INTERVAL ? MONTH", [$months])->rowCount();
-            }
-
-            return $app->db()->run('DELETE FROM {reservations} WHERE ends_at < NOW() - INTERVAL ? MONTH', [$months])->rowCount();
-        } catch (\Throwable) {
-            return 0; // before the migration
+        if ($s->get('enquiries_expiry') === 'anonymise') {
+            return $app->db()->run("UPDATE {reservations} SET name = '', email = '', phone = '', note = '', anonymised_at = NOW() WHERE anonymised_at IS NULL AND ends_at < NOW() - INTERVAL ? MONTH", [$months])->rowCount();
         }
+
+        return $app->db()->run('DELETE FROM {reservations} WHERE ends_at < NOW() - INTERVAL ? MONTH', [$months])->rowCount();
     }
 
     /** Blanks the person in one reservation and keeps the row. */

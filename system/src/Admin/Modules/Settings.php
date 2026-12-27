@@ -24,6 +24,7 @@ class Settings extends Module
 {
     use \Talea\Admin\ServerActions;
     use \Talea\Admin\HoursActions;
+    use \Talea\Admin\SettingsKept;
     use \Talea\Admin\FleetActions;
 
     public const string IDENT = 'settings';
@@ -51,7 +52,7 @@ class Settings extends Module
 
     /**
      * Fields of the individual tabs: key in tl_settings => type.
-     * text | secret (secret key: not printed back, empty field = no change; secret:/regex/ also checks the format) | lines (multi-line text) | code (HTML/JS - entered only by the administrator) | url | email | emails (up to 10 addresses, comma or line separated) | flag (yes/no) | number:min:max | choice:a|b | list:a|b (checkboxes, saved as "a,b") | pattern:/regex/
+     * text | secret (secret key: not printed back, empty field = no change; secret:/regex/ also checks the format) | lines (multi-line text) | code (HTML/JS - entered only by the administrator) | url | email | emails (up to 10 addresses, comma or line separated) | flag (yes/no) | number:min:max | choice:a|b | list:a|b (checkboxes, saved as "a,b") | pattern:/regex/ | country (a two-letter code, saved in capitals)
      */
     private const array FIELDS = [
         'general' => [
@@ -71,7 +72,7 @@ class Settings extends Module
         'redirects' => ['redirect_auto' => 'flag', 'redirect_auto_threshold' => 'number:50:100'],
         'company' => [
             'company_name' => 'text', 'company_type' => 'choice:' . self::COMPANY_TYPES, 'company_id' => 'pattern:/^((?=.*\d)[A-Za-z0-9 .\/-]{1,24})?$/', 'company_register' => 'text', 'company_representative' => 'text', 'company_vat_id' => 'pattern:/^([A-Z]{2}[A-Z0-9]{6,12})?$/',
-            'company_street' => 'text', 'company_city' => 'text', 'company_postcode' => 'pattern:/^[A-Z0-9 -]{0,10}$/i', 'company_country' => 'pattern:/^[A-Z]{2}$/',
+            'company_street' => 'text', 'company_city' => 'text', 'company_postcode' => 'pattern:/^[A-Z0-9 -]{0,10}$/i', 'company_country' => 'country',
             'company_phone' => 'pattern:/^[+()\d\s\/.-]{0,30}$/', 'company_email' => 'email', 'company_hours' => 'hours', 'company_map' => 'url', 'company_gps' => 'pattern:/^(-?\d{1,2}(\.\d+)?,\s*-?\d{1,3}(\.\d+)?)?$/',
         ],
         // who can see the site (docs/specs/settings-ux.md 5.1); the host names of a site are managed through Modules\Sites
@@ -156,53 +157,6 @@ class Settings extends Module
     }
 
     /**
-     * Fields a save did not apply: they are highlighted and show the given values (what the person typed) when the tab opens again.
-     *
-     * @param list<string> $fields
-     * @param array<string, string> $values
-     */
-    private function retain(string $tab, array $fields, array $values): void
-    {
-        $kept = $this->app->session->get('settings_invalid');
-        $kept = is_array($kept) && ($kept['tab'] ?? '') === $tab ? $kept : ['tab' => $tab, 'fields' => [], 'values' => []];
-        $this->app->session->set('settings_invalid', ['tab' => $tab, 'fields' => [...$kept['fields'], ...$fields], 'values' => $values + $kept['values']]);
-    }
-
-    /**
-     * Sensitive settings that came without a proof (SensitiveSettings): the old values stay, and what the person typed goes back into
-     * the form – except a secret, which is never printed back.
-     *
-     * @param list<string> $keys
-     * @param array<string, string> $before
-     * @param array<string, string> $stored the sealed secrets as they were stored (SensitiveSettings::stored): one that cannot be opened reads as empty
-     */
-    private function keepRefused(string $tab, array $keys, array $before, array $stored): void
-    {
-        $settings = $this->app->settings();
-        $types = $this->fields($tab);
-        $typed = [];
-        foreach ($keys as $key) {
-            if (!str_starts_with($types[$key] ?? '', 'secret')) {
-                $typed[$key] = $settings->get($key);
-            }
-        }
-        SensitiveSettings::restore($settings, $keys, $before, $stored);
-        $this->retain($tab, $keys, $typed);
-    }
-
-    /** Invalid values: a message with the field names as the user sees them, and the entered values back into the highlighted fields. */
-    private function rejectInvalid(string $tab, array $errors, array $given): Response
-    {
-        $template = (string) @file_get_contents(TALEA_SYSTEM . '/views/admin/settings/' . $tab . '.php');
-        $names = array_map(fn (string $key): string => ($parsed = Messages::parseKey($key)) !== null
-            ? MessageSettings::invalid($parsed, $given[$key] ?? '')
-            : (preg_match('/\$field\(\s*\'' . preg_quote($key, '/') . '\',\s*\'([^\']+)\'/', $template, $m) ? '„' . t($m[1]) . '“' : $key), $errors);
-        $this->app->session->set('settings_invalid', ['tab' => $tab, 'fields' => $errors, 'values' => $given]);
-
-        return $this->back(t('These fields have an invalid format and were not saved: %s. Please correct them (they are highlighted); the other settings are saved.', implode(', ', $names)), '', $this->tabParams($tab), 'error');
-    }
-
-    /**
      * Where a save returns to: the tab, and on the analytics tab the service's page (and the wizard step) it came from.
      *
      * @return array<string, string>
@@ -252,7 +206,7 @@ class Settings extends Module
 
         $invalid = $this->app->session->get('settings_invalid');
         $this->app->session->set('settings_invalid', null);
-        $invalid = is_array($invalid) && ($invalid['tab'] ?? '') === $tab ? $invalid : ['fields' => [], 'values' => []];
+        $invalid = is_array($invalid) && ($invalid['tab'] ?? '') === $tab ? $invalid : ['fields' => [], 'values' => [], 'proof' => []];
         $models = $tab === 'ai' ? $this->assistantModels() : ['list' => [], 'time' => 0, 'error' => ''];
 
         return $this->view('list', static::IDENT === 'settings' ? (self::TABS[$tab] ?? 'Settings') : 'Settings', [
@@ -262,6 +216,7 @@ class Settings extends Module
             'connecting' => $this->request->get('connect') === '1',
             'connected' => $this->request->get('connected') === '1',
             'invalidFields' => $invalid['fields'],
+            'proofFields' => $invalid['proof'] ?? [], // refused for want of a proof: the confirmation asks again while they stand in the form
             'values' => $invalid['values'] + $values,
             'checks' => $tab === 'health' ? Health::checks($this->app, true) : [],
             'remoteStatus' => RemoteBackup::cleanStatus($settings, $settings->get('remote_backup_status')),
@@ -301,18 +256,20 @@ class Settings extends Module
             'assistant' => Extensions::isEnabled($settings, 'assistant'),
             'models' => $models['list'], 'modelsTime' => $models['time'], 'modelsError' => $models['error'],
             'kindCounts' => $tab === 'enquiries' ? array_map('intval', $this->db->pairs("SELECT category, COUNT(*) FROM {enquiries} WHERE category <> '' AND deleted_at IS NULL GROUP BY category")) : [],
-            'retentionSuggestion' => $tab === 'enquiries' ? \Talea\Core\Jobs::suggestedRetention($settings->get('company_country'), $settings->get('site_language')) : null,
             'statementPage' => $tab === 'cookies' && $settings->int('accessibility_statement_page') > 0
                 ? $this->db->one('SELECT page_id, public_id, title, slug, visible, updated_at FROM {pages} WHERE page_id = ? AND deleted_at IS NULL', [$settings->int('accessibility_statement_page')]) : null,
         ]);
     }
 
-    protected function actionSave(): Response
+    /**
+     * Stores the fields of a tab from the posted form: what is valid is saved, what is not stays as it was and is kept for the form, and a
+     * change that needs a fresh proof is held back. Save does it, and so do the buttons of a form that save something else beside it
+     * (the opening-hours exceptions, Admin\HoursActions), so the other fields are never lost and the same rights and proofs apply.
+     *
+     * @return array{errors: list<string>, given: array<string, string>, refused: list<string>, zoneBefore: string, instructionsBefore: string}
+     */
+    private function storeFields(string $tab): array
     {
-        $tab = $this->tab($this->request->post('tab'));
-        if (!$this->request->isPost()) {
-            return $this->back();
-        }
         $settings = $this->app->settings();
         $errors = [];
         $given = [];
@@ -323,8 +280,8 @@ class Settings extends Module
         $instructionsBefore = $settings->get('claude_instructions'); // a change goes to the change log with both texts (#149)
         $override = []; // values saved instead of what the form sent
         $domainRefusal = null; // why the short-link domain was not saved
-        $storedBefore = SensitiveSettings::stored($settings, array_keys($this->fields($tab)));
         $proofBefore = SensitiveSettings::snapshot($settings, array_keys($this->fields($tab))); // code, connections, webhooks and backups need a fresh proof (SensitiveSettings)
+        $pending = []; // what the save writes: collected first, written only after the proof is decided, so a refused value is never stored
         if ($tab === 'analytics' && $this->request->postBool('disconnect')) {
             // "Disconnect" on a service's page empties its fields
             foreach (\Talea\Admin\AnalyticsServices::services(\Talea\Admin\AnalyticsServices::resolve($this->request->post('service'))) as $service) {
@@ -344,7 +301,7 @@ class Settings extends Module
             }
             // the agency card is not saved while hidden or read-only; the switch is not posted while a role (or agency mode) decides
             if ($key === 'agency_enabled' ? \Talea\Core\Deployment::level() === \Talea\Core\Deployment::AGENCY || \Talea\Core\Agency::roleExists($this->db)
-                : str_starts_with($key, 'agency_') && (!\Talea\Core\Agency::visible($settings) || !\Talea\Core\Agency::editable($this->db, $this->app->auth()->user()))) {
+                : str_starts_with($key, 'agency_') && (!\Talea\Core\Agency::visible($settings, isset($pending['agency_enabled']) ? $pending['agency_enabled'] === '1' : null) || !\Talea\Core\Agency::editable($this->db, $this->app->auth()->user()))) {
                 continue;
             }
             if ($key === 'site_url' && \Talea\Core\SiteUrl::locked($this->db)) {
@@ -359,31 +316,32 @@ class Settings extends Module
             $value = $override[$key] ?? ($type === 'code' ? (string) ($_POST[$key] ?? '') : $this->request->post($key));
             $value = $key === 'site_url' ? \Talea\Core\SiteUrl::normalize($value) : $value; // lower case, no trailing slash, dot or default port
             if (str_starts_with($type, 'list:')) {
-                $settings->set($key, implode(',', array_intersect($this->request->postList($key), explode('|', substr($type, 5)))));
+                $pending[$key] = implode(',', array_intersect($this->request->postList($key), explode('|', substr($type, 5))));
                 continue;
             }
             if (str_starts_with($type, 'secret')) {
                 if ($this->request->postBool($key . '_delete')) {
-                    $settings->set($key, '');
+                    $pending[$key] = '';
                 } elseif ($value !== '' && $type !== 'secret' && !preg_match(substr($type, 7), $value)) {
                     $errors[] = $key; // the value is never printed in the message, only the field name
                 } elseif (\Talea\Core\Vault::isSealed($value) && \Talea\Core\Vault::installKey($settings) === null && in_array($key, \Talea\Core\Vault::SETTINGS, true)) {
                     $errors[] = $key; // without an install key it would be stored plain, read as a sealed value and come back empty
                 } elseif ($value !== '') {
-                    $settings->set($key, mb_substr($value, 0, 300));
+                    $pending[$key] = mb_substr($value, 0, 300);
                 }
                 continue;
             }
             if ($key === 'short_link_domain') {
                 // its own reason instead of "invalid format": the old value stays and the typed one goes back into the field
-                $domain = \Talea\Core\ShortLinks::normalizeDomain($value, $settings->get('site_url'));
-                if ($domain === \Talea\Core\ShortLinks::normalizeDomain($settings->get($key), $settings->get('site_url'))) {
+                $siteUrl = $pending['site_url'] ?? $settings->get('site_url');
+                $domain = \Talea\Core\ShortLinks::normalizeDomain($value, $siteUrl);
+                if ($domain === \Talea\Core\ShortLinks::normalizeDomain($settings->get($key), $siteUrl)) {
                     continue; // untouched: a stored domain that is no longer in force is the notice under the field, not a refused save
                 }
                 if (($domainRefusal = \Talea\Core\ShortLinks::domainError($this->app, $domain)) !== null) {
                     $this->retain($tab, [$key], [$key => mb_substr($value, 0, 300)]);
                 } else {
-                    $settings->set($key, $domain);
+                    $pending[$key] = $domain;
                 }
                 continue;
             }
@@ -400,29 +358,44 @@ class Settings extends Module
                 $given[$key] = mb_substr($value, 0, 2000); // returned to the form for correction (secret keys not)
                 continue;
             }
-            $settings->set($key, $clean);
+            $pending[$key] = $clean;
         }
         // the refusals of this save are decided by one proof: a wrong password counts once, and one refusal must not let the other's change through
         $refused = $domainRefusal !== null ? [t('The other settings are saved, but the short-link domain was not changed: %s', t($domainRefusal))] : [];
-        $weakens = $tab === 'general' && (self::weakensTwoFactor($twoFactorBefore, $settings->get('require_2fa')) || ($passkeyOnlyBefore && !$settings->bool('passkey_only')));
-        $changed = SensitiveSettings::changed($settings, $proofBefore);
+        $weakens = $tab === 'general' && (self::weakensTwoFactor($twoFactorBefore, $pending['require_2fa'] ?? $twoFactorBefore) || ($passkeyOnlyBefore && ($pending['passkey_only'] ?? '1') !== '1'));
+        $changed = SensitiveSettings::changed($proofBefore, $pending);
         if (($weakens || $changed !== []) && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
             if ($weakens) {
                 // making two-factor sign-in optional for more people, or turning passkey-only off for the site, needs a fresh proof (#332, #333)
-                $settings->set('require_2fa', $twoFactorBefore);
-                $settings->set('passkey_only', $passkeyOnlyBefore ? '1' : '0');
+                unset($pending['require_2fa'], $pending['passkey_only']);
                 $refused[] = t('The other settings are saved, but sign-in was not weakened: %s', t($refusal));
             }
             if ($changed !== []) {
-                $this->keepRefused($tab, $changed, $proofBefore, $storedBefore);
+                $this->keepRefused($tab, $changed, $pending);
+                $pending = array_diff_key($pending, array_flip($changed));
                 $refused[] = t('The other settings are saved, but these were not changed (%s): %s', SensitiveSettings::describe($changed), t($refusal));
             }
         }
-        if (($fallbacks = \Talea\Core\SiteUrl::passkeyFallbacks($this->db, $urlBefore, $settings->get('site_url'))) > 0 && !$this->request->postBool('site_url_confirm')) {
-            $settings->set('site_url', $urlBefore); // passkeys work only on the host they were registered for: confirm first
+        if (isset($pending['site_url']) && ($fallbacks = \Talea\Core\SiteUrl::passkeyFallbacks($this->db, $urlBefore, $pending['site_url'])) > 0 && !$this->request->postBool('site_url_confirm')) {
+            unset($pending['site_url']); // passkeys work only on the host they were registered for: confirm first
             $this->retain($tab, ['site_url'], ['site_url' => $this->request->post('site_url')]);
             $refused[] = t('The new address has another host name. Passkeys work only on the host they were registered for: %d account(s) would sign in with the password and the second step until they add a passkey again. Tick “Change the host name anyway” and save again.', $fallbacks);
         }
+        foreach ($pending as $key => $value) {
+            $settings->set($key, (string) $value);
+        }
+
+        return ['errors' => $errors, 'given' => $given, 'refused' => $refused, 'zoneBefore' => $zoneBefore, 'instructionsBefore' => $instructionsBefore];
+    }
+
+    protected function actionSave(): Response
+    {
+        $tab = $this->tab($this->request->post('tab'));
+        if (!$this->request->isPost()) {
+            return $this->back();
+        }
+        $settings = $this->app->settings();
+        ['errors' => $errors, 'given' => $given, 'refused' => $refused, 'zoneBefore' => $zoneBefore, 'instructionsBefore' => $instructionsBefore] = $this->storeFields($tab);
         if ($refused !== []) {
             return $this->back(implode(' ', $refused), '', $this->tabParams($tab), 'error');
         }
@@ -536,6 +509,9 @@ class Settings extends Module
         if (Backup::refusedInDemo()) {
             return $this->error(\Talea\Core\Demo::refusal(), 403);
         }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was downloaded: %s', t($refusal)), '', ['tab' => 'backups'], 'error'); // a backup holds every account and setting
+        }
         $path = Backup::path($this->request->post('file'), $this->db); // also refused here for a further owner
         if ($path === null) {
             return $this->error('Backup does not exist.', 404);
@@ -598,6 +574,9 @@ class Settings extends Module
     {
         if (!$this->request->isPost() || !\Talea\Core\Owners::isFirst($this->db)) {
             return $this->back('', '', ['tab' => 'backups']);
+        }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was downloaded: %s', t($refusal)), '', ['tab' => 'backups'], 'error'); // decided before anything is packed
         }
         if (!class_exists(\ZipArchive::class) || !is_dir(TALEA_ROOT . '/media')) {
             return $this->back('The zip extension is missing on the server – download the media via FTP.', '', ['tab' => 'backups'], 'error');

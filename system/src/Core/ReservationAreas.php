@@ -229,14 +229,14 @@ final class ReservationAreas
                 if ($to > '24:00') {
                     return 'format';
                 }
-                if ($to <= $from || $from >= '24:00') {
-                    return 'order';
+                if (Hours::extent($from, $to) === null) {
+                    return 'order'; // a night ("18:00-02:00") and a closing at midnight ("18:00-00:00") are hours; "17-9" and "9-9" are none
                 }
-                $ranges[] = [$from, $to];
+                $ranges[] = [$from, $to === '00:00' ? '24:00' : $to];
             }
             usort($ranges, fn (array $a, array $b): int => strcmp($a[0], $b[0]));
             foreach ($ranges as $i => $r) {
-                if ($i > 0 && $r[0] < $ranges[$i - 1][1]) {
+                if ($i > 0 && Hours::minutes($r[0]) < (Hours::extent(...$ranges[$i - 1])[1] ?? 0)) {
                     return 'overlap';
                 }
             }

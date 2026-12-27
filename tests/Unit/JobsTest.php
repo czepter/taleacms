@@ -77,8 +77,10 @@ final class JobsTest extends TestCase
         $this->assertSame([[1, 2, 5], [], []], [
             array_column(\Talea\Core\Jobs::expiredApplications($applications, $jobSources, 1, '2026-10-02 12:00:00'), 'enquiry_id'), \Talea\Core\Jobs::expiredApplications($applications, $jobSources, 0, '2026-10-02 12:00:00'),
             \Talea\Core\Jobs::expiredApplications($applications, [], 6, '2026-10-02 12:00:00')], '2.11 Jobs::expiredApplications – a shorter retention takes the one at the limit too; 0 months or no jobs collection = nothing');
-        $this->assertSame([['CZ', 6], ['DE', 6], ['AT', 6], null, null], [\Talea\Core\Jobs::suggestedRetention('CZ', 'en'), \Talea\Core\Jobs::suggestedRetention('', 'de'), \Talea\Core\Jobs::suggestedRetention('at', ''),
-            \Talea\Core\Jobs::suggestedRetention('FR', 'fr'), \Talea\Core\Jobs::suggestedRetention('', 'en')], '2.11 Jobs::suggestedRetention – by the company country, then by the site language; unknown = no hint');
+        // TALEA-144: the settings no longer say what is usual in a country – the owner decides, the lawyer is not named by the software
+        $this->assertSame([false, false], [method_exists(\Talea\Core\Jobs::class, 'suggestedRetention'), defined(\Talea\Core\Jobs::class . '::RETENTION_PRACTICE')], '2.11: no retention hint by country');
+        $this->assertSame([], array_values(array_filter(array_keys((require TALEA_SYSTEM . '/languages/admin-de.php') + (require TALEA_SYSTEM . '/languages/admin-de-du.php')), fn (string|int $key): bool => str_contains((string) $key, 'Usual practice in'))), 'the hint has no German text either');
+        $this->assertStringNotContainsString('retentionSuggestion', (string) file_get_contents(TALEA_SYSTEM . '/views/admin/settings/enquiries.php'), 'the Enquiries tab shows no hint');
         $this->assertSame(['Job openings', true, '0', 'Job opening'], [\Talea\Core\Audit::KINDS['job'], isset(\Talea\Core\Events::TYPES['applications.purged']), \Talea\Core\Settings::DEFAULTS['job_applications_months'], \Talea\Builder\CollectionSchema::TYPES['JobPosting'][0]], '2.11: the audit kind, the event and the setting of job applications are known');
     }
 

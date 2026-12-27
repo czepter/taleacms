@@ -14,7 +14,7 @@ $hidden = '<input type="hidden" name="id" value="' . e($id) . '">';
 ?>
 <p class="navigation-row"><a class="navigation" href="<?= e($module->url()) ?>"><?= e(t('Back to sites')) ?></a></p>
 <?php if (!$site['ready'] && $site['import_error'] !== ''): ?>
-<p class="notice notice-error" role="alert"><?= e(t('The import stopped: %s', $site['import_error'])) ?> <?= e(t('Move this site to the trash and import the archive again.')) ?></p>
+<p class="notice notice-error" role="alert"><?= e(t('The import stopped: %s', t($site['import_error']))) ?> <?= e(t('Move this site to the trash and import the archive again.')) ?></p>
 <?php elseif (!$site['ready'] && $site['import_file'] !== ''): ?>
 <p class="notice notice-pending"><?= e(t('The archive is being imported by the scheduled tasks (%d %%). The site is ready when it is done.', (int) (Talea\Core\SiteImports::progress($site)['percent'] ?? 0))) ?></p>
 <?php elseif (!$site['ready']): ?>

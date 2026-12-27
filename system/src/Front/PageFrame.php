@@ -162,14 +162,15 @@ final class PageFrame
         }
         $html = $this->localizeSystemLinks($html);
         $html = $this->normalizeInternalLinks($html);
-        // image/web.js only on pages that need it (gallery and photos in text, video, sharing, tabs, before and after, modal, a sent form,
+        // image/web.js (with image/answer.js) only on pages that need it (gallery and photos in text, video, sharing, tabs, before and after, modal, a sent form,
         // counter, countdown, submenu – Esc closes it, popups,
         // the store locator – search, nearest, map, the enquiry basket and comparing products). Contact clicks (2.12, Core\Conversions): a phone number, an e-mail address
         // or a WhatsApp link anywhere on the page – a footer with the phone number is enough – keeps the script too, but only
         // when a click would be counted (the statistics are on, a visitor, no preview: the same switch as the speed beacon)
         $countsClicks = !empty($meta['vitals']) && preg_match(\Talea\Core\Conversions::LINK_PATTERN, $html);
-        if (!$countsClicks && !preg_match('/data-(insert|share|copy|tabs|before-after|booking|form|sent|counter|countdown|theme-option|locator|product|basket|recaptcha)|popover role="dialog"|gallery|class="(?:text|lead)[" ][\s\S]*?<img|cookies-|<li class="submenu|data-popup=|id="tl-experiments"/', $html)) {
-            $html = (string) preg_replace('#<script src="[^"]*/image/web\.js[^"]*"[^>]*></script>\n?#', '', $html);
+        // a thank-you page (?sent=<name>, Front\Forms::thankYouPage) reports the send and clears what the browser kept of the form
+        if (!$countsClicks && $this->app->request->get('sent') === '' && !preg_match('/data-(insert|share|copy|tabs|before-after|booking|form|sent|counter|countdown|theme-option|locator|product|basket|recaptcha)|popover role="dialog"|gallery|class="(?:text|lead)[" ][\s\S]*?<img|cookies-|<li class="submenu|data-popup=|id="tl-experiments"|class="tl-newsletter-notice"/', $html)) {
+            $html = (string) preg_replace('#<script src="[^"]*/image/(?:web|answer)\.js[^"]*"[^>]*></script>\n?#', '', $html);
         }
         if (!str_contains($html, ' data-collection="')) { // image/lists.js only with a collection list (Builder\Elements\CollectionList)
             $html = (string) preg_replace('#<script src="[^"]*/image/lists\.js[^"]*"[^>]*></script>\n?#', '', $html);
@@ -179,6 +180,9 @@ final class PageFrame
         }
         if (!str_contains($html, ' data-reservation="')) { // image/reservation.js only with the table reservation (Builder\Elements\Reservation)
             $html = (string) preg_replace('#<script src="[^"]*/image/reservation\.js[^"]*"[^>]*></script>\n?#', '', $html);
+        }
+        if (!str_contains($html, ' data-captcha="') && !str_contains($html, 'name="as_signature"')) { // image/captcha.js only with a signed form or a CAPTCHA widget (Core\Antispam, Core\Captcha)
+            $html = (string) preg_replace('#<script src="[^"]*/image/captcha\.js[^"]*"[^>]*></script>\n?#', '', $html);
         }
         if (!str_contains($html, ' data-form="')) { // image/forms.js only with a form (Builder\Elements\Form)
             $html = (string) preg_replace('#<script src="[^"]*/image/forms\.js[^"]*"[^>]*></script>\n?#', '', $html);
@@ -556,7 +560,8 @@ final class PageFrame
             return $id;
         }
 
-        return (int) $this->app->db()->value('SELECT page_id FROM {pages} WHERE translation_of = ? AND language = ?', [$id, $language]);
+        // an older translation can wait in the trash, or be restored and still hidden: neither takes the place of the live one
+        return (int) $this->app->db()->value('SELECT page_id FROM {pages} WHERE translation_of = ? AND language = ? AND deleted_at IS NULL ORDER BY visible DESC, page_id LIMIT 1', [$id, $language]);
     }
 
     /**

@@ -31,10 +31,12 @@ final class ScriptsTest extends TestCase
         $whereCreated = [
             'image/editor.js' => ['system/views/admin'], 'image/admin.js' => ['system/views/admin', 'system/src/Admin'], 'image/navigation.js' => ['system/views/admin', 'system/src/Admin'], 'image/admin-forms.js' => ['system/views/admin', 'system/src/Admin'], 'image/helper.js' => ['system/views/admin'], 'image/appearance.js' => ['system/views/admin'], 'image/media.js' => ['system/views/admin'], 'image/picker.js' => ['system/views/admin'],
             'image/web.js' => ['system/views/front', 'system/src/Front', 'system/src/Builder/Elements'],
+            'image/answer.js' => ['system/src/Builder/Elements'],
             'image/slider.js' => ['system/src/Builder/Elements'],
             'image/vitals.js' => ['system/src/Front'],
             'image/forms.js' => ['system/src/Builder/Elements'],
             'image/reservation.js' => ['system/src/Builder/Elements'],
+            'image/captcha.js' => ['system/src/Core', 'system/src/Builder/Elements'],
             'image/lists.js' => ['system/src/Builder/Elements'],
             'image/passkeys.js' => ['system/views/admin'],
             'image/admin-account.js' => ['system/views/admin'],

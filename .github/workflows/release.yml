@@ -1,28 +1,35 @@
-# Container images (docs/RELEASING.md). A tag vX.Y.Z (or a pre-release vX.Y.Z-rc.N) builds the release image: tests unless CI already
-# passed for the tagged commit (PostgreSQL and SQLite always, CI runs MySQL only), the multi-arch image to GHCR with the tags of tools/image-tags.sh, a cosign signature (keyless, GitHub
-# OIDC) and the GitHub release with generated notes. Nothing else runs it: a merge to main builds no image.
+# Container images (docs/RELEASING.md). Publishing a GitHub release of a tag vX.Y.Z (or a pre-release vX.Y.Z-rc.N) whose commit is
+# in main builds the release image: tests unless CI already passed for the tagged commit (PostgreSQL and SQLite always, CI runs
+# MySQL only), the multi-arch image to GHCR with the tags of tools/image-tags.sh and a cosign signature (keyless, GitHub OIDC); then
+# the image line and digest are added to the release and its "latest" mark follows the image tag latest. Nothing else runs it: a
+# merge or a pushed tag builds no image.
 # Each architecture builds natively on a GitHub-hosted runner (amd64 ubuntu-24.04, arm64 ubuntu-24.04-arm); the job image joins them.
 # Cache: every run starts a fresh BuildKit builder, filled from the registry cache talea-buildcache:main-<arch>.
 # A code change rebuilds only the last COPY layers.
 name: Release
 
 on:
-  push:
-    tags: ['v*']
+  release:
+    types: [published]
 
+# Every job names the rights of its own token (a job's block sets every right it leaves out to none): the test jobs read only, so
+# they cannot write the image or its build cache; build pushes by digest and the cache, image tags and signs (OIDC for cosign),
+# release edits the release notes.
 permissions:
-  contents: write
-  packages: write
-  id-token: write
-  actions: read
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
 
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      # the gate reads CI's runs and jobs
+      actions: read
     services:
       db:
         image: mysql:8.4
@@ -30,6 +37,16 @@ jobs:
         ports: ['3306']
         options: --tmpfs /var/lib/mysql --health-cmd="mysqladmin ping -proot" --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
+      # before anything is built: meta, and with it every build, waits for this job
+      - name: Release commit must be in main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$status" in
+            identical|behind) ;;
+            *) echo "::error::release commit $GITHUB_SHA is not in main ($status)"; exit 1 ;;
+          esac
       - id: gate
         name: Already tested? (CI passed for this content)
         env:
@@ -65,6 +82,7 @@ jobs:
           if by=$(tested "$SHA" 'Tests on MySQL 8.4'); then echo "CI passed for the content of $SHA (at $by): the tests are not run again"; echo "tested=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.gate.outputs.tested != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - if: steps.gate.outputs.tested != 'true'
         uses: ./.github/actions/php-composer
       - if: steps.gate.outputs.tested != 'true'
@@ -76,6 +94,8 @@ jobs:
   postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
     services:
       db:
         image: postgres:18
@@ -84,6 +104,7 @@ jobs:
         options: --health-cmd="pg_isready -U postgres" --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: ./.github/actions/php-composer
       - name: PHPUnit on PostgreSQL (integration and whole installed sites)
         run: vendor/bin/paratest --processes 4 --testsuite integration,site
@@ -92,8 +113,11 @@ jobs:
   sqlite:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: ./.github/actions/php-composer
       - name: PHPUnit on SQLite (integration and whole installed sites)
         run: vendor/bin/paratest --processes 4 --testsuite integration,site
@@ -103,6 +127,8 @@ jobs:
     needs: [test, postgres, sqlite]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       image: ${{ steps.tags.outputs.image }}
       version: ${{ steps.tags.outputs.version }}
@@ -111,18 +137,22 @@ jobs:
       tags: ${{ steps.tags.outputs.tags }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }
       - id: tags
         name: Version and image tags
         env:
           SHA: ${{ github.sha }}
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/talea"
           code=$(sed -nE "s/^const TALEA_VERSION = '([^']+)';/\1/p" system/bootstrap.php)
-          version=${GITHUB_REF_NAME#v}
-          [ "$version" = "$code" ] || { echo "::error::tag $GITHUB_REF_NAME, but TALEA_VERSION in system/bootstrap.php is $code"; exit 1; }
+          version=${TAG#v}
+          [ "$version" = "$code" ] || { echo "::error::tag $TAG, but TALEA_VERSION in system/bootstrap.php is $code"; exit 1; }
           tags=$(git tag -l 'v*' | tools/image-tags.sh "$version")
+          # marked as pre-release on GitHub: its own tag only, whatever the version looks like
+          [ "$PRERELEASE" != true ] || tags=$(head -n1 <<<"$tags")
           # shellcheck disable=SC2001
           tags=$(sed "s|^|$image:|" <<<"$tags")
           latest=false; grep -qx "$image:latest" <<<"$tags" && latest=true
@@ -140,6 +170,10 @@ jobs:
           - { arch: arm64, runner: '"ubuntu-24.04-arm"', builder: '' }
     runs-on: ${{ fromJSON(matrix.runner) }}
     timeout-minutes: 90
+    permissions:
+      contents: read
+      # push by digest with provenance and SBOM, read and write the registry cache
+      packages: write
     steps:
       - name: Registry login of this job only
         # the runners on the host share one HOME: a parallel run's logout would remove this job's login from ~/.docker. The buildx
@@ -148,6 +182,7 @@ jobs:
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
           echo "BUILDX_CONFIG=$HOME/.docker/buildx" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - id: buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
@@ -188,6 +223,10 @@ jobs:
     needs: [meta, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      # the index with its tags and the signature go to the registry; cosign signs with the run's OIDC token
+      packages: write
+      id-token: write
     outputs:
       image: ${{ needs.meta.outputs.image }}
       version: ${{ needs.meta.outputs.version }}
@@ -237,15 +276,33 @@ jobs:
     needs: image
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      # gh release view and edit
+      contents: write
     steps:
-      - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
-        with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
+      - name: Add the image to the release, set its "latest" mark
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+          IMAGE: ${{ needs.image.outputs.image }}
+          VERSION: ${{ needs.image.outputs.version }}
+          DIGEST: ${{ needs.image.outputs.digest }}
           # GitHub's "latest release" follows the image tag latest: a patch of an older line does not take it
-          make_latest: ${{ needs.image.outputs.latest }}
-          generate_release_notes: true
-          body: |
-            ```
-            docker pull ${{ needs.image.outputs.image }}:${{ needs.image.outputs.version }}
-            ```
-            Digest `${{ needs.image.outputs.digest }}`, signed with cosign (docs/DEPLOYMENT.md, "Verify an image").
+          LATEST: ${{ needs.image.outputs.latest }}
+        run: |
+          set -euo pipefail
+          # the notes as written by hand, without the block of an earlier run
+          body=$(gh release view "$TAG" --json body --jq .body)
+          body=${body%%'<!-- image -->'*}
+          body=$(printf '%s' "$body")
+          # the backticks are Markdown, printed as they are
+          # shellcheck disable=SC2016
+          {
+            printf '%s\n\n<!-- image -->\n' "$body"
+            printf '```\ndocker pull %s:%s\n```\n' "$IMAGE" "$VERSION"
+            printf 'Digest `%s`, signed with cosign (docs/DEPLOYMENT.md, "Verify an image").\n' "$DIGEST"
+          } > "$RUNNER_TEMP/notes.md"
+          args=(--notes-file "$RUNNER_TEMP/notes.md" --latest="$LATEST")
+          [[ $TAG != *-* ]] || args+=(--prerelease)
+          gh release edit "$TAG" "${args[@]}"

@@ -6,16 +6,20 @@ namespace Talea\Core;
 
 /**
  * An optional CAPTCHA for visitors' forms (2.6): hCaptcha, Google reCAPTCHA v3 or Cloudflare Turnstile, on top of the
- * built-in protection (Antispam). Off by default. The provider's script loads only on pages with a form; the answer is
- * checked on the server. The secret key stays in the settings (type tajne) and is never shown or sent to Claude.
+ * built-in protection (Antispam). Off by default. The provider's script loads only on pages with a form – a widget's (Turnstile,
+ * hCaptcha) only when image/captcha.js sees a form near the screen or focused, and a form waits there for its token before it sends;
+ * the answer is checked on the server. The secret key stays in the settings (type tajne) and is never shown or sent to Claude.
  */
 final class Captcha
 {
-    /** provider => [name, script, the field the widget posts, verification address, the widget's class (null = invisible, v3)] */
+    /**
+     * provider => [name, script, the field the widget posts, verification address, the global its script defines (null = invisible, v3:
+     * no widget)]. A widget's script is loaded and rendered explicitly by image/captcha.js, one widget per form.
+     */
     public const array PROVIDERS = [
-        'hcaptcha' => ['hCaptcha', 'https://js.hcaptcha.com/1/api.js', 'h-captcha-response', 'https://api.hcaptcha.com/siteverify', 'h-captcha'],
+        'hcaptcha' => ['hCaptcha', 'https://js.hcaptcha.com/1/api.js?render=explicit', 'h-captcha-response', 'https://api.hcaptcha.com/siteverify', 'hcaptcha'],
         'recaptcha' => ['Google reCAPTCHA v3', 'https://www.google.com/recaptcha/api.js?render=%s', 'g-recaptcha-response', 'https://www.google.com/recaptcha/api/siteverify', null],
-        'turnstile' => ['Cloudflare Turnstile', 'https://challenges.cloudflare.com/turnstile/v0/api.js', 'cf-turnstile-response', 'https://challenges.cloudflare.com/turnstile/v0/siteverify', 'cf-turnstile'],
+        'turnstile' => ['Cloudflare Turnstile', 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', 'cf-turnstile-response', 'https://challenges.cloudflare.com/turnstile/v0/siteverify', 'turnstile'],
     ];
 
     /** reCAPTCHA v3 gives a score from 0 (bot) to 1 (person); below this the form is refused. */
@@ -47,18 +51,24 @@ final class Captcha
             : t('The secret key of the CAPTCHA cannot be read with the current key (TALEA_SECRET_KEY changed or missing), so answers cannot be checked: forms are refused. Enter the key again in Settings → Privacy and cookies.');
     }
 
-    /** The widget for inside a form (with the provider's script the first time on the page); '' when the CAPTCHA is off. */
+    /**
+     * The widget for inside a form; '' when the CAPTCHA is off. Turnstile and hCaptcha: an empty box that image/captcha.js fills (it loads the
+     * provider's script once, when a form comes near the screen or gets focus, renders one widget per form and holds a send until its
+     * token is there). reCAPTCHA v3: a hidden field filled on submit, with the provider's script the first time on the page.
+     */
     public static function widget(Settings $s): string
     {
         $provider = self::provider($s);
         if ($provider === null) {
             return '';
         }
-        [, $script, $field, , $class] = self::PROVIDERS[$provider];
+        [, $script, $field, , $global] = self::PROVIDERS[$provider];
         $key = $s->get('captcha_site_key');
-        $html = $class !== null
-            ? '<div class="tl-captcha ' . $class . '" data-sitekey="' . e($key) . '"></div>'
-            : '<input type="hidden" name="' . $field . '" value="" data-recaptcha="' . e($key) . '">'; // reCAPTCHA v3: image/web.js fills it in on submit
+        if ($global !== null) {
+            // the provider's script is named by image/captcha.js itself, not by the box
+            return '<div class="tl-captcha" data-captcha="' . $global . '" data-sitekey="' . e($key) . '" data-field="' . $field . '"></div>';
+        }
+        $html = '<input type="hidden" name="' . $field . '" value="" data-recaptcha="' . e($key) . '">'; // reCAPTCHA v3: image/web.js fills it in on submit
         if (!self::$scriptPrinted) {
             self::$scriptPrinted = true;
             $html .= '<script src="' . e(sprintf($script, rawurlencode($key))) . '" async defer></script>';

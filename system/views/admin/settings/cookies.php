@@ -35,7 +35,7 @@ $field('cookies_policy_url', 'Link to the policy', 'text', 'E.g. /privacy-policy
 <?php
 $field('cookies_external_code', 'External service code', 'code', 'The script from your provider (for Cookiebot, the line with data-cbid). It loads first.', 'spellcheck="false"');
 $field('marketing_code', 'Marketing codes', 'code', 'Other advertising codes, e.g. Sklik retargeting (Meta, Google Ads and others have their own fields under Analytics). Runs only after marketing consent is given.', 'spellcheck="false"');
-$field('lead_attribution', 'Remember where leads came from', 'flag', 'The first page of a visit, its campaign and the site that sent the visitor go with enquiries and newsletter sign-ups (Statistics → Campaigns and pages). Only for visitors who allow marketing in the cookie bar – turning it on adds that choice to the bar.');
+$field('lead_attribution', 'Remember where leads came from', 'flag', 'Stores the first page, the campaign and the referring site with enquiries and newsletter sign-ups. Only if visitors allow marketing. The banner gets this choice for it.');
 $field('cookies_log', 'Log consents', 'flag', 'Time, a random identifier and the chosen categories – no IP address. Evidence in case of an audit.');
 $field('cookies_log_months', 'Keep consent records (months)', 'number', 'Older records are deleted automatically. 0 = keep.', 'min="0" max="120"');
 ?>
@@ -95,6 +95,6 @@ $field('cookies_log_months', 'Keep consent records (months)', 'number', 'Older r
 	<a class="navigation" href="<?= e($app->url('admin.php?module=pages&action=builder&id=' . $statementPage['public_id'])) ?>"><?= e($statementPage['title']) ?></a> · <?= e((int) $statementPage['visible'] === 1 ? t('published') : t('hidden draft')) ?> · <?= e(format_date((string) $statementPage['updated_at'], true)) ?>
 <?php endif ?>
 	<button class="navigation" type="submit" formaction="<?= e($module->url('accessibility_statement')) ?>"><?= e(t($statementPage !== null ? 'Regenerate the draft from the audit' : 'Create the draft from the audit')) ?></button>
-<span class="help"><?= e(t('Filled from the site audit: the standard (EN 301 549 / WCAG 2.1 AA), the status by the accessibility findings, the known barriers and the contact. Created as a hidden page – review it, then publish it. Regenerating updates the draft.')) ?></span></div></div>
+<span class="help"><?= e(t('Created from the site audit and saved as a hidden page. Review it before publishing. Creating it again updates the draft.')) ?></span></div></div>
 <?php $field('accessibility_toolbar', 'Accessibility toolbar for visitors', 'flag', 'A small button on every page: larger text, higher contrast, underlined links, reduced motion. Remembered in the visitor’s browser, no cookies.'); ?>
 </fieldset>

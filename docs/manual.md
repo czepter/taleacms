@@ -409,7 +409,9 @@ connection. Webhook addresses and the secret are never available over the Claude
 **Texts visitors read.** Under **Settings → Messages** every e-mail and confirmation text of courses and appointment bookings
 starts from a template; change the wording, the subject or both, per language. Placeholders such as `{name}`, `{course}` or
 `{appointment}` are filled in when the text is sent; a placeholder that does not exist is refused when you save, and a link
-whose placeholder is missing is added at the end. **Back to the template** removes your change, and **Send me a test** mails the
+whose placeholder is missing is added at the end. Once online cancelling has closed, a booking or table confirmation leaves out the
+paragraphs with `{cancel link}` or `{cancel deadline}` and gives your phone and e-mail (Business details) in their place, also in your own
+text; a sentence about cancelling without one of these placeholders stays as you wrote it. **Back to the template** removes your change, and **Send me a test** mails the
 saved text to your own address with example values. Texts that were set on the Bookings screen moved here unchanged.
 
 **Booking requests.** A service that needs your confirmation turns a booking into a request: accept it, decline it or propose other
@@ -487,6 +489,8 @@ Or connect the mailing service you already use in **Features → Newsletter**: B
 SmartEmailing, or any other service through a webhook (Make, Zapier, n8n). Enter the API key and the list; every confirmed
 subscriber is then added to the list, and an unsubscribed one removed from it. The transfer runs in the background and
 failed attempts are repeated; **Subscribers** shows the state of each address and can send all existing ones at once.
+After a change of the service or the list, nobody counts as added any more: send them with that button. Removals that were still waiting go to the
+service and list they were meant for.
 
 **Content → Newsletters** sends your latest news to confirmed subscribers straight from the site. There is no e-mail
 builder: one template follows your design system – colours, fonts, corner radius and logo – and holds a subject, a
@@ -818,6 +822,8 @@ two days without a run), the errors of the last 24 hours and, apart, PHP notices
 mail server last answered. It also counts messages that did not reach every recipient: when the server refuses some addresses of a
 message for good, the others still get it, the message counts as sent and is not sent again, and Settings → Mail → Recent messages
 names the refused addresses with the server's answer. A temporary refusal of any address retries the message to all of them.
+After an outage the waiting messages are sent, except those a cancellation or an answer has overtaken and those about an appointment that is
+over: Recent messages lists them as withdrawn or no longer needed, and they do not count as failures.
 
 **Private files.** Once a day the site writes a harmless test file into `storage/` and `storage/backups/` and asks its own address for it, and for
 `config.php`. If the web server hands any of them out, System status shows an error (and an alert is recorded), because backups, exports and

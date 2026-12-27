@@ -442,6 +442,67 @@ final class Style
     }
 
     /**
+     * The outline of the fields on a background: the mark the design system writes per mode for a token a field could vanish on
+     * (DesignSystem::fieldLines), the text colour on a colour of its own; null where fields keep their usual outline.
+     */
+    private static function fieldLine(string $background): ?string
+    {
+        if (in_array($background, DesignSystem::FIELD_LINE_TOKENS, true)) {
+            return 'var(--tl-field-line-' . $background . ')';
+        }
+
+        if ($background === 'white' || $background === 'black') {
+            return 'initial'; // its own text and background: not the outline colour of the section around it
+        }
+
+        return isset(DesignSystem::COLOR_TOKENS[$background]) || preg_match('/^(transparent|currentColor|var\(.*)$/i', $background) ? null : 'var(--tl-color-text)';
+    }
+
+    /** The focus, error and button marks of forms that a section with a colour of its own sets (formColours). */
+    private const MARKS = ['--tl-focus-offset', '--tl-focus-halo', '--tl-focus-selected', '--tl-error-halo', '--tl-button-ring'];
+
+    /**
+     * What the forms in a section with this background read (only they do, headings and body text stay as they are):
+     * --tl-on, black or white by the background's luminance (WCAG: one of the two reaches 4.5 : 1 on any colour) or the text colour the
+     * owner gave the section, for text that lies on the section; --tl-card-* for text on cards, chips and days with a background of their own; --tl-sel-ring so that a selection shows
+     * by more than colour; --tl-error-* the ground of a field's refusal. Page-like backgrounds reset all of them, so a card inside a coloured section starts clean.
+     *
+     * @return list<string> declarations
+     */
+    private static function formColours(string $background, string $colour, ?string $text): array
+    {
+        $names = ['--tl-on', '--tl-card-text', '--tl-card-soft', '--tl-card-surface', '--tl-sel-ring', '--tl-error-bg', '--tl-error-pad', '--tl-link', ...self::MARKS];
+        if (in_array($background, ['surface', 'background', 'primary-soft'], true)) {
+            return array_map(fn (string $name): string => $name . ': initial', $names);
+        }
+        if (preg_match('/^(transparent|currentColor)$/i', $background)) {
+            return [];
+        }
+        // the cards' backgrounds are mixed from the same text and background as their text: a nested section never pairs the two of different levels
+        $cards = ['--tl-card-text: var(--tl-color-text)', '--tl-card-soft: color-mix(in oklch, var(--tl-color-primary) 12%, var(--tl-color-background))',
+            '--tl-card-surface: color-mix(in oklch, var(--tl-color-text) 6%, var(--tl-color-background))', '--tl-sel-ring: inset 0 0 0 2px currentColor'];
+        // red text needs a ground of its own on a colour: the one the refusal of a whole form already has
+        $error = ['--tl-error-bg: color-mix(in oklch, #c4281c 12%, var(--tl-color-background))', '--tl-error-pad: 0.3em 0.5em'];
+        // on a colour the rings are drawn in the text that reads there: focus keeps a gap from the frame (and from the red of a wrong field,
+        // which gets a rim of the page's background), a filled button gets an edge, a focused day or time a rim of the section's colour
+        $marks = ['--tl-focus-offset: 3px', '--tl-focus-halo: 0 0 0 2px ' . $colour, '--tl-focus-selected: inset 0 0 0 2px currentColor, 0 0 0 2px ' . $colour, '--tl-error-halo: 0 0 0 3px var(--tl-color-background)', '--tl-button-ring: 0 0 0 2px var(--tl-on)'];
+        if ($background === 'white' || $background === 'black') {
+            // the text of the section itself already reads, and so does the red; with a colour of the owner's (handed on, so muted text
+            // takes it too) the section keeps the page's tokens, and the red needs its ground
+            // the primary colour of a link does not read on black: it takes the section's text there
+            $link = '--tl-link: ' . ($background === 'black' ? 'var(--tl-color-text)' : 'initial');
+
+            $none = array_map(fn (string $name): string => $name . ': initial', ['--tl-error-bg', '--tl-error-pad', ...self::MARKS]);
+
+            return $text !== null ? ['--tl-on: ' . $text, ...$cards, ...$error, $link, ...$marks] : ['--tl-on: initial', ...$cards, ...$none, $link];
+        }
+        $dark = 'clamp(0, (0.179 - y) * 1000000, 1)'; // 1 on a background white text reads better on, else 0
+        $on = 'color(from ' . $colour . ' xyz-d65 calc(' . $dark . ' * 0.9505) ' . $dark . ' calc(' . $dark . ' * 1.089) / 1)';
+
+        return ['--tl-on: ' . ($text ?? $on), ...$cards, ...$error, ...$marks];
+    }
+
+    /**
      * Custom shadow from the shadow editor: up to three layers "[inset] x y [blur] [spread] color" (the color also as a token, e.g. "0 8px 24px primarni").
      */
     private static function shadow(string $value): ?string
@@ -503,6 +564,25 @@ final class Style
     }
 
     /**
+     * Whether a box paints a surface that the section's text colour was not chosen for: its forms then take back none of it.
+     * A gradient or custom background without a background colour, or one that hides the colour below.
+     * Over a photo the gradient is only a layer: what shows there is not known.
+     *
+     * @param array<string, string> $properties
+     */
+    private static function coversSection(array $properties, string $own): bool
+    {
+        $gradient = self::value('gradient', (string) ($properties['gradient'] ?? ''));
+        $paints = static fn (string $name): bool => preg_match('/(?<![a-z-])' . $name . '\s*:(?!\s*(?:none|transparent)\b)/i', $own) === 1;
+        if (!isset($properties['background'])) {
+            return ($gradient !== null && !isset($properties['background_image'])) || $paints('background(?:-color|-image)?');
+        }
+
+        // the two page-like gradients are opaque; the others let the colour through or are as strong as it
+        return ($gradient !== null && str_contains($gradient, 'var(--tl-color-background)')) || $paints('background(?:-color)?');
+    }
+
+    /**
      * CSS for a selector from the style: base, :hover, then breakpoints (from larger to smaller, so that the smaller wins).
      * A state's own declarations (STATE_CSS) follow its properties in the same rule, as $customCss does in the base.
      *
@@ -511,7 +591,7 @@ final class Style
     public static function css(string $selector, array $style, string $customCss = '', string $base = ''): string
     {
         $css = '';
-        $declarations = function (array $properties) use ($base): string {
+        $declarations = function (array $properties, string $state = 'base', string $own = '') use ($base, $style): string {
             $rows = [];
             $image = null;
             $focal = null;
@@ -568,12 +648,25 @@ final class Style
                 if ($key === 'focal_point') {
                     $rows[] = '--tl-focal: ' . $css; // read by the file's own point (ImageHtml) and by an image inside a figure or link
                 }
+                if ($key === 'background' && $state !== 'hover' && $state !== 'active') {
+                    if (($line = self::fieldLine($value)) !== null) {
+                        $rows[] = '--tl-field-line: ' . $line;
+                    }
+                    $text = isset($properties['color']) ? self::value('color', (string) $properties['color']) : null;
+                    array_push($rows, ...self::formColours($value, $css, $text));
+                }
                 if ($key === 'background' && ($value === 'white' || $value === 'black') && !isset($properties['color'])) {
                     // white and black do not change in dark mode: the text and derived shades inside adapt to them (otherwise light text on white)
                     $text = $value === 'white' ? 'var(--tl-color-text-light)' : 'var(--tl-color-text-dark)';
                     $surface = $value === 'white' ? '#ffffff' : '#000000';
                     array_push($rows, '--tl-color-text: ' . $text, 'color: ' . $text,
-                        '--tl-color-muted: color-mix(in oklch, ' . $text . ' 64%, ' . $surface . ')', '--tl-color-line: color-mix(in oklch, ' . $text . ' 14%, ' . $surface . ')');
+                        '--tl-color-muted: color-mix(in oklch, ' . $text . ' 64%, ' . $surface . ')', '--tl-color-line: color-mix(in oklch, ' . $text . ' 14%, ' . $surface . ')',
+                        // fields take the section's own background, scheme (autofill, the file button) and surface: typed text stays legible in both modes
+                        '--tl-color-background: ' . $surface, 'color-scheme: ' . ($value === 'white' ? 'light' : 'dark'), '--tl-field-surface: color-mix(in oklch, ' . $text . ' 6%, ' . $surface . ')');
+                    // for a box inside whose gradient runs from this colour to a page colour: the pair its required star takes
+                    array_push($rows, '--tl-box-on: var(--tl-color-text)', '--tl-box-ground: var(--tl-color-background)');
+                    // over a photo nothing is known about what shows through: a closed day or time lies on the section's colour, the same to the eye where the section is plain
+                    array_push($rows, '--tl-closed-ground: var(--tl-color-background)', '--tl-closed-on: color-mix(in oklch, var(--tl-color-text) 72%, var(--tl-color-background))');
                 }
             }
             if ($image !== null) {
@@ -608,9 +701,14 @@ final class Style
                 $rows[] = 'animation-range: ' . implode(', ', array_map(fn (string $a): string => self::KEYFRAMES[$a][1], $animations));
             }
 
+            if ($state !== 'hover' && $state !== 'active' && self::coversSection($properties + array_intersect_key($style['base'] ?? [], ['background' => 1]), $own)) {
+                // then the required star's pair of colours, where a section of white or black around the box asks for it
+                array_push($rows, ...self::formColours('surface', '', null), ...['--tl-mark-on: var(--tl-box-on)', '--tl-mark-ground: var(--tl-box-ground)']);
+            }
+
             return $rows === [] ? '' : implode('; ', $rows) . ';';
         };
-        $base = $declarations($style['base'] ?? []) . ($customCss !== '' ? ' ' . $customCss : '');
+        $base = $declarations($style['base'] ?? [], 'base', $customCss) . ($customCss !== '' ? ' ' . $customCss : '');
         if (trim($base) !== '') {
             $css .= $selector . ' { ' . trim($base) . " }\n";
         }
@@ -621,8 +719,11 @@ final class Style
                 . $selector . ':is(:hover, :focus-visible) { ' . $effect . " }\n";
         }
         // cleaned again here: a class stored earlier may hold what is no longer accepted
-        $inState = fn (string $state): string => trim($declarations($style[$state] ?? []) . ' '
-            . (is_string($style[self::STATE_CSS][$state] ?? null) ? self::stateCss($style[self::STATE_CSS][$state]) : ''));
+        $inState = function (string $state) use ($declarations, $style): string {
+            $own = is_string($style[self::STATE_CSS][$state] ?? null) ? self::stateCss($style[self::STATE_CSS][$state]) : '';
+
+            return trim($declarations($style[$state] ?? [], $state, $own) . ' ' . $own);
+        };
         if (($hover = $inState('hover')) !== '') {
             $css .= $selector . ':is(:hover, :focus-visible) { ' . $hover . " }\n";
         }

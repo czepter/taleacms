@@ -62,4 +62,40 @@ final class BookingRules
 
         return $hours > 0 && $start <= date('Y-m-d H:i:s', strtotime('+' . $hours . ' hours')) ? $start : null;
     }
+
+    /**
+     * The hours of one person on one calendar day: what opened on it (it may run past midnight) and the rest of yesterday's night.
+     * Their own weekly hours (a closed day of the site is a day off for them too), or the site's opening hours with their
+     * exceptions when they have none of their own. The night belongs to the day it opened: that day decides whether it happens.
+     *
+     * @param array<int, list<array{0: string, 1: string}>> $own
+     * @param array<string, list<array{0: string, 1: string}>> $site
+     * @param list<array<string, mixed>> $exceptions
+     * @return list<array{0: string, 1: string}>
+     */
+    public static function dayRanges(array $own, array $site, array $exceptions, \DateTimeImmutable $date): array
+    {
+        return Hours::withNight(self::openedRanges($own, $site, $exceptions, $date->modify('-1 day')), self::openedRanges($own, $site, $exceptions, $date));
+    }
+
+    /**
+     * The hours that open on one day, a night closing past 24:00 ("18:00"–"26:00"): the same rules as dayRanges() without the night of yesterday.
+     *
+     * @param array<int, list<array{0: string, 1: string}>> $own
+     * @param array<string, list<array{0: string, 1: string}>> $site
+     * @param list<array<string, mixed>> $exceptions
+     * @return list<array{0: string, 1: string}>
+     */
+    public static function openedRanges(array $own, array $site, array $exceptions, \DateTimeImmutable $date): array
+    {
+        $siteDay = Hours::open($site, $exceptions, $date);
+        if ($own === []) {
+            return $siteDay['ranges'];
+        }
+        if ($siteDay['exception'] !== null && !empty($siteDay['exception']['closed'])) {
+            return [];
+        }
+
+        return Hours::normalised($own[(int) $date->format('N')] ?? []);
+    }
 }

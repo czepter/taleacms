@@ -84,9 +84,9 @@ final class ReservationsAdminTest extends SiteTestCase
         self::$area = (string) $site->value("SELECT public_id FROM tl_reservation_areas WHERE name = 'Terrace'");
         $this->assertSame('2', (string) $site->value('SELECT COUNT(*) FROM tl_reservation_hours WHERE weekday = 1'), 'two shifts on a weekday');
         $bad = $this->post('area_save', ['id' => self::$area, 'name' => 'Terrace', 'capacity' => '10', 'slot_step_min' => '30', 'duration_min' => '90', 'min_party' => '1', 'max_party' => '12', 'lead_min' => '0',
-            'horizon_days' => '365', 'cancel_hours' => '1', 'hours' => [1 => '18:00-12:00']], 'area_edit');
+            'horizon_days' => '365', 'cancel_hours' => '1', 'hours' => [1 => '18:00-17:00']], 'area_edit');
         $this->assertSame(200, $bad->status);
-        $this->assertStringContainsString('A shift must end after it starts.', $bad->body, 'wrong hours are explained and nothing is saved');
+        $this->assertStringContainsString('A shift must end after it starts, or run past midnight for no more than 18 hours in total.', $bad->body, 'wrong hours are explained and nothing is saved');
     }
 
     public function testADayWithoutReservationsIsEmpty(): void

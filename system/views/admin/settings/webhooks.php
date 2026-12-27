@@ -6,12 +6,12 @@
  * @var list<array<string, mixed>> $deliveries
  */
 ?>
-<p class="notice"><?= e(t('A webhook sends data to another service the moment something happens on the site – a new enquiry to a CRM or Slack, a published news item to Make, Zapier or n8n, which then share it on social networks.')) ?></p>
+<p class="notice"><?= e(t('Sends data to another service, for example new enquiries to a CRM or published news to Zapier.')) ?></p>
 <fieldset>
 <legend><?= e(t('Addresses')) ?></legend>
 <?php
-$field('webhook_enquiries', 'New enquiry webhook', 'url', 'Where to send every new enquiry from a form (CRM, Make, Zapier, n8n, Slack). It receives the form name, the filled-in fields and the sender\'s e-mail.', 'placeholder="https://"');
-$field('webhook_url', 'Webhook after publishing news', 'url', 'An address from Make, Zapier, IFTTT or n8n. When a news item is published, the system sends it the title, lead, address and image – the service then shares it on Facebook, X, Mastodon, Slack and so on.', 'placeholder="https://"');
+$field('webhook_enquiries', 'New enquiry webhook', 'url', 'Address that every new form enquiry except spam goes to: form name, filled-in fields and the sender’s e-mail address.', 'placeholder="https://"');
+$field('webhook_url', 'Webhook after publishing news', 'url', 'Address at Make, Zapier, IFTTT or n8n. It receives the title, teaser, link and image of newly published news. Protected news and news blocked for search engines are not sent.', 'placeholder="https://"');
 ?>
 </fieldset>
 <fieldset>
@@ -20,7 +20,7 @@ $field('webhook_url', 'Webhook after publishing news', 'url', 'An address from M
 	<label for="webhook_secret"><?= e(t('Signing secret')) ?></label>
 	<div><input class="textfield wide code" type="text" id="webhook_secret" value="<?= e($webhookSecret) ?>" readonly autocomplete="off" spellcheck="false">
 	<span class="help"><?= e(t('Every call carries the headers X-Talea-Timestamp and X-Talea-Signature (sha256=HMAC-SHA256 of “timestamp.body” with this secret). A receiver that checks the signature knows the call came from your site and was not changed. Keep the secret private.')) ?></span>
-	<button class="navigation" type="submit" formaction="<?= e($module->url('new_webhook_secret')) ?>" data-confirm="<?= e(t('Create a new secret? Receivers that check the signature will reject calls until you give them the new one.')) ?>"><?= e(t('Create a new secret')) ?></button></div>
+	<button class="navigation" type="submit" form="webhook-secret-form" formaction="<?= e($module->url('new_webhook_secret')) ?>" data-confirm="<?= e(t('Create a new secret? Receivers that check the signature will reject calls until you give them the new one.')) ?>"><?= e(t('Create a new secret')) ?></button></div>
 </div>
 <details class="advanced">
 <summary><?= e(t('How to check the signature')) ?></summary>

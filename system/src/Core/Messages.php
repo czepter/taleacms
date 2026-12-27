@@ -325,27 +325,92 @@ final class Messages
      *
      * @param array<string, string> $values   see fill(); 'site name' is added here
      * @param array<string, string> $headers
+     * @param array{ref?: string, expires?: int, cancel_until?: int} $queue 'ref' and 'expires' as in Mail::send(); 'cancel_until' = the moment
+     *        (Unix time) the {cancel link} works until: sent later, right away or from the queue, the message is the one of afterDeadline()
      */
-    public static function send(App $app, string $id, string $language, string $to, array $values, array $headers = []): bool
+    public static function send(App $app, string $id, string $language, string $to, array $values, array $headers = [], array $queue = []): bool
     {
         $s = $app->settings();
         $values += ['site name' => $s->get('site_name')];
-        // ponytail: the signature address is the setting site_url, else the origin of the request (as Core\Booking::signature)
+        // ponytail: the signature address is the setting site_url, else the origin of the request (as Core\BookingMails::absolute)
         $site = rtrim($s->get('site_url') !== '' ? $s->get('site_url') : $app->request->origin(), '/');
         $default = Language::defaults($s);
 
-        return (bool) Language::runWith($language !== '' ? $language : $default, function () use ($s, $id, $language, $to, $values, $headers, $site): bool {
-            $subject = FormMail::subject(self::fill(self::text($s, $id, 'subject', $language), $values, $id, false));
-            $body = self::fill(self::text($s, $id, 'body', $language), $values, $id) . "\n\n—\n" . $values['site name'] . "\n" . $site;
+        return (bool) Language::runWith($language !== '' ? $language : $default, function () use ($s, $id, $language, $to, $values, $headers, $site, $queue): bool {
+            $make = fn (string $subject, string $body, array $values): array => ['subject' => FormMail::subject(self::fill($subject, $values, $id, false)),
+                'text' => self::fill($body, $values, $id) . "\n\n—\n" . $values['site name'] . "\n" . $site];
+            [$subject, $body] = [self::text($s, $id, 'subject', $language), self::text($s, $id, 'body', $language)];
+            if (isset($queue['cancel_until'])) {
+                $queue['late'] = ['from' => $queue['cancel_until']] + $make(array_intersect(self::CANCELLING, self::names($subject)) === [] ? $subject : self::template($id, 'subject'),
+                    self::afterDeadline($body, t('If you cannot come, please contact us: %s', self::contact($s))), ['cancel link' => ''] + $values);
+                unset($queue['cancel_until']);
+            }
+            $mail = $make($subject, $body, $values);
 
-            return Mail::send($s, $to, $subject, $body, '', $headers);
+            return Mail::send($s, $to, $mail['subject'], $mail['text'], '', $headers, queue: $queue);
         });
+    }
+
+    /** The placeholders of a message that offer to cancel online. */
+    private const array CANCELLING = ['cancel link', 'cancel deadline'];
+
+    /**
+     * The text of a message, the template or the owner's own, once online cancelling has closed: the first paragraph with one of the CANCELLING
+     * placeholders gives way to $contact, further ones go. The whole paragraph, because the words around the placeholder offer the same ("Plans
+     * changed? You can cancel here:"), and a paragraph that leads to it with a colon goes too. What else such a paragraph said by a placeholder
+     * (the appointment, the date) is kept as a line of its own. A text without these placeholders gets $contact at the end, where fill() would add the link.
+     */
+    private static function afterDeadline(string $text, string $contact): string
+    {
+        $kept = [];
+        $cut = '';
+        $place = null;
+        foreach (preg_split('/\R\h*\R\s*/u', $text) ?: [$text] as $paragraph) {
+            if (array_intersect(self::CANCELLING, self::names($paragraph)) === []) {
+                $kept[] = $paragraph;
+                continue;
+            }
+            if ($kept !== [] && str_ends_with(rtrim(end($kept)), ':') && count($kept) - 1 !== $place) {
+                $cut .= array_pop($kept);
+            }
+            $cut .= $paragraph;
+            if ($place === null) {
+                $place = count($kept);
+                $kept[] = $contact;
+            }
+        }
+        if ($place === null) {
+            return implode("\n\n", [...$kept, $contact]);
+        }
+        $lost = array_diff(self::names($cut), self::names(implode("\n", $kept)), self::CANCELLING, ['calendar link', 'name', 'phone', 'site name']); // fill() adds the calendar link
+        if (in_array('appointment', [...$lost, ...self::names(implode("\n", $kept))], true)) {
+            $lost = array_diff($lost, ['service', 'date']); // {appointment} says both
+        }
+        if ($lost !== []) {
+            array_splice($kept, $place, 0, ['{' . implode('}, {', $lost) . '}']);
+        }
+
+        return implode("\n\n", $kept);
+    }
+
+    /** How to reach the business: its phone and e-mail (Business details), else the address an answer to its e-mails goes to. */
+    private static function contact(Settings $s): string
+    {
+        $email = array_find([$s->get('company_email'), $s->get('mail_reply_to'), $s->get('mail_from'), $s->get('site_email')], fn (string $address): bool => trim($address) !== '');
+
+        return implode(', ', array_filter([trim($s->get('company_phone')), trim((string) $email)]));
+    }
+
+    /** The names of the placeholders in a text, in lower case. @return list<string> */
+    private static function names(string $text): array
+    {
+        preg_match_all(FormMail::TOKEN, $text, $found);
+
+        return array_values(array_unique(array_map(fn (string $n): string => mb_strtolower(trim($n)), $found[1])));
     }
 
     private static function mentions(string $text, string $name): bool
     {
-        preg_match_all(FormMail::TOKEN, $text, $found);
-
-        return in_array($name, array_map(fn (string $n): string => mb_strtolower(trim($n)), $found[1]), true);
+        return in_array($name, self::names($text), true);
     }
 }

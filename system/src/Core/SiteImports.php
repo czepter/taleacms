@@ -33,16 +33,17 @@ final class SiteImports
         return WpFile::FOLDER . '/sites/' . $publicId;
     }
 
-    /** Is this file (as uploaded) a Talea export, or a Kaleta one that SiteImport converts? A quick look at the header, not the import. */
+    /**
+     * Is this file (as uploaded) a Talea export, or a Kaleta one that SiteImport converts? A quick look at the header, not the import.
+     *
+     * @throws \RuntimeException the archive holds more entries than ArchiveLimits allows
+     */
     public static function looksLikeExport(string $path, string $extension): bool
     {
         $extension = strtolower($extension);
         if ($extension === 'zip') {
-            if (!class_exists(\ZipArchive::class)) {
-                return false;
-            }
-            $zip = new \ZipArchive();
-            if ($zip->open($path, \ZipArchive::RDONLY) !== true) {
+            $zip = ArchiveLimits::open($path);
+            if ($zip === null) {
                 return false;
             }
             $in = $zip->getStream('content.json');

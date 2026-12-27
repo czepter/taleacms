@@ -205,7 +205,7 @@ final class Health
         $failing = array_filter(Scheduler::overview($db, $app->settings()), fn (array $j): bool => $j['failures'] > 0);
         $add(t('Operation'), t('Background jobs'), $failing === [] ? 'ok' : (max(array_column($failing, 'failures')) >= Scheduler::FAILURES_TO_ALERT ? 'error' : 'warning'),
             $failing === [] ? t('every job worked the last time it ran') : implode('; ', array_map(fn (array $j): string => t('%s failed %d× in a row: %s', t($j['label']), $j['failures'], $j['last_error']), $failing)));
-        // purgePersonalData() writes data_cleanup before its work, so this row says the clean-up is RUNNING; one that throws is reported by the row above (failures of the job cleanup)
+        // data_cleanup is the last run that completed with every step working; a run that failed is reported by the row above (failures of the job cleanup) and tried again after an hour
         $cleanup = $siteSettings->int('data_cleanup');
         $state = self::cleanupState($cleanup, time());
         $add(t('Operation'), t('Personal data clean-up'), $state === 'stale' ? 'warning' : 'ok', match ($state) {
@@ -222,6 +222,8 @@ final class Health
         $unsent = Mail::failedSince($db, date('Y-m-d H:i:s', time() - 7 * 86400));
         $answer = $details && $unsent['error'] !== '' ? RemoteBackup::failureText($unsent['error'], $app->settings()->get('smtp_password'), $app->settings()->get('smtp_user')) : '';
         $partial = Mail::partialSince($db, date('Y-m-d H:i:s', time() - 7 * 86400));
+        $waiting = Mail::waiting($db); // failed twice, still retried: the queue only gives up after hours
+        $waitingAnswer = $details && $waiting['error'] !== '' ? RemoteBackup::failureText($waiting['error'], $app->settings()->get('smtp_password'), $app->settings()->get('smtp_user')) : '';
         $problems = array_filter([
             match (true) {
                 $unsent['count'] === 0 => '',
@@ -229,6 +231,11 @@ final class Health
                 default => t('%d message(s) of the last 7 days could not be sent, see Settings → Mail', $unsent['count']),
             },
             $partial === 0 ? '' : t('%d message(s) of the last 7 days did not reach every recipient, see Settings → Mail', $partial),
+            match (true) {
+                $waiting['count'] === 0 => '',
+                $waitingAnswer !== '' => t('%d message(s) failed to send and are still waiting to be retried, see Settings → Mail – last answer: %s', $waiting['count'], $waitingAnswer),
+                default => t('%d message(s) failed to send and are still waiting to be retried, see Settings → Mail', $waiting['count']),
+            },
         ]);
         $add(t('Operation'), t('Mail delivery'), ($smtp || function_exists('mail')) && $problems === [] ? 'ok' : 'warning', implode(' – ', [...$problems, $transport]));
 

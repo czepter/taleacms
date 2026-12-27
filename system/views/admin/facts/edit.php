@@ -36,7 +36,7 @@ $isNew = $fact === null;
 <?php endif ?>
 <div class="row"><label for="type"><?= e(t('Type')) ?></label><div><select id="type" name="type">
 <?php foreach (Facts::TYPES as $k => $label): ?><option value="<?= e($k) ?>"<?= ($fact['type'] ?? 'text') === $k ? ' selected' : '' ?>><?= e(t($label)) ?></option><?php endforeach ?>
-</select><span class="help"><?= e(t('A number is shown with the thousands separator of the language, a date in its format, an amount as 1 500 CZK (enter 1500 CZK).')) ?></span></div></div>
+</select><span class="help"><?= e(t('A number is shown with the thousands separator of the language, a date in its format, an amount as 1 500 EUR (enter 1500 EUR).')) ?></span></div></div>
 <div class="row"><label for="value"><?= e(t('Value')) ?></label><div><input class="textfield wide" id="value" name="value" maxlength="500" value="<?= e((string) ($fact['value'] ?? '')) ?>"></div></div>
 <?php foreach ($languages as $language): ?>
 <div class="row"><label for="value_<?= e($language) ?>"><?= e(t('Value')) ?> (<?= e(strtoupper($language)) ?>)</label><div><input class="textfield wide" id="value_<?= e($language) ?>" name="value_<?= e($language) ?>" maxlength="500" value="<?= e($translations[$language] ?? '') ?>">

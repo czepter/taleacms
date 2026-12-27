@@ -54,6 +54,8 @@ final class BookingConfirmationTest extends SiteTestCase
         $this->assertPage($detail, 200, 'id="propose-slots"', message: '3.3 booking: the detail offers accept, decline and other times');
         $this->adminPost('/admin.php?module=bookings&action=confirm', ['id' => $this->site()->publicId('bookings', self::$accepted)], $detail);
         $this->assertSame('confirmed|1|1', $this->q("SELECT CONCAT(status, '|', hold_until IS NULL, '|', (SELECT COUNT(*) FROM tl_mail WHERE recipient = 'pavla-bk@example.cz' AND body LIKE '%_booking%cancel%')) FROM tl_bookings WHERE id = " . self::$accepted), '3.3 booking: accepted - confirmed, hold released, the customer got the confirmation with a cancel link');
+        $log = $this->assertPage('/admin.php?module=settings&tab=mail', 200, 'withdrawn', message: 'the acknowledgement that still waited is taken back and stays in the mail log');
+        $this->assertStringNotContainsString('not-sent:', $log->body);
 
         $this->book(['slot' => "$day 16:00", 'name' => 'Dana Declined', 'email' => 'dana-bk@example.cz', 'consent' => '1']);
         self::$declined = $this->booking('dana-bk@example.cz');

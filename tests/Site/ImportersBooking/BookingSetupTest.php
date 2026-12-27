@@ -31,7 +31,7 @@ final class BookingSetupTest extends SiteTestCase
         $this->assertGreaterThan(0, self::$service, 'booking: Claude saves a service');
         $this->assertGreaterThan(0, self::$staff, 'booking: Claude saves a person');
         $this->assertMatchesRegularExpression('/"7":\[\["09:00","17:00"\]\]/', $text, 'booking: the person has weekly hours (Sunday = 7)');
-        $this->assertStringContainsString('ranges', $this->bookingRaw('save_booking_staff', ['name' => 'Nikdo', 'hours' => ['monday' => '17-9']]), 'booking: wrong hours are refused');
+        $this->assertStringContainsString('ranges', $this->bookingRaw('save_booking_staff', ['name' => 'Nikdo', 'hours' => ['monday' => '9-5']]), 'booking: wrong hours are refused');
         // the rest of the fixture (the page with the element), so that the next tests do not set everything up twice
         $this->bookingPage();
         $this->bookingForm();

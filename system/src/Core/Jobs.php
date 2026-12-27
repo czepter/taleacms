@@ -25,31 +25,6 @@ final class Jobs
 {
     public const string PRESET = 'jobs';
 
-    /**
-     * Country => months applications are usually kept after the selection – a hint next to the setting, not legal advice:
-     * the decision stays with the owner (the default is 0) and the text says to check with a lawyer.
-     */
-    public const array RETENTION_PRACTICE = ['CZ' => 6, 'SK' => 6, 'DE' => 6, 'AT' => 6, 'PL' => 6, 'GB' => 6];
-
-    /** Site language => country when Business details has no country. */
-    private const array LANGUAGE_COUNTRY = ['cs' => 'CZ', 'sk' => 'SK', 'de' => 'DE', 'de-at' => 'AT', 'pl' => 'PL'];
-
-    /**
-     * The country whose usual practice the settings show, and the months: by the company country, otherwise by the site
-     * language; null when neither is in the map.
-     *
-     * @return array{0: string, 1: int}|null [country code, months]
-     */
-    public static function suggestedRetention(string $country, string $language): ?array
-    {
-        $country = strtoupper(trim($country));
-        if ($country === '') {
-            $country = self::LANGUAGE_COUNTRY[strtolower(trim($language))] ?? '';
-        }
-
-        return isset(self::RETENTION_PRACTICE[$country]) ? [$country, self::RETENTION_PRACTICE[$country]] : null;
-    }
-
     /** @return list<string> the enquiry sources (collection:<idk>) of every collection made from the jobs preset */
     public static function sources(Db $db): array
     {

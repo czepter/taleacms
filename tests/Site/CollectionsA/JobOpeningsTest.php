@@ -38,6 +38,7 @@ final class JobOpeningsTest extends SiteTestCase
 
         // the collection currency: salaries are published only with it
         $this->site()->exec("UPDATE tl_collections SET schema_org = JSON_SET(schema_org, '\$.currency', 'CZK') WHERE collection_id = " . self::$idk);
+        $this->mcpText('update_settings', ['settings' => ['company_country' => 'CZ']]); // the place carries the company country: since TALEA-145 only one that was chosen
         $tomorrow = $this->siteDate('tomorrow');
         $this->mcpText('save_collection_item', ['collection' => 'job-openings', 'name' => 'Carpenter', 'slug' => 'carpenter', 'values' => [
             'location' => 'Brno', 'employment_type' => 'full-time', 'salary_min' => '35000', 'salary_max' => '45000', 'salary_unit' => 'per month', 'description' => '<p>Custom furniture making.</p>', 'remote' => 'remote'],
@@ -108,11 +109,11 @@ final class JobOpeningsTest extends SiteTestCase
         $this->assertStringContainsString('accept=".pdf,.doc,.docx,.odt,.jpg,.jpeg,.png"', $this->visitor()->get('/job-openings/carpenter')->body, 'the CV field offers documents only');
     }
 
-    /** The retention of applications next to the enquiries retention, with the usual practice of the company country as a hint. */
+    /** The retention of applications next to the enquiries retention (TALEA-144: no hint about what is usual in the company country). */
     public function testApplicationRetentionIsSavedAndEnforced(): void
     {
-        $page = $this->assertPage('/admin.php?module=settings&tab=enquiries', 200, 'name="job_applications_months" value="0"', message: 'Settings → Enquiries offers the retention of job applications with the usual practice for the company country');
-        $this->assertStringContainsString('CZ: 6', $page->body, 'the hint names the country and the months');
+        $page = $this->assertPage('/admin.php?module=settings&tab=enquiries', 200, 'name="job_applications_months" value="0"', message: 'Settings → Enquiries offers the retention of job applications');
+        $this->assertStringNotContainsString('CZ: 6', $page->body, 'the settings name no usual practice of a country');
 
         $this->adminPost('/admin.php?module=settings&action=save', ['tab' => 'enquiries', 'enquiries_months' => '24', 'job_applications_months' => '3'], formPage: '/admin.php?module=settings&tab=enquiries');
         $this->assertSame('3|24', $this->sq("SELECT CONCAT((SELECT value FROM tl_settings WHERE name = 'job_applications_months'), '|', (SELECT value FROM tl_settings WHERE name = 'enquiries_months'))"), 'the retention of applications is saved next to the enquiries retention');

@@ -15,7 +15,7 @@ $waiting = ['starting' => t('The import is starting. If nothing happens, it begi
 <p class="navigation-row"><a class="navigation" href="<?= e($module->url()) ?>"><?= e(t('Back to sites')) ?></a></p>
 <h2><?= bdi($name) ?></h2>
 <?php if ($status['state'] === 'failed'): ?>
-<p class="notice notice-error" role="alert"><?= e(t('The import stopped: %s', $status['error'])) ?> <?= e(t('Move this site to the trash and import the archive again.')) ?></p>
+<p class="notice notice-error" role="alert"><?= e(t('The import stopped: %s', t($status['error']))) ?> <?= e(t('Move this site to the trash and import the archive again.')) ?></p>
 <?php else: ?>
 <div data-import-status="<?= e($statusUrl) ?>">
 	<p class="notice notice-pending" role="status"><?= e(t('The archive is being imported in the background. This page updates itself; you can leave it, the other sites keep working.')) ?></p>

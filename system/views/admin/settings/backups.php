@@ -43,13 +43,16 @@ $field('backup_region', 'Region (S3 only)', 'text', 'For example eu-central-1. F
 <?php endif ?>
 <p class="help"><?= e(t('Save the settings, then click “Create backup now” – the copy uploads right away and you will see whether the connection works.')) ?></p>
 </details>
-<?php $field('auto_backups', 'Automatic backups', 'flag', 'Every day something changed on the site, otherwise once a week – while an administrator works in the administration or cron runs. The last 10 backups are kept.'); ?>
+<?php $field('auto_backups', 'Automatic backups', 'flag', 'Daily if something has changed, otherwise weekly. Runs through cron, and depending on the server also on visits to the website. The last 10 are kept.'); ?>
 <p class="help"><?= e(t('Backups older than %d days are removed as well (the newest one always stays), so data you erase does not linger in them for long.', Talea\Core\Backup::MAX_AGE_DAYS)) ?></p>
 <p><button class="btn" type="submit" formaction="<?= e($module->url('backup')) ?>"><?= e(t('Create backup now')) ?></button></p>
 <?php if ($backups !== [] && Talea\Core\Sites::enabled() && count(Talea\Core\Sites::all($app->db())) > 1): ?>
 <p class="help"><?= e(t('This install has several sites: a restore puts back every site of the install, not only this one.')) ?></p>
 <?php endif ?>
 <?php if ($backups !== []): ?>
+<?php /* the Restore and Download buttons send the forms of views/admin/settings/backups_restore.php (each with its own dialog); a disabled first button keeps Enter in their password fields from picking the first backup */ ?>
+<button type="submit" form="restore-form" class="default-sending" tabindex="-1" aria-hidden="true" disabled><?= e(t('Restore')) ?></button>
+<button type="submit" form="download-form" class="default-sending" tabindex="-1" aria-hidden="true" disabled><?= e(t('Download')) ?></button>
 <div class="tab-wrap">
 <table class="listing">
 <thead><tr><th scope="col"><?= e(t('File')) ?></th><th scope="col"><?= e(t('Created')) ?></th><th scope="col"><?= e(t('Size')) ?></th><th scope="col"><?= e(t('Actions')) ?></th></tr></thead>
@@ -59,15 +62,15 @@ $field('backup_region', 'Region (S3 only)', 'text', 'For example eu-central-1. F
 	<td><?= e($z['file']) ?></td>
 	<td class="number"><?= e(format_date((new DateTimeImmutable())->setTimestamp((int) $z['time']), true)) ?></td>
 	<td class="number"><?= format_count($z['size'] / 1024) ?> kB</td>
-	<td class="actions"><button class="navigation" type="submit" formaction="<?= e($module->url('download_backup')) ?>" name="file" value="<?= e($z['file']) ?>"><?= e(t('Download')) ?></button> · <button class="navigation" type="submit" formaction="<?= e($module->url('restore_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(Talea\Core\RestoreGuard::confirmText(Talea\Core\RestoreGuard::lostSince($app->db(), (int) $z['time']), (int) $z['time'])) ?>"><?= e(t('Restore')) ?></button> · <button class="navigation danger" type="submit" formaction="<?= e($module->url('delete_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Delete backup?')) ?>"><?= e(t('Delete')) ?></button></td>
+	<td class="actions"><button class="navigation" type="submit" form="download-form" formaction="<?= e($module->url('download_backup')) ?>" name="file" value="<?= e($z['file']) ?>"><?= e(t('Download')) ?></button> · <button class="navigation" type="submit" form="restore-form" formaction="<?= e($module->url('restore_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(Talea\Core\RestoreGuard::confirmText(Talea\Core\RestoreGuard::lostSince($app->db(), (int) $z['time']), (int) $z['time'])) ?>"><?= e(t('Restore')) ?></button> · <button class="navigation danger" type="submit" formaction="<?= e($module->url('delete_backup')) ?>" name="file" value="<?= e($z['file']) ?>" data-confirm="<?= e(t('Delete backup?')) ?>"><?= e(t('Delete')) ?></button></td>
 </tr>
 <?php endforeach ?>
 </tbody>
 </table>
 </div>
 <?php endif ?>
-<p><button class="navigation" type="submit" formaction="<?= e($module->url('media_backup')) ?>"><?= e(t('Download media backup (ZIP)')) ?></button></p>
-<p class="help"><?= e(t('The database backup contains pages, news, settings and users; uploaded images are in the media backup. Backups are stored in storage/backups/, which is not accessible from the web – download copies off the server too.')) ?></p>
+<p><button class="navigation" type="submit" form="media-download-form" formaction="<?= e($module->url('media_backup')) ?>"><?= e(t('Download media backup (ZIP)')) ?></button></p>
+<p class="help"><?= e(t('Contains pages, news, settings and users. Uploaded images are in the media backup. Also download backups and keep them outside the server.')) ?></p>
 <details class="advanced">
 <summary><?= e(t('How to restore the site after losing the hosting')) ?></summary>
 <ol>

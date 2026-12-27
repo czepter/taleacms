@@ -106,7 +106,8 @@ final class StoreLocator extends Element
             . $map
             . '<ul class="tl-locator-list" aria-label="' . e(t('Branches')) . '">' . $rows . '</ul>'
             . '<p class="tl-locator-message" data-empty hidden>' . e(t('No branch matches your search.')) . '</p>';
-        $data = ' data-locator data-leaflet="' . e($k->url(self::LEAFLET_PATH)) . '"'
+        // image(), not url(): a folder has no extension, so url() would give it the language prefix (/de/image/…, a 404)
+        $data = ' data-locator data-leaflet="' . e($k->image(self::LEAFLET_PATH)) . '"'
             . ' data-attribution="' . e('© OpenStreetMap contributors') . '"' // plain text: image/web.js puts it in a link to the OSM copyright page
             . ' data-text-sorted="' . e(t('Sorted by distance from you.')) . '"'
             . ' data-text-declined="' . e(t('Location access was refused – the list stays in its usual order.')) . '"'

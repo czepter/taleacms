@@ -158,12 +158,7 @@ final class Documents
             [$collection['collection_id'], $seo, Language::siteColumn()]);
         $file = $item === null ? '' : (string) ((json_decode((string) $item['data'], true) ?: [])[$fileKey] ?? '');
         if ($file === '') {
-            $to = (string) ($collection['hidden_redirect'] ?? '');
-            if ($to !== '' && $db->value('SELECT 1 FROM {collection_items} WHERE collection_id = ? AND slug = ?', [$collection['collection_id'], $seo]) !== null) {
-                return Response::redirect(str_starts_with($to, 'https://') ? $to : $app->url(ltrim($to, '/')), 301);
-            }
-
-            return null;
+            return Collections::hiddenRedirect($app, $collection, $seo);
         }
         self::count($app, (int) $item['item_id']);
 

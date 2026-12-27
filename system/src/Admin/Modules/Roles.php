@@ -156,6 +156,8 @@ final class Roles extends Module
         return $this->view('form', (int) $role['role_id'] > 0 ? 'Edit role' : 'New role', [
             'role' => $role, 'errors' => $errors, 'section' => self::configurable(),
             'selected' => array_filter(explode(',', (string) $role['modules'])),
+            // a role that already holds every section is saved without a new proof (Users::everySection, actionSave)
+            'hadEverySection' => (int) $role['role_id'] > 0 && Users::everySection(array_filter(explode(',', (string) $this->db->value('SELECT modules FROM {role} WHERE role_id = ?', [(int) $role['role_id']])))),
             'members' => (int) $role['role_id'] > 0 ? $this->db->all('SELECT user_id, username, name FROM {users} WHERE role = ? ORDER BY username', [(int) $role['role_id']]) : [],
         ]);
     }

@@ -101,22 +101,21 @@ final class CollectionList extends Element
         }
         $filter = $filterField === '' ? null : [$filterField, $selected !== '' ? $selected : $filterValue];
         $pageNumber = $o['pagination'] ? max(1, $r->getInt($pageParam, 1)) : 1;
-        $withoutCurrent = !empty($o['exclude_current']) && ($custom['url'][0] ?? '') !== '';
+        // the shown item is left out by the query, so that the pages and their number are counted without it
+        $exceptId = !empty($o['exclude_current']) && ($custom['url'][0] ?? '') !== '' ? (int) ($custom['_item_id'][0] ?? 0) : 0;
         // by date (2.11): what is upcoming, current or past changes with time, not with an edit – such a page is not cached
         $period = ($o['period'] ?? '') !== '' ? [(string) $o['period'], (string) ($o['period_start_field'] ?? ''), (string) ($o['period_end_field'] ?? '')] : null;
         if ($period !== null) {
             $k->withoutCache = true;
         }
-        // related content on an item page whose item leaves the field empty: nothing to relate to – not the whole collection
-        $unfilled = $filterField !== '' && $selected === '' && str_contains((string) ($p['filter_written'] ?? $o['filter_value']), '{{') && $filterValue === '' && $custom !== null && $k->inLoop === 0;
+        // related content on an item page, or in the row of another list, whose item leaves the field empty: nothing to relate to
+        // – not the whole collection (a component's empty property has no item behind it and stays unfiltered)
+        $unfilled = $filterField !== '' && $selected === '' && str_contains((string) ($p['filter_written'] ?? $o['filter_value']), '{{') && $filterValue === '' && $custom !== null && ($k->inLoop === 0 || isset($custom['_item_id']));
         [$items, $total] = $unfilled ? [[], 0]
-            : Collections::items($db, (int) $collection['collection_id'], Language::siteColumn(), (int) $o['count'] + ($withoutCurrent ? 1 : 0), (string) $o['sort'], $filter, $pageNumber, (string) $o['sort_field'], $period);
+            : Collections::items($db, (int) $collection['collection_id'], Language::siteColumn(), (int) $o['count'], (string) $o['sort'], $filter, $pageNumber, (string) $o['sort_field'], $period, $exceptId);
         $k->surroundings[$p['id']] = ['before' => self::filters($filterValues, $selected, $filterParam, $k, $labels), 'after' => $o['pagination'] ? self::pagination($total, (int) $o['count'], $pageNumber, $pageParam, $selected !== '' ? [$filterParam => $selected] : [], $k) : ''];
         // a document library (2.11) adds {{latest}} – the stable address of the current file – to every card
         $values = array_map(fn (array $item): array => Collections::values($collection, $item, $k->url(...), $db) + \Talea\Core\Documents::values($k->app, $collection, $item, false), $items);
-        if ($withoutCurrent) {
-            $values = array_slice(array_values(array_filter($values, fn (array $h): bool => $h['url'][0] !== $custom['url'][0])), 0, (int) $o['count']);
-        }
         if ($values === []) {
             if (!$k->editor) {
                 return $o['empty_text'] !== '' ? '<p>' . e($o['empty_text']) . '</p>' : '';

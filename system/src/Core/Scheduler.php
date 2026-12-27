@@ -67,6 +67,12 @@ final class Scheduler
 
     public const int FAILURES_TO_ALERT = 3;
 
+    /**
+     * What a job returns when it had nothing to do because an earlier try is still waiting for its retry: the job's record (last run, failures,
+     * last error) stays as it was, so a visit between a failed run and its retry does not write the failure over with "ok".
+     */
+    public const string WAITING = 'waiting for the next try';
+
     /** Jobs over the owner's shared tables and files (multisite, docs/specs/multisite.md): they run with site 1 only. */
     public const array OWNER_JOBS = ['backup', 'media_sync', 'media_staging', 'agent_journal', 'security', 'sites_cleanup'];
 
@@ -117,12 +123,21 @@ final class Scheduler
             },
             'redirects' => fn (App $app): string => RedirectMatcher::run($app),
             'cleanup' => function (App $app, string $source): string {
-                Notifications::purgePersonalData($app, $source === 'cron'); // from cron on every run, on visits once a day
-                Events::prune($app->db());
-                SearchStats::prune($app->db()); // what visitors searched for, 400 days
-                Antispam::cleanUpCounters();
+                // a step that fails does not keep the others from running; from cron the personal data are looked at on every run, on visits once a day
+                $failed = Notifications::runEach([
+                    'events' => fn () => Events::prune($app->db()),
+                    'search statistics' => fn () => SearchStats::prune($app->db()), // what visitors searched for, 400 days
+                    'counters' => fn () => Antispam::cleanUpCounters(),
+                ]);
+                $waiting = Notifications::cleanupWaiting($app->settings());
+                if (!$waiting) {
+                    $failed = [...Notifications::purgePersonalData($app, $source === 'cron'), ...$failed];
+                }
+                if ($failed !== []) {
+                    throw new \RuntimeException('Clean-up failed: ' . implode(', ', $failed)); // recorded as a failure of the job; the personal data are tried again after about an hour
+                }
 
-                return 'ok';
+                return $waiting ? self::WAITING : 'ok';
             },
             'trash' => fn (App $app): string => 'news ' . \Talea\Admin\Modules\News::emptyTrash($app->db()) . ', pages ' . \Talea\Admin\Modules\Pages::emptyTrash($app->db())
                 . ', items ' . \Talea\Admin\Modules\Collections::emptyTrash($app->db()) . ', enquiries ' . \Talea\Admin\Modules\Enquiries::emptyTrash($app->db()),
@@ -257,6 +272,9 @@ final class Scheduler
         $now = date('Y-m-d H:i:s');
         try {
             $result = mb_substr((string) $job($app, $source), 0, 120);
+            if ($result === self::WAITING) {
+                return $result;
+            }
             $db->upsert('jobs', ['name' => $name, 'last_run' => $now, 'last_ok' => $now, 'last_error' => '', 'failures' => 0, 'runs' => 1, 'duration_ms' => (int) ((microtime(true) - $start) * 1000)], ['name'], ['last_run', 'last_ok', 'last_error', 'failures', 'runs' => '{old.runs} + 1', 'duration_ms']);
             if ($failures >= self::FAILURES_TO_ALERT) {
                 Events::record($db, 'task.recovered', 'info', t('The background job “%s” works again.', $name), ['job' => $name]);

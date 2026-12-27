@@ -1315,6 +1315,13 @@ form.center.small-text .btn {
 	font-weight: 400;
 	color: var(--text-weak);
 }
+/* the confirmation dialog of a protected change: the label above the field, the field as wide as the dialog, the reason under it */
+.form dialog.reauth .row { display: block; margin: 0 0 16px; padding: 0; }
+.form dialog.reauth .row > label { display: block; margin: 0 0 6px; padding: 0; }
+.form dialog.reauth .row > div { display: block; }
+.form dialog.reauth .reauth-detail { font-weight: 400; overflow-wrap: anywhere; }
+.form dialog.reauth .row .textfield { box-sizing: border-box; width: 100%; max-width: none; }
+.form dialog.reauth .row > div > * + * { margin-top: 8px; }
 .form .error-field {
 	display: block;
 	margin-top: 4px;
@@ -2552,6 +2559,13 @@ a.look-card:hover { background: var(--accent-light); }
 .media-pop label { font-weight: 600; }
 .media-pop .help { color: var(--text-weak); font-size: 13px; }
 .media-pop-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+/* the preview link of a collection item that is not on the site (views/admin/collections/item.php, image/admin.js) */
+.item-preview { width: min(460px, calc(100vw - 32px)); }
+.item-preview-title { margin: 0; font-size: 17px; }
+.item-preview-result:empty { display: none; }
+.item-preview-row { display: flex; gap: 8px; }
+.item-preview-row input { flex: 1; min-width: 0; }
+.item-preview-result .item-preview-error { margin: 0; color: var(--error); font-size: 14px; }
 
 .media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 20px 16px; }
 .media-tile { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; }

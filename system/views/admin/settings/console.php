@@ -5,7 +5,7 @@
  * @var array{paired: bool, url: string, name: string, fingerprint: string, own: string, sent: int, error: string, kit: bool, kitVersion: int, kitApplied: int, kitError: string, kitWaiting: bool} $fleet
  */
 ?>
-<p class="notice"><?= e(t('A fleet console is another Talea installation that shows all your sites on one screen. This site sends it a signed report every hour – version, health, background jobs, backups, enquiries waiting and visits, never names or the content of enquiries. The console cannot get into this site.')) ?></p>
+<p class="notice"><?= e(t('Shows several Talea sites on one screen. For that, this site sends version, health and figures every hour, never names or contents of enquiries. The console gets no access to this site.')) ?></p>
 <?php if (!$fleet['paired']): ?>
 <fieldset>
 <legend><?= e(t('Pair with a console')) ?></legend>

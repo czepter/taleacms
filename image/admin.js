@@ -221,6 +221,17 @@
 		if (region) { region.addEventListener('change', fill); }
 	});
 
+	// Settings → Mail: a change of the security moves the port that belongs to it – SSL/TLS 465, STARTTLS 587 – while the port field is
+	// empty or holds the other standard one. An own port (2525) stays and "none" leaves the port alone. Only the person's change counts:
+	// nothing moves when the page opens, so a saved combination is shown as it was saved.
+	document.querySelectorAll('select#smtp_encryption').forEach(function (security) {
+		var port = security.form.querySelector('#smtp_port'), standard = { tls: '587', ssl: '465' };
+		if (!port) { return; }
+		security.addEventListener('change', function () {
+			if (standard[security.value] && (port.value === '' || port.value === '587' || port.value === '465')) { port.value = standard[security.value]; }
+		});
+	});
+
 	// General: a form with data-switch="field" shows only rows whose data-for contains the selected value of the field
 	document.querySelectorAll('form[data-switch]').forEach(function (form) {
 		var fieldName = form.getAttribute('data-switch');
@@ -309,6 +320,14 @@
 		});
 		window.addEventListener('beforeunload', function (e) {
 			if (changed) { e.preventDefault(); e.returnValue = ''; }
+		});
+		// a button that posts the form without saving it (data-confirm-unsaved="text": delete, apply or discard one of the opening-hours
+		// exceptions) asks first, with the confirmation dialog above, but only while something on the page is unsaved. This listener is on the
+		// form, so it runs before the document's one that opens the dialog.
+		form.addEventListener('submit', function (e) {
+			var button = e.submitter;
+			if (!button || !button.hasAttribute('data-confirm-unsaved')) { return; }
+			if (changed) { button.setAttribute('data-confirm', button.getAttribute('data-confirm-unsaved')); } else { button.removeAttribute('data-confirm'); }
 		});
 	});
 	/* ---------- small handlers instead of inline scripts (the admin has a Content-Security-Policy without 'unsafe-inline') ---------- */
@@ -627,16 +646,6 @@
 			});
 		});
 	});
-	// a success message confirmed the save: unsaved copies of submitted forms (image/editor.js) are no longer needed
-	if (document.querySelector('.notice-ok')) {
-		try {
-			Object.keys(localStorage).filter(function (k) { return k.indexOf('talea-draft:') === 0; }).forEach(function (k) {
-				var d = JSON.parse(localStorage.getItem(k) || 'null');
-				if (d && d.submitted && Date.now() - d.submitted < 15 * 60 * 1000) { localStorage.removeItem(k); }
-			});
-		} catch (e) { /* storage unavailable */ }
-	}
-
 	// tooltips of charts and figures (data-tip): immediately on mouse hover, on keyboard focus and after a tap on a touch screen
 	var tip = null, tipTarget = null;
 	function showTip(el) {
@@ -859,7 +868,7 @@
 		var form = e.target, button = e.submitter;
 		if (form.pending) { e.preventDefault(); return; }
 		setTimeout(function () {
-			if (e.defaultPrevented || form.target === '_blank' || (button && button.getAttribute('formtarget') === '_blank') || !button || button.tagName !== 'BUTTON') { return; }
+			if (e.defaultPrevented || form.target === '_blank' || (button && button.getAttribute('formtarget') === '_blank') || !button || button.tagName !== 'BUTTON' || form.querySelector('dialog[data-reauth-download]')) { return; }
 			form.pending = true;
 			button.style.minWidth = button.offsetWidth + 'px';
 			button.setAttribute('aria-busy', 'true');

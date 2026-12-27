@@ -51,6 +51,10 @@ final class Kernel
             $language = $m[1];
             $app->languagePrefix = $m[1];
             $app->request->setPath($m[2] ?? '/');
+        } elseif (preg_match('#^/(' . Language::TAG . ')(/subscribe(\.html)?)$#', $app->request->path(), $m) && isset(Language::AVAILABLE[$m[1]])
+            && ($app->request->get('unsubscribe') !== '' || $app->request->get('confirm') !== '')) {
+            // a link already in somebody's inbox survives its language version: served in the default language, no redirect (one click is a POST)
+            $app->request->setPath($m[2]);
         }
         Language::setSite($app->settings(), $language);
         // system URLs in the version's language (/news ↔ /news): the internal form is used from here on, a foreign form
@@ -340,6 +344,8 @@ final class Kernel
             ->add('ANY', '/_f/' . $token, [FormLinkPages::class, 'linkForm'])
             ->add('POST', '/_comment', [Endpoints::class, 'comment'])
             ->add('ANY', '/' . $collection . '/_compare', [CollectionPages::class, 'compareProducts'])
+            // the template's sample with the field labels (an item slug never starts with an underscore): only with the template draft
+            ->add('ANY', '/{collection:(?!news/)[a-z0-9-]{1,110}}/{item:_sample}', [CollectionPages::class, 'showCollectionItem'])
             ->add('ANY', '/{collection:(?!news/)[a-z0-9-]{1,110}}/' . $item, [CollectionPages::class, 'showCollectionItem'])
             ->add('ANY', '/{collection:(?!news/)[a-z0-9-]{1,110}}/' . $item . '/latest', [CollectionPages::class, 'latest']);
     }
@@ -762,6 +768,12 @@ final class Kernel
         }
     }
 
+    /** Is the whole-site preview on (Core\Preview target "web": the signed link or its cookie)? */
+    public function inSitePreview(): bool
+    {
+        return $this->sitePreview;
+    }
+
     /** Draft instead of the published build: the builder and single previews (?build=draft), or the whole-site preview. */
     public function wantsDraft(): bool
     {
@@ -769,8 +781,8 @@ final class Kernel
     }
 
     /**
-     * Can the visitor see the draft: whoever edits pages (for site parts the administrator), or a valid signed preview
-     * link of the target (or of the whole site).
+     * Can the visitor see the draft: whoever edits pages (for site parts the administrator, for a collection item whoever edits
+     * collections), or a valid signed preview link of the target (or of the whole site).
      */
     public function canSeeDraft(string $target): bool
     {
@@ -781,6 +793,7 @@ final class Kernel
         $right = match (true) {
             str_starts_with($target, 'part:'), str_starts_with($target, 'collection:'), str_starts_with($target, 'popup:') => $auth->isAdmin(),
             str_starts_with($target, 'form:') => $auth->hasModule('enquiries'),
+            str_starts_with($target, 'item:') => $auth->hasModule('collections'),
             default => $auth->hasModule('pages'),
         };
         if ($right) {

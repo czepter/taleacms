@@ -6,6 +6,8 @@ namespace Talea\Core;
 
 /**
  * Signed link to a draft preview (page or site part) without login – for Claude over MCP and for sharing with a colleague.
+ * A collection item that is not on the site (new or hidden) has the target "item:<public id>:<language>" (Front\CollectionPages): the
+ * link shows that one item with the published template, nothing else that is hidden.
  * The key "expiry.signature" is valid only for one target and until it expires; the signature is an HMAC with the installation's
  * secret key (Antispam::key).
  * The preview has noindex not only in meta: a page with the parameter is not cached and search engines do not get it into their index.
@@ -19,12 +21,18 @@ final class Preview
     /** The cookie of the whole-site preview (Front\Kernel): it lasts until its key expires. */
     public const string COOKIE = 'tl_preview';
 
-    /** Preview key for the target "page:12" or "part:header:en", valid for the given number of minutes. */
+    /** Preview key for the target "page:12", "part:header:en" or "item:<public id>:", valid for the given number of minutes. */
     public static function key(Db $db, Settings $settings, string $target, int $minutes, bool $comments = false): string
     {
         $to = time() + 60 * max(5, min(self::MAX_MINUTES, $minutes));
 
         return $to . ($comments ? 'k' : '') . '.' . self::signature($db, $settings, $target, $to, $comments);
+    }
+
+    /** The target of a collection item's preview link: one item in one language version ('' = the default language). */
+    public static function itemTarget(string $publicId, string $language): string
+    {
+        return 'item:' . $publicId . ':' . $language;
     }
 
     public static function verify(Db $db, Settings $settings, string $target, string $key): bool

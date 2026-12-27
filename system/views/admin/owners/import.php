@@ -39,6 +39,6 @@
 </select></div>
 <?php endif ?>
 <p class="small-text"><?= e(t('The archive becomes a new site of that owner, set up by the owner’s scheduled tasks. Accounts are not imported and the news get no author; the site lists the people the archive names.')) ?></p>
-<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'import-proof', 'help' => t('Needed to import or export a site – unless you signed in less than 10 minutes ago.')]) ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'import-proof', 'watch' => [], 'title' => t('Confirm the action'), 'text' => t('This action is especially protected.'), 'button' => t('Import as a new site')]) ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Import as a new site')) ?>"></p>
 </form>

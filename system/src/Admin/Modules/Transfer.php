@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Admin\Modules;
 
 use Talea\Admin\Module;
+use Talea\Core\ArchiveLimits;
 use Talea\Core\SiteExport;
 use Talea\Core\SiteImport;
 use Talea\Core\Language;
@@ -271,10 +272,10 @@ final class Transfer extends Module
             throw new \RuntimeException('The file is empty.');
         }
         if (str_starts_with($head, "PK\x03\x04")) {
-            if (class_exists(\ZipArchive::class)) {
-                $zip = new \ZipArchive();
+            $zip = ArchiveLimits::open($path); // refuses an archive with more entries than the import allows
+            if ($zip !== null) {
                 // obsah.json: a Kaleta export, converted when the import starts (SiteImport)
-                $found = $zip->open($path, \ZipArchive::RDONLY) === true && ($zip->locateName('content.json') !== false || $zip->locateName('obsah.json') !== false);
+                $found = $zip->locateName('content.json') !== false || $zip->locateName('obsah.json') !== false;
                 $zip->close();
                 if ($found) {
                     return 'talea';
@@ -852,6 +853,9 @@ final class Transfer extends Module
     {
         if (!$this->request->isPost()) {
             return $this->back(); // a button, not a link: the archive holds the whole site, so it is downloaded only on purpose
+        }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('Nothing was downloaded: %s', t($refusal)), '', [], 'error'); // and with a fresh proof, like a backup
         }
         $path = SiteExport::path($this->request->post('file'));
         if ($path === null) {

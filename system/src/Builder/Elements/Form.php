@@ -309,21 +309,25 @@ final class Form extends Element
     public static function baseCss(): string
     {
         // the anchor after sending points to the form: an offset so that the heading above it is visible too and the sticky header does not cover it
-        return '.tl-form { display: grid; gap: var(--tl-space-s); }
+        return '.tl-form { display: grid; gap: var(--tl-space-s); color: var(--tl-on, currentColor); --tl-form-focus: var(--tl-on); }
 .tl-form, .tl-form-done { scroll-margin-top: 6rem; }
 .tl-field { display: grid; gap: var(--tl-space-2xs); margin: 0; }
 .tl-field > label { font-weight: 600; }
-.tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-field select, .tl-field textarea { box-sizing: border-box; width: 100%; padding: 0.7em 0.9em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
+.tl-field input:not([type="checkbox"]):not([type="radio"]), .tl-field select, .tl-field textarea { box-sizing: border-box; width: 100%; padding: 0.7em 0.9em; border: 1px solid var(--tl-field-line, color-mix(in oklab, var(--tl-color-text) 60%, var(--tl-color-background))); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; }
 .tl-field textarea { min-height: 8em; resize: vertical; }
-.tl-field :focus-visible { outline: 2px solid var(--tl-color-primary); outline-offset: 1px; }
+.tl-field ::placeholder { color: var(--tl-color-muted); opacity: 1; }
+/* the autofill tint of the browser, made opaque over the page colour: the same on the page, and a light section no longer shows through in dark mode */
+.tl-field :autofill { --tl-autofill: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background))); box-shadow: var(--tl-autofill); }
+.tl-field :focus-visible { outline: 2px solid var(--tl-on, var(--tl-color-primary)); outline-offset: var(--tl-focus-offset, 1px); }
+:where(.tl-form) :focus-visible { outline-color: var(--tl-on, var(--tl-accent, #1f4fe0)); outline-offset: var(--tl-focus-offset, 2px); }
 .tl-field-consent label { display: flex; gap: var(--tl-space-xs); align-items: flex-start; }
 .tl-field-consent input { margin-block-start: 0.3em; accent-color: var(--tl-color-primary); }
-.tl-field input[type="file"]::file-selector-button { margin-inline-end: 0.8em; padding: 0.45em 1em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-surface); color: var(--tl-color-text); font: inherit; font-weight: 600; cursor: pointer; }
+.tl-field input[type="file"]::file-selector-button { margin-inline-end: 0.8em; padding: 0.45em 1em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-field-surface, var(--tl-color-surface)); color: var(--tl-color-text); font: inherit; font-weight: 600; cursor: pointer; }
 .tl-step { display: grid; gap: var(--tl-space-s); margin: 0; padding: 0; border: 0; }
 .tl-step > legend { margin-bottom: var(--tl-space-xs); font-weight: 700; font-size: 1.1em; }
 .tl-steps-navigation { display: flex; flex-wrap: wrap; gap: var(--tl-space-xs); align-items: center; }
-.tl-steps-navigation span { margin-inline-end: auto; color: var(--tl-color-muted); font-size: 0.9em; }
-.tl-estimate { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5em; padding: 0.75em 1em; border-radius: var(--tl-radius-m); background: var(--tl-color-surface); }
+.tl-steps-navigation span { margin-inline-end: auto; color: var(--tl-on, var(--tl-color-muted)); font-size: 0.9em; }
+.tl-estimate { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5em; padding: 0.75em 1em; border-radius: var(--tl-radius-m); background: var(--tl-card-surface, var(--tl-color-surface)); color: var(--tl-card-text, currentColor); }
 .tl-estimate output { font-size: 1.4em; font-weight: 700; }
 .tl-estimate small { flex-basis: 100%; }
 .tl-basket { display: grid; gap: var(--tl-space-xs); margin: 0; padding: 0; list-style: none; }
@@ -331,26 +335,29 @@ final class Form extends Element
 .tl-basket li > span { flex: 1 1 12rem; }
 .tl-basket input { width: 5em; }
 .tl-basket button { background: none; border: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
-.tl-basket-empty { margin: 0; color: var(--tl-color-muted); }
-.tl-field-policy { display: inline-block; margin-inline-start: 1.6em; font-size: var(--tl-step--1); }
-.tl-required { color: var(--tl-color-primary); }
+.tl-basket-empty { margin: 0; color: var(--tl-on, var(--tl-color-muted)); }
+.tl-field-policy { display: inline-block; margin-inline-start: 1.6em; font-size: var(--tl-step--1); -webkit-text-fill-color: var(--tl-on, var(--tl-link, currentColor)); text-decoration-color: var(--tl-on, var(--tl-link, currentColor)); }
+.tl-required { color: var(--tl-mark-on, var(--tl-on, var(--tl-color-primary))); background-color: var(--tl-mark-ground, transparent); box-shadow: 0 0 0 0.15em var(--tl-mark-ground, transparent); }
 .tl-field fieldset { display: grid; gap: var(--tl-space-2xs); margin: 0; padding: 0; border: 0; }
 .tl-field legend { margin-block-end: var(--tl-space-2xs); padding: 0; font-weight: 600; }
 .tl-field fieldset label { display: flex; gap: var(--tl-space-xs); align-items: center; font-weight: 400; }
 .tl-field fieldset input { accent-color: var(--tl-color-primary); }
-.tl-field [aria-invalid="true"] { border-color: #c4281c !important; }
+.tl-field [aria-invalid="true"] { border-color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)) !important; box-shadow: 0 0 0 1px color-mix(in oklch, #c4281c 80%, var(--tl-color-text)), var(--tl-error-halo, 0 0 #0000), var(--tl-autofill, 0 0 #0000); }
 /* a field the visitor has left wrong (an e-mail without @, a required field left empty) shows it once they interacted with it, not before */
-.tl-field :is(input, select, textarea):user-invalid:not([type="checkbox"]):not([type="radio"]) { border-color: #c4281c; box-shadow: 0 0 0 1px #c4281c; }
-.tl-field-help { color: var(--tl-color-muted); font-size: var(--tl-step--1); }
-.tl-field-error { color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); font-size: var(--tl-step--1); }
+.tl-field :is(input, select, textarea):user-invalid:not([type="checkbox"]):not([type="radio"]) { border-color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); box-shadow: 0 0 0 1px color-mix(in oklch, #c4281c 80%, var(--tl-color-text)), var(--tl-error-halo, 0 0 #0000), var(--tl-autofill, 0 0 #0000); }
+.tl-field-help { color: var(--tl-on, var(--tl-color-muted)); font-size: var(--tl-step--1); }
+.tl-field-error { color: color-mix(in oklch, #c4281c 60%, var(--tl-color-text)); font-size: var(--tl-step--1); background: var(--tl-error-bg, none); padding: var(--tl-error-pad, 0); }
+/* after a refused send image/captcha.js asks for a file again: it reads like a field error, bold and with a bar, not like help text */
+.tl-file-again { display: block; margin-block-start: var(--tl-space-2xs); padding-inline-start: var(--tl-space-xs); border-inline-start: 3px solid color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); color: color-mix(in oklch, #c4281c 60%, var(--tl-color-text)); font-size: var(--tl-step--1); font-weight: 600; background: var(--tl-error-bg, none); }
 .tl-form-done, .tl-form-error { margin: 0; padding: var(--tl-space-m); border-radius: var(--tl-radius); }
-.tl-form-note { margin: 0; padding: var(--tl-space-s) var(--tl-space-m); border-radius: var(--tl-radius); background: var(--tl-color-primary-soft); color: var(--tl-color-text); }
+.tl-form-note { margin: 0; padding: var(--tl-space-s) var(--tl-space-m); border-radius: var(--tl-radius); background: var(--tl-card-soft, var(--tl-color-primary-soft)); color: var(--tl-card-text, var(--tl-color-text)); }
 .tl-form-actions { display: flex; flex-wrap: wrap; gap: var(--tl-space-s); align-items: center; }
 .tl-form-history { font-size: var(--tl-step--1); }
 .tl-form-history summary { cursor: pointer; }
+.tl-form-history a { -webkit-text-fill-color: var(--tl-on, var(--tl-link, currentColor)); text-decoration-color: var(--tl-on, var(--tl-link, currentColor)); }
 .tl-form-history ol { margin: var(--tl-space-2xs) 0 0; padding-inline-start: 1.5em; }
-.tl-form-done { background: var(--tl-color-primary-soft); color: var(--tl-color-text); }
-.tl-form-error { background: color-mix(in oklch, #c4281c 12%, var(--tl-color-background)); color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); }
+.tl-form-done { background: var(--tl-card-soft, var(--tl-color-primary-soft)); color: var(--tl-card-text, var(--tl-color-text)); }
+.tl-form-error { background: color-mix(in oklch, #c4281c 12%, var(--tl-color-background)); color: color-mix(in oklch, #c4281c 60%, var(--tl-color-text)); }
 .tl-form-done p + p, .tl-form-done ol + p { margin-block-start: var(--tl-space-s); }
 .tl-form-done .tl-steps-heading { font-weight: 600; }
 .tl-form-done ol { margin: var(--tl-space-2xs) 0 0; padding-inline-start: 1.5em; }
@@ -360,10 +367,11 @@ final class Form extends Element
 .tl-form-done .tl-result-breakdown { display: grid; gap: var(--tl-space-3xs, 0.25rem); margin: var(--tl-space-s) 0 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
 .tl-form-done .tl-result-breakdown li { display: flex; justify-content: space-between; gap: var(--tl-space-m); border-block-end: 1px solid var(--tl-color-line); padding-block-end: var(--tl-space-3xs, 0.25rem); }
 .tl-field .tl-tiles { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--tl-space-xs); }
-.tl-field .tl-tiles label { position: relative; flex-direction: column; justify-content: flex-start; padding: var(--tl-space-xs); border: 2px solid var(--tl-color-line); border-radius: var(--tl-radius-m); background: var(--tl-color-background); text-align: center; cursor: pointer; }
+.tl-field .tl-tiles label { position: relative; flex-direction: column; justify-content: flex-start; padding: var(--tl-space-xs); border: 2px solid var(--tl-color-line); border-radius: var(--tl-radius-m); background: var(--tl-color-background); color: var(--tl-card-text, currentColor); text-align: center; cursor: pointer; }
 .tl-tiles input { position: absolute; inset-block-start: 0.5rem; inset-inline-start: 0.5rem; z-index: 1; }
-.tl-tiles label:has(input:checked) { border-color: var(--tl-color-primary); background: var(--tl-color-primary-soft); }
-.tl-tiles label:has(input:focus-visible) { outline: 2px solid var(--tl-color-primary); outline-offset: 2px; }
+.tl-tiles label:has(input:checked) { border-color: var(--tl-color-primary); background: var(--tl-card-soft, var(--tl-color-primary-soft)); }
+.tl-tiles label:has(input:focus-visible) { outline: 2px solid var(--tl-on, var(--tl-color-primary)); outline-offset: var(--tl-focus-offset, 2px); }
+.tl-field .tl-tiles input:focus-visible { outline-color: var(--tl-card-text, var(--tl-color-primary)); outline-offset: 1px; }
 .tl-tile-media { display: grid; place-items: center; inline-size: 100%; }
 .tl-tile-media img { inline-size: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--tl-radius); }
 .tl-tile-media svg { inline-size: 2.5rem; block-size: 2.5rem; color: var(--tl-color-primary); }
@@ -396,7 +404,7 @@ final class Form extends Element
 ' . $select . ':open::picker-icon { rotate: 180deg; }
 ' . $select . '::picker(select) { box-sizing: border-box; min-inline-size: anchor-size(width); max-block-size: min(22rem, 60dvh); margin-block: var(--tl-space-3xs, 0.25rem); padding: var(--tl-space-3xs, 0.25rem); border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font: inherit; box-shadow: var(--tl-shadow-m, 0 0.5rem 1.5rem color-mix(in oklch, var(--tl-color-text) 18%, transparent)); }
 ' . $select . ' option { display: flex; align-items: center; gap: var(--tl-space-xs); padding: 0.55em 0.75em; border-radius: calc(var(--tl-radius) / 1.5); color: var(--tl-color-text); cursor: pointer; }
-' . $select . ' option:is(:hover, :focus-visible) { background: var(--tl-color-surface); }
+' . $select . ' option:is(:hover, :focus-visible) { background: var(--tl-field-surface, var(--tl-color-surface)); }
 ' . $select . ' option:checked { background: var(--tl-color-primary-soft); color: var(--tl-color-primary); font-weight: 600; }
 ' . $select . ' option::checkmark { order: 1; margin-inline-start: auto; }
 ' . $select . ' option[value=""] { color: var(--tl-color-muted); font-weight: 400; }
@@ -453,6 +461,7 @@ final class Form extends Element
             'limit' => t('Too many messages have come from your address in a short time. Please try again later.'),
             'too_fast' => t('The form was sent before we could check that a person is sending it. Please wait a moment and send it again.'),
             'verification' => t('The form could not be verified. Reload the page and try again.'),
+            'expired' => t('The form was open too long. Your entries are still there, please send it again.'),
             'captcha' => t('Please confirm that you are not a robot and send the form again.'),
             'full' => t('This event is fully booked.'),
             'closed' => t('Registration is closed.'),
@@ -502,7 +511,7 @@ final class Form extends Element
         $canSave = $forLink && !empty($o['link_save']);
         $html = match (true) {
             $result === 'saved' && $canSave => '<p class="tl-form-note" role="status">' . e(t('Your draft is saved. You can come back with the same link and send it when it is ready.')) . '</p>',
-            $result !== '' => '<p class="tl-form-error" role="alert">' . e(self::messages($result)) . '</p>',
+            $result !== '' => '<p class="tl-form-error" role="alert" tabindex="-1">' . e(self::messages($result) . ($r->get('file') === '1' ? ' ' . t('Please choose your file again too.') : '')) . '</p>', // tabindex: image/answer.js puts the focus on it
             // only the person's own saved draft is announced; the site's suggestion (prefill by "site") comes without a note
             $filled !== [] && $k->prefillBy === 'person' => '<p class="tl-form-note">' . e(t('Your saved draft is filled in. Change what you like and send it when it is ready.')) . '</p>',
             default => '',

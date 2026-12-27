@@ -16,7 +16,7 @@ The in-app updater (download a zip, overwrite files) stays switched off (`Core\U
 | Registry | GitHub Container Registry, `ghcr.io/<owner>/talea` (the owner and name follow HF-15) | free for public images, tied to the repository, no extra account |
 | Tags | `X.Y.Z` (immutable), `X.Y`, `X` (moving), `latest` = newest stable | operators choose how much they follow; a patch pin never changes |
 | Platforms | `linux/amd64`, `linux/arm64` | servers and Apple silicon development |
-| Release trigger | a git tag `vX.Y.Z` on `main`; CI builds, tests, pushes and creates the GitHub release | one way to release, reproducible |
+| Release trigger | publishing a GitHub release of a tag `vX.Y.Z` on `main`; CI tests, builds and pushes | one way to release, reproducible |
 | Feed | `update.json`, a release asset (`.../releases/latest/download/update.json`), signed with the existing Ed25519 manifest signature (`Core\Signature`, key in `system/update.pub`) | static, cacheable, no server to run; the signature reuses what exists |
 | Image signing | cosign keyless signature (GitHub OIDC) plus provenance and SBOM attestations; the feed carries the image digest | operators can verify what they pull |
 | What a site sends | one `GET` of the feed at most every 24 h, no identifier, no query; switch off with `TALEA_UPDATE_CHECK=0` or the setting `update_check` | "nothing else phones home" |

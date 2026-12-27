@@ -51,6 +51,8 @@ final class SettingValues
             'choice' => in_array($value, explode('|', $parameter), true) ? $value : null,
             'timezone' => in_array($value, \DateTimeZone::listIdentifiers(), true) ? $value : null,
             'pattern' => preg_match($parameter, $value) ? $value : null,
+            // a two-letter country code: "de" is stored as "DE", a name or one letter stays refused
+            'country' => preg_match('/^([A-Z]{2})?$/', $code = strtoupper(trim($value))) === 1 ? $code : null,
             'message' => mb_strlen($value) <= \Talea\Core\Messages::MAX && \Talea\Core\Messages::check($parameter, $value) === null ? str_replace("\r\n", "\n", $value) : null,
             'hours' => \Talea\Front\Company::parseOpeningHours($value, $language) !== null ? mb_substr(trim($value), 0, 1000) : null,
             default => null,

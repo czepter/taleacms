@@ -101,6 +101,17 @@ trait AuthProof
      */
     public function requireFresh(Request $request): ?string
     {
+        $refusal = $this->freshRefusal($request);
+        if ($refusal !== null) {
+            $this->noteRefusal($request, $refusal);
+        }
+
+        return $refusal;
+    }
+
+    /** What requireFresh decides: null = proven, else the untranslated reason. */
+    private function freshRefusal(Request $request): ?string
+    {
         $user = $this->user();
         if ($user !== null && $this->passkeyOnly($user)) {
             // a passkey-only account never proves itself with the password: a passkey, a backup code, or the operator's handoff
@@ -112,6 +123,64 @@ trait AuthProof
         $typed = $request->postRaw('current_password');
 
         return $typed === '' ? 'Confirm the change with your password or your passkey.' : $this->confirmPassword($typed);
+    }
+
+    private string $refusedItem = '';
+
+    /** How long the page that follows a refusal still opens the confirmation dialog again (seconds). */
+    private const int REFUSAL_SECONDS = 120;
+
+    /**
+     * Remembers that a form was refused for want of a proof and which dialog of the form asked for it (the hidden field reauth_dialog of
+     * views/admin/reauth_dialog), so the page that shows the form again opens that dialog with the reason instead of leaving the person
+     * with a message and no field. It only tells the page what to show: the proof itself is still decided by requireFresh.
+     */
+    private function noteRefusal(Request $request, string $reason): void
+    {
+        if ($request->post('reauth_dialog') !== '') {
+            // the file a restore names is remembered with it: the dialog that opens again confirms that file and no other (views/admin/reauth_dialog, "carry")
+            $this->session->set('proof_refusal', ['at' => time(), 'dialog' => $request->post('reauth_dialog'), 'action' => $request->get('action'), 'reason' => $reason, 'item' => $request->post('file')]);
+        }
+    }
+
+    /**
+     * The reason the last refusal gave for the dialog $id (once, and only on the page that follows it): null = none. A dialog that belongs
+     * to one action of its form names it, so another button of the same form (restoring a backup next to the settings) does not open it.
+     *
+     * @return string|null the untranslated reason
+     */
+    public function refusalFor(string $id, string $action = ''): ?string
+    {
+        $refusal = $this->session->get('proof_refusal');
+        if (!is_array($refusal) || ($refusal['dialog'] ?? '') !== $id || ($action !== '' && ($refusal['action'] ?? '') !== $action)) {
+            return null;
+        }
+        $this->session->set('proof_refusal', null);
+        $this->refusedItem = (string) ($refusal['item'] ?? '');
+
+        return time() - (int) ($refusal['at'] ?? 0) < self::REFUSAL_SECONDS ? (string) ($refusal['reason'] ?? '') : null;
+    }
+
+    /**
+     * Called at the start of every admin request: a remembered refusal belongs to the page that answers it, never to a later one. The first
+     * page request after it may show it (and then uses it up); the next request, whatever page it is, forgets it. A POST does not count
+     * (a form that answers its own send shows the reason itself and uses it up the same way), and neither does a background fetch of a
+     * script (token, counts, status: the browser says `Sec-Fetch-Dest: empty` or the like); a client that sends no such header counts as a page.
+     */
+    public function ageRefusal(Request $request): void
+    {
+        $refusal = $this->session->get('proof_refusal');
+        $destination = strtolower((string) ($request->serverValues()['HTTP_SEC_FETCH_DEST'] ?? ''));
+        if (!is_array($refusal) || $request->isPost() || ($destination !== '' && !in_array($destination, ['document', 'iframe', 'frame'], true))) {
+            return;
+        }
+        $this->session->set('proof_refusal', ($refusal['armed'] ?? false) === true ? null : $refusal + ['armed' => true]);
+    }
+
+    /** The file the refusal that refusalFor() just handed out was about ('' = none): what the dialog that opens again has to confirm. */
+    public function refusalItem(): string
+    {
+        return $this->refusedItem;
     }
 
     /**

@@ -49,6 +49,7 @@ PHP);
         }
         $site->exec('DELETE FROM tl_subscription_queue');
         $site->exec('DELETE FROM tl_subscribers');
+        $site->exec('DELETE FROM tl_suppressions'); // the address deleted by an earlier test is not on the list of those who left
         $site->exec("INSERT INTO tl_subscribers (email, status, token, created_at, confirmed_at) VALUES ('sluzba@example.cz', 1, ?, NOW(), NOW())", [bin2hex(random_bytes(16))]);
         file_put_contents($this->serviceLog(), '');
     }

@@ -57,7 +57,7 @@ final class MessagesTest extends TestCase
         }
     }
 
-    /** What Booking::sendConfirmation builds today (copied before Booking switches to Messages). */
+    /** What BookingMails::sendConfirmation builds today (copied before Booking switches to Messages). */
     public function testBookingTemplateMatchesTodaysText(): void
     {
         $details = "Service: Haircut\nWith: Anna\nWhen: 2 Nov 2026 10:00–10:30\nWhere: Studio, Main St 1";

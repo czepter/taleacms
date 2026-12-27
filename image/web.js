@@ -470,10 +470,10 @@
 
 	/* ---------- forms: a submit is reported as a conversion (the form itself is image/forms.js) ---------- */
 
-	// the answers image/forms.js keeps in the visitor's browser (sessionStorage) disappear after a successful submit
+	// after a successful submit: the answers image/forms.js keeps (sessionStorage) and image/captcha.js's copy of the send (tl-refused-*) go
 	var sent = new URLSearchParams(location.search).get('sent');
 	Array.prototype.map.call(document.querySelectorAll('[data-sent]'), function (h) { return h.getAttribute('data-sent'); }).concat(sent ? [sent] : []).forEach(function (name) {
-		try { Object.keys(sessionStorage).forEach(function (k) { if (k.indexOf('tl-form-') === 0) { sessionStorage.removeItem(k); } }); } catch (error) { /* nothing */ }
+		try { Object.keys(sessionStorage).forEach(function (k) { if (/^tl-(form|refused)-/.test(k)) { sessionStorage.removeItem(k); } }); } catch (error) { /* nothing */ }
 		// conversion tracking: a custom script listens for the event, Google Tag Manager gets an entry in dataLayer
 		window.dispatchEvent(new CustomEvent('talea:form_sent', { detail: { form: name } }));
 		track({ event: 'generate_lead', form_name: name });
@@ -932,16 +932,19 @@
 			load(form.getAttribute('data-slots'), { service: service(), staff: staff(), day: day }, function (data) {
 				if (ticket !== timesRequest) { return; } // another day was picked meanwhile
 				times.innerHTML = '';
-				var slots = data && data.slots ? data.slots : [];
-				if (!slots.length) { times.innerHTML = '<p class="tl-booking-empty">' + T('No free times on this day.') + '</p>'; return; }
+				var slots = data && data.slots ? data.slots : [], want = wanted.slice(0, 10) === day ? wanted.slice(11) : ''; wanted = '';
+				if (!slots.length) { times.innerHTML = '<p class="tl-booking-empty">' + T('No free times on this day.') + '</p>'; }
 				var label = new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(new Date(day + 'T12:00:00'));
 				slots.forEach(function (time) {
-					times.appendChild(button(time, function (e) {
+					var b = times.appendChild(button(time, function (e) {
 						times.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
 						e.currentTarget.setAttribute('aria-pressed', 'true');
 						setSlot(day + ' ' + time, label + ' ' + time);
 					}, { 'aria-pressed': 'false' }));
+					if (time === want) { b.click(); want = ''; }
 				});
+				// the time of a refused send (image/captcha.js) went meanwhile: said where the times are, the rest of the form stays
+				if (want) { var gone = document.createElement('p'); gone.className = 'tl-booking-error'; gone.setAttribute('role', 'alert'); gone.textContent = T('Sorry, this time has just been taken. Please choose another one.'); times.prepend(gone); }
 			});
 		}
 		var submit = form.querySelector('button[data-request]');
@@ -951,6 +954,11 @@
 		}
 		form.querySelectorAll('input[name="service"], input[name="staff"]').forEach(function (input) {
 			input.addEventListener('change', function () { syncButton(); filterStaff(); day = null; setSlot('', ''); renderMonth(); });
+		});
+		var wanted = ''; // the day and time of a refused send (image/captcha.js): the calendar opens at it and picks it while it is free
+		form.addEventListener('talea:booking-slot', function (e) {
+			var v = String(e.detail || '');
+			if (/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(v)) { wanted = v; day = v.slice(0, 10); month = new Date(+v.slice(0, 4), +v.slice(5, 7) - 1, 1); renderMonth(); loadTimes(); }
 		});
 		form.addEventListener('submit', function (e) {
 			if (!slot.value) { e.preventDefault(); calendar.scrollIntoView({ block: 'center' }); var first = times.querySelector('button') || calendar.querySelector('button:not(:disabled)'); if (first) { first.focus(); } }

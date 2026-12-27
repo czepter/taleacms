@@ -16,7 +16,7 @@ final class Files
     public const array AUDIO_EXTENSIONS = ['mp3', 'm4a', 'ogg', 'wav'];
     public const array VIDEO_EXTENSIONS = ['mp4', 'webm'];
     public const array FILE_EXTENSIONS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'txt', 'csv', 'zip', 'epub', 'gpx', 'ics', ...self::AUDIO_EXTENSIONS, ...self::VIDEO_EXTENSIONS, 'woff2', 'woff'];
-    private const int MAX_BYTES = 200 * 1024 * 1024;
+    public const int MAX_BYTES = 200 * 1024 * 1024;
     private const string FORBIDDEN_TYPES = '#html|php|javascript|svg|x-sh|x-dosexec|x-executable|x-mach|x-msdownload#i';
 
     /**

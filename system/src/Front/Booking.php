@@ -90,7 +90,7 @@ final class Booking
             return $redirect('ok'); // the robot does not learn that it failed
         }
         if ($reason !== null) {
-            return $redirect($reason === 'too_fast' ? 'too_fast' : 'verification');
+            return $redirect($reason === 'too_fast' ? 'too_fast' : ($reason === 'expired' ? 'expired' : 'verification'));
         }
         $visitor = Antispam::limitKey($r, $this->app->settings());
         if ($antispam->count($visitor, 'booking', 0, 60) >= self::LIMIT) {

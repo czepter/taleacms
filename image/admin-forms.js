@@ -1,5 +1,5 @@
-/* Talea - admin forms: the search in a select, the address a short link leads to and the confirmation of a sensitive change in a modal
- * (views/admin/reauth_dialog.php). Loaded after admin.js. No libraries, no build step. */
+/* Talea - admin forms: the search in a select, the address a short link leads to, the confirmation of a sensitive change in a modal
+ * (views/admin/reauth_dialog.php) and the preview link of a collection item. Loaded after admin.js. No libraries, no build step. */
 
 (function () {
 	'use strict';
@@ -57,43 +57,152 @@
 		show();
 	});
 
-	// An action that needs the current password: the password field waits in <dialog data-reauth="<fields>"> inside the form, which opens
-	// when one of those fields (names, separated by spaces) was changed (the e-mail in My account, the code of a page) and the password is
-	// still empty; data-reauth="" opens it whenever the password is empty (a new token, turning on two-factor sign-in); [data-reauth-value]
-	// shows the new value. data-fresh="<seconds>" is how long the proof of the session still counts (views/admin/reauth_dialog): while it does,
-	// nothing is asked. The button that sent the form is kept for the confirmed submit; a dialog that comes open with the page (a refused
-	// confirmation) is shown as a modal.
+	// An action that needs the current password: the confirmation waits in <dialog class="reauth"> inside the form (views/admin/reauth_dialog)
+	// and opens when the form is sent – never before – while the proof of the session has run out (data-fresh="<seconds>" is how long it
+	// still counts; while it does, nothing is asked). The server decides alone; the dialog only gives it the proof, so what it watches is
+	// the same rule as the server's:
+	//   data-reauth="a b"      the form asks when one of these fields differs from the page as it was loaded; data-reauth="" asks on every send
+	//   data-reauth-unsaved    fields whose values the server refused: they stand in the form unsaved, so every further save asks again
+	//   data-reauth-submitter  a selector: only the buttons that match it ask (a form with a download button next to the restore button)
+	//   data-reauth-when="f=v"  the form asks only while the chosen option of the field f is v (a new site from a file)
+	//   data-reauth-every="n" data-reauth-had="1"   a role form: asks when every box of that name is ticked, unless it was so before
+	//   data-reauth-grants="admin|every|"           a user form: asks when the person becomes an administrator or gets every section
+	//   data-reauth-download   the form downloads a file: the page stays, so the dialog closes after the confirmed send
+	// The button that sent the form is kept for the confirmed send. A dialog that comes open with the page (a refused confirmation, or
+	// the page of a browser without scripts) is shown as a modal, with the focus in the field.
 	var reauthChanged = function (field) {
 		if (field.type === 'checkbox' || field.type === 'radio') { return field.checked !== field.defaultChecked; }
+		if (field.tagName === 'SELECT' && !field.multiple) {
+			// a list that names no default option shows its first one: that is what the page was printed with
+			var was = Array.prototype.findIndex.call(field.options, function (o) { return o.defaultSelected; });
+			return field.selectedIndex !== (was < 0 ? 0 : was);
+		}
 		if (field.tagName === 'SELECT') { return Array.prototype.some.call(field.options, function (o) { return o.selected !== o.defaultSelected; }); }
 		return field.value !== field.defaultValue;
 	};
-	document.querySelectorAll('dialog[data-reauth][open]').forEach(function (d) {
+	var reauthWords = function (dialog, name) { return (dialog.getAttribute(name) || '').split(/\s+/).filter(Boolean); };
+	var reauthAll = function (form, name) {
+		var boxes = form.querySelectorAll('[name="' + name + '"]');
+		return boxes.length > 0 && Array.prototype.every.call(boxes, function (box) { return box.checked; });
+	};
+	// the same rule as Users::sensitiveChanges for a new administrator or every section (the other reasons are fields: data-reauth)
+	var reauthGrants = function (form, dialog) {
+		var had = dialog.getAttribute('data-reauth-grants'), role = form.querySelector('[name="admin"]:checked');
+		if (!role) { return false; }
+		if (role.value === '2') { return had !== 'admin'; }
+		var manual = form.querySelector('[name="manual"]');
+		var every = role.value.charAt(0) !== 'r' && manual && manual.checked ? reauthAll(form, 'modules[]') : role.getAttribute('data-every') === '1';
+		return every && had !== 'every';
+	};
+	var reauthAsks = function (form, dialog) {
+		var attr = dialog.getAttribute('data-reauth');
+		if (attr === '') { return true; }
+		var names = attr === null ? [] : reauthWords(dialog, 'data-reauth'), unsaved = reauthWords(dialog, 'data-reauth-unsaved');
+		if (names.some(function (n) { return unsaved.indexOf(n) !== -1 || Array.prototype.some.call(form.querySelectorAll('[name="' + n + '"]'), reauthChanged); })) { return true; }
+		var when = (dialog.getAttribute('data-reauth-when') || '').split('=');
+		var chosen = when.length === 2 ? form.querySelector('[name="' + when[0] + '"]:checked') : null;
+		if (chosen && chosen.value === when[1]) { return true; }
+		if (dialog.hasAttribute('data-reauth-every') && !dialog.hasAttribute('data-reauth-had') && reauthAll(form, dialog.getAttribute('data-reauth-every'))) { return true; }
+		return dialog.hasAttribute('data-reauth-grants') && reauthGrants(form, dialog);
+	};
+	document.querySelectorAll('dialog.reauth[open]').forEach(function (d) {
 		d.close();
 		d.showModal();
 		var input = d.querySelector('[data-reauth-input]');
 		if (input) { input.focus(); }
 	});
+	// Enter in the password field confirms with the button of the dialog – never with the default button of the form, which is the
+	// first submit button in the document (a "Save settings" button, or the Restore button of the first backup)
+	document.addEventListener('keydown', function (e) {
+		if (e.key !== 'Enter' || !e.target.matches || !e.target.matches('dialog.reauth [data-reauth-input]')) { return; }
+		var proceed = e.target.closest('dialog').querySelector('button[type="submit"]');
+		if (proceed) { e.preventDefault(); proceed.click(); }
+	});
 	document.addEventListener('submit', function (e) {
-		var dialog = e.target.querySelector('dialog[data-reauth]');
-		var names = dialog ? dialog.getAttribute('data-reauth').split(/\s+/).filter(Boolean) : [], password = dialog && dialog.querySelector('[data-reauth-input]');
+		if (e.defaultPrevented) { return; } // another question (data-confirm) comes first and sends the form again when it is answered
+		var dialog = e.target.querySelector('dialog.reauth');
+		var password = dialog && dialog.querySelector('[data-reauth-input]');
 		if (!password) { return; }
-		// the confirmed submit from inside the dialog: the pressed button of the form is sent along
-		if (e.submitter && dialog.contains(e.submitter) && dialog.pressed && dialog.pressed.name) {
-			var hidden = document.createElement('input');
-			hidden.type = 'hidden'; hidden.name = dialog.pressed.name; hidden.value = dialog.pressed.value;
-			e.target.appendChild(hidden);
-		}
 		// confirmed with a passkey already (image/passkeys.js): nothing to type
 		if (e.target.elements.passkey_confirmed) { return; }
 		var fresh = Number(dialog.getAttribute('data-fresh') || 0);
-		if (password.value !== '' || (fresh > 0 && performance.now() / 1000 < fresh)) { return; }
-		if (names.length && !names.some(function (n) { return Array.prototype.some.call(e.target.querySelectorAll('[name="' + n + '"]'), reauthChanged); })) { return; }
+		if (password.value !== '' || (fresh > 0 && performance.now() / 1000 < fresh)) {
+			// the answer to a download is the file and the page stays: the dialog closes and forgets the password once the form is sent –
+			// another script may hold the send back and send it again (image/admin-account.js checks the sign-in), and then needs what was typed
+			if (dialog.hasAttribute('data-reauth-download') && dialog.open) { setTimeout(function () { if (!e.defaultPrevented) { dialog.close(); password.value = ''; } }, 0); }
+			return;
+		}
+		var only = dialog.getAttribute('data-reauth-submitter');
+		if (only && !(e.submitter && e.submitter.matches(only))) { return; }
+		if (!reauthAsks(e.target, dialog)) { return; }
 		e.preventDefault();
-		dialog.pressed = e.submitter && !dialog.contains(e.submitter) ? e.submitter : null;
-		var value = dialog.querySelector('[data-reauth-value]'), field = names.length ? e.target.elements[names[0]] : null;
+		// confirmed with nothing typed: the browser says so at the field instead of sending an empty password (and stops saying it once typed)
+		if (dialog.open) {
+			// the field is required only while the dialog is open: a field that is required and hidden would stop every later send of the form
+			// Esc is answered by 'cancel' in the same step, the Cancel button by the queued 'close'
+			var release = function () { password.required = false; ['input', 'cancel', 'close'].forEach(function (n) { (n === 'input' ? password : dialog).removeEventListener(n, release); }); };
+			password.required = true;
+			password.reportValidity();
+			password.addEventListener('input', release);
+			dialog.addEventListener('cancel', release);
+			dialog.addEventListener('close', release);
+		}
+		// the button of the dialog sends what the pressed button would have sent: its own action and its name and value (the file to restore)
+		if (!e.submitter || !dialog.contains(e.submitter)) {
+			var proceed = dialog.querySelector('button[type="submit"]'), pressed = e.submitter || null;
+			['formaction', 'name', 'value'].forEach(function (a) {
+				var has = pressed && pressed.hasAttribute(a) && (a !== 'value' || pressed.hasAttribute('name')); // a value alone is sent by nobody
+				if (proceed && has) { proceed.setAttribute(a, pressed.getAttribute(a)); } else if (proceed) { proceed.removeAttribute(a); }
+			});
+		}
+		var value = dialog.querySelector('[data-reauth-value]'), names = reauthWords(dialog, 'data-reauth'), field = names.length ? e.target.elements[names[0]] : null;
 		if (value && field) { value.textContent = field.value; }
 		if (!dialog.open) { dialog.showModal(); }
 		password.focus();
+	});
+
+	// the preview link of a collection item that is not on the site (views/admin/collections/item.php): the form in the pop-over asks for the
+	// link and shows it with a Copy button; without the script the page reloads with the link in its message
+	var T = window.T; // image/admin.js, loaded first
+	document.querySelectorAll('form[data-preview-link]').forEach(function (form) {
+		var result = form.querySelector('[data-preview-result]');
+		form.addEventListener('submit', function (e) {
+			if (e.defaultPrevented || !result) { return; }
+			e.preventDefault();
+			var button = e.submitter;
+			if (button) { button.disabled = true; }
+			var problem = function (text) {
+				var p = document.createElement('p');
+				p.className = 'item-preview-error';
+				p.textContent = text || T('The link could not be created.');
+				result.replaceChildren(p);
+			};
+			fetch(form.action, { method: 'POST', body: new FormData(form), credentials: 'same-origin', headers: { Accept: 'application/json' } })
+				.then(function (r) { return r.json(); })
+				.then(function (j) {
+					if (!j.ok) { problem(j.error); return; }
+					var field = document.createElement('input');
+					field.type = 'text'; field.readOnly = true; field.className = 'textfield'; field.value = j.link;
+					field.setAttribute('aria-label', T('Preview link'));
+					field.addEventListener('focus', function () { field.select(); });
+					var copy = document.createElement('button');
+					copy.type = 'button'; copy.className = 'navigation'; copy.textContent = T('Copy');
+					copy.addEventListener('click', function () {
+						field.select();
+						var done = function () { copy.textContent = T('Copied'); };
+						if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(j.link).then(done, function () {}); }
+					});
+					var row = document.createElement('div');
+					row.className = 'item-preview-row';
+					row.append(field, copy);
+					var until = document.createElement('p');
+					until.className = 'help';
+					until.textContent = T('Valid until %s.').replace('%s', new Date(j.valid_until * 1000).toLocaleString(document.documentElement.lang === 'en' ? 'en-GB' : document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+					result.replaceChildren(row, until);
+					field.focus();
+				})
+				.catch(function () { problem(''); })
+				.then(function () { if (button) { button.disabled = false; } });
+		});
 	});
 })();

@@ -337,7 +337,7 @@ final class Kernel
             \Talea\Front\Cache::clear();
             $this->changes = true;
         }
-        $action = $request->get('action');
+        $action = $request->get('action'); $app->auth()->ageRefusal($request); // a refused proof is shown by the next page only
         // site URL: older installs do not have it yet - it is written from the URL the signed-in administrator works on
         if ($app->settings()->get('site_url') === '' && $app->auth()->isAdmin()) {
             $app->settings()->set('site_url', $request->origin());
@@ -349,7 +349,7 @@ final class Kernel
             // here and the address is left at once, so it is not kept in the browser's history; a failure ends at the sign-in page.
             $user = \Talea\Core\Sites::claimHandoff($app->db(), $request->get('handoff'), (int) $app->site['site_id'], \Talea\Core\Antispam::visitorKey($request, $app->settings()));
             if ($user !== null) {
-                $app->auth()->signInFromHandoff($user);
+                $app->auth()->signInFromHandoff($user, \Talea\Core\Sites::handoffRemember($app->db(), $request->get('handoff')));
             }
 
             $to = $user !== null ? \Talea\Core\Sites::landing($request->get('to')) : null;

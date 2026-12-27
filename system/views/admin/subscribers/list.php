@@ -17,6 +17,8 @@ use Talea\Core\Newsletter;
 
 $admin = $app->auth()->isAdmin();
 $all = $sites !== [];
+$waiting = ((int) $queue['pending'] > 0 ? e(t('Waiting to be sent: %d.', (int) $queue['pending'])) : '') . ' ' . ((int) $queue['failed'] > 0 ? '<strong>' . e(t('Failed: %d.', (int) $queue['failed'])) . '</strong>' : '');
+$retry = $admin && (int) $queue['failed'] > 0 ? '<form class="inline" method="post" action="' . e($module->url('retry')) . '">' . $csrf . '<button class="navigation" type="submit">' . e(t('Try the failed ones again')) . '</button></form>' : '';
 $here = array_filter(['sites' => $all ? 'all' : '']); // kept by the search and the pages
 // an address on another site is handled there: its chip opens that site's list (the handoff signs the administrator in)
 $chip = function (int $siteId, int $status) use ($sites, $app, $csrf): string {
@@ -38,15 +40,23 @@ echo $app->view->render('admin/list/head', ['count' => (string) $total,
 <?php if ($service !== ''): ?>
 <div class="notice notice-actions">
 	<p><?= e(t('Confirmed subscribers go to %s automatically; those who unsubscribe are removed from it.', t(Newsletter::SERVICES[$service][0]))) ?>
-	<?= (int) $queue['pending'] > 0 ? e(t('Waiting to be sent: %d.', (int) $queue['pending'])) : '' ?> <?= (int) $queue['failed'] > 0 ? '<strong>' . e(t('Failed: %d.', (int) $queue['failed'])) . '</strong>' : '' ?></p>
+	<?= $waiting ?></p>
 <?php if ($admin): ?>
 	<div class="navigation-row"><form class="inline" method="post" action="<?= e($module->url('sync')) ?>"><?= $csrf ?><button class="navigation" type="submit"><?= e(t('Send all confirmed subscribers to the service')) ?></button></form>
-	<?php if ((int) $queue['failed'] > 0): ?><form class="inline" method="post" action="<?= e($module->url('retry')) ?>"><?= $csrf ?><button class="navigation" type="submit"><?= e(t('Try the failed ones again')) ?></button></form><?php endif ?>
+	<?= $retry ?>
 	<a href="<?= e($app->url('admin.php?module=extensions#newsletter')) ?>"><?= e(t('Service settings')) ?></a></div>
 <?php endif ?>
 </div>
-<?php elseif ($admin): ?>
+<?php else: ?>
+<?php if (trim($waiting) !== ''): // removals from an earlier service, still on their way ?>
+<div class="notice notice-actions">
+	<p><?= $waiting ?></p>
+	<?= $retry !== '' ? '<div class="navigation-row">' . $retry . '</div>' : '' ?>
+</div>
+<?php endif ?>
+<?php if ($admin): ?>
 <p class="small-text"><?= e(t('Using Brevo, MailerLite, Mailchimp, Ecomail or SmartEmailing? Once connected in Features, the site sends confirmed subscribers straight to your list.')) ?> <a href="<?= e($app->url('admin.php?module=extensions#newsletter')) ?>"><?= e(t('Connect a service')) ?></a></p>
+<?php endif ?>
 <?php endif ?>
 <?= $app->view->render('admin/list/toolbar', ['tabs' => [], 'tabsLabel' => '', 'action' => $app->url('admin.php'), 'hidden' => ['module' => 'subscribers'] + $here, 'filters' => $sitesFilter ?? '',
     'search' => ['name' => 'search', 'value' => $search, 'placeholder' => t('Search e-mail'), 'label' => t('Search e-mail')]]) ?>

@@ -147,7 +147,7 @@ final class NewsletterJourneyTest extends SiteTestCase
         $fields['website'] = ''; // the honeypot stays empty
         sleep(1); // the form refuses a submit faster than its minimum time (TALEA_ANTISPAM_MIN)
         $answer = $visitor->post('/subscribe', $fields);
-        $this->assertStringEndsWith('/join-us?subscription=ok#' . ($fields['anchor'] ?? ''), $answer->redirect, "$email signs up");
+        $this->assertStringEndsWith('/join-us?subscription=ok&signup=' . ($fields['anchor'] ?? '') . '#' . ($fields['anchor'] ?? ''), $answer->redirect, "$email signs up");
     }
 
     private function sendNewsletter(string $subject): int

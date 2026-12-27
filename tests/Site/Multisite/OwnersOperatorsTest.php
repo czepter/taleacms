@@ -218,6 +218,26 @@ final class OwnersOperatorsTest extends SiteTestCase
         $this->assertNull($site->value('SELECT used_at FROM tlb_handoff_tokens'), 'a refused claim does not use the token up');
     }
 
+    public function testAnOperatorWhoStaysSignedInIsNotRememberedInTheClientSite(): void
+    {
+        $site = $this->site();
+        $own = $site->client('operator-remembered');
+        $csrf = $own->get('/admin.php')->csrf();
+        $own->post('/admin.php', ['_csrf' => $csrf, 'username' => 'admin', 'password' => $site->password, 'remember' => '1']);
+        $this->assertArrayHasKey('tl_remember', $own->cookies(), 'the operator stays signed in at home');
+
+        $r = $this->post($own, false, '/admin.php?module=owners&action=handoff', ['id' => self::$betaOwner, 'site' => (string) $site->value('SELECT public_id FROM tlb_sites WHERE site_id = 1')], '/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
+        $this->assertSame(303, $r->status, $r->body);
+        $this->assertSame(1, preg_match('/handoff=([a-f0-9]{64})/', $r->headers['location'], $m));
+        $this->assertNull($site->value('SELECT remember FROM tlb_handoff_tokens WHERE token_hash = ?', [hash('sha256', $m[1])]));
+
+        $browser = $site->client('operator-in-client');
+        $browser->get('/admin?handoff=' . $m[1], $this->host(true));
+        $this->assertStringContainsString('"csrf"', $browser->get('/admin.php?action=token', $this->host(true))->body, 'signed in');
+        $this->assertArrayNotHasKey('tl_remember', $browser->cookies());
+        $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM tlb_user_remember_tokens'));
+    }
+
     public function testOnlyAnOperatorCanCreateAHandoffAndOnlyForALiveSetUpOwner(): void
     {
         $site = $this->site();
