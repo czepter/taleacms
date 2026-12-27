@@ -22,7 +22,7 @@ final class ScriptsTest extends TestCase
                 $nativeDialogs[] = $path . ': ' . implode(', ', array_unique($m[1]));
             }
         }
-        $this->assertSame([], $nativeDialogs, 'Skripty bez window.alert/prompt/confirm');
+        $this->assertSame([], $nativeDialogs, 'Scripts must not call window.alert/prompt/confirm');
     }
 
     /** scripts: must not look for an element (data attribute) that is never created – that is how the Media dialog broke */

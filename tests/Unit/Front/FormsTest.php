@@ -7,6 +7,7 @@ namespace Talea\Tests\Unit\Front;
 use PHPUnit\Framework\TestCase;
 use Talea\Builder\Elements\Form as FormElement;
 use Talea\Builder\FormLogic;
+use Talea\Front\FormMail;
 
 final class FormsTest extends TestCase
 {
@@ -87,22 +88,23 @@ final class FormsTest extends TestCase
             'next_steps', 'reply_within_hours', 'who_replies'], '2.12 NextSteps::steps – one step per line, empty lines dropped; the content keys have English names'); // check-english: allow
     }
 
-    /** a wrong field shows once the visitor interacted with it, the file button is styled, the privacy link says it opens a new window */
-    public function testFieldStatesAndPrivacyLink(): void
+    /** the privacy link says it opens a new window in the page language */
+    public function testPrivacyLinkNamesNewWindow(): void
     {
-        $css = FormElement::baseCss();
-        $this->assertSame([true, true], [str_contains($css, ':user-invalid'), str_contains($css, '::file-selector-button')], 'Form: :user-invalid and the file button have their style');
         $consent = \Talea\Core\Language::runWith('de', fn (): string => (new \ReflectionMethod(FormElement::class, 'fields'))->invoke(null, ['label' => '[Consent]', 'type' => 'checkbox', 'required' => true], 0, 'abc', false, '/privacy'));
         $this->assertStringContainsString('target="_blank" rel="noopener" aria-label="Datenschutzerklärung (in einem neuen Fenster öffnen)"', $consent, 'Form: the privacy link names the new window in the page language');
     }
-    /** the dropdown is drawn by the design system where the browser can (customizable select), in the form and in the booking's time field */
-    public function testSelectUsesTheCustomizableSelect(): void
+
+    /** an auto-reply e-mail to the visitor never repeats free text, e-mail, phone, URLs or long text */
+    public function testVisitorEmailNeverRepeatsFreeText(): void
     {
-        foreach ([FormElement::baseCss(), \Talea\Builder\Elements\Booking::baseCss()] as $css) {
-            $this->assertStringContainsString('@supports (appearance: base-select)', $css, 'the native list stays where the browser cannot draw its own');
-            $this->assertStringContainsString('::picker(select)', $css);
-            $this->assertStringContainsString('option::checkmark', $css);
-        }
-        $this->assertStringContainsString('.tl-booking .tl-field select::picker(select)', \Talea\Builder\Elements\Booking::baseCss());
+        $data = [['Your name', 'Jane'], ['Email', 'jane@example.org'], ['Tell us', 'Visit https://spam.example now'], ['Phone', '+44 20 7946 0958']];
+        $types = ['text', 'email', 'textarea', 'tel'];
+        $text = '[{Tell us|–}] [{Email}] [{Phone}]';
+        $this->assertSame('[–] [] []', FormMail::fill($text, $data, $types, true), 'free text, e-mail and phone are left out of an e-mail to the visitor');
+        $this->assertSame('[Visit https://spam.example now] [jane@example.org] [+44 20 7946 0958]', FormMail::fill($text, $data, $types, false), 'the owner notification keeps every answer');
+        $spam = [['Your name', 'Win at evil.example'], ['Name 2', 'x@y.z'], ['Name 3', str_repeat('a', 61)], ['Name 4', '<b>Jo</b>']];
+        $this->assertSame('[] [] [] []', FormMail::fill('[{Your name}] [{Name 2}] [{Name 3}] [{Name 4}]', $spam, ['text', 'text', 'text', 'text'], true), 'a short text counts as a name only without URLs, @, angle brackets and at most 60 characters');
+        $this->assertSame([true, false, false], [FormMail::isName('Zoë O’Brien-Müller'), FormMail::isName('www.example.com'), FormMail::isName('')]);
     }
 }

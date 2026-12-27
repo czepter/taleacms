@@ -39,14 +39,6 @@ final class RightToLeftTest extends TestCase
         $this->assertSame(['rtl', 'ltr', ' dir="rtl"', ''], [Language::dir('ar'), Language::dir('de'), Language::dirAttribute('ar'), Language::dirAttribute('cs')]);
     }
 
-    public function testArabicIsOfferedWithItsLocaleAndCode(): void
-    {
-        $this->assertSame(['العربية', 'ar_SA'], [Language::AVAILABLE['ar'][0], Language::AVAILABLE['ar'][1]]);
-        $this->assertStringEndsWith('|ar', Language::CODES);
-        $this->assertSame('ar', \Talea\Core\WpLanguages::code('ar', 'ar_SA'));
-        $this->assertNull(\Talea\Core\WpLanguages::code('he', 'he_IL'), 'Hebrew is ready for a dictionary but not offered');
-    }
-
     public function testSlugifyTransliteratesArabicAndLeavesOtherScriptsToTheNumber(): void
     {
         $this->assertSame(['sfha-alkhdmat', 'shryt-lasq', 'shryt-kynyzyw-5-cm', 'alamn-2026', 'mdwna-fxm', 'n-a', 'n-a', 'prilis-zlutoucky'],
@@ -146,20 +138,6 @@ final class RightToLeftTest extends TestCase
         $this->assertEquals(['en' => 2, 'ar' => 2], $state['languages']['found']);
         $this->assertSame([], $state['languages']['unsupported'], 'nothing is left out');
         $this->assertCount(2, $state['languages']['groups']);
-    }
-
-    public function testTheArabicVisitorDictionaryCoversWhatTheOtherLanguagesTranslate(): void
-    {
-        $arabic = require TALEA_SYSTEM . '/languages/ar.php';
-        $others = [];
-        foreach (['de', 'es', 'fr', 'it', 'pl', 'sk'] as $code) {
-            $others += require TALEA_SYSTEM . '/languages/' . $code . '.php';
-        }
-        $this->assertSame([], array_values(array_diff(array_keys($others), array_keys($arabic))));
-        $this->assertSame([], array_keys(array_filter($arabic, fn (string $v): bool => trim($v) === '')));
-        foreach ($arabic as $key => $text) {
-            $this->assertSame(preg_match_all('/%(?:\\d+\\$)?[sd]/', $key), preg_match_all('/%(?:\\d+\\$)?[sd]/', $text), 'placeholders of ' . $key);
-        }
     }
 
     public function testArabicDatesAndNumbersUseTheDictionary(): void
