@@ -108,7 +108,11 @@ trait SiteTools
     {
         $this->siteAdmin();
         $db = $this->app->db();
-        $sites = array_map(fn (array $s): array => $this->siteOutput($s) + ($s['ready'] && $s['status'] !== 'trashed' ? ['health' => \Talea\Core\SiteHealth::site($db->forSite((string) $s['prefix']))] : []), Sites::overview($db, false));
+        $overview = Sites::overview($db, false);
+        foreach ($overview as $s) {
+            $db->rememberPublicId('sites', (int) $s['site_id'], (string) $s['public_id']);
+        }
+        $sites = array_map(fn (array $s): array => $this->siteOutput($s) + ($s['ready'] && $s['status'] !== 'trashed' ? ['health' => \Talea\Core\SiteHealth::site($db->forSite((string) $s['prefix']))] : []), $overview);
 
         return ['sites' => $sites, 'next' => 'Pass a site\'s id as the site argument of any other tool to work on that site. create_site, update_site and add_site_domain manage the sites.'];
     }

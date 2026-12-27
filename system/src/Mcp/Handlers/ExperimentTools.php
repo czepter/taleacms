@@ -18,8 +18,24 @@ trait ExperimentTools
     private function toolListExperiments(string $name, array $a): mixed
     {
         $this->experimentAccess();
+        $db = $this->app->db();
+        $rows = Experiments::all($db);
+        $pageIds = [];
+        $componentIds = [];
+        foreach ($rows as $x) {
+            if ($x['kind'] === 'page' && $x['variant_page_id'] !== null) {
+                $pageIds[] = (int) $x['variant_page_id'];
+            } elseif ($x['kind'] !== 'page' && $x['variant_component_id'] !== null) {
+                $componentIds[] = (int) $x['variant_component_id'];
+            }
+            if ($x['goal_page_id'] !== null) {
+                $pageIds[] = (int) $x['goal_page_id'];
+            }
+        }
+        $db->preloadPublicIds('pages', $pageIds);
+        $db->preloadPublicIds('components', $componentIds);
 
-        return array_map($this->experiment(...), Experiments::all($this->app->db()));
+        return array_map($this->experiment(...), $rows);
     }
 
     /** create_experiment */
