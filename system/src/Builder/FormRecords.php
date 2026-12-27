@@ -380,9 +380,10 @@ final class FormRecords
      * Adopts the Form elements of every stored published build (the Forms list calls it). Returns how many builds changed;
      * $drafts receives the stored places whose draft still contains an un-adopted Form element after adoption.
      *
-     * @param list<array{table: string, key: array<string, mixed>, origin: string, source: string, where: string, edit: string, build: ?string, build_draft: ?string, shared?: bool}>|null $drafts
+     * @param list<array{table: string, key: array<string, mixed>, origin: string, source: string, where: string, edit: string, build: ?string, build_draft: ?string, shared?: bool}> $drafts
+     * @param-out list<array{table: string, key: array<string, mixed>, origin: string, source: string, where: string, edit: string, build: ?string, build_draft: ?string, shared?: bool}> $drafts
      */
-    public static function adoptAll(App $app, ?array &$drafts = null): int
+    public static function adoptAll(App $app, array &$drafts = []): int
     {
         $changed = 0;
         $remaining = [];
