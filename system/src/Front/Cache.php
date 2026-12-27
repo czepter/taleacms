@@ -60,8 +60,7 @@ final class Cache
     {
         $now = time();
         self::$day = date('Y-m-d', $now);
-        $tomorrow = strtotime('tomorrow', $now);
-        self::limitLifetime($tomorrow === false ? 1 : max(1, $tomorrow - $now));
+        self::limitLifetime(max(1, strtotime('tomorrow', $now) - $now));
     }
 
     /** How long after the last change the cache is warmed: a series of saves is warmed once, after the last one. */
