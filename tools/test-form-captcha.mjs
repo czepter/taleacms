@@ -759,7 +759,7 @@ for (const provider of ['turnstile', 'hcaptcha']) {
 }
 
 // The waiting status after a press is in view without the visitor scrolling, below the sticky header, also when the button was at the bottom
-// edge of the window; a status that is in view already moves nothing, and the focus stays on the button.
+// edge of the window; the page moves only for a status that would not be in view, and no further than it needs, and the focus stays on the button.
 const VIEWS = [
   { name: 'contact form', url: '/view-form', form: (page) => page.locator('main form[data-form]'), fill: (page) => fillContact(page, 0, 'view', false) },
   { name: 'sign-up', url: '/view-news', form: (page) => page.locator('main form.tl-newsletter'), fill: (page) => page.locator('main form.tl-newsletter input[type=email]').fill('view@example.org') },
@@ -798,7 +798,11 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
         check(/Checking/.test(m.text), `no "Checking …" status: ${JSON.stringify(m)}`);
         check(m.top !== null && m.top >= m.header && m.bottom <= m.window && m.hit, `the status is not in view: ${JSON.stringify(m)}`);
         check(m.focus, `the focus left the button: ${JSON.stringify(m)}`);
-        if (place === 'middle') { check(Math.abs(m.scroll - before) <= 1, `the page moved from ${before} to ${m.scroll} although the status was in view`); }
+        if (place === 'middle') { // the page stays, unless the status would end up below the window – then it moves until the status ends at its lower edge
+          const shift = m.scroll - before;
+          const needed = shift > 0 && m.bottom + shift > m.window + 1 && m.bottom >= m.window - 1;
+          check(Math.abs(shift) <= 1 || needed, `the page moved from ${before} to ${m.scroll}, further than the status needed: ${JSON.stringify(m)}`);
+        }
       }, { view: true, viewport: size });
     }
   }
