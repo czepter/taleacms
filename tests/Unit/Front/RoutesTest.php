@@ -27,6 +27,31 @@ final class RoutesTest extends TestCase
         Routes::setNewsSlug(null);
     }
 
+    public function testSetNewsSlugValidatesAndCoercesInvalidValues(): void
+    {
+        try {
+            $reserved = new \ReflectionProperty(\Talea\Front\Kernel::class, 'reservedSlugs');
+            $reserved->setValue(null, null);
+
+            // Empty string is valid and must not compile the full route table
+            Routes::setNewsSlug('');
+            $this->assertSame('', Routes::newsSlug(null));
+            $this->assertNull($reserved->getValue(), 'empty news_slug does not build Kernel::reservedSlugs()');
+
+            // System or malformed slugs cannot hijack /mcp or /api
+            foreach (['/mcp', 'mcp', 'api', 'en', 'Blog', 'a/b'] as $bad) {
+                Routes::setNewsSlug($bad);
+                $this->assertSame('', Routes::newsSlug(null), 'invalid news_slug rejected: ' . $bad);
+                $this->assertSame(['/mcp', '/mcp'], Routes::internalPath('/mcp', null));
+            }
+
+            Routes::setNewsSlug('journal');
+            $this->assertSame('journal', Routes::newsSlug(null));
+        } finally {
+            Routes::setNewsSlug(null);
+        }
+    }
+
     public function testNormalizeLink(): void
     {
         $origin = 'https://example.com';

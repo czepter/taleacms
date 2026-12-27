@@ -6,6 +6,7 @@ namespace Talea\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\CoversClass;
 use Talea\Core\Backup;
+use Talea\Core\Db;
 use Talea\Core\MediaStaging;
 use Talea\Core\AgentJournal;
 use Talea\Core\App;
@@ -350,5 +351,56 @@ final class MultisiteTest extends DatabaseTestCase
     {
         $this->expectException(\InvalidArgumentException::class);
         Sites::emptyContent($this->db(), true);
+    }
+
+    public function testRouteHostReusesDbConnectionWithIdenticalState(): void
+    {
+        $db = $this->db();
+        $db->pdo()->rollBack(); // App::routeHost() opens its own connection and must see the registered domains
+        $now = date('Y-m-d H:i:s');
+        $savedServer = $_SERVER;
+        $savedGet = $_GET;
+        $db->update('sites', ['ready_at' => $now, 'status' => 'live'], ['prefix' => 'tl2_']);
+        $db->insert('site_domains', ['site_id' => 1, 'host' => 'route-one.example', 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => $now]);
+        $db->insert('site_domains', ['site_id' => 2, 'host' => 'route-two.example', 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => $now]);
+
+        try {
+            $routeHost = new \ReflectionMethod(App::class, 'routeHost');
+            $baseConfig = $this->dbConfig();
+            foreach (['route-one.example' => ['tl_', 'tl_'], 'route-two.example' => ['tl_', 'tl2_']] as $host => [$expectedOwner, $expectedSite]) {
+                $_SERVER = ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/', 'HTTP_HOST' => $host, 'SCRIPT_NAME' => '/index.php'];
+                $_GET = [];
+
+                [$site, $routedDb] = $routeHost->invoke(null, ['db' => $baseConfig]);
+                $this->assertInstanceOf(Db::class, $routedDb);
+
+                $config = ['db' => $baseConfig];
+                if ($site['owner_prefix'] !== ($config['db']['prefix'] ?? 'tl_')) {
+                    $config['db']['owner_prefix'] = $site['owner_prefix'];
+                }
+                if ($site['prefix'] !== ($config['db']['prefix'] ?? 'tl_')) {
+                    $config['db']['site_prefix'] = $site['prefix'];
+                }
+
+                $siteDb = $routedDb->forOwner($site['owner_prefix'])->forSite($site['prefix']);
+                $app = new App($config, Request::fromGlobals(), $site, $siteDb);
+                $fresh = Db::fromConfig($config['db']);
+
+                $this->assertSame($routedDb->pdo(), $app->db()->pdo(), 'reuses the routed PDO connection instead of opening a second one');
+                $this->assertSame($expectedOwner, $app->db()->ownerPrefix);
+                $this->assertSame($expectedSite, $app->db()->prefix);
+                $this->assertSame($fresh->ownerPrefix, $app->db()->ownerPrefix);
+                $this->assertSame($fresh->prefix, $app->db()->prefix);
+                $this->assertSame($fresh->installPrefix, $app->db()->installPrefix);
+                $this->assertEquals($fresh->config(), $app->db()->config());
+                $this->assertSame(0, $app->db()->queryCount);
+            }
+        } finally {
+            $_SERVER = $savedServer;
+            $_GET = $savedGet;
+            $db->delete('site_domains', ['host' => 'route-one.example']);
+            $db->delete('site_domains', ['host' => 'route-two.example']);
+            $db->update('sites', ['ready_at' => null, 'status' => 'paused'], ['prefix' => 'tl2_']);
+        }
     }
 }

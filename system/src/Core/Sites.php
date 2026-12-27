@@ -56,9 +56,11 @@ final class Sites
      */
     public static function resolve(Db $db, string $host): ?array
     {
-        $owners = Owners::enabled() ? Owners::readyPrefixes($db) : [$db->ownerPrefix];
-        $statuses = Owners::enabled() ? array_column(Owners::all($db), 'status', 'prefix') : [];
-        $publicIds = Owners::enabled() ? array_column(Owners::all($db), 'public_id', 'prefix') : [];
+        $multiOwner = Owners::enabled();
+        $allOwners = $multiOwner ? Owners::all($db) : [];
+        $owners = $multiOwner ? array_map('strval', array_column(array_filter($allOwners, fn (array $o): bool => $o['ready_at'] !== null), 'prefix')) : [$db->ownerPrefix];
+        $statuses = array_column($allOwners, 'status', 'prefix');
+        $publicIds = array_column($allOwners, 'public_id', 'prefix');
         $selects = [];
         foreach ($owners as $i => $owner) {
             $o = $db->forOwner($owner);

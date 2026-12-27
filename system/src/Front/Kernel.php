@@ -59,14 +59,15 @@ final class Kernel
         Language::setSite($app->settings(), $language);
         // system URLs in the version's language (/news ↔ /news): the internal form is used from here on, a foreign form
         // redirects
+        \Talea\Core\Routes::setNewsSlug($app->settings()->get('news_slug'));
         [$internal, $canonicalUrl] = \Talea\Core\Routes::internalPath($app->request->path(), $app->db());
         if ($canonicalUrl !== $app->request->path() && !$app->request->isPost()) {
             $query = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_QUERY);
             $this->redirect = Response::redirect($app->url(ltrim($internal, '/')) . ($query !== '' ? '?' . $query : ''), 301);
         }
         // an old address with a stored redirect (import, slug change) goes to its target in one step, not through the slash form first;
-        // only the indexed exact lookup runs on every request, the other match types wait for the 404 (notFound())
-        if ($this->redirect === null && $this->redirectRule($internal, true) === null && ($slash = $this->slashRedirect($internal)) !== null) {
+        // check the slash form first so canonical addresses never query {redirects} here, while the other match types wait for the 404 (notFound())
+        if ($this->redirect === null && ($slash = $this->slashRedirect($internal)) !== null && $this->redirectRule($internal, true) === null) {
             $this->redirect = Response::redirect($slash, 301);
         }
         // /page.html is the same page as /page (url_slash = html)
