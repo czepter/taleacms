@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Talea\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use Talea\Admin\Modules\Media;
 use Talea\Core\AgentJournal;
 use Talea\Core\App;
+use Talea\Core\Db;
 use Talea\Core\MediaHygiene;
 use Talea\Core\MediaStaging;
 use Talea\Core\MediaUsage;
 use Talea\Core\Request;
+use Talea\Core\Uuid;
 use Talea\Tests\Support\DatabaseTestCase;
 
 /** Media has no trash: a file any stored content names is in use (Core\MediaUsage), so the clean-up never proposes it. */
@@ -367,5 +370,63 @@ final class MediaUsageTest extends DatabaseTestCase
                 @unlink(TALEA_ROOT . '/' . MediaStaging::FOLDER . '/' . $file['path']);
             }
         }
+    }
+
+    public function testRecordUsageBatchesLookupsAndSafelyIgnoresStaleIds(): void
+    {
+        $db = $this->db();
+        $news = $this->news('Gallery Story');
+        $byUuid = [];
+        $byPath = [];
+        $byThumb = [];
+        $htmlParts = [];
+        for ($i = 1; $i <= 10; $i++) {
+            $f = $this->file('rec-uuid-' . $i);
+            $byUuid[] = $f['id'];
+            $uuid = (string) $db->value('SELECT public_id FROM {media} WHERE media_id = ?', [$f['id']]);
+            $htmlParts[] = '<img data-id="' . $uuid . '" src="https://cdn.example.test/ext-' . $i . '.jpg">';
+        }
+        for ($i = 1; $i <= 10; $i++) {
+            $f = $this->file('rec-path-' . $i);
+            $byPath[] = $f['id'];
+            $htmlParts[] = '<img src="/' . $f['path'] . '">';
+        }
+        $thumbId = $db->insert('media', [
+            'image_path' => 'media/2026/10/rec-gif.gif',
+            'thumb_path' => 'media/2026/10/rec-gif-thumb.png',
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+        $byThumb[] = $thumbId;
+        $htmlParts[] = '<img src="/media/2026/10/rec-gif-thumb.png">';
+
+        // Also reference a valid legacy numeric data-id, a deleted/stale numeric data-id, and a missing UUID (FK safe)
+        $legacy = $this->file('rec-legacy');
+        $deleted = $this->file('rec-deleted');
+        $db->delete('media', ['media_id' => $deleted['id']]);
+        $missingUuid = Uuid::v4();
+        $htmlParts[] = '<img data-id="' . $legacy['id'] . '"><img data-id="' . $deleted['id'] . '"><img data-id="999999"><img data-id="' . $missingUuid . '">';
+
+        (new \ReflectionProperty(Db::class, 'publicIds'))->setValue($db, []);
+        (new \ReflectionProperty(Db::class, 'internalIds'))->setValue($db, []);
+        $db->queryCount = 0;
+        Media::recordUsage($db, $news, ...$htmlParts);
+        $queries = $db->queryCount;
+
+        // 1 preloadInternalIds + 1 internalId miss for $missingUuid + 1 batched path lookup + 1 delete + 1 insertIgnoreSelect = 5 queries
+        $this->assertLessThanOrEqual(5, $queries, 'Media::recordUsage must stay O(1) queries for 20+ images');
+
+        // Without missing UUID, strictly 4 queries (preloadInternalIds + path lookup + delete + insertIgnoreSelect)
+        (new \ReflectionProperty(Db::class, 'publicIds'))->setValue($db, []);
+        (new \ReflectionProperty(Db::class, 'internalIds'))->setValue($db, []);
+        $validOnly = array_slice($htmlParts, 0, -1);
+        $validOnly[] = '<img data-id="' . $legacy['id'] . '"><img data-id="' . $deleted['id'] . '"><img data-id="999999">';
+        $db->queryCount = 0;
+        Media::recordUsage($db, $news, ...$validOnly);
+        $this->assertSame(4, $db->queryCount, 'Media::recordUsage with 20+ images and stale numeric IDs runs in 4 queries');
+
+        $expected = [...$byUuid, ...$byPath, ...$byThumb, $legacy['id']];
+        sort($expected);
+        $actual = array_map(intval(...), array_column($db->all('SELECT media_id FROM {media_usage} WHERE news_id = ? ORDER BY media_id', [$news]), 'media_id'));
+        $this->assertSame($expected, $actual);
     }
 }

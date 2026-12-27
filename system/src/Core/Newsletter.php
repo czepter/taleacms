@@ -286,14 +286,16 @@ final class Newsletter
             return count($emails); // somebody else is queueing them
         }
         try {
-            foreach ($emails as $email) {
-                $db->run("DELETE FROM {subscription_queue} WHERE email = ? AND action IN ('add', 'remove') AND NOT (action = 'add' AND " . self::CLAIMED . ')', [$email]);
-                // in one statement: a run may have finished this address since the list was read
+            foreach (array_chunk($emails, 500) as $chunk) {
+                $in = Db::placeholders(count($chunk));
+                $db->run("DELETE FROM {subscription_queue} WHERE email IN ({$in}) AND action IN ('add', 'remove') AND NOT (action = 'add' AND " . self::CLAIMED . ')', $chunk);
+                // in one statement: a run may have finished an address since the list was read
                 $queued = $db->run("INSERT INTO {subscription_queue} (email, action, attempts, next_attempt_at, created_at)
-                    SELECT email, 'add', 0, NOW(), NOW() FROM {subscribers} WHERE email = ? AND status = 1 AND sync <> 'ok'
-                    AND NOT EXISTS (SELECT 1 FROM {subscription_queue} q WHERE q.email = ? AND q.action IN ('add', 'remove'))", [$email, $email])->rowCount();
+                    SELECT s.email, 'add', 0, NOW(), NOW() FROM {subscribers} s WHERE s.email IN ({$in}) AND s.status = 1 AND s.sync <> 'ok'
+                    AND NOT EXISTS (SELECT 1 FROM {subscription_queue} q WHERE q.email = s.email AND q.action IN ('add', 'remove'))", $chunk)->rowCount();
                 if ($queued > 0) {
-                    $db->run("UPDATE {subscribers} SET sync = 'pending', sync_error = '' WHERE email = ?", [$email]);
+                    $db->run("UPDATE {subscribers} AS s SET sync = 'pending', sync_error = '' WHERE s.email IN ({$in}) AND s.status = 1 AND s.sync <> 'ok'
+                        AND EXISTS (SELECT 1 FROM {subscription_queue} q WHERE q.email = s.email AND q.action = 'add')", $chunk);
                 }
             }
         } finally {

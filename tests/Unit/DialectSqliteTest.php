@@ -51,7 +51,10 @@ final class DialectSqliteTest extends TestCase
         );
         $this->assertSame('INSERT INTO {t} ("a") VALUES (?) ON CONFLICT ("a") DO NOTHING', $this->d->upsert('t', ['a'], ['a'], []));
         $this->assertSame('INSERT INTO {t} ("a", "b") VALUES (?, ?) ON CONFLICT DO NOTHING', $this->d->insertIgnore('t', ['a', 'b']));
+        $this->assertSame('INSERT INTO {t} ("a", "b") VALUES (?, ?), (?, ?), (?, ?) ON CONFLICT DO NOTHING', $this->d->insertIgnore('t', ['a', 'b'], 3));
         $this->assertSame('INSERT OR IGNORE INTO {t} ("a") SELECT 1', $this->d->insertIgnoreSelect('t', ['a'], 'SELECT 1'));
+        $this->expectException(\InvalidArgumentException::class);
+        $this->d->insertIgnore('t', ['a', 'b'], 0);
     }
 
     public function testRewriteSpellsMysqlTimeArithmeticTheSqliteWay(): void
