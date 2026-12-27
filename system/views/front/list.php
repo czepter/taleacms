@@ -27,7 +27,7 @@
 <?php foreach ($news as $n): $address = $url('news/' . $n['slug']); ?>
 	<article class="news-card">
 <?php if ($n['image'] !== ''): ?>
-		<a class="news-card-image" href="<?= e($address) ?>" tabindex="-1" aria-hidden="true"><img src="<?= e($n['image']) ?>"<?= ($n['obrazek_srcset'] ?? '') !== '' ? ' srcset="' . e($n['obrazek_srcset']) . '" sizes="auto, (max-width: 700px) 100vw, 400px"' : '' ?> alt="" loading="lazy"></a>
+		<a class="news-card-image" href="<?= e($address) ?>" tabindex="-1" aria-hidden="true"><img src="<?= e($n['image']) ?>"<?= ($n['image_srcset'] ?? '') !== '' ? ' srcset="' . e($n['image_srcset']) . '" sizes="auto, (max-width: 700px) 100vw, 400px"' : '' ?> alt="" loading="lazy"></a>
 <?php endif ?>
 		<p class="news-info"><time datetime="<?= e(date('c', strtotime($n['published_at']))) ?>"><?= e(format_date($n['published_at'])) ?></time> · <a href="<?= e($url('news/category/' . $n['category_slug'])) ?>"><?= e($n['category_name']) ?></a></p>
 		<h2><a href="<?= e($address) ?>"><?= e($n['title']) ?></a></h2>

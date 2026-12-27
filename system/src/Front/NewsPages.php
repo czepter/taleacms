@@ -195,7 +195,7 @@ final class NewsPages
     {
         $xml = Cache::text($this->app, 'rss|' . Language::siteColumn(), fn (): string => $this->frame->view->render('rss', [
             'web' => $this->app->settings(),
-            'news' => $this->news->listPublished(1, 20)[0],
+            'news' => $this->news->listPublished(1, 20, withSrcset: false)[0],
             'url' => $this->app->request->origin() . $this->app->url(''),
         ]));
 
