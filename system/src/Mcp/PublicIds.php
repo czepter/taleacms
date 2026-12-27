@@ -150,7 +150,18 @@ final class PublicIds
     public static function in(Db $db, string $tool, array $arguments, bool $strict = true, bool &$unresolved = false): array
     {
         $unresolved = false;
-        foreach (self::IN[$tool] ?? [] as $path => $rule) {
+        $rules = self::IN[$tool] ?? [];
+        if ($rules === []) {
+            return $arguments;
+        }
+        $pending = [];
+        foreach ($rules as $path => $rule) {
+            self::collectIn($arguments, explode('.', $path), $rule, $arguments, $pending);
+        }
+        foreach ($pending as $table => $uuids) {
+            $db->preloadInternalIds($table, $uuids);
+        }
+        foreach ($rules as $path => $rule) {
             self::walk($arguments, explode('.', $path), $rule, $db, $arguments, $strict ? self::TO_NUMBER : self::TO_NUMBER_SOFT, $unresolved);
         }
 
@@ -211,6 +222,41 @@ final class PublicIds
         if (!is_array($node)) {
             return $node;
         }
+        $pending = [];
+        self::collectBuildIn($node, $pending);
+        foreach ($pending as $table => $uuids) {
+            $db->preloadInternalIds($table, $uuids);
+        }
+
+        return self::convertBuildIn($db, $node);
+    }
+
+    /** @param array<string, list<string>> $pending */
+    private static function collectBuildIn(mixed $node, array &$pending): void
+    {
+        if (!is_array($node)) {
+            return;
+        }
+        foreach ($node as $key => $value) {
+            if ($key === 'content' && is_array($value)) {
+                foreach (self::BUILD_REFS as $property => $table) {
+                    if (array_key_exists($property, $value)) {
+                        $uuid = $value[$property];
+                        if (is_string($uuid) && Uuid::valid($uuid)) {
+                            $pending[$table][] = $uuid;
+                        }
+                    }
+                }
+            }
+            self::collectBuildIn($value, $pending);
+        }
+    }
+
+    private static function convertBuildIn(Db $db, mixed $node): mixed
+    {
+        if (!is_array($node)) {
+            return $node;
+        }
         foreach ($node as $key => $value) {
             if ($key === 'content' && is_array($value)) {
                 foreach (self::BUILD_REFS as $property => $table) {
@@ -219,7 +265,7 @@ final class PublicIds
                     }
                 }
             }
-            $node[$key] = self::buildIn($db, $value);
+            $node[$key] = self::convertBuildIn($db, $value);
         }
 
         return $node;
@@ -278,6 +324,34 @@ final class PublicIds
         }
 
         return $node;
+    }
+
+    /**
+     * Collects every candidate UUID string that in() will convert so preloadInternalIds() fetches them in one batch per table.
+     *
+     * @param list<string> $segments
+     * @param string|array{0: string, 1: array<string, string>} $rule
+     * @param array<string, mixed> $arguments
+     * @param array<string, list<string>> $pending
+     */
+    private static function collectIn(mixed $node, array $segments, string|array $rule, array $arguments, array &$pending): void
+    {
+        if (!is_array($node)) {
+            return;
+        }
+        $segment = array_shift($segments);
+        $keys = $segment === '*' ? array_keys($node) : (array_key_exists($segment, $node) ? [$segment] : []);
+        foreach ($keys as $key) {
+            if ($segments === []) {
+                $value = $node[$key];
+                $table = is_string($rule) ? $rule : self::table($rule, $node, $arguments);
+                if ($table !== null && is_string($value) && Uuid::valid($value)) {
+                    $pending[$table][] = $value;
+                }
+            } else {
+                self::collectIn($node[$key], $segments, $rule, $arguments, $pending);
+            }
+        }
     }
 
     /**

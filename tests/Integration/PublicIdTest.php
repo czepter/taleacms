@@ -129,6 +129,56 @@ final class PublicIdTest extends DatabaseTestCase
         $this->assertSame($afterPreload, $db->queryCount);
     }
 
+    public function testPreloadInternalIdsChunksDoesNotNegativeCacheAndClearsOnDelete(): void
+    {
+        $db = $this->db();
+        $ids = [];
+        $uuids = [];
+        for ($i = 1; $i <= 10; $i++) {
+            $id = $db->insert('tags', ['name' => "Preload {$i}", 'slug' => "preload-{$i}", 'description' => '']);
+            $ids[] = $id;
+            $uuids[] = (string) $db->value('SELECT public_id FROM {tags} WHERE tag_id = ?', [$id]);
+        }
+
+        // Warm one UUID beforehand; add >500 valid missing UUIDs + invalid strings to verify chunking at 500
+        $firstId = $db->internalId('tags', $uuids[0]);
+        $this->assertSame($ids[0], $firstId);
+
+        $missingUuid = Uuid::v4();
+        $extraMissing = [$missingUuid];
+        for ($i = 0; $i < 509; $i++) {
+            $extraMissing[] = Uuid::v4();
+        }
+        $input = [...$uuids, $uuids[1], 'not-a-uuid', '123', 456, ...$extraMissing];
+
+        // 9 uncached existing + 510 missing = 519 unique valid uncached UUIDs -> 2 chunked queries (500 + 19)
+        $before = $db->queryCount;
+        $db->preloadInternalIds('tags', $input);
+        $this->assertSame($before + 2, $db->queryCount, '519 uncached valid UUIDs should chunk into 2 queries');
+
+        // All existing UUIDs hit memory for both internalId() and publicId() with 0 DB queries
+        $afterPreload = $db->queryCount;
+        foreach ($uuids as $idx => $uuid) {
+            $this->assertSame($ids[$idx], $db->internalId('tags', $uuid));
+            $this->assertSame($uuid, $db->publicId('tags', $ids[$idx]));
+        }
+        $this->assertSame($afterPreload, $db->queryCount);
+
+        // Missing UUID must NOT be negative-cached: inserting a row with it later must resolve cleanly
+        $insertedId = $db->insert('tags', ['public_id' => $missingUuid, 'name' => 'Later', 'slug' => 'later', 'description' => '']);
+        $this->assertSame($insertedId, $db->internalId('tags', $missingUuid), 'missing UUIDs must never be cached as 0');
+
+        // Unknown table and empty input run 0 queries
+        $beforeNoop = $db->queryCount;
+        $db->preloadInternalIds('nonexistent_table', [$missingUuid]);
+        $db->preloadInternalIds('tags', ['', 'invalid', 0]);
+        $this->assertSame($beforeNoop, $db->queryCount);
+
+        // Deleting a row clears the internalId memo cleanly
+        $db->delete('tags', ['tag_id' => $ids[1]]);
+        $this->assertSame(0, $db->internalId('tags', $uuids[1]));
+    }
+
     public function testEmptyTablesClearsInternalIdMemo(): void
     {
         $db = $this->db();

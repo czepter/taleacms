@@ -23,14 +23,29 @@ trait CollectionOrderActions
         if ($k === null) {
             return $this->back();
         }
+        $posted = self::postedOrder($_POST['order'] ?? null);
+        $this->db->preloadInternalIds('collection_items', array_keys($posted));
+        $wanted = [];
+        foreach ($posted as $uuid => $number) {
+            $itemId = $this->db->internalId('collection_items', $uuid);
+            if ($itemId > 0) {
+                $wanted[$itemId] = $number;
+            }
+        }
+        $rows = [];
+        foreach (array_chunk(array_keys($wanted), 500) as $chunk) {
+            $in = implode(',', array_fill(0, count($chunk), '?'));
+            foreach ($this->db->all("SELECT item_id, sort_order, visible, publish_at FROM {collection_items} WHERE item_id IN ({$in}) AND collection_id = ? AND deleted_at IS NULL", [...$chunk, $k['collection_id']]) as $row) {
+                $rows[(int) $row['item_id']] = $row;
+            }
+        }
         $changed = 0;
-        foreach (self::postedOrder($_POST['order'] ?? null) as $uuid => $number) {
-            $p = $this->db->one('SELECT item_id, sort_order, visible, publish_at FROM {collection_items} WHERE item_id = ? AND collection_id = ? AND deleted_at IS NULL',
-                [$this->db->internalId('collection_items', $uuid), $k['collection_id']]);
+        foreach ($wanted as $itemId => $number) {
+            $p = $rows[$itemId] ?? null;
             if ($p === null || (int) $p['sort_order'] === $number || self::publishedRefusal($this->app->auth(), $p) !== null) {
                 continue;
             }
-            $this->db->update('collection_items', ['sort_order' => $number], ['item_id' => (int) $p['item_id']]);
+            $this->db->update('collection_items', ['sort_order' => $number], ['item_id' => $itemId]);
             $changed++;
         }
         // back to the list as it was filtered
