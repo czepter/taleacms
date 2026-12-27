@@ -303,4 +303,80 @@ final class McpPerformanceTest extends DatabaseTestCase
         }
         $this->assertLessThanOrEqual(10, $db->queryCount, 'list_short_links should batch target resolution and public_id lookups');
     }
+
+    public function testPublicIdsInAndBuildInBatchLookupsAndPreserveErrors(): void
+    {
+        $db = $this->db();
+        $now = date('Y-m-d H:i:s');
+        $mediaIds = [];
+        $mediaUuids = [];
+        for ($i = 1; $i <= 50; $i++) {
+            $id = $db->insert('media', [
+                'name' => "File {$i}",
+                'image_path' => "media/2026/10/mcp-in-{$i}.jpg",
+                'thumb_path' => "media/2026/10/mcp-in-{$i}-thumb.jpg",
+                'created_at' => $now,
+            ]);
+            $mediaIds[] = $id;
+            $mediaUuids[] = (string) $db->value('SELECT public_id FROM {media} WHERE media_id = ?', [$id]);
+        }
+
+        // 50 UUIDs in PublicIds::in() must resolve in 1 query
+        $this->resetIdMemos($db);
+        $db->queryCount = 0;
+        $unresolved = false;
+        $resolved = PublicIds::in($db, 'move_media', ['ids' => $mediaUuids], true, $unresolved);
+        $this->assertFalse($unresolved);
+        $this->assertSame($mediaIds, $resolved['ids']);
+        $this->assertSame(1, $db->queryCount, 'PublicIds::in() with 50 UUIDs must issue 1 DB query');
+
+        // Soft mode marks unresolved without throwing
+        $missingUuid = Uuid::v4();
+        $this->resetIdMemos($db);
+        $soft = PublicIds::in($db, 'move_media', ['ids' => [$mediaUuids[0], $missingUuid]], false, $unresolved);
+        $this->assertTrue($unresolved);
+        $this->assertSame($mediaIds[0], $soft['ids'][0]);
+        $this->assertSame($missingUuid, $soft['ids'][1]);
+
+        // Strict mode preserves the exact error message on invalid and missing UUIDs
+        try {
+            PublicIds::in($db, 'get_page', ['id' => 'not-a-uuid']);
+            $this->fail('Expected InvalidArgumentException for malformed UUID');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('The id given as “id” is not valid: rows are named by their public id (UUID), exactly as the list and get tools return it.', $e->getMessage());
+        }
+        try {
+            PublicIds::in($db, 'get_page', ['id' => $missingUuid]);
+            $this->fail('Expected InvalidArgumentException for unknown UUID');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('The id given as “id” is not valid: rows are named by their public id (UUID), exactly as the list and get tools return it.', $e->getMessage());
+        }
+
+        // PublicIds::buildIn() batches component and booking_service lookups to 1 query per table
+        $compIds = [];
+        $compUuids = [];
+        $serviceIds = [];
+        $serviceUuids = [];
+        for ($i = 1; $i <= 10; $i++) {
+            $cid = $db->insert('components', ['name' => "Comp {$i}", 'properties' => '[]', 'updated_at' => $now]);
+            $compIds[] = $cid;
+            $compUuids[] = (string) $db->value('SELECT public_id FROM {components} WHERE component_id = ?', [$cid]);
+            $sid = $db->insert('booking_services', ['name' => "Service {$i}", 'duration_min' => 30]);
+            $serviceIds[] = $sid;
+            $serviceUuids[] = (string) $db->value('SELECT public_id FROM {booking_services} WHERE id = ?', [$sid]);
+        }
+        $children = [];
+        foreach ($compUuids as $idx => $cuuid) {
+            $children[] = ['type' => 'component', 'content' => ['component' => $cuuid]];
+            $children[] = ['type' => 'booking', 'content' => ['service' => $serviceUuids[$idx]]];
+        }
+        $this->resetIdMemos($db);
+        $db->queryCount = 0;
+        $converted = PublicIds::buildIn($db, ['v' => 1, 'children' => $children]);
+        $this->assertSame(2, $db->queryCount, 'PublicIds::buildIn() should issue 1 query per referenced table');
+        foreach ($compIds as $idx => $cid) {
+            $this->assertSame($cid, $converted['children'][$idx * 2]['content']['component']);
+            $this->assertSame($serviceIds[$idx], $converted['children'][$idx * 2 + 1]['content']['service']);
+        }
+    }
 }

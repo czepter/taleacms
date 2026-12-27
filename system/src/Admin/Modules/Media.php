@@ -319,17 +319,21 @@ final class Media extends Module
     {
         $all = implode(' ', $html);
         // the editor puts the public id of the image there; the number is what older texts carry
-        $ids = array_map(fn (string $id): int => ctype_digit($id) ? (int) $id : $db->internalId('media', $id), MediaUsage::dataIds($all));
+        $dataIds = MediaUsage::dataIds($all);
+        $db->preloadInternalIds('media', $dataIds);
+        $ids = array_map(fn (string $id): int => ctype_digit($id) ? (int) $id : $db->internalId('media', $id), $dataIds);
         preg_match_all('#media/' . \Talea\Core\MediaFolder::OWNER . '\d{4}/\d{2}/[A-Za-z0-9._-]+\.[a-z0-9]{2,5}#', $all, $paths); // images and attachments (PDF, documents…)
-        foreach (array_unique($paths[0]) as $path) {
-            $ido = $db->value('SELECT media_id FROM {media} WHERE image_path = ? OR thumb_path = ?', [$path, $path]);
-            if ($ido !== null) {
-                $ids[] = (int) $ido;
+        $uniquePaths = array_values(array_unique($paths[0]));
+        foreach (array_chunk($uniquePaths, 400) as $chunk) {
+            $in = \Talea\Core\Db::placeholders(count($chunk));
+            foreach ($db->all('SELECT media_id FROM {media} WHERE image_path IN (' . $in . ') OR thumb_path IN (' . $in . ')', [...$chunk, ...$chunk]) as $row) {
+                $ids[] = (int) $row['media_id'];
             }
         }
         $db->delete('media_usage', ['news_id' => $idc]);
-        foreach (array_unique($ids) as $ido) {
-            $db->insertIgnoreSelect('media_usage', ['media_id', 'news_id'], 'SELECT media_id, ? FROM {media} WHERE media_id = ?', [$idc, $ido]);
+        $uniqueIds = array_values(array_unique(array_filter($ids, static fn (int $id): bool => $id > 0)));
+        foreach (array_chunk($uniqueIds, 500) as $chunk) {
+            $db->insertIgnoreSelect('media_usage', ['media_id', 'news_id'], 'SELECT media_id, ? FROM {media} WHERE media_id IN (' . \Talea\Core\Db::placeholders(count($chunk)) . ')', [$idc, ...$chunk]);
         }
     }
 
@@ -543,11 +547,32 @@ final class Media extends Module
         if (!$this->request->isPost()) {
             return $this->back('', 'cleanup');
         }
-        $saved = 0;
+        $alts = [];
         foreach (is_array($_POST['alt'] ?? null) ? $_POST['alt'] : [] as $uuid => $alt) {
+            $text = mb_substr(trim((string) $alt), 0, 150);
+            if ($text !== '') {
+                $alts[(string) $uuid] = $text;
+            }
+        }
+        $this->db->preloadInternalIds('media', array_keys($alts));
+        $resolved = [];
+        foreach ($alts as $uuid => $text) {
             $ido = $this->db->internalId('media', $uuid);
-            $alt = mb_substr(trim((string) $alt), 0, 150);
-            if ($alt === '' || !$this->canEdit($ido)) {
+            if ($ido > 0) {
+                $resolved[$ido] = $text;
+            }
+        }
+        $isAdmin = $this->app->auth()->isAdmin();
+        $owners = [];
+        if (!$isAdmin && $resolved !== []) {
+            foreach ($this->db->allIn('SELECT media_id, owner_id FROM {media} WHERE media_id IN (:in)', array_keys($resolved)) as $row) {
+                $owners[(int) $row['media_id']] = (int) $row['owner_id'];
+            }
+        }
+        $userId = $this->app->auth()->id();
+        $saved = 0;
+        foreach ($resolved as $ido => $alt) {
+            if (!$isAdmin && ($owners[$ido] ?? 0) !== $userId) {
                 continue;
             }
             $saved += $this->db->update('media', ['name' => $alt], ['media_id' => $ido, 'name' => '']);

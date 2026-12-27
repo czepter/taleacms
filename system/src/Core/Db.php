@@ -545,8 +545,7 @@ final class Db
         }
         $quotedPk = $this->dialect()->quote($pk);
         foreach (array_chunk(array_values($missing), 500) as $chunk) {
-            $placeholders = implode(',', array_fill(0, count($chunk), '?'));
-            $rows = $this->all('SELECT ' . $quotedPk . ' AS id, public_id FROM {' . $table . '} WHERE ' . $quotedPk . ' IN (' . $placeholders . ')', $chunk);
+            $rows = $this->all('SELECT ' . $quotedPk . ' AS id, public_id FROM {' . $table . '} WHERE ' . $quotedPk . ' IN (' . self::placeholders(count($chunk)) . ')', $chunk);
             foreach ($rows as $row) {
                 $rowId = (int) $row['id'];
                 $uuid = (string) $row['public_id'];
@@ -559,6 +558,68 @@ final class Db
                 $this->publicIds[$table][$id] ??= '';
             }
         }
+    }
+
+    /**
+     * Loads internal integer keys for the given public ids (UUID v4) into the in-memory memo in chunks of at most 500, skipping any already cached.
+     * Missing UUIDs are never cached so later inserts or lookups cannot hit a stale 0.
+     *
+     * @param array<mixed> $uuids
+     */
+    public function preloadInternalIds(string $table, array $uuids): void
+    {
+        $pk = self::PRIMARY_KEYS[$table] ?? null;
+        if ($pk === null) {
+            return;
+        }
+        $missing = [];
+        foreach ($uuids as $uuid) {
+            if (is_string($uuid) && Uuid::valid($uuid) && !isset($this->internalIds[$table][$uuid])) {
+                $missing[$uuid] = $uuid;
+            }
+        }
+        if ($missing === []) {
+            return;
+        }
+        $quotedPk = $this->dialect()->quote($pk);
+        foreach (array_chunk(array_values($missing), 500) as $chunk) {
+            $rows = $this->all('SELECT ' . $quotedPk . ' AS id, public_id FROM {' . $table . '} WHERE public_id IN (' . self::placeholders(count($chunk)) . ')', $chunk);
+            foreach ($rows as $row) {
+                $rowId = (int) $row['id'];
+                $uuid = (string) $row['public_id'];
+                if ($rowId > 0 && $uuid !== '') {
+                    $this->internalIds[$table][$uuid] = $rowId;
+                    $this->publicIds[$table][$rowId] = $uuid;
+                }
+            }
+        }
+    }
+
+    /** Comma-separated positional SQL placeholders (`?,?,?`) for an IN (...) list of $count bound values. */
+    public static function placeholders(int $count): string
+    {
+        return implode(',', array_fill(0, max(0, $count), '?'));
+    }
+
+    /**
+     * Runs a SELECT containing `(:in)` in chunks of at most $chunkSize bound values and returns all matching rows.
+     *
+     * @param list<scalar> $values
+     * @param list<scalar|null> $tailParams parameters bound after the `(:in)` values
+     * @return list<array<string, mixed>>
+     */
+    public function allIn(string $sql, array $values, array $tailParams = [], int $chunkSize = 500): array
+    {
+        if ($values === []) {
+            return [];
+        }
+        $rows = [];
+        foreach (array_chunk($values, max(1, $chunkSize)) as $chunk) {
+            $chunkSql = str_replace('(:in)', '(' . self::placeholders(count($chunk)) . ')', $sql);
+            array_push($rows, ...$this->all($chunkSql, [...$chunk, ...$tailParams]));
+        }
+
+        return $rows;
     }
 
     /**
