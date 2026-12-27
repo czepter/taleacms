@@ -89,6 +89,31 @@ final class MigratorTest extends DatabaseTestCase
         $this->assertSame(1, (int) $db->value('SELECT COUNT(*) FROM {users} WHERE ' . $db->dialect()->likeInsensitive('username'), ['ZO%']), 'LIKE too');
     }
 
+    public function testOperationalIndexesExist(): void
+    {
+        $expected = [
+            'enquiries' => ['ix_enquiries_deleted_at_created_at', 'ix_enquiries_status_deleted_at_category'],
+            'change_log' => ['ix_change_log_module_action_created_at'],
+            'subscribers' => ['ix_subscribers_status_created_at'],
+            'mail' => ['ix_mail_created_at'],
+            'webhook_deliveries' => ['ix_webhook_deliveries_created'],
+            'events' => ['ix_events_type_created_at'],
+            'ip_checks' => ['ix_ip_checks_type_ip_checked_at', 'ix_ip_checks_checked_at'],
+        ];
+
+        foreach ($expected as $table => $indexes) {
+            $realTable = self::PREFIX . $table;
+            $actual = match (true) {
+                $this->isSqlite() => array_column($this->db()->all("SELECT name AS n FROM sqlite_master WHERE type = 'index' AND tbl_name = ?", [$realTable]), 'n'),
+                $this->isPostgres() => array_column($this->db()->all('SELECT indexname AS n FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ?', [$realTable]), 'n'),
+                default => array_column($this->db()->all('SELECT DISTINCT index_name AS n FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ?', [$realTable]), 'n'),
+            };
+            foreach ($indexes as $index) {
+                $this->assertContains($index, $actual, "{$realTable} should have index {$index}");
+            }
+        }
+    }
+
     public function testATestsChangesAreRolledBack(): void
     {
         $this->assertSame(0, (int) $this->db()->value('SELECT COUNT(*) FROM {users}'));
