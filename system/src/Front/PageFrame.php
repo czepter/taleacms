@@ -190,8 +190,7 @@ final class PageFrame
         if (!$private) {
             $html = \Talea\Extension\Registry::applyFilter('page.html', $html); // add-ons (3.0), before the page is cached
         }
-        // elements with a display condition (date, sign-in) are assembled anew every time – the cache would show them as they
-        // were at the moment of saving
+        // pages marked withoutCache (sign-in or URL-parameter conditions, live availability, previews) are assembled anew every time
         $etag = null;
         if ($status === 200 && empty($meta['noindex']) && $this->app->request->get('preview') === '' && !($this->context?->withoutCache ?? false)) {
             $etag = Cache::save($this->app, $html, $newsItem === null ? null : (int) $newsItem['news_id'], $this->paged);
@@ -355,7 +354,7 @@ final class PageFrame
                 continue;
             }
             if ($p['rules']['from'] !== '' || $p['rules']['to'] !== '') {
-                $k->withoutCache = true; // a popup with a date range must not stay in the page cache after it ends
+                Cache::limitUntilTomorrow(); // a popup with a date range must not stay in the page cache past midnight
             }
             $k->source = 'popup:' . ($p['public_id'] ?? $db->publicId('popups', (int) $p['popup_id']));
             // signed-in users (administrators, editors) view the popups, but are not counted in the counters

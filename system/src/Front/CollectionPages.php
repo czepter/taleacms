@@ -82,7 +82,7 @@ final class CollectionPages
         $this->frame->collectionItem = $item !== null ? [(int) $collection['collection_id'], (string) $collection['slug'], (string) $item['slug']] : null;
         $k = $this->frame->context();
         if (\Talea\Core\Notices::isBoard($collection)) {
-            $k->withoutCache = true; // {{notice_status}} changes with the day, not with an edit (2.11)
+            Cache::limitUntilTomorrow(); // {{notice_status}} changes with the day, not with an edit (2.11)
         }
         $k->item = $item !== null ? \Talea\Builder\Collections::values($collection, $item, $this->app->url(...), $this->app->db()) + \Talea\Core\Documents::values($this->app, $collection, $item) : \Talea\Builder\Collections::sample($collection);
         if (isset($k->item['_registration'])) {
