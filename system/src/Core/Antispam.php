@@ -161,7 +161,7 @@ final class Antispam
     {
         $this->db->insert('ip_checks', ['ip' => self::hash($ip), 'type' => $type, 'target' => $target, 'checked_at' => date('Y-m-d H:i:s')]);
         if (random_int(1, 50) === 1) {
-            $this->db->run("DELETE FROM {ip_checks} WHERE checked_at < NOW() - INTERVAL 40 DAY");
+            $this->db->run("DELETE FROM {ip_checks} WHERE checked_at < NOW() - INTERVAL 1 DAY");
         }
     }
 
@@ -341,23 +341,32 @@ final class Antispam
         fclose($handle);
     }
 
-    /** The clean-up job: counter files older than two hours. */
+    /** The clean-up job: counter files older than their retention (120 seconds for 10-second view-* counters, two hours for the rest). */
     public static function cleanUpCounters(): void
     {
+        $now = time();
         $root = TALEA_ROOT . '/storage/cache/limits';
         foreach (glob($root . '/*') ?: [] as $file) {
             if (is_dir($file)) {
                 if (MediaFolder::isOwnerDir(basename($file))) { // a further owner's counters
                     foreach (glob($file . '/*') ?: [] as $inner) {
-                        if (is_file($inner) && filemtime($inner) < time() - 7200) {
+                        if (is_file($inner) && self::counterExpired($inner, $now)) {
                             @unlink($inner);
                         }
                     }
                 }
-            } elseif (filemtime($file) < time() - 7200) {
+            } elseif (self::counterExpired($file, $now)) {
                 @unlink($file);
             }
         }
+    }
+
+    private static function counterExpired(string $file, int $now): bool
+    {
+        $ttl = str_starts_with(basename($file), 'view-') ? 120 : 7200;
+        $mtime = @filemtime($file);
+
+        return $mtime !== false && $mtime < $now - $ttl;
     }
 
     /**

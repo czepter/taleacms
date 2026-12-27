@@ -61,7 +61,6 @@ final class Notifications
         $s = $app->settings();
         $now = time();
         $done = $s->int('data_cleanup');
-        $started = $s->int('data_cleanup_started');
         if (self::cleanupWaiting($s)) {
             return [];
         }

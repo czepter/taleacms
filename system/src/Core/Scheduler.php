@@ -35,7 +35,7 @@ final class Scheduler
         // #161: the previous month's report is stored once the month has turned – before the clean-up deletes its oldest sources,
         // and before the monthly e-mail, which is written from it
         'report_archive' => [3600, 'any', 'Monthly report archive: the previous month stored, 24 months kept'],
-        'cleanup' => [0, 'any', 'Deleting old personal data and events'],
+        'cleanup' => [900, 'any', 'Deleting old personal data and events'],
         'trash' => [86400, 'any', 'Emptying the trash: what was deleted more than 30 days ago'],
         'alerts' => [300, 'any', 'Alert e-mails'],
         'security' => [86400, 'any', 'Suspending unused accounts and connections, encrypting stored secrets'],
@@ -122,16 +122,24 @@ final class Scheduler
                 return 'ok';
             },
             'redirects' => fn (App $app): string => RedirectMatcher::run($app),
-            'cleanup' => function (App $app, string $source): string {
-                // a step that fails does not keep the others from running; from cron the personal data are looked at on every run, on visits once a day
+            'cleanup' => function (App $app): string {
+                // a step that fails does not keep the others from running; counters run every 15 minutes, personal data and logs once a day
                 $failed = Notifications::runEach([
-                    'events' => fn () => Events::prune($app->db()),
-                    'search statistics' => fn () => SearchStats::prune($app->db()), // what visitors searched for, 400 days
                     'counters' => fn () => Antispam::cleanUpCounters(),
                 ]);
-                $waiting = Notifications::cleanupWaiting($app->settings());
-                if (!$waiting) {
-                    $failed = [...Notifications::purgePersonalData($app, $source === 'cron'), ...$failed];
+                $s = $app->settings();
+                $waiting = Notifications::cleanupWaiting($s);
+                if (!$waiting && time() - $s->int('data_cleanup') >= 86400) {
+                    $failed = [
+                        ...Notifications::purgePersonalData($app, false),
+                        ...Notifications::runEach([
+                            'events' => fn () => Events::prune($app->db()),
+                            'search statistics' => fn () => SearchStats::prune($app->db()), // what visitors searched for, 400 days
+                            'webhooks' => fn () => Webhook::prune($app->db()), // delivery payloads may carry enquiry data, 30 days
+                            'connectors' => fn () => Connectors::prune($app->db()), // queued payloads may carry personal data, 30 days
+                        ]),
+                        ...$failed,
+                    ];
                 }
                 if ($failed !== []) {
                     throw new \RuntimeException('Clean-up failed: ' . implode(', ', $failed)); // recorded as a failure of the job; the personal data are tried again after about an hour
@@ -248,12 +256,24 @@ final class Scheduler
         return $source !== 'visit' || Notifications::detached();
     }
 
-    /** Jobs of a role the site may not have: the heartbeat only on a site paired with a console, the uptime checks only on a console (2.9). */
+    /** Jobs of a role or feature the site does not have: disabled features stay off the schedule and out of System status. */
     public static function applies(string $name, Settings $s): bool
     {
         return match ($name) {
             'heartbeat' => \Talea\Fleet\Link::isPaired($s),
             'fleet_uptime', 'fleet_expiry' => Extensions::isEnabled($s, 'fleet'),
+            'media_sync' => RemoteBackup::isOn($s) && $s->bool('backup_media'),
+            'links' => $s->bool('link_check') && function_exists('curl_init'),
+            'alerts' => $s->bool('alerts_enabled') && !Demo::active(),
+            'triage' => Extensions::isEnabled($s, 'enquiries') && Extensions::isEnabled($s, 'assistant') && $s->bool('triage_assistant') && $s->get('ai_key') !== '',
+            'monthly_report' => $s->bool('report_monthly') && !Demo::active(),
+            'booking_reminders' => Booking::isOn($s),
+            'registration_reminders' => Extensions::isEnabled($s, 'enquiries'),
+            'agent_runs' => Extensions::isEnabled($s, 'claude'),
+            'sites_cleanup' => Sites::enabled(),
+            'page_cache' => $s->bool('page_cache'),
+            'newsletter_sync' => Newsletter::isEnabled($s) || $s->get('newsletter_previous') !== '',
+            'import_recheck' => ($state = ImportRecheck::state($s)) !== null && !$state['done'],
             default => true,
         };
     }

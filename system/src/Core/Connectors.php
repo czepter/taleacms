@@ -438,11 +438,13 @@ final class Connectors
                 }
             }
         }
-        if (random_int(1, 20) === 1) {
-            $db->run('DELETE FROM {connector_queue} WHERE created_at < NOW() - INTERVAL 30 DAY'); // payloads may carry personal data
-        }
-
         return 'delivered ' . $done;
+    }
+
+    /** Deletes queued deliveries older than 30 days (payloads may carry personal data); returns the number of rows removed. */
+    public static function prune(Db $db): int
+    {
+        return $db->run('DELETE FROM {connector_queue} WHERE created_at < NOW() - INTERVAL 30 DAY')->rowCount();
     }
 
     /**
