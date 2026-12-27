@@ -10,6 +10,7 @@
  * @var array<string, mixed>|null $user
  * @var list<array{typ:string, text:string}> $flashes
  * @var string $sidebar HTML a screen shows in the sidebar instead of the menu (Website mode), '' = the menu
+ * @var array<string, int>|null $waiting counts from Kernel::waiting() when already computed for this request
  */
 $icon = require __DIR__ . '/icons.php';
 $onDashboard = $active === '' && (string) $app->request->get('action') === ''; // My account (akce=ucet) is not the Dashboard
@@ -119,7 +120,7 @@ if ($menuCollections !== []) {
     }
 }
 // how many things wait (new enquiries, bookings to confirm): next to the module, or next to its section while that is closed
-$waiting = Talea\Admin\Kernel::waiting($app, $modules);
+$waiting ??= Talea\Admin\Kernel::waiting($app, $modules);
 // the bell at the top starts with the same counts on every screen; opening it fetches everything else that waits
 $waitingLinks = array_values(array_filter([
     isset($modules['enquiries']) ? ['New enquiries', $app->url('admin.php?module=enquiries'), $waiting['enquiries'] ?? 0] : null,

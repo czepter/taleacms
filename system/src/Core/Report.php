@@ -22,20 +22,59 @@ final class Report
      *
      * @return array{period_days: int, totals: array<string, int>, previous: array<string, int>, conversion: ?float, visits_by_day: list<int>, counting_since: ?string, top_page: ?string}
      */
-    public static function glance(Db $db, int $days): array
+    public static function glance(Db $db, int $days, ?Settings $settings = null): array
     {
         $days = in_array($days, self::PERIODS, true) ? $days : 30;
         $since = date('Y-m-d', strtotime('-' . ($days - 1) . ' days'));
         $tomorrow = date('Y-m-d', strtotime('+1 day'));
-        $totals = fn (string $from, string $to): array => [
-            'visits' => (int) $db->value('SELECT COALESCE(SUM(visits), 0) FROM {stats_days} WHERE day >= ? AND day < ?', [$from, $to]),
-            'views' => (int) $db->value('SELECT COALESCE(SUM(views), 0) FROM {stats_days} WHERE day >= ? AND day < ?', [$from, $to]),
-            'enquiries' => (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE deleted_at IS NULL AND category <> \'spam\' AND created_at >= ? AND created_at < ?', [$from . ' 00:00:00', $to . ' 00:00:00']),
-            'signups' => (int) $db->value('SELECT COUNT(*) FROM {subscribers} WHERE created_at >= ? AND created_at < ? AND status = 1', [$from . ' 00:00:00', $to . ' 00:00:00']),
-            'contact_clicks' => Conversions::total(Conversions::summary($db, $from, $to)),
+        $before = date('Y-m-d', strtotime('-' . (2 * $days - 1) . ' days'));
+        $sinceTime = $since . ' 00:00:00';
+        $tomorrowTime = $tomorrow . ' 00:00:00';
+        $beforeTime = $before . ' 00:00:00';
+
+        $visits = $views = $prevVisits = $prevViews = 0;
+        $traffic = [];
+        foreach ($db->all('SELECT day, visits, views FROM {stats_days} WHERE day >= ? AND day < ? ORDER BY day', [$before, $tomorrow]) as $row) {
+            $day = (string) $row['day'];
+            $dayVisits = (int) $row['visits'];
+            $dayViews = (int) $row['views'];
+            if ($day >= $since) {
+                $visits += $dayVisits;
+                $views += $dayViews;
+                $traffic[$day] = ($traffic[$day] ?? 0) + $dayVisits;
+            } else {
+                $prevVisits += $dayVisits;
+                $prevViews += $dayViews;
+            }
+        }
+        $enquiries = $db->one(
+            "SELECT COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS current_n, COALESCE(SUM(CASE WHEN created_at < ? THEN 1 ELSE 0 END), 0) AS prev_n FROM {enquiries} WHERE deleted_at IS NULL AND category <> 'spam' AND created_at >= ? AND created_at < ?",
+            [$sinceTime, $sinceTime, $beforeTime, $tomorrowTime],
+        ) ?? [];
+        $signups = $db->one(
+            'SELECT COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS current_n, COALESCE(SUM(CASE WHEN created_at < ? THEN 1 ELSE 0 END), 0) AS prev_n FROM {subscribers} WHERE status = 1 AND created_at >= ? AND created_at < ?',
+            [$sinceTime, $sinceTime, $beforeTime, $tomorrowTime],
+        ) ?? [];
+        $clickTypes = implode(', ', array_fill(0, count(Conversions::TYPES), '?'));
+        $clicks = $db->one(
+            "SELECT COALESCE(SUM(CASE WHEN day >= ? THEN count ELSE 0 END), 0) AS current_n, COALESCE(SUM(CASE WHEN day < ? THEN count ELSE 0 END), 0) AS prev_n FROM {stats_conversions} WHERE type IN ({$clickTypes}) AND day >= ? AND day < ?",
+            [$since, $since, ...Conversions::TYPES, $before, $tomorrow],
+        ) ?? [];
+
+        $current = [
+            'visits' => $visits,
+            'views' => $views,
+            'enquiries' => (int) ($enquiries['current_n'] ?? 0),
+            'signups' => (int) ($signups['current_n'] ?? 0),
+            'contact_clicks' => (int) ($clicks['current_n'] ?? 0),
         ];
-        $current = $totals($since, $tomorrow);
-        $traffic = $db->pairs('SELECT day, visits FROM {stats_days} WHERE day >= ?', [$since]);
+        $previous = [
+            'visits' => $prevVisits,
+            'views' => $prevViews,
+            'enquiries' => (int) ($enquiries['prev_n'] ?? 0),
+            'signups' => (int) ($signups['prev_n'] ?? 0),
+            'contact_clicks' => (int) ($clicks['prev_n'] ?? 0),
+        ];
         $byDay = [];
         for ($i = $days - 1; $i >= 0; $i--) {
             $byDay[] = (int) ($traffic[date('Y-m-d', strtotime("-{$i} days"))] ?? 0);
@@ -45,10 +84,10 @@ final class Report
         return [
             'period_days' => $days,
             'totals' => $current,
-            'previous' => $totals(date('Y-m-d', strtotime('-' . (2 * $days - 1) . ' days')), $since),
+            'previous' => $previous,
             'conversion' => $current['visits'] > 0 ? round(100 * ($current['enquiries'] + $current['signups']) / $current['visits'], 1) : null,
             'visits_by_day' => $byDay,
-            'counting_since' => \Talea\Front\Stats::countingChange($db, new Settings($db)),
+            'counting_since' => \Talea\Front\Stats::countingChange($db, $settings ?? new Settings($db)),
             'top_page' => $top === null || $top === false ? null : (string) $top,
         ];
     }

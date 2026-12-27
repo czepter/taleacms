@@ -45,7 +45,6 @@ final class Bookings extends Module
         }
         // multisite: "all sites" merges the bookings of every set-up site (people and services are per site, so those filters do not apply)
         $sites = $this->request->get('sites') === 'all' ? Sites::inboxSites($this->app) : [];
-        $bookings = Booking::list($this->db, $filter + ['limit' => 500]);
         if ($sites !== []) {
             $bookings = [];
             foreach ($sites as $site) {
@@ -55,6 +54,8 @@ final class Bookings extends Module
             }
             usort($bookings, fn (array $a, array $b): int => [$a['starts_at'], $a['site_id'], $a['id']] <=> [$b['starts_at'], $b['site_id'], $b['id']]);
             $bookings = array_slice($bookings, 0, 500);
+        } else {
+            $bookings = Booking::list($this->db, $filter + ['limit' => 500]);
         }
         $byDay = [];
         foreach ($bookings as $b) {
