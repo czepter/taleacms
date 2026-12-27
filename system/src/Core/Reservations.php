@@ -342,6 +342,22 @@ final class Reservations
             'off' => self::offs($db, (int) $area['id'], $from, $to), 'existing' => self::existing($db, (int) $area['id'], $from, $to, $exclude)];
     }
 
+    /**
+     * Reuses the weekly hours and site exceptions of an already-loaded calendar for another span of days.
+     *
+     * @param array{week: array<int, list<array{0: string, 1: string}>>, site: array<string, list<array{0: string, 1: string}>>, exceptions: list<array<string, mixed>>, off: list<array{0: string, 1: string}>, existing: list<array<string, mixed>>} $cal
+     * @param array<string, mixed> $area
+     * @return array{week: array<int, list<array{0: string, 1: string}>>, site: array<string, list<array{0: string, 1: string}>>, exceptions: list<array<string, mixed>>, off: list<array{0: string, 1: string}>, existing: list<array<string, mixed>>}
+     */
+    public static function calendarRange(Db $db, array $cal, array $area, string $fromDay, string $toDay, int $exclude = 0): array
+    {
+        $from = (new \DateTimeImmutable($fromDay))->modify('-1 day')->format('Y-m-d 00:00:00');
+        $to = (new \DateTimeImmutable($toDay))->modify('+2 days')->format('Y-m-d 00:00:00');
+
+        return ['week' => $cal['week'], 'site' => $cal['site'], 'exceptions' => $cal['exceptions'],
+            'off' => self::offs($db, (int) $area['id'], $from, $to), 'existing' => self::existing($db, (int) $area['id'], $from, $to, $exclude)];
+    }
+
     /** @return list<array{0: string, 1: string}> */
     public static function rangesOf(array $cal, \DateTimeImmutable $date): array
     {
