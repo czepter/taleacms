@@ -114,7 +114,9 @@ final class NewsPages
         if ($raw !== null && ($form = $this->frame->editInPlace('news', $raw, 'news/' . $newsItem['slug'])) !== null) {
             return $this->frame->page($newsItem['title'], $form, ['noindex' => true]);
         }
-        if (!$preview && $this->app->auth()->user() === null && ($_SERVER['HTTP_USER_AGENT'] ?? '') !== '') { // the cache warm-up sends no user agent
+        $server = $_SERVER + $this->app->request->serverValues();
+        $ua = (string) ($server['HTTP_USER_AGENT'] ?? '');
+        if (!$preview && $this->app->auth()->user() === null && $ua !== '' && !Stats::isBot($ua) && !Stats::isPrefetch($server)) { // the cache warm-up sends no user agent; crawlers and prefetches are not visits
             $this->app->db()->run('UPDATE {news} SET visit = visit + 1 WHERE news_id = ?', [$newsItem['news_id']]);
         }
 
@@ -197,7 +199,7 @@ final class NewsPages
             'url' => $this->app->request->origin() . $this->app->url(''),
         ]));
 
-        return new Response($xml, 200, ['Content-Type' => 'application/rss+xml; charset=utf-8']);
+        return Cache::conditionalResponse($xml, 'application/rss+xml; charset=utf-8', Cache::ifNoneMatch($this->app));
     }
 
     /** A news item as Markdown for language models (/news/<slug>.md, setting markdown_versions); gated news has none. */

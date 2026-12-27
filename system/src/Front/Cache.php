@@ -183,32 +183,103 @@ final class Cache
                 return null;
             }
         }
-        if (!empty($meta['news_id']) && ($_SERVER['HTTP_USER_AGENT'] ?? '') !== '') { // the warm-up sends no user agent
-            $app->db()->run('UPDATE {news} SET visit = visit + 1 WHERE news_id = ?', [(int) $meta['news_id']]);
-        }
         // the browser may keep the page and only ask whether it has changed (304 without a body); only reached within the page's
         // lifetime, so a 304 never confirms a copy whose form signature is older than that
-        $etag = '"' . substr(md5($file . filemtime($file)), 0, 16) . '"';
+        $etag = self::weakEtag(substr(md5($file . filemtime($file)), 0, 16));
         $headers = ['Content-Type' => 'text/html; charset=utf-8', 'X-Cache' => 'talea', 'ETag' => $etag, 'Cache-Control' => 'no-cache'];
-        if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
+        if (self::etagMatches(self::ifNoneMatch($app), $etag)) {
             return new Response('', 304, $headers);
+        }
+        $server = $_SERVER + $app->request->serverValues();
+        $ua = (string) ($server['HTTP_USER_AGENT'] ?? '');
+        if (!empty($meta['news_id']) && $ua !== '' && !Stats::isBot($ua) && !Stats::isPrefetch($server)) { // the warm-up sends no user agent; crawlers and prefetches are not visits
+            $app->db()->run('UPDATE {news} SET visit = visit + 1 WHERE news_id = ?', [(int) $meta['news_id']]);
         }
 
         return new Response($html, 200, $headers);
     }
 
-    /** $paged: the page reads ?page=N (PageFrame::$paged); one that does not is stored once, as page 1. */
-    public static function save(App $app, string $html, ?int $idc, bool $paged = false): void
+    /** A weak entity tag (RFC 9110 §8.8.3): stays unchanged behind Caddy's encode zstd gzip. */
+    public static function weakEtag(string $token): string
+    {
+        return 'W/"' . $token . '"';
+    }
+
+    /**
+     * Whether an If-None-Match header matches $etag under weak comparison (RFC 9110 §13.1.2).
+     * Accepts *, comma-separated entity tags, optional W/ prefixes on either side, and compression suffixes
+     * (-gzip, -zstd, -br, -deflate) added by reverse proxies such as Apache mod_deflate.
+     */
+    public static function etagMatches(?string $header, string $etag): bool
+    {
+        if ($header === null) {
+            return false;
+        }
+        $header = trim($header);
+        if ($header === '') {
+            return false;
+        }
+        $target = self::normalizeEtag($etag);
+        if ($target === null) {
+            return false;
+        }
+        if ($header === '*') {
+            return true;
+        }
+        foreach (explode(',', $header) as $candidate) {
+            if (self::normalizeEtag($candidate) === $target) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Builds a 200 or 304 Not Modified response for a feed or SEO endpoint with a content-hashed weak ETag
+     * and Cache-Control: no-cache so setting and content changes take effect immediately on revalidation.
+     */
+    public static function conditionalResponse(string $body, string $contentType, ?string $ifNoneMatch = null): Response
+    {
+        $etag = self::weakEtag(substr(md5($body), 0, 16));
+        $headers = ['Content-Type' => $contentType, 'ETag' => $etag, 'Cache-Control' => 'no-cache'];
+        $header = $ifNoneMatch ?? (is_string($_SERVER['HTTP_IF_NONE_MATCH'] ?? null) ? $_SERVER['HTTP_IF_NONE_MATCH'] : null);
+        if (self::etagMatches($header, $etag)) {
+            return new Response('', 304, $headers);
+        }
+
+        return new Response($body, 200, $headers);
+    }
+
+    /** The request's If-None-Match header, checking $_SERVER first and falling back to the Request's server array. */
+    public static function ifNoneMatch(App $app): ?string
+    {
+        $header = $_SERVER['HTTP_IF_NONE_MATCH'] ?? $app->request->serverValues()['HTTP_IF_NONE_MATCH'] ?? null;
+
+        return is_string($header) ? $header : null;
+    }
+
+    private static function normalizeEtag(string $tag): ?string
+    {
+        if (preg_match('/^(?:W\/)?"([^"]+)"$/', trim($tag), $m) !== 1) {
+            return null;
+        }
+
+        return (string) preg_replace('/(?<=.)-(?:gzip|zstd|br|deflate)$/i', '', $m[1]);
+    }
+
+    /** $paged: the page reads ?page=N (PageFrame::$paged); one that does not is stored once, as page 1. Returns the weak ETag when stored. */
+    public static function save(App $app, string $html, ?int $idc, bool $paged = false): ?string
     {
         $file = self::file($app, $paged ? max(1, $app->request->getInt('page', 1)) : 1);
         if ($file === null) {
-            return;
+            return null;
         }
         if (!is_dir(self::folder())) {
             @mkdir(self::folder(), 0775, true);
         }
         $header = ['news_id' => $idc, 'paged' => $paged] + (self::$lifetime !== null ? ['lifetime' => self::$lifetime] : []);
-        self::store($file, json_encode($header) . "\n" . $html, self::$noted[self::folder()] ?? null);
+        $stored = self::store($file, json_encode($header) . "\n" . $html, self::$noted[self::folder()] ?? null);
         if (self::$lock !== null) {
             flock(self::$lock, LOCK_UN);
             fclose(self::$lock);
@@ -223,6 +294,13 @@ final class Cache
                 }
             }
         }
+        if (!$stored) {
+            return null;
+        }
+        clearstatcache(true, $file);
+        $mtime = @filemtime($file);
+
+        return $mtime === false ? null : self::weakEtag(substr(md5($file . $mtime), 0, 16));
     }
 
     /**
@@ -256,15 +334,21 @@ final class Cache
      * A change saved while the content was being built: it may show the old state, and nothing would replace it for a day, so it is
      * not stored. Checked again after writing, for a clear() between the check and the write. $generation null = never noted.
      */
-    private static function store(string $file, string $content, ?string $generation): void
+    private static function store(string $file, string $content, ?string $generation): bool
     {
         if (self::$incomplete !== [] || self::isCleared($generation)) {
-            return;
+            return false;
         }
-        @file_put_contents($file, $content, LOCK_EX);
+        if (@file_put_contents($file, $content, LOCK_EX) === false) {
+            return false;
+        }
         if (self::isCleared($generation)) {
             @unlink($file);
+
+            return false;
         }
+
+        return true;
     }
 
     /**
