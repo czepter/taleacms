@@ -464,12 +464,20 @@ final class Collections
             default => 'sort_order, name, item_id',
         };
         $count = max(1, min(100, $count));
+        $pageNumber = max(1, $pageNumber);
+        $offset = ($pageNumber - 1) * $count;
         $items = array_map(function (array $r): array {
             $r['data'] = json_decode((string) $r['data'], true) ?: [];
 
             return $r;
-        }, $db->all('SELECT ' . self::ITEM_LIST_COLUMNS . ' FROM {collection_items} WHERE ' . $whereParts . ' ORDER BY ' . $order . ' LIMIT ? OFFSET ?', [...$params, $count, (max(1, $pageNumber) - 1) * $count]));
-        $total = $countTotal ? (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE ' . $whereParts, $params) : count($items);
+        }, $db->all('SELECT ' . self::ITEM_LIST_COLUMNS . ' FROM {collection_items} WHERE ' . $whereParts . ' ORDER BY ' . $order . ' LIMIT ? OFFSET ?', [...$params, $count, $offset]));
+        if (!$countTotal) {
+            $total = count($items);
+        } elseif (count($items) < $count && ($pageNumber === 1 || $items !== [])) {
+            $total = $offset + count($items);
+        } else {
+            $total = (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE ' . $whereParts, $params);
+        }
 
         return [$items, $total];
     }

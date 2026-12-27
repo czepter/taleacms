@@ -164,9 +164,11 @@ final class Stats
 
         $new = $db->insertIgnore('stats_visitors', ['day' => $today, 'visitor_hash' => $hash, 'views' => 1]);
         if (!$new) {
-            $db->run('UPDATE {stats_visitors} SET views = views + 1 WHERE day = ? AND visitor_hash = ?', [$today, $hash]);
-            $visitor = $db->one('SELECT views, machine FROM {stats_visitors} WHERE day = ? AND visitor_hash = ?', [$today, $hash]);
-            if ($visitor === null || (int) $visitor['machine'] === 1 || (int) $visitor['views'] > self::DAILY_CAP) {
+            $updated = $db->run(
+                'UPDATE {stats_visitors} SET views = views + 1 WHERE day = ? AND visitor_hash = ? AND machine = FALSE AND views < ?',
+                [$today, $hash, self::DAILY_CAP],
+            )->rowCount();
+            if ($updated === 0) {
                 return $done;
             }
         }

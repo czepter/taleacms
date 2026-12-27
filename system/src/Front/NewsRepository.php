@@ -157,14 +157,22 @@ final class NewsRepository
     /** @return array{0: list<array<string, mixed>>, 1: int} */
     private function query(string $where, array $params, string $order, int $pageNumber, ?int $limit = null, bool $withText = false, bool $withSrcset = true, bool $withInlineSrcset = true): array
     {
-        // fixed count (RSS, feeds, API) = nobody paginates, the total count is not computed
-        $total = $limit !== null ? 0 : (int) $this->db->value("SELECT COUNT(*) FROM {news} c WHERE {$where}", $params);
-        $limit ??= $this->perPage();
+        $paginated = $limit === null;
+        $pageSize = $limit ?? $this->perPage();
         $pageNumber = max(1, min($pageNumber, 100000));
+        $offset = ($pageNumber - 1) * $pageSize;
         $newsItems = $this->db->all(
             ($withText ? self::SELECT : str_replace('SELECT c.*,', 'SELECT ' . self::LIST_COLUMNS . ',', self::SELECT)) . " WHERE {$where} ORDER BY {$order} LIMIT ? OFFSET ?",
-            [...$params, $limit, ($pageNumber - 1) * $limit],
+            [...$params, $pageSize, $offset],
         );
+        // fixed count (RSS, feeds, API) = nobody paginates, the total count is not computed; a single or final non-empty page already reveals the total
+        if (!$paginated) {
+            $total = 0;
+        } elseif (count($newsItems) < $pageSize && ($pageNumber === 1 || $newsItems !== [])) {
+            $total = $offset + count($newsItems);
+        } else {
+            $total = (int) $this->db->value("SELECT COUNT(*) FROM {news} c WHERE {$where}", $params);
+        }
 
         return [array_map(fn (array $item): array => $this->prepare($item, $withSrcset, $withInlineSrcset), $newsItems), $total];
     }
