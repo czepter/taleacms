@@ -12,18 +12,40 @@ use Talea\Core\Facts;
 use Talea\Core\InternalLinks;
 use Talea\Core\Links;
 use Talea\Core\Request;
+use Talea\Core\Routes;
+use Talea\Front\Cache;
 use Talea\Tests\Support\DatabaseTestCase;
 
 #[CoversClass(Audit::class)]
+#[CoversClass(InternalLinks::class)]
 #[CoversClass(Links::class)]
 #[CoversClass(Facts::class)]
 #[CoversClass(Events::class)]
 final class AuditQueryBudgetTest extends DatabaseTestCase
 {
+    private const string SITE = 'audit_query_budget_';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Cache::useSite(self::SITE);
+        $this->emptyCache();
+        Cache::clear();
+    }
+
     protected function tearDown(): void
     {
-        InternalLinks::forget();
+        $this->emptyCache();
+        @rmdir(Cache::folder());
+        Cache::useSite(null);
         parent::tearDown();
+    }
+
+    private function emptyCache(): void
+    {
+        foreach (glob(Cache::folder() . '/*') ?: [] as $file) {
+            @unlink($file);
+        }
     }
 
     private function app(): App
@@ -201,10 +223,10 @@ final class AuditQueryBudgetTest extends DatabaseTestCase
         $db->insert('short_links', ['path' => 'bad-item', 'target_type' => 'item', 'target_id' => $hiddenItemNoRedirect, 'created_at' => $now]);
         $db->insert('short_links', ['path' => 'expired-url', 'target_type' => 'url', 'target_url' => '/home', 'expires_at' => date('Y-m-d H:i:s', strtotime('-1 day')), 'created_at' => $now]);
 
-        // Warm process-level caches outside this optimization (InternalLinks file cache, Facts static cache) and reset Db publicId memo
-        InternalLinks::forget();
-        InternalLinks::orphans($app);
+        // Clear the page/orphan cache so Audit::run() measures full uncached execution including InternalLinks::compute()
+        Cache::clear();
         Facts::all($app);
+        Routes::publicPath('news', $db);
         (new \ReflectionProperty($db, 'publicIds'))->setValue($db, []);
         $db->queryCount = 0;
         $audit = new Audit($app);
@@ -213,7 +235,7 @@ final class AuditQueryBudgetTest extends DatabaseTestCase
 
         // Verify expected findings and public_id edit links
         $kinds = array_values(array_unique(array_column($findings, 'kind')));
-        foreach (['sample', 'short_link', 'link', 'description', 'title', 'review', 'job', 'document', 'accessibility', 'handover'] as $expectedKind) {
+        foreach (['sample', 'short_link', 'link', 'orphan', 'description', 'title', 'review', 'job', 'document', 'accessibility', 'handover'] as $expectedKind) {
             $this->assertContains($expectedKind, $kinds, "Expected finding kind: {$expectedKind}");
         }
 
@@ -271,11 +293,13 @@ final class AuditQueryBudgetTest extends DatabaseTestCase
         }
 
         // Re-running on the same Audit instance must reset caches and pick up new rows
+        Cache::clear();
         (new \ReflectionProperty($db, 'publicIds'))->setValue($db, []);
         $scaledFindings = $audit->run();
         $this->assertGreaterThan(count($findings), count($scaledFindings), 'Audit::run() resets per-run caches and picks up newly added rows');
 
-        // A fresh Audit run on the scaled dataset must use the exact same query count (O(1) with respect to content size)
+        // A fresh uncached Audit::run() on the scaled dataset must use the exact same query count (O(1) with respect to content size)
+        Cache::clear();
         (new \ReflectionProperty($db, 'publicIds'))->setValue($db, []);
         $db->queryCount = 0;
         (new Audit($app))->run();
