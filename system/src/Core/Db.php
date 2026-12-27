@@ -53,6 +53,8 @@ final class Db
     private array $keyMemo = [];
     /** @var array<string, array<int, string>> memo of publicId() */
     private array $publicIds = [];
+    /** @var array<string, array<string, int>> memo of internalId() */
+    private array $internalIds = [];
 
     /** @var array<string, mixed> the configuration fromConfig() was built from (the Migrator needs it to bring a site's tables back) */
     private array $config = [];
@@ -196,6 +198,13 @@ final class Db
         }
         $stmt->execute();
         $this->queryCount++;
+        if ($this->internalIds !== [] && preg_match('/^\s*(?:DELETE|TRUNCATE)\b/i', $sql) === 1) {
+            if (preg_match('/^\s*DELETE\s+FROM\s+\{([a-z][a-z0-9_]*)\}/i', $sql, $m) === 1) {
+                unset($this->internalIds[$m[1]]);
+            } else {
+                $this->internalIds = [];
+            }
+        }
         if ($journaled !== null) {
             $journaled();
         }
@@ -354,6 +363,8 @@ final class Db
         foreach ($this->dialect()->emptyTablesSql($tables) as $sql) {
             $this->run($sql);
         }
+        $this->internalIds = [];
+        $this->publicIds = [];
     }
 
     /** After rows were inserted with explicit auto-numbers (import, restore): PostgreSQL's counter must move past them, MySQL's does it itself. */
@@ -468,11 +479,19 @@ final class Db
     public function internalId(string $table, mixed $uuid): int
     {
         $pk = self::PRIMARY_KEYS[$table] ?? null;
-        if ($pk === null || !Uuid::valid($uuid)) {
+        if ($pk === null || !is_string($uuid) || !Uuid::valid($uuid)) {
             return 0;
         }
+        if (isset($this->internalIds[$table][$uuid])) {
+            return $this->internalIds[$table][$uuid];
+        }
+        $id = (int) $this->value('SELECT ' . $this->dialect()->quote($pk) . ' FROM {' . $table . '} WHERE public_id = ?', [$uuid]);
+        if ($id > 0) {
+            $this->internalIds[$table][$uuid] = $id;
+            $this->publicIds[$table][$id] = $uuid;
+        }
 
-        return (int) $this->value('SELECT ' . $this->dialect()->quote($pk) . ' FROM {' . $table . '} WHERE public_id = ?', [$uuid]);
+        return $id;
     }
 
     /** The public id (UUID v4) of the row with this integer key, '' when there is none: what a link, a result or a payload carries instead of the number. */
@@ -482,8 +501,64 @@ final class Db
         if ($pk === null || $id <= 0) {
             return '';
         }
+        if (isset($this->publicIds[$table][$id])) {
+            return $this->publicIds[$table][$id];
+        }
+        $uuid = (string) $this->value('SELECT public_id FROM {' . $table . '} WHERE ' . $this->dialect()->quote($pk) . ' = ?', [$id]);
+        $this->publicIds[$table][$id] = $uuid;
+        if ($uuid !== '') {
+            $this->internalIds[$table][$uuid] = $id;
+        }
 
-        return (string) ($this->publicIds[$table][$id] ??= (string) $this->value('SELECT public_id FROM {' . $table . '} WHERE ' . $this->dialect()->quote($pk) . ' = ?', [$id]));
+        return $uuid;
+    }
+
+    /** Records an already-known (id, public_id) pair in both in-memory memos without hitting the database. */
+    public function rememberPublicId(string $table, int $id, string $uuid): void
+    {
+        if (!isset(self::PRIMARY_KEYS[$table]) || $id <= 0 || !Uuid::valid($uuid)) {
+            return;
+        }
+        $this->publicIds[$table][$id] = $uuid;
+        $this->internalIds[$table][$uuid] = $id;
+    }
+
+    /**
+     * Loads public ids for the given integer keys into the in-memory memo in chunks of at most 500, skipping any already cached.
+     *
+     * @param array<int> $ids
+     */
+    public function preloadPublicIds(string $table, array $ids): void
+    {
+        $pk = self::PRIMARY_KEYS[$table] ?? null;
+        if ($pk === null) {
+            return;
+        }
+        $missing = [];
+        foreach ($ids as $id) {
+            if ($id > 0 && !isset($this->publicIds[$table][$id])) {
+                $missing[$id] = $id;
+            }
+        }
+        if ($missing === []) {
+            return;
+        }
+        $quotedPk = $this->dialect()->quote($pk);
+        foreach (array_chunk(array_values($missing), 500) as $chunk) {
+            $placeholders = implode(',', array_fill(0, count($chunk), '?'));
+            $rows = $this->all('SELECT ' . $quotedPk . ' AS id, public_id FROM {' . $table . '} WHERE ' . $quotedPk . ' IN (' . $placeholders . ')', $chunk);
+            foreach ($rows as $row) {
+                $rowId = (int) $row['id'];
+                $uuid = (string) $row['public_id'];
+                $this->publicIds[$table][$rowId] = $uuid;
+                if ($uuid !== '') {
+                    $this->internalIds[$table][$uuid] = $rowId;
+                }
+            }
+            foreach ($chunk as $id) {
+                $this->publicIds[$table][$id] ??= '';
+            }
+        }
     }
 
     /**
@@ -503,6 +578,9 @@ final class Db
         // what depends on the row (the text of a component in the pages that use it, the fields of a collection in its items) is stale after the write
         $stale = SearchStale::watches($table, $data) ? SearchStale::before($this, $table, $data, $cond, array_values($where)) : [];
         $count = $this->withoutJournal(fn (): int => $this->run($sql, [...array_values($data), ...array_values($where)])->rowCount());
+        if (array_key_exists('public_id', $data)) {
+            unset($this->internalIds[$table], $this->publicIds[$table]);
+        }
         if ($before !== null) {
             $this->journal?->record($table, $before);
         }
@@ -521,6 +599,7 @@ final class Db
         $before = $this->journal !== null && AgentJournal::journaled($table) ? $this->journal->rowsWhere($table, $cond, array_values($where)) : null;
         $stale = $table === 'components' ? SearchStale::beforeDelete($this, $table, $cond, array_values($where)) : []; // the pages that showed its text
         $count = $this->withoutJournal(fn (): int => $this->run(sprintf('DELETE FROM {%s} WHERE %s', $table, $cond), array_values($where))->rowCount());
+        unset($this->internalIds[$table]);
         if ($before !== null) {
             $this->journal?->record($table, $before);
         }
@@ -557,6 +636,8 @@ final class Db
         } catch (\Throwable $e) {
             if ($this->pdo()->inTransaction()) {
                 $this->pdo()->rollBack();
+                $this->internalIds = [];
+                $this->publicIds = [];
             }
             throw $e;
         }

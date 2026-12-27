@@ -141,16 +141,17 @@ final class PublicIds
     /**
      * The arguments of a tool with the public ids replaced by the row numbers the handlers work with. With $strict false an id that
      * names no row stays as it is (the guardrails look at the call first and refuse it with their own words; the strict pass follows
-     * before the tool runs).
+     * before the tool runs) and $unresolved is set to true so the caller can skip the strict pass when everything resolved cleanly.
      *
      * @param array<string, mixed> $arguments
      * @return array<string, mixed>
      * @throws \InvalidArgumentException an id that is not the public id of an existing row (a number from outside included)
      */
-    public static function in(Db $db, string $tool, array $arguments, bool $strict = true): array
+    public static function in(Db $db, string $tool, array $arguments, bool $strict = true, bool &$unresolved = false): array
     {
+        $unresolved = false;
         foreach (self::IN[$tool] ?? [] as $path => $rule) {
-            self::walk($arguments, explode('.', $path), $rule, $db, $arguments, $strict ? self::TO_NUMBER : self::TO_NUMBER_SOFT);
+            self::walk($arguments, explode('.', $path), $rule, $db, $arguments, $strict ? self::TO_NUMBER : self::TO_NUMBER_SOFT, $unresolved);
         }
 
         return $arguments;
@@ -161,6 +162,23 @@ final class PublicIds
     {
         if (!is_array($result)) {
             return $result;
+        }
+        $pending = [];
+        if ($tool === 'list_events') {
+            foreach ($result['events'] ?? [] as $event) {
+                if (($event['type'] ?? '') === 'request.created' && isset($event['data']['id'])) {
+                    $id = $event['data']['id'];
+                    if ((is_int($id) || (is_string($id) && ctype_digit($id))) && (int) $id > 0) {
+                        $pending['requests'][] = (int) $id;
+                    }
+                }
+            }
+        }
+        foreach (self::OUT[$tool] ?? [] as $path => $rule) {
+            self::collect($result, explode('.', $path), $rule, $arguments, $pending);
+        }
+        foreach ($pending as $table => $ids) {
+            $db->preloadPublicIds($table, $ids);
         }
         if ($tool === 'list_events') {
             foreach ($result['events'] ?? [] as $i => $event) { // a request.created event names its request by id
@@ -213,6 +231,41 @@ final class PublicIds
         if (!is_array($node)) {
             return $node;
         }
+        $pending = [];
+        self::collectBuild($node, $pending);
+        foreach ($pending as $table => $ids) {
+            $db->preloadPublicIds($table, $ids);
+        }
+
+        return self::convertBuildOut($db, $node);
+    }
+
+    /** @param array<string, list<int>> $pending */
+    private static function collectBuild(mixed $node, array &$pending): void
+    {
+        if (!is_array($node)) {
+            return;
+        }
+        foreach ($node as $key => $value) {
+            if ($key === 'content' && is_array($value)) {
+                foreach (self::BUILD_REFS as $property => $table) {
+                    if (array_key_exists($property, $value)) {
+                        $id = $value[$property];
+                        if ((is_int($id) || (is_string($id) && ctype_digit($id))) && (int) $id > 0) {
+                            $pending[$table][] = (int) $id;
+                        }
+                    }
+                }
+            }
+            self::collectBuild($value, $pending);
+        }
+    }
+
+    private static function convertBuildOut(Db $db, mixed $node): mixed
+    {
+        if (!is_array($node)) {
+            return $node;
+        }
         foreach ($node as $key => $value) {
             if ($key === 'content' && is_array($value)) {
                 foreach (self::BUILD_REFS as $property => $table) {
@@ -221,14 +274,21 @@ final class PublicIds
                     }
                 }
             }
-            $node[$key] = self::buildOut($db, $value);
+            $node[$key] = self::convertBuildOut($db, $value);
         }
 
         return $node;
     }
 
-    /** @param array<string, mixed> $arguments the call's arguments (the sibling a typed rule reads when it is not in the node) */
-    private static function walk(mixed &$node, array $segments, string|array $rule, Db $db, array $arguments, int $mode): void
+    /**
+     * Collects every integer id that out() will convert so preloadPublicIds() fetches them in one batch per table.
+     *
+     * @param list<string> $segments
+     * @param string|array{0: string, 1: array<string, string>} $rule
+     * @param array<string, mixed> $arguments
+     * @param array<string, list<int>> $pending
+     */
+    private static function collect(mixed $node, array $segments, string|array $rule, array $arguments, array &$pending): void
     {
         if (!is_array($node)) {
             return;
@@ -237,29 +297,52 @@ final class PublicIds
         $keys = $segment === '*' ? array_keys($node) : (array_key_exists($segment, $node) ? [$segment] : []);
         foreach ($keys as $key) {
             if ($segments === []) {
-                self::convert($node[$key], $node, $rule, $db, $arguments, $mode, (string) $key);
+                $value = $node[$key];
+                $table = is_string($rule) ? $rule : self::table($rule, $node, $arguments);
+                if ($table !== null && (is_int($value) || (is_string($value) && ctype_digit($value))) && (int) $value > 0) {
+                    $pending[$table][] = (int) $value;
+                }
             } else {
-                self::walk($node[$key], $segments, $rule, $db, $arguments, $mode);
+                self::collect($node[$key], $segments, $rule, $arguments, $pending);
+            }
+        }
+    }
+
+    /** @param array<string, mixed> $arguments the call's arguments (the sibling a typed rule reads when it is not in the node) */
+    private static function walk(mixed &$node, array $segments, string|array $rule, Db $db, array $arguments, int $mode, bool &$unresolved = false): void
+    {
+        if (!is_array($node)) {
+            return;
+        }
+        $segment = array_shift($segments);
+        $keys = $segment === '*' ? array_keys($node) : (array_key_exists($segment, $node) ? [$segment] : []);
+        foreach ($keys as $key) {
+            if ($segments === []) {
+                self::convert($node[$key], $node, $rule, $db, $arguments, $mode, (string) $key, $unresolved);
+            } else {
+                self::walk($node[$key], $segments, $rule, $db, $arguments, $mode, $unresolved);
             }
         }
     }
 
     /** @param array<mixed> $parent */
-    private static function convert(mixed &$value, array $parent, string|array $rule, Db $db, array $arguments, int $mode, string $key): void
+    private static function convert(mixed &$value, array $parent, string|array $rule, Db $db, array $arguments, int $mode, string $key, bool &$unresolved = false): void
     {
         $table = is_string($rule) ? $rule : (self::table($rule, $parent, $arguments));
         if ($mode !== self::TO_PUBLIC) {
             if ($value === null || $value === '' || $value === 0) {
                 return; // nothing named: "no parent", "no popup" – the handler's own default
             }
-            $id = $table !== null && Uuid::valid($value) ? $db->internalId($table, $value) : 0;
+            $id = $table !== null && is_string($value) && Uuid::valid($value) ? $db->internalId($table, $value) : 0;
             if ($id === 0 && $mode === self::TO_NUMBER_SOFT) {
+                $unresolved = true;
+
                 return;
             }
             if ($id === 0) {
                 throw new \InvalidArgumentException('The id given as “' . $key . '” is not valid: rows are named by their public id (UUID), exactly as the list and get tools return it.');
             }
-            $db->publicId($table, $id); // remembered, so a result can name a row the tool deleted
+            $db->rememberPublicId((string) $table, $id, (string) $value); // remembered without a DB round-trip, so a result can name a row the tool deleted
             $value = $id;
 
             return;

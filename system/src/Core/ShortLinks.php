@@ -204,6 +204,84 @@ final class ShortLinks
     }
 
     /**
+     * Batch version of targetUrl(): resolves targets for all given short-link rows in at most one query per content type
+     * (pages, news, collection items), returning a map from each input key to the resolved URL or null.
+     *
+     * @param array<int|string, array<string, mixed>> $rows
+     * @return array<int|string, ?string>
+     */
+    public static function targetUrls(App $app, array $rows): array
+    {
+        if ($rows === []) {
+            return [];
+        }
+        $db = $app->db();
+        $pageIds = [];
+        $newsIds = [];
+        $itemIds = [];
+        foreach ($rows as $row) {
+            $id = (int) ($row['target_id'] ?? 0);
+            if ($id <= 0) {
+                continue;
+            }
+            if ($row['target_type'] === 'page') {
+                $pageIds[$id] = $id;
+            } elseif ($row['target_type'] === 'news') {
+                $newsIds[$id] = $id;
+            } elseif ($row['target_type'] === 'item') {
+                $itemIds[$id] = $id;
+            }
+        }
+        $pagePaths = [];
+        if ($pageIds !== []) {
+            $home = $app->settings()->int('home_page');
+            foreach (array_chunk(array_values($pageIds), 500) as $chunk) {
+                $found = $db->all('SELECT page_id, slug, language, translation_of FROM {pages} WHERE page_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') AND visible = TRUE AND deleted_at IS NULL', $chunk);
+                foreach ($found as $page) {
+                    $id = (int) $page['page_id'];
+                    $isHome = $home > 0 && ($id === $home || (int) $page['translation_of'] === $home);
+                    $pagePaths[$id] = self::inLanguage((string) $page['language'], $isHome ? '' : (string) $page['slug']);
+                }
+            }
+        }
+        $newsPaths = [];
+        foreach (array_chunk(array_values($newsIds), 500) as $chunk) {
+            $found = $db->all('SELECT news_id, slug, language FROM {news} WHERE news_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') AND visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL', $chunk);
+            foreach ($found as $n) {
+                $newsPaths[(int) $n['news_id']] = self::inLanguage((string) $n['language'], Routes::publicPath('news/' . $n['slug'], $db));
+            }
+        }
+        $itemPaths = [];
+        foreach (array_chunk(array_values($itemIds), 500) as $chunk) {
+            $found = $db->all('SELECT i.item_id, i.slug, i.language, i.visible, i.deleted_at, c.slug AS collection, c.detail, c.hidden_redirect FROM {collection_items} i JOIN {collections} c ON c.collection_id = i.collection_id WHERE i.item_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')', $chunk);
+            foreach ($found as $item) {
+                if (!$item['detail']) {
+                    continue;
+                }
+                $public = $item['visible'] && $item['deleted_at'] === null;
+                if (!$public && (string) $item['hidden_redirect'] === '') {
+                    continue;
+                }
+                $itemPaths[(int) $item['item_id']] = self::inLanguage((string) $item['language'], $item['collection'] . '/' . $item['slug']);
+            }
+        }
+        $out = [];
+        foreach ($rows as $key => $row) {
+            $id = (int) ($row['target_id'] ?? 0);
+            $path = match ($row['target_type']) {
+                'url' => (string) $row['target_url'],
+                'page' => $pagePaths[$id] ?? null,
+                'news' => $newsPaths[$id] ?? null,
+                'item' => $itemPaths[$id] ?? null,
+                default => null,
+            };
+            $out[$key] = $path === null ? null : self::merge($path, $row);
+        }
+
+        return $out;
+    }
+
+    /**
      * The validated columns of a short link (target, campaign fields, label, expiry), or the English refusal. The one rule set of the admin, MCP and the import.
      *
      * @param array<string, mixed> $input target_type, target_id (the row id), target_url, the UTM keys, label, expires_at
@@ -292,9 +370,9 @@ final class ShortLinks
      * The printed address (what the copy button hands over and the QR code holds), on the short-link domain when one is in use, else
      * on the site's origin; the plain path, so a trailing-slash setting never changes it.
      */
-    public static function address(App $app, string $path): string
+    public static function address(App $app, string $path, ?string $domain = null): string
     {
-        $domain = self::domain($app);
+        $domain ??= self::domain($app);
         $origin = $domain === '' ? $app->request->origin() : strtolower((string) parse_url($app->settings()->get('site_url'), PHP_URL_SCHEME)) . '://' . $domain;
 
         return $origin . $app->request->basePath() . '/' . $path;
