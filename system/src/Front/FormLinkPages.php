@@ -71,7 +71,9 @@ final class FormLinkPages
         if ($slug === '' || preg_match('#^[a-z0-9/_-]{1,190}$#', $slug) !== 1) {
             return null;
         }
-        $page = $this->app->db()->one('SELECT * FROM {pages} WHERE slug = ? AND deleted_at IS NULL AND build IS NOT NULL ORDER BY CASE WHEN language = ? THEN 0 ELSE 1 END, page_id LIMIT 1', [$slug, Language::siteColumn()]);
+        $db = $this->app->db();
+        $page = $db->one('SELECT * FROM {pages} WHERE language = ? AND slug = ? AND deleted_at IS NULL AND build IS NOT NULL LIMIT 1', [Language::siteColumn(), $slug])
+            ?? $db->one('SELECT * FROM {pages} WHERE slug = ? AND deleted_at IS NULL AND build IS NOT NULL ORDER BY page_id LIMIT 1', [$slug]);
 
         return $page !== null && (string) $page['build'] !== '' ? $page : null;
     }

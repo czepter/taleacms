@@ -102,10 +102,16 @@ final class NewsRepository
     /** @return array<string, mixed>|null */
     public function bySlug(string $seo, bool $includeUnpublished = false): ?array
     {
-        // with slugs per language /news/x and /en/news/x may be two news items: the one of the version asked for comes first; one of
-        // another version still answers there (Front\NewsPages redirects to its own version)
-        $newsItem = $this->db->one(self::SELECT . ' WHERE c.slug = ? AND c.deleted_at IS NULL' . ($includeUnpublished ? '' : ' AND ' . self::PUBLISHED) . ' ORDER BY c.language = ? DESC LIMIT 1',
-            [$seo, \Talea\Core\Language::siteColumn()]);
+        // with slugs per language /news/x and /en/news/x may be two news items: seek the requested version first via the
+        // composite (language, slug) key and fall back across languages only when missing (Front\NewsPages redirects to its own version)
+        $published = $includeUnpublished ? '' : ' AND ' . self::PUBLISHED;
+        $newsItem = $this->db->one(
+            self::SELECT . ' WHERE c.language = ? AND c.slug = ? AND c.deleted_at IS NULL' . $published . ' LIMIT 1',
+            [\Talea\Core\Language::siteColumn(), $seo],
+        ) ?? $this->db->one(
+            self::SELECT . ' WHERE c.slug = ? AND c.deleted_at IS NULL' . $published . ' LIMIT 1',
+            [$seo],
+        );
         if ($newsItem === null) {
             return null;
         }

@@ -118,7 +118,7 @@ final class Stats
     public static function countingChange(\Talea\Core\Db $db, \Talea\Core\Settings $settings): ?string
     {
         $day = $settings->get('stats_counting_since');
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) !== 1 || (int) $db->value('SELECT COUNT(*) FROM {stats_days} WHERE day < ?', [$day]) === 0) {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) !== 1 || $db->value('SELECT 1 FROM {stats_days} WHERE day < ? LIMIT 1', [$day]) === null) {
             return null;
         }
 
@@ -162,11 +162,13 @@ final class Stats
         $salt = (new Antispam($db, $app->settings()))->key() . $today;
         $hash = substr(hash('sha256', $salt . '|' . $request->ip() . '|' . $ua), 0, 32);
 
-        $new = $db->insertIgnore('stats_visitors', ['day' => $today, 'visitor_hash' => $hash]);
-        $db->run('UPDATE {stats_visitors} SET views = views + 1 WHERE day = ? AND visitor_hash = ?', [$today, $hash]);
-        $visitor = $db->one('SELECT views, machine FROM {stats_visitors} WHERE day = ? AND visitor_hash = ?', [$today, $hash]);
-        if ($visitor === null || (int) $visitor['machine'] === 1 || (int) $visitor['views'] > self::DAILY_CAP) {
-            return $done;
+        $new = $db->insertIgnore('stats_visitors', ['day' => $today, 'visitor_hash' => $hash, 'views' => 1]);
+        if (!$new) {
+            $db->run('UPDATE {stats_visitors} SET views = views + 1 WHERE day = ? AND visitor_hash = ?', [$today, $hash]);
+            $visitor = $db->one('SELECT views, machine FROM {stats_visitors} WHERE day = ? AND visitor_hash = ?', [$today, $hash]);
+            if ($visitor === null || (int) $visitor['machine'] === 1 || (int) $visitor['views'] > self::DAILY_CAP) {
+                return $done;
+            }
         }
         if (Antispam::tally($hash, 'view', self::MACHINE_SECONDS) >= self::MACHINE_VIEWS) {
             $db->run('UPDATE {stats_visitors} SET machine = TRUE WHERE day = ? AND visitor_hash = ?', [$today, $hash]);
