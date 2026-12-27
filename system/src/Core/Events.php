@@ -133,20 +133,87 @@ final class Events
         $where[] = 'severity IN (' . implode(', ', array_fill(0, count($levels), '?')) . ')';
         array_push($params, ...$levels);
 
-        return array_map(fn (array $r): array => ['id' => (int) $r['id'], 'created_at' => (string) $r['created_at'], 'type' => (string) $r['type'],
-            'severity' => (string) $r['severity'], 'message' => (string) $r['message'], 'data' => self::withPublicIds($db, json_decode((string) $r['data'], true) ?: [])],
-            $db->all('SELECT id, created_at, type, severity, message, data FROM {events} WHERE ' . implode(' AND ', $where) . ' ORDER BY id LIMIT ' . max(1, min(500, $limit)), $params));
+        $rows = $db->all('SELECT id, created_at, type, severity, message, data FROM {events} WHERE ' . implode(' AND ', $where) . ' ORDER BY id LIMIT ' . max(1, min(500, $limit)), $params);
+        $payloads = [];
+        $needed = [];
+        foreach ($rows as $i => $r) {
+            $decoded = json_decode((string) $r['data'], true);
+            $data = is_array($decoded) ? $decoded : [];
+            $payloads[$i] = $data;
+            foreach ($data as $key => $value) {
+                $table = self::tableForDataKey((string) $key, $data);
+                if ($table !== null && is_int($value) && $value > 0) {
+                    $needed[$table][$value] = $value;
+                }
+            }
+        }
+        $publicIds = self::resolvePublicIds($db, $needed);
+        $out = [];
+        foreach ($rows as $i => $r) {
+            $out[] = ['id' => (int) $r['id'], 'created_at' => (string) $r['created_at'], 'type' => (string) $r['type'],
+                'severity' => (string) $r['severity'], 'message' => (string) $r['message'], 'data' => self::withPublicIds($payloads[$i], $publicIds)];
+        }
+
+        return $out;
     }
 
-    /** Event data keep the integer keys inside the database; what leaves it (MCP, alerts) names the rows by their public id. */
-    private static function withPublicIds(Db $db, array $data): array
+    /** Event data keys that map directly to a table with a public_id column. */
+    private const array DATA_TABLES = ['site' => 'fleet_sites', 'booking' => 'bookings', 'page' => 'pages', 'item' => 'collection_items', 'username' => 'users'];
+
+    /** Event data kind values when the integer key is stored under "id". */
+    private const array DATA_KINDS = ['page' => 'pages', 'news' => 'news', 'collection_item' => 'collection_items', 'popup' => 'popups'];
+
+    /** @param array<string, mixed> $data */
+    private static function tableForDataKey(string $key, array $data): ?string
     {
-        $tables = ['site' => 'fleet_sites', 'booking' => 'bookings', 'page' => 'pages', 'item' => 'collection_items', 'username' => 'users'];
-        $kinds = ['page' => 'pages', 'news' => 'news', 'collection_item' => 'collection_items', 'popup' => 'popups'];
+        if ($key === 'id') {
+            $kind = $data['kind'] ?? null;
+
+            return is_string($kind) ? (self::DATA_KINDS[$kind] ?? null) : null;
+        }
+
+        return self::DATA_TABLES[$key] ?? null;
+    }
+
+    /**
+     * Resolves integer primary keys to public UUIDs in chunked batches (one query per table and chunk of 500).
+     *
+     * @param array<string, array<int, int>> $idsByTable
+     * @return array<string, array<int, string>>
+     */
+    private static function resolvePublicIds(Db $db, array $idsByTable): array
+    {
+        $map = [];
+        foreach ($idsByTable as $table => $ids) {
+            $pk = Db::PRIMARY_KEYS[$table] ?? null;
+            if ($pk === null || $ids === []) {
+                continue;
+            }
+            $quotedPk = $db->dialect()->quote($pk);
+            foreach (array_chunk(array_values($ids), 500) as $chunk) {
+                $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+                foreach ($db->all('SELECT ' . $quotedPk . ' AS id, public_id FROM {' . $table . '} WHERE ' . $quotedPk . ' IN (' . $placeholders . ')', $chunk) as $row) {
+                    $map[$table][(int) $row['id']] = (string) $row['public_id'];
+                }
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * Event data keep the integer keys inside the database; what leaves it (MCP, alerts) names the rows by their public id.
+     *
+     * @param array<string, mixed> $data
+     * @param array<string, array<int, string>> $publicIds
+     * @return array<string, mixed>
+     */
+    private static function withPublicIds(array $data, array $publicIds): array
+    {
         foreach ($data as $key => $value) {
-            $table = $key === 'id' ? ($kinds[(string) ($data['kind'] ?? '')] ?? null) : ($tables[$key] ?? null);
+            $table = self::tableForDataKey((string) $key, $data);
             if ($table !== null && is_int($value)) {
-                $data[$key] = $db->publicId($table, $value);
+                $data[$key] = $publicIds[$table][$value] ?? '';
             }
         }
 

@@ -175,8 +175,8 @@ final class Links
     public static function broken(App $app, int $limit = 300, string $newsScope = ''): array
     {
         $db = $app->db();
-        $rows = $db->all('SELECT o.kind, o.target_id, o.url, o.element, o.status, o.checked_at, c.title AS news_title, c.slug AS news_slug, c.language AS news_language, s.title AS page_title, s.slug AS page_slug, s.build IS NOT NULL AS page_build, s.language AS page_language,'
-            . ' p.name AS item_title, p.slug AS item_slug, p.language AS item_language, p.collection_id, k.slug AS collection, k.detail FROM {broken_links} o'
+        $rows = $db->all('SELECT o.kind, o.target_id, o.url, o.element, o.status, o.checked_at, c.public_id AS news_public_id, c.title AS news_title, c.slug AS news_slug, c.language AS news_language, s.public_id AS page_public_id, s.title AS page_title, s.slug AS page_slug, s.build IS NOT NULL AS page_build, s.language AS page_language,'
+            . ' p.public_id AS item_public_id, p.name AS item_title, p.slug AS item_slug, p.language AS item_language, p.collection_id, k.public_id AS collection_public_id, k.slug AS collection, k.detail FROM {broken_links} o'
             . ' LEFT JOIN {news} c ON o.kind = \'news\' AND c.news_id = o.target_id AND c.deleted_at IS NULL' . ($newsScope !== '' ? ' AND 1 = 1' . $newsScope : '')
             . ' LEFT JOIN {pages} s ON o.kind = \'page\' AND s.page_id = o.target_id AND s.deleted_at IS NULL'
             . ' LEFT JOIN {collection_items} p ON o.kind = \'item\' AND p.item_id = o.target_id AND p.deleted_at IS NULL LEFT JOIN {collections} k ON k.collection_id = p.collection_id'
@@ -186,13 +186,13 @@ final class Links
         $out = [];
         foreach ($rows as $r) {
             $id = (int) $r['target_id'];
-            [$title, $edit, $page, $target] = match ((string) $r['kind']) {
-                'news' => [(string) $r['news_title'], 'admin.php?module=news&action=edit&id=' . $app->db()->publicId('news', $id), ltrim(substr($app->newsItemUrl((string) $r['news_slug'], (string) $r['news_language']), strlen($app->request->basePath())), '/'), ['news' => $id]],
-                'page' => [(string) $r['page_title'], 'admin.php?module=pages&action=' . ($r['page_build'] ? 'builder' : 'edit') . '&id=' . $app->db()->publicId('pages', $id), $prefix($r['page_language']) . $r['page_slug'], ['page' => $id]],
-                default => [(string) $r['item_title'], 'admin.php?module=collections&action=item&id=' . $app->db()->publicId('collections', (int) $r['collection_id']) . '&item=' . $app->db()->publicId('collection_items', $id), $r['detail'] ? $prefix($r['item_language']) . $r['collection'] . '/' . $r['item_slug'] : '', ['collection' => (string) $r['collection'], 'item' => $id]],
+            [$publicId, $title, $edit, $page, $target] = match ((string) $r['kind']) {
+                'news' => [(string) ($r['news_public_id'] ?? ''), (string) $r['news_title'], 'admin.php?module=news&action=edit&id=' . ($r['news_public_id'] ?? ''), ltrim(substr($app->newsItemUrl((string) $r['news_slug'], (string) $r['news_language']), strlen($app->request->basePath())), '/'), ['news' => $id]],
+                'page' => [(string) ($r['page_public_id'] ?? ''), (string) $r['page_title'], 'admin.php?module=pages&action=' . ($r['page_build'] ? 'builder' : 'edit') . '&id=' . ($r['page_public_id'] ?? ''), $prefix($r['page_language']) . $r['page_slug'], ['page' => $id]],
+                default => [(string) ($r['item_public_id'] ?? ''), (string) $r['item_title'], 'admin.php?module=collections&action=item&id=' . ($r['collection_public_id'] ?? '') . '&item=' . ($r['item_public_id'] ?? ''), $r['detail'] ? $prefix($r['item_language']) . $r['collection'] . '/' . $r['item_slug'] : '', ['collection' => (string) $r['collection'], 'item' => $id]],
             };
             $url = (string) $r['url'];
-            $out[] = ['kind' => (string) $r['kind'], 'id' => $app->db()->publicId(self::KINDS[(string) $r['kind']][0], $id), 'title' => $title, 'url' => $url, 'element' => (string) $r['element'], 'status' => (int) $r['status'], 'found' => (string) $r['checked_at'],
+            $out[] = ['kind' => (string) $r['kind'], 'id' => $publicId, 'title' => $title, 'url' => $url, 'element' => (string) $r['element'], 'status' => (int) $r['status'], 'found' => (string) $r['checked_at'],
                 'edit' => $app->url($edit), 'page' => $page, 'target' => $target, 'hint' => self::hint($url, (int) $r['status'])];
         }
 
