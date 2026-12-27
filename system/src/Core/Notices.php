@@ -279,7 +279,7 @@ final class Notices
         $today = date('Y-m-d');
         $posted = 0;
         $takenDown = 0;
-        foreach (Collections::all($db) as $collection) {
+        foreach (Collections::meta($db) as $collection) {
             if (!self::isBoard($collection)) {
                 continue;
             }

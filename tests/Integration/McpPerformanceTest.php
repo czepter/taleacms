@@ -304,6 +304,82 @@ final class McpPerformanceTest extends DatabaseTestCase
         $this->assertLessThanOrEqual(10, $db->queryCount, 'list_short_links should batch target resolution and public_id lookups');
     }
 
+    public function testPublicIdsInAndBuildInBatchLookupsAndPreserveErrors(): void
+    {
+        $db = $this->db();
+        $now = date('Y-m-d H:i:s');
+        $mediaIds = [];
+        $mediaUuids = [];
+        for ($i = 1; $i <= 50; $i++) {
+            $id = $db->insert('media', [
+                'name' => "File {$i}",
+                'image_path' => "media/2026/10/mcp-in-{$i}.jpg",
+                'thumb_path' => "media/2026/10/mcp-in-{$i}-thumb.jpg",
+                'created_at' => $now,
+            ]);
+            $mediaIds[] = $id;
+            $mediaUuids[] = (string) $db->value('SELECT public_id FROM {media} WHERE media_id = ?', [$id]);
+        }
+
+        // 50 UUIDs in PublicIds::in() must resolve in 1 query
+        $this->resetIdMemos($db);
+        $db->queryCount = 0;
+        $unresolved = false;
+        $resolved = PublicIds::in($db, 'move_media', ['ids' => $mediaUuids], true, $unresolved);
+        $this->assertFalse($unresolved);
+        $this->assertSame($mediaIds, $resolved['ids']);
+        $this->assertSame(1, $db->queryCount, 'PublicIds::in() with 50 UUIDs must issue 1 DB query');
+
+        // Soft mode marks unresolved without throwing
+        $missingUuid = Uuid::v4();
+        $this->resetIdMemos($db);
+        $soft = PublicIds::in($db, 'move_media', ['ids' => [$mediaUuids[0], $missingUuid]], false, $unresolved);
+        $this->assertTrue($unresolved);
+        $this->assertSame($mediaIds[0], $soft['ids'][0]);
+        $this->assertSame($missingUuid, $soft['ids'][1]);
+
+        // Strict mode preserves the exact error message on invalid and missing UUIDs
+        try {
+            PublicIds::in($db, 'get_page', ['id' => 'not-a-uuid']);
+            $this->fail('Expected InvalidArgumentException for malformed UUID');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('The id given as “id” is not valid: rows are named by their public id (UUID), exactly as the list and get tools return it.', $e->getMessage());
+        }
+        try {
+            PublicIds::in($db, 'get_page', ['id' => $missingUuid]);
+            $this->fail('Expected InvalidArgumentException for unknown UUID');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('The id given as “id” is not valid: rows are named by their public id (UUID), exactly as the list and get tools return it.', $e->getMessage());
+        }
+
+        // PublicIds::buildIn() batches component and booking_service lookups to 1 query per table
+        $compIds = [];
+        $compUuids = [];
+        $serviceIds = [];
+        $serviceUuids = [];
+        for ($i = 1; $i <= 10; $i++) {
+            $cid = $db->insert('components', ['name' => "Comp {$i}", 'properties' => '[]', 'updated_at' => $now]);
+            $compIds[] = $cid;
+            $compUuids[] = (string) $db->value('SELECT public_id FROM {components} WHERE component_id = ?', [$cid]);
+            $sid = $db->insert('booking_services', ['name' => "Service {$i}", 'duration_min' => 30]);
+            $serviceIds[] = $sid;
+            $serviceUuids[] = (string) $db->value('SELECT public_id FROM {booking_services} WHERE id = ?', [$sid]);
+        }
+        $children = [];
+        foreach ($compUuids as $idx => $cuuid) {
+            $children[] = ['type' => 'component', 'content' => ['component' => $cuuid]];
+            $children[] = ['type' => 'booking', 'content' => ['service' => $serviceUuids[$idx]]];
+        }
+        $this->resetIdMemos($db);
+        $db->queryCount = 0;
+        $converted = PublicIds::buildIn($db, ['v' => 1, 'children' => $children]);
+        $this->assertSame(2, $db->queryCount, 'PublicIds::buildIn() should issue 1 query per referenced table');
+        foreach ($compIds as $idx => $cid) {
+            $this->assertSame($cid, $converted['children'][$idx * 2]['content']['component']);
+            $this->assertSame($serviceIds[$idx], $converted['children'][$idx * 2 + 1]['content']['service']);
+        }
+    }
+
     public function testValidMcpTokenSkipsIpChecksWhileInvalidTokensStillCapAtTwenty(): void
     {
         [$app, $server, , $userId] = $this->bootServer();
@@ -350,6 +426,77 @@ final class McpPerformanceTest extends DatabaseTestCase
             $this->assertIsArray($afterCap);
             $this->assertSame($userId, (int) $afterCap['user_id']);
             $this->assertSame(1, $db->queryCount, 'valid MCP token still skips {ip_checks} after invalid attempts');
+        } finally {
+            if ($previousHeader === null) {
+                unset($_SERVER['HTTP_AUTHORIZATION']);
+            } else {
+                $_SERVER['HTTP_AUTHORIZATION'] = $previousHeader;
+            }
+        }
+    }
+
+    public function testRejectedRealMcpTokensStillRecordIpChecks(): void
+    {
+        [$app, $server, , $userId] = $this->bootServer();
+        $db = $app->db();
+        $now = date('Y-m-d H:i:s');
+
+        $blockedUserId = $db->insert('users', [
+            'username' => 'mcp_blocked_' . bin2hex(random_bytes(4)),
+            'email' => 'mcp-blocked-' . bin2hex(random_bytes(4)) . '@example.test',
+            'password' => password_hash('secret', PASSWORD_DEFAULT),
+            'admin' => 2,
+            'name' => 'Blocked MCP User',
+            'blocked' => true,
+        ]);
+
+        $expiredToken = 'talea_oa_' . bin2hex(random_bytes(24));
+        $db->insert('api_tokens', [
+            'user_id' => $userId,
+            'name' => 'Expired OAuth token',
+            'token_hash' => hash('sha256', $expiredToken),
+            'access' => 'full',
+            'tool_set' => 'all',
+            'kind' => 'access',
+            'expires_at' => date('Y-m-d H:i:s', time() - 3600),
+            'created_at' => $now,
+        ]);
+
+        // Use a bearer-shaped token so the lookup reaches CONNECTION_SQL and exercises t.kind <> 'refresh'
+        $refreshToken = 'talea_oa_' . bin2hex(random_bytes(24));
+        $db->insert('api_tokens', [
+            'user_id' => $userId,
+            'name' => 'Refresh token',
+            'token_hash' => hash('sha256', $refreshToken),
+            'access' => 'full',
+            'tool_set' => 'all',
+            'kind' => 'refresh',
+            'expires_at' => date('Y-m-d H:i:s', time() + 3600),
+            'created_at' => $now,
+        ]);
+
+        $blockedToken = 'talea_' . bin2hex(random_bytes(24));
+        $db->insert('api_tokens', [
+            'user_id' => $blockedUserId,
+            'name' => 'Blocked user token',
+            'token_hash' => hash('sha256', $blockedToken),
+            'access' => 'full',
+            'tool_set' => 'all',
+            'kind' => 'personal',
+            'created_at' => $now,
+        ]);
+
+        $userMethod = new \ReflectionMethod(Server::class, 'user');
+        $previousHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? null;
+        try {
+            $this->assertSame(0, (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp' AND target = 0"));
+
+            foreach ([$expiredToken => 'expired token', $refreshToken => 'refresh token', $blockedToken => 'blocked user token'] as $raw => $label) {
+                $before = (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp' AND target = 0");
+                $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $raw;
+                $this->assertNull($userMethod->invoke($server), $label . ' must be rejected');
+                $this->assertSame($before + 1, (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp' AND target = 0"), $label . ' must still be recorded in {ip_checks}');
+            }
         } finally {
             if ($previousHeader === null) {
                 unset($_SERVER['HTTP_AUTHORIZATION']);

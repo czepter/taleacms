@@ -64,31 +64,39 @@ final class Enquiries extends Module
             $jsonPattern = '%' . addcslashes(substr((string) json_encode($search), 1, -1), '%_\\') . '%';
             array_push($params, $pattern, $pattern, $jsonPattern, $pattern);
         }
-        $whereParts = 'WHERE ' . implode(' AND ', $conditions); // never empty: the trash condition is always there
+        $whereCond = implode(' AND ', $conditions); // never empty: the trash condition is always there
+        $whereParts = 'WHERE ' . $whereCond;
         $pageNumber = max(1, $this->request->getInt('page', 1));
         $columns = 'enquiry_id, public_id, created_at, form, page, topic, email, status, waiting_since, category, priority, data, assigned_to, deleted_at, seat_state';
         $order = ($trash ? 'deleted_at DESC, ' : '') . 'created_at DESC, enquiry_id DESC';
         $paging = ' LIMIT ' . self::PER_PAGE . ' OFFSET ' . (($pageNumber - 1) * self::PER_PAGE);
+        $countSelect = 'SELECT COALESCE(SUM(CASE WHEN ' . $whereCond . ' THEN 1 ELSE 0 END), 0) AS total,'
+            . " COALESCE(SUM(CASE WHEN category = 'spam' AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS spam,"
+            . " COALESCE(SUM(CASE WHEN status = 3 AND category <> 'spam' AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS waiting,"
+            . ' COALESCE(SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS in_trash';
         // multisite: "all sites" is the enquiries of every set-up site, one list (UNION ALL), each row with its site; the other numbers are sums
         $sites = $this->request->get('sites') === 'all' ? Sites::inboxSites($this->app) : [];
         $all = $sites !== [];
         if ($all) {
             $tables = array_map(fn (array $s): string => $this->db->dialect()->quote($this->db->forSite($s['prefix'])->table('enquiries')), $sites);
+            $siteParams = array_merge(...array_fill(0, count($sites), $params));
             $union = implode(' UNION ALL ', array_map(fn (array $s, string $table): string => 'SELECT ' . (int) $s['site_id'] . ' AS site_id, ' . $columns . ' FROM ' . $table . ' ' . $whereParts, $sites, $tables));
-            $rows = $this->db->all('SELECT * FROM (' . $union . ') u ORDER BY ' . $order . $paging, array_merge(...array_fill(0, count($sites), $params)));
-            $count = fn (string $where, array $p = []): int => array_sum(array_map(fn (string $table): int => (int) $this->db->value('SELECT COUNT(*) FROM ' . $table . ' WHERE ' . $where, $p), $tables));
-            $total = $count(implode(' AND ', $conditions), $params);
+            $rows = $this->db->all('SELECT * FROM (' . $union . ') u ORDER BY ' . $order . $paging, $siteParams);
+            $countUnion = implode(' UNION ALL ', array_map(fn (string $table): string => $countSelect . ' FROM ' . $table, $tables));
+            $counts = $this->db->one(
+                'SELECT COALESCE(SUM(total), 0) AS total, COALESCE(SUM(spam), 0) AS spam, COALESCE(SUM(waiting), 0) AS waiting, COALESCE(SUM(in_trash), 0) AS in_trash FROM (' . $countUnion . ') c',
+                $siteParams,
+            ) ?? [];
         } else {
             $rows = $this->db->all('SELECT ' . $columns . ' FROM {enquiries} ' . $whereParts . ' ORDER BY ' . ($trash ? 'deleted_at DESC, ' : '') . 'enquiry_id DESC' . $paging, $params);
-            $count = fn (string $where, array $p = []): int => (int) $this->db->value('SELECT COUNT(*) FROM {enquiries} WHERE ' . $where, $p);
-            $total = (int) $this->db->value('SELECT COUNT(*) FROM {enquiries} ' . $whereParts, $params);
+            $counts = $this->db->one($countSelect . ' FROM {enquiries}', $params) ?? [];
         }
 
         return $this->view('list', 'Enquiries', [
-            'enquiries' => $rows, 'total' => $total,
-            'filter' => $filter, 'kind' => $kind, 'spam' => $count("category = 'spam' AND deleted_at IS NULL"),
-            'waiting' => $count("status = 3 AND category <> 'spam' AND deleted_at IS NULL"),
-            'inTrash' => $count('deleted_at IS NOT NULL'), 'search' => $search, 'pageNumber' => $pageNumber, 'perPage' => self::PER_PAGE,
+            'enquiries' => $rows, 'total' => (int) ($counts['total'] ?? 0),
+            'filter' => $filter, 'kind' => $kind, 'spam' => (int) ($counts['spam'] ?? 0),
+            'waiting' => (int) ($counts['waiting'] ?? 0),
+            'inTrash' => (int) ($counts['in_trash'] ?? 0), 'search' => $search, 'pageNumber' => $pageNumber, 'perPage' => self::PER_PAGE,
             'users' => $this->db->pairs("SELECT user_id, CASE WHEN name = '' THEN username ELSE name END FROM {users} WHERE blocked = FALSE ORDER BY 2"),
             'sites' => $all ? array_column($sites, null, 'site_id') : [], 'sitesFilter' => Sites::inboxFilter($this->app, $all),
         ]);
@@ -451,27 +459,38 @@ final class Enquiries extends Module
         return $this->view('personal', t('Personal data request'), ['email' => $email ?? '', 'found' => $email !== null ? \Talea\Core\PersonalData::find($this->db, $email) : null]);
     }
 
+    /** Rows per keyset-paginated batch when streaming CSV exports. */
+    private const int CSV_CHUNK = 500;
+
     /** All enquiries (not those in the trash) to CSV (UTF-8 with BOM, semicolon – opens directly in Excel). */
     protected function actionCsv(): Response
     {
         $f = fopen('php://temp', 'w+');
         fwrite($f, "\xEF\xBB\xBF");
         fputcsv($f, [t('Number'), t('Date'), t('Form'), t('Status'), t('Email'), t('Page'), t('Campaign'), t('Content'), t('Answers by technical name')], ';', '"', '');
-        foreach ($this->db->all('SELECT * FROM {enquiries} WHERE deleted_at IS NULL ORDER BY enquiry_id') as $p) {
-            $answers = json_decode((string) $p['data'], true) ?: [];
-            $content = implode("\n", array_map(fn (array $d): string => $d[0] . ': ' . $d[1], $answers));
-            $byName = []; // the technical name of a field and its answer, for a machine reading the file
-            foreach ($answers as $d) {
-                if ((string) ($d['name'] ?? '') !== '') {
-                    $byName[(string) $d['name']] = (string) $d[1];
+        $after = 0;
+        do {
+            $rows = $this->db->all(
+                'SELECT enquiry_id, created_at, form, status, email, page, campaign, data FROM {enquiries} WHERE deleted_at IS NULL AND enquiry_id > ? ORDER BY enquiry_id LIMIT ' . self::CSV_CHUNK,
+                [$after],
+            );
+            foreach ($rows as $p) {
+                $after = (int) $p['enquiry_id'];
+                $answers = json_decode((string) $p['data'], true) ?: [];
+                $content = implode("\n", array_map(fn (array $d): string => $d[0] . ': ' . $d[1], $answers));
+                $byName = []; // the technical name of a field and its answer, for a machine reading the file
+                foreach ($answers as $d) {
+                    if ((string) ($d['name'] ?? '') !== '') {
+                        $byName[(string) $d['name']] = (string) $d[1];
+                    }
                 }
+                // a cell starting with = + - @ would run as a formula in a spreadsheet
+                $row = array_map(fn (string $v): string => preg_match('/^[=+\-@\t\r]/', $v) ? "'" . $v : $v,
+                    [(string) $p['enquiry_id'], (string) $p['created_at'], (string) $p['form'], t(self::STATUSES[(int) $p['status']] ?? ''), (string) $p['email'], (string) $p['page'], \Talea\Front\Forms::campaignText((string) ($p['campaign'] ?? '')), $content,
+                        $byName === [] ? '' : (string) json_encode($byName, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+                fputcsv($f, $row, ';', '"', '');
             }
-            // a cell starting with = + - @ would run as a formula in a spreadsheet
-            $row = array_map(fn (string $v): string => preg_match('/^[=+\-@\t\r]/', $v) ? "'" . $v : $v,
-                [(string) $p['enquiry_id'], (string) $p['created_at'], (string) $p['form'], t(self::STATUSES[(int) $p['status']] ?? ''), (string) $p['email'], (string) $p['page'], \Talea\Front\Forms::campaignText((string) ($p['campaign'] ?? '')), $content,
-                    $byName === [] ? '' : (string) json_encode($byName, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
-            fputcsv($f, $row, ';', '"', '');
-        }
+        } while (count($rows) === self::CSV_CHUNK);
         rewind($f);
         $csv = (string) stream_get_contents($f);
         fclose($f);

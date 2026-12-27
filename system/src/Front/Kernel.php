@@ -588,11 +588,12 @@ final class Kernel
             if ($draft && $this->app->request->get('editor') === '1' && $this->app->request->get('component') !== '' && $this->app->auth()->isAdmin()) {
                 $k->focus = [$this->app->db()->internalId('components', $this->app->request->get('component')), $this->app->request->get('use')];
             }
+            $pagePublicId = (string) $page['public_id'];
             // comment mode (2.15, Core\DraftComments): a shared link whose key allows comments marks the elements and adds the widget
             $previewKey = $this->app->request->get('preview_key');
             $k->markIds = $draft && !$k->editor && $previewKey !== '' && \Talea\Core\Preview::allowsComments($this->app->db(), $this->app->settings(), 'page:' . (int) $page['page_id'], $previewKey);
             if ($k->markIds) {
-                $meta['comments'] = (new DraftComments($this->app))->widget('page:' . $this->app->db()->publicId('pages', (int) $page['page_id']), $previewKey, $path);
+                $meta['comments'] = (new DraftComments($this->app))->widget('page:' . $pagePublicId, $previewKey, $path);
             }
             // "SEO on the page" (Website mode, ?seo_marks=1): what the SEO check finds, marked on the elements of the draft preview
             // for whoever edits pages, in the language of their administration; a visitor's request ignores it (and a signed-in
@@ -602,12 +603,11 @@ final class Kernel
                     'admin-', Language::normalizeRegister((string) ($auth->user()['register'] ?? '')));
                 $meta['seo_marks'] = true;
             }
-            $k->source = 'page:' . $this->app->db()->publicId('pages', (int) $page['page_id']);
+            $k->source = 'page:' . $pagePublicId;
             // A/B tests (Builder\Experiments): the published page carries both versions, the head picks one in the browser
             if (!$draft) {
                 $db = $this->app->db();
-                $running = \Talea\Builder\Experiments::forPage($db, (int) $page['page_id']);
-                $reaching = \Talea\Builder\Experiments::goalsOnPage($db, (int) $page['page_id']);
+                [$running, $reaching] = \Talea\Builder\Experiments::onPage($db, (int) $page['page_id']);
                 if ($running !== []) {
                     $build = \Talea\Builder\Experiments::expand($build, $running, $db, $k);
                 }
@@ -620,7 +620,7 @@ final class Kernel
             $k->seoMarks = [];
             $k->focus = null;
             if (!$draft && $this->app->auth()->hasModule('pages')) {
-                $this->frame->editHereUrl = $this->app->url('admin.php?module=pages&action=builder&id=' . $this->app->db()->publicId('pages', (int) $page['page_id']));
+                $this->frame->editHereUrl = $this->app->url('admin.php?module=pages&action=builder&id=' . $pagePublicId);
             }
 
             if ($meta['description'] === '') {

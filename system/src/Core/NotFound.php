@@ -98,6 +98,9 @@ final class NotFound
         return mb_substr($host === strtolower($ownHost) ? ($path === '' ? '/' : $path) : $host . $path, 0, 255);
     }
 
+    /** Batch size for IN (...) clauses so parameter counts stay well under SQLite 3.40's 999-parameter limit. */
+    private const int IGNORE_CHUNK = 500;
+
     /** Hides addresses from the warning and the list; with no paths all addresses waiting now. Returns how many. */
     public static function ignore(App $app, ?array $paths = null): int
     {
@@ -105,9 +108,11 @@ final class NotFound
         if ($paths === null) {
             $paths = array_column(self::pending($app, 60, 500), 'path');
         }
+        $normalized = array_values(array_unique(array_map(static fn (mixed $path): string => trim((string) $path, '/'), $paths)));
         $count = 0;
-        foreach ($paths as $path) {
-            $count += $db->run('UPDATE {not_found} SET ignored_at = NOW() WHERE path = ? AND ignored_at IS NULL', [trim((string) $path, '/')])->rowCount();
+        foreach (array_chunk($normalized, self::IGNORE_CHUNK) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            $count += $db->run('UPDATE {not_found} SET ignored_at = NOW() WHERE path IN (' . $placeholders . ') AND ignored_at IS NULL', $chunk)->rowCount();
         }
 
         return $count;

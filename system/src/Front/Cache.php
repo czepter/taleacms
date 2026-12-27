@@ -432,7 +432,8 @@ final class Cache
         if (!$app->settings()->bool('page_cache')) {
             return 'off';
         }
-        if (!str_starts_with(self::generation(), date('Y-m-d') . ' ')) {
+        $generation = self::generation();
+        if (!str_starts_with($generation, date('Y-m-d') . ' ')) {
             self::clear();
 
             return 'new day, cleared';
@@ -441,11 +442,16 @@ final class Cache
         if ($budget <= 0 || $since < self::WARM_DELAY || $app->settings()->bool('maintenance') || !function_exists('curl_init')) {
             return 'nothing to warm';
         }
-        $key = TALEA_VERSION . ' ' . self::generation();
+        $key = TALEA_VERSION . ' ' . $generation;
         $state = json_decode((string) @file_get_contents(self::folder() . '/warmed'), true);
+        if (is_array($state) && ($state['key'] ?? '') === $key && !empty($state['done'])) {
+            return 'warm';
+        }
         $next = is_array($state) && ($state['key'] ?? '') === $key ? (int) $state['next'] : 0;
         $paths = self::warmPaths($app);
         if ($next >= count($paths)) {
+            @file_put_contents(self::folder() . '/warmed', (string) json_encode(['key' => $key, 'next' => $next, 'done' => true]), LOCK_EX);
+
             return 'warm';
         }
         // TALEA_INTERNAL_URL (the container itself, set by docker/entrypoint.sh): the request reaches this container, not the proxy in
@@ -468,7 +474,7 @@ final class Cache
             }
             $next++;
         }
-        @file_put_contents(self::folder() . '/warmed', (string) json_encode(['key' => $key, 'next' => $next]), LOCK_EX);
+        @file_put_contents(self::folder() . '/warmed', (string) json_encode(['key' => $key, 'next' => $next, 'done' => $next >= count($paths)]), LOCK_EX);
 
         return 'warmed ' . ($next - $start) . ', ' . $next . ' of ' . count($paths);
     }

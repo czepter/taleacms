@@ -35,6 +35,9 @@ final class LayoutQueue
         ];
     }
 
+    /** Batch size for IN (...) clauses so parameter counts stay well under SQLite 3.40's 999-parameter limit. */
+    private const int DONE_CHUNK = 500;
+
     /**
      * Ticks pages off ("Layout done").
      *
@@ -43,9 +46,11 @@ final class LayoutQueue
      */
     public static function done(Db $db, array $pageIds): int
     {
+        $ids = array_values(array_unique(array_map(intval(...), $pageIds)));
         $done = 0;
-        foreach ($pageIds as $id) {
-            $done += $db->run('UPDATE {pages} SET layout_pending = FALSE WHERE page_id = ? AND layout_pending = TRUE', [(int) $id])->rowCount();
+        foreach (array_chunk($ids, self::DONE_CHUNK) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            $done += $db->run('UPDATE {pages} SET layout_pending = FALSE WHERE page_id IN (' . $placeholders . ') AND layout_pending = TRUE', $chunk)->rowCount();
         }
 
         return $done;

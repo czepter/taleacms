@@ -65,7 +65,7 @@ final class Endpoints
     public function jsonFeed(): Response
     {
         $seo = new Seo($this->app);
-        $json = Cache::text($this->app, 'feed.json|' . Language::siteColumn(), fn (): string => (string) json_encode($seo->jsonFeed($this->news->listPublished(1, 20, true)[0]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $json = Cache::text($this->app, 'feed.json|' . Language::siteColumn(), fn (): string => (string) json_encode($seo->jsonFeed($this->news->listPublished(1, 20, true, withSrcset: false)[0]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
         return Cache::conditionalResponse($json, 'application/feed+json; charset=utf-8', Cache::ifNoneMatch($this->app));
     }

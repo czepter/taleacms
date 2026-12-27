@@ -45,8 +45,9 @@ final class Media extends Module
     protected function actionList(): Response
     {
         [$where, $params, $filter] = $this->filter(true);
-        $total = (int) $this->db->value("SELECT COUNT(*) FROM {media} o WHERE {$where}", $params);
         $show = max(self::SHOW_STEP, min(self::MAX_SHOW, $this->request->getInt('show', self::SHOW_STEP)));
+        $images = $this->load($where, $params, 0, $show);
+        $total = $this->pageTotal($where, $params, 0, $show, count($images));
         $all = \Talea\Core\MediaFolders::all($this->db);
         $current = null;
         foreach ($all as $folder) {
@@ -56,7 +57,7 @@ final class Media extends Module
         $item = $this->idParam('item') ?: null;
 
         return $this->view('list', 'Media', [
-            'images' => $this->load($where, $params, 0, $show),
+            'images' => $images,
             'total' => $total,
             'show' => $show,
             'limit' => \Talea\Core\Files::limitText(),
@@ -136,6 +137,21 @@ final class Media extends Module
         return $given === '' || $given === '0' ? null : false;
     }
 
+    /**
+     * Resolves the total matching row count for a loaded page, skipping COUNT(*) when the page
+     * itself proves the end of the result set (fewer than $limit rows, unless $offset > 0 returned none).
+     *
+     * @param list<int|string> $params
+     */
+    private function pageTotal(string $where, array $params, int $offset, int $limit, int $loaded): int
+    {
+        if ($loaded < $limit && ($loaded > 0 || $offset === 0)) {
+            return $offset + $loaded;
+        }
+
+        return (int) $this->db->value("SELECT COUNT(*) FROM {media} o WHERE {$where}", $params);
+    }
+
     /** @return array{total: int, recent: int, missing: int, waiting: int, unused: int} the numbers of the left menu */
     private function counts(): array
     {
@@ -144,10 +160,11 @@ final class Media extends Module
                     SUM(CASE WHEN thumb_path <> \'\' AND name = \'\' THEN 1 ELSE 0 END) AS missing, SUM(CASE WHEN staged_at IS NOT NULL THEN 1 ELSE 0 END) AS waiting
              FROM {media}',
         ) ?? [];
+        $total = (int) ($row['total'] ?? 0);
 
         return [
-            'total' => (int) ($row['total'] ?? 0), 'recent' => (int) ($row['recent'] ?? 0), 'missing' => (int) ($row['missing'] ?? 0), 'waiting' => (int) ($row['waiting'] ?? 0),
-            'unused' => (int) $this->db->value('SELECT COUNT(*) FROM {media} o WHERE ' . $this->unusedCondition()),
+            'total' => $total, 'recent' => (int) ($row['recent'] ?? 0), 'missing' => (int) ($row['missing'] ?? 0), 'waiting' => (int) ($row['waiting'] ?? 0),
+            'unused' => max(0, $total - count($this->usages())),
         ];
     }
 
@@ -319,17 +336,21 @@ final class Media extends Module
     {
         $all = implode(' ', $html);
         // the editor puts the public id of the image there; the number is what older texts carry
-        $ids = array_map(fn (string $id): int => ctype_digit($id) ? (int) $id : $db->internalId('media', $id), MediaUsage::dataIds($all));
+        $dataIds = MediaUsage::dataIds($all);
+        $db->preloadInternalIds('media', $dataIds);
+        $ids = array_map(fn (string $id): int => ctype_digit($id) ? (int) $id : $db->internalId('media', $id), $dataIds);
         preg_match_all('#media/' . \Talea\Core\MediaFolder::OWNER . '\d{4}/\d{2}/[A-Za-z0-9._-]+\.[a-z0-9]{2,5}#', $all, $paths); // images and attachments (PDF, documents…)
-        foreach (array_unique($paths[0]) as $path) {
-            $ido = $db->value('SELECT media_id FROM {media} WHERE image_path = ? OR thumb_path = ?', [$path, $path]);
-            if ($ido !== null) {
-                $ids[] = (int) $ido;
+        $uniquePaths = array_values(array_unique($paths[0]));
+        foreach (array_chunk($uniquePaths, 400) as $chunk) {
+            $in = \Talea\Core\Db::placeholders(count($chunk));
+            foreach ($db->all('SELECT media_id FROM {media} WHERE image_path IN (' . $in . ') OR thumb_path IN (' . $in . ')', [...$chunk, ...$chunk]) as $row) {
+                $ids[] = (int) $row['media_id'];
             }
         }
         $db->delete('media_usage', ['news_id' => $idc]);
-        foreach (array_unique($ids) as $ido) {
-            $db->insertIgnoreSelect('media_usage', ['media_id', 'news_id'], 'SELECT media_id, ? FROM {media} WHERE media_id = ?', [$idc, $ido]);
+        $uniqueIds = array_values(array_unique(array_filter($ids, static fn (int $id): bool => $id > 0)));
+        foreach (array_chunk($uniqueIds, 500) as $chunk) {
+            $db->insertIgnoreSelect('media_usage', ['media_id', 'news_id'], 'SELECT media_id, ? FROM {media} WHERE media_id IN (' . \Talea\Core\Db::placeholders(count($chunk)) . ')', [$idc, ...$chunk]);
         }
     }
 
@@ -543,11 +564,32 @@ final class Media extends Module
         if (!$this->request->isPost()) {
             return $this->back('', 'cleanup');
         }
-        $saved = 0;
+        $alts = [];
         foreach (is_array($_POST['alt'] ?? null) ? $_POST['alt'] : [] as $uuid => $alt) {
+            $text = mb_substr(trim((string) $alt), 0, 150);
+            if ($text !== '') {
+                $alts[(string) $uuid] = $text;
+            }
+        }
+        $this->db->preloadInternalIds('media', array_keys($alts));
+        $resolved = [];
+        foreach ($alts as $uuid => $text) {
             $ido = $this->db->internalId('media', $uuid);
-            $alt = mb_substr(trim((string) $alt), 0, 150);
-            if ($alt === '' || !$this->canEdit($ido)) {
+            if ($ido > 0) {
+                $resolved[$ido] = $text;
+            }
+        }
+        $isAdmin = $this->app->auth()->isAdmin();
+        $owners = [];
+        if (!$isAdmin && $resolved !== []) {
+            foreach ($this->db->allIn('SELECT media_id, owner_id FROM {media} WHERE media_id IN (:in)', array_keys($resolved)) as $row) {
+                $owners[(int) $row['media_id']] = (int) $row['owner_id'];
+            }
+        }
+        $userId = $this->app->auth()->id();
+        $saved = 0;
+        foreach ($resolved as $ido => $alt) {
+            if (!$isAdmin && ($owners[$ido] ?? 0) !== $userId) {
                 continue;
             }
             $saved += $this->db->update('media', ['name' => $alt], ['media_id' => $ido, 'name' => '']);
@@ -750,7 +792,9 @@ final class Media extends Module
     /** @return list<array<string, mixed>> */
     private function load(string $where, array $params, int $offset, int $count): array
     {
-        $order = self::SORT_ORDERS[$this->request->get('sort')][1] ?? self::SORT_ORDERS['newest'][1];
+        $sort = $this->request->get('sort');
+        $order = self::SORT_ORDERS[$sort][1] ?? self::SORT_ORDERS['newest'][1];
+        $usedAt = $sort === 'unused' ? ', (SELECT COUNT(*) FROM {media_usage} p WHERE p.media_id = o.media_id) AS used_at' : '';
         $usages = $this->usages();
 
         return array_map(function (array $o) use ($usages): array {
@@ -759,7 +803,7 @@ final class Media extends Module
 
             return $o;
         }, $this->db->all(
-            "SELECT o.*, (SELECT COUNT(*) FROM {media_usage} p WHERE p.media_id = o.media_id) AS used_at
+            "SELECT o.*{$usedAt}
              FROM {media} o WHERE {$where} ORDER BY {$order} LIMIT ? OFFSET ?",
             [...$params, $count, $offset],
         ));

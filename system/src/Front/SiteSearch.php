@@ -70,8 +70,17 @@ final class SiteSearch
         }
         foreach ($kinds as [$kind, $from, $fromParams, $select, $title, $order, $where, $whereParams]) {
             $params = [...$fromParams, ...$whereParams];
-            $total += (int) $this->db->value("SELECT COUNT(*) {$from} AND {$where}", $params);
-            foreach ($this->db->all("SELECT {$select} {$from} AND {$where} ORDER BY CASE WHEN " . $dialect->likeInsensitive($title) . " THEN 0 ELSE 1 END, {$order} " . $dialect->limit(self::CANDIDATES), [...$fromParams, ...$whereParams, $first]) as $row) {
+            $rows = $this->db->all(
+                "SELECT {$select} {$from} AND {$where} ORDER BY CASE WHEN " . $dialect->likeInsensitive($title) . " THEN 0 ELSE 1 END, {$order} " . $dialect->limit(self::CANDIDATES + 1),
+                [...$params, $first],
+            );
+            if (count($rows) > self::CANDIDATES) {
+                $total += (int) $this->db->value("SELECT COUNT(*) {$from} AND {$where}", $params);
+                $rows = array_slice($rows, 0, self::CANDIDATES);
+            } else {
+                $total += count($rows);
+            }
+            foreach ($rows as $row) {
                 $candidates[] = ['kind' => $kind, 'id' => (int) $row['id'], 'title' => (string) $row['title'], 'path' => (string) $row['path'], 'date' => $row['published'] === null ? null : (string) $row['published'], 'indexed' => (string) $row['indexed']];
             }
         }

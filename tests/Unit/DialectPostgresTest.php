@@ -52,6 +52,9 @@ final class DialectPostgresTest extends TestCase
     public function testInsertIgnore(): void
     {
         $this->assertSame('INSERT INTO {t} ("a", "b") VALUES (?, ?) ON CONFLICT DO NOTHING', $this->d->insertIgnore('t', ['a', 'b']));
+        $this->assertSame('INSERT INTO {t} ("a", "b") VALUES (?, ?), (?, ?), (?, ?) ON CONFLICT DO NOTHING', $this->d->insertIgnore('t', ['a', 'b'], 3));
+        $this->expectException(\InvalidArgumentException::class);
+        $this->d->insertIgnore('t', ['a', 'b'], 0);
     }
 
     public function testJsonExtract(): void
@@ -104,6 +107,8 @@ final class DialectPostgresTest extends TestCase
     {
         $this->assertSame('SELECT current_database()', $this->d->currentDatabaseSql());
         $this->assertStringContainsString('current_schema()', $this->d->tableExistsSql());
+        $this->assertStringContainsString('current_schema()', $this->d->listTablesSql());
+        $this->assertStringContainsString('table_name LIKE ?', $this->d->listTablesSql());
         $this->assertSame(' RETURNING "user_id"', $this->d->returning('user_id'));
     }
 

@@ -51,7 +51,10 @@ final class DialectSqliteTest extends TestCase
         );
         $this->assertSame('INSERT INTO {t} ("a") VALUES (?) ON CONFLICT ("a") DO NOTHING', $this->d->upsert('t', ['a'], ['a'], []));
         $this->assertSame('INSERT INTO {t} ("a", "b") VALUES (?, ?) ON CONFLICT DO NOTHING', $this->d->insertIgnore('t', ['a', 'b']));
+        $this->assertSame('INSERT INTO {t} ("a", "b") VALUES (?, ?), (?, ?), (?, ?) ON CONFLICT DO NOTHING', $this->d->insertIgnore('t', ['a', 'b'], 3));
         $this->assertSame('INSERT OR IGNORE INTO {t} ("a") SELECT 1', $this->d->insertIgnoreSelect('t', ['a'], 'SELECT 1'));
+        $this->expectException(\InvalidArgumentException::class);
+        $this->d->insertIgnore('t', ['a', 'b'], 0);
     }
 
     public function testRewriteSpellsMysqlTimeArithmeticTheSqliteWay(): void
@@ -116,6 +119,8 @@ final class DialectSqliteTest extends TestCase
     public function testUnknownDriversAreRefusedAndSqliteIsKnown(): void
     {
         $this->assertSame('sqlite', Dialect::forDriver('sqlite')->name());
+        $this->assertStringContainsString('sqlite_master', $this->d->listTablesSql());
+        $this->assertStringContainsString("ESCAPE '\\'", $this->d->listTablesSql());
         $this->expectException(\InvalidArgumentException::class);
         Dialect::forDriver('oracle');
     }

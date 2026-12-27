@@ -65,6 +65,47 @@ final class AuthRateLimitTest extends DatabaseTestCase
         $this->assertSame(429, $reset->handle()->status, 'sixth password reset request in 15 minutes is rate-limited');
     }
 
+    public function testNonZeroTargetRowsDoNotThrottleLoginOrPasswordReset(): void
+    {
+        $db = $this->db();
+        $session = new Session(false);
+        (new \ReflectionProperty(Session::class, 'started'))->setValue($session, true);
+        $auth = new Auth($db, $session, new Settings($db));
+        $now = date('Y-m-d H:i:s');
+
+        $loginIp = '198.51.100.78';
+        $loginHash = Antispam::hash($loginIp);
+        for ($i = 0; $i < 10; $i++) {
+            $db->insert('ip_checks', ['ip' => $loginHash, 'type' => 'login', 'target' => 1, 'checked_at' => $now]);
+        }
+        $this->assertSame(Auth::SIGN_IN_FAILED, $auth->login('no-such-user', 'wrong', $loginIp), 'target = 1 rows must not throttle login()');
+
+        $previousPending = $_SESSION['pending_user'] ?? null;
+        try {
+            $_SESSION['pending_user'] = ['user_id' => 999999, 'time' => time(), 'remember' => false];
+            $this->assertSame('The code is not correct.', $auth->verifyCode('000000', $loginIp), 'target = 1 rows must not throttle verifyCode()');
+            $this->assertSame('This key does not belong to the account.', $auth->verifyKey([], 'https://example.test', $loginIp), 'target = 1 rows must not throttle verifyKey()');
+        } finally {
+            if ($previousPending === null) {
+                unset($_SESSION['pending_user']);
+            } else {
+                $_SESSION['pending_user'] = $previousPending;
+            }
+        }
+
+        $resetIp = '198.51.100.89';
+        $resetHash = Antispam::hash($resetIp);
+        for ($i = 0; $i < 10; $i++) {
+            $db->insert('ip_checks', ['ip' => $resetHash, 'type' => 'reset', 'target' => 1, 'checked_at' => $now]);
+        }
+        $request = new Request([], ['user_id' => 'nobody'], ['REMOTE_ADDR' => $resetIp, 'REQUEST_METHOD' => 'POST', 'HTTP_HOST' => 'example.test', 'REQUEST_URI' => '/admin.php?action=password', 'SCRIPT_NAME' => '/admin.php']);
+        $app = new App(['db' => $this->dbConfig()], $request);
+        (new \ReflectionProperty(App::class, 'db'))->setValue($app, $db);
+
+        $reset = new PasswordReset($app);
+        $this->assertSame(200, $reset->handle()->status, 'target = 1 rows must not throttle password reset requests');
+    }
+
     public function testIpChecksQueriesSeekFullCompositeIndexOnSqlite(): void
     {
         $db = $this->db();

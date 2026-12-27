@@ -24,6 +24,18 @@ final class Kernel
      */
     public const array DRAFT_ACTIONS = ['draft', 'assistant', 'build_save', 'preview', 'build_ai_text', 'build_ask', 'seo_check', 'proof'];
 
+    /** Session key caching that no migrations are pending for the current prefix, version and migrations directory mtime. */
+    public const string MIGRATIONS_CLEAN_SESSION_KEY = '_migrations_clean';
+
+    /** Non-HTML GET/AJAX actions that do not render the admin layout or flash banner. */
+    private const array MIGRATION_CHECK_SKIP_ACTIONS = ['token', 'waiting', 'site_counts', ...self::DRAFT_ACTIONS];
+
+    /** Clears the cached "no pending migrations" mark from the session (e.g. after restoring a backup). */
+    public static function forgetMigrationsCheck(\Talea\Core\Session $session): void
+    {
+        $session->remove(self::MIGRATIONS_CLEAN_SESSION_KEY);
+    }
+
     /** A path segment that may stand for a module, an action or an id (anything else stays in the query). */
     private const string SEGMENT = '[A-Za-z0-9_.-]+';
 
@@ -376,9 +388,17 @@ final class Kernel
                 : $this->page('Import in progress', $app->view->render('admin/error', ['app' => $app, 'text' => 'The site is being imported. The administration is locked until the import is done – try again in a few minutes.']), 503);
         }
 
-        // migrations never run on a page request (bin/migrate does, e.g. in the Docker entrypoint); the administrator is told when some wait
-        if ($app->auth()->isAdmin() && Migrator::pending($app->db()) !== []) {
-            $app->session->flash('error', t('The database is behind the code: run "php bin/migrate" on the server.'));
+        // migrations never run on a page request (bin/migrate does, e.g. in the Docker entrypoint); the administrator is told when some wait.
+        // Skipped on POST and non-HTML/AJAX actions; on HTML GETs, only an empty pending list is cached in the session so running bin/migrate clears the warning on the very next refresh.
+        if ($app->auth()->isAdmin() && !$request->isPost() && !in_array($action, self::MIGRATION_CHECK_SKIP_ACTIONS, true)) {
+            $migrationsStamp = [$app->db()->prefix, TALEA_VERSION, (int) @filemtime(Migrator::FOLDER)];
+            if ($app->session->get(self::MIGRATIONS_CLEAN_SESSION_KEY) !== $migrationsStamp) {
+                if (Migrator::pending($app->db()) !== []) {
+                    $app->session->flash('error', t('The database is behind the code: run "php bin/migrate" on the server.'));
+                } else {
+                    $app->session->set(self::MIGRATIONS_CLEAN_SESSION_KEY, $migrationsStamp);
+                }
+            }
         }
 
         if ($app->auth()->isAdmin() && !\Talea\Core\Demo::active() && !$request->isPost()) {

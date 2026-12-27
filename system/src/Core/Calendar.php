@@ -320,7 +320,7 @@ final class Calendar
         $db = $app->db();
         $now = date('Y-m-d H:i');
         $moved = 0;
-        foreach (Collections::all($db) as $collection) {
+        foreach (Collections::meta($db) as $collection) {
             $fields = self::fields($collection);
             if ($fields === null || $fields['repeat'] === '') {
                 continue;

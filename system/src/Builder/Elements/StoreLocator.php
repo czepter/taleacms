@@ -78,7 +78,7 @@ final class StoreLocator extends Element
         $locationKey = preg_match(Collections::KEY_PATTERN, (string) $o['location_field']) ? $field((string) $o['location_field'], ['location']) : null;
         $locationKey ??= array_values(array_filter($collection['fields'], fn (array $f): bool => $f['type'] === 'location'))[0]['key'] ?? null;
         $keys = ['address' => $field('address', ['text', 'lines']), 'phone' => $field('phone', ['text']), 'email' => $field('email', ['text'])];
-        [$items] = Collections::items($db, (int) $collection['collection_id'], Language::siteColumn(), 100);
+        [$items] = Collections::items($db, (int) $collection['collection_id'], Language::siteColumn(), 100, countTotal: false);
         if ($items === []) {
             return $k->editor ? '<div' . $a . ' style="padding:2rem;text-align:center;background:var(--tl-color-surface)">' . e(t('The collection has no visible items yet.')) . '</div>' : '';
         }
