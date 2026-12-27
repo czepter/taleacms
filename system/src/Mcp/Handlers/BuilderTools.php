@@ -314,14 +314,16 @@ trait BuilderTools
     private function toolListForms(string $name, array $a): mixed
     {
         $db = $this->app->db();
-        $answers = array_column($db->all("SELECT form_id, COUNT(*) AS n FROM {enquiries} WHERE form_id IS NOT NULL AND category <> 'spam' AND deleted_at IS NULL GROUP BY form_id"), 'n', 'form_id');
+        $records = \Talea\Builder\FormRecords::all($db);
+        $answers = $records !== [] ? array_column($db->all("SELECT form_id, COUNT(*) AS n FROM {enquiries} WHERE form_id IS NOT NULL AND category <> 'spam' AND deleted_at IS NULL GROUP BY form_id"), 'n', 'form_id') : [];
+        $placements = $records !== [] ? \Talea\Builder\FormRecords::allPlacements($this->app) : [];
 
         return array_map(fn (array $f): array => ['id' => (int) $f['form_id'], 'name' => (string) $f['name'], 'published' => $f['build'] !== null,
             'unpublished_changes' => $f['build_draft'] !== null && $f['build_draft'] !== $f['build'],
             'fields' => array_values(array_map(fn (array $field): array => ['key' => (string) ($field['key'] ?? ''), 'label' => (string) ($field['label'] ?? ''), 'type' => (string) ($field['type'] ?? '')],
                 array_filter((array) (\Talea\Builder\FormRecords::definition(Build::fromJson($f['build_draft'] ?? $f['build']))['content']['fields'] ?? []), 'is_array'))),
-            'placed_on' => array_values(array_unique(array_column(\Talea\Builder\FormRecords::placements($this->app, (string) $f['public_id']), 'where'))),
-            'answers' => (int) ($answers[$f['form_id']] ?? 0)], \Talea\Builder\FormRecords::all($db));
+            'placed_on' => array_values(array_unique(array_column($placements[(string) $f['public_id']] ?? [], 'where'))),
+            'answers' => (int) ($answers[$f['form_id']] ?? 0)], $records);
     }
 
     /** create_form */

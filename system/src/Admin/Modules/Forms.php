@@ -73,8 +73,7 @@ final class Forms extends Module
             return [];
         }
 
-        return array_values(array_filter(array_map(fn (array $c): array => (array) \Talea\Builder\Collections::byId($this->db, (int) $c['collection_id']),
-            \Talea\Builder\Collections::all($this->db)), fn (array $c): bool => FormRecords::collectionStarter($c, '', false) !== null));
+        return array_values(array_filter(\Talea\Builder\Collections::all($this->db), fn (array $c): bool => FormRecords::collectionStarter($c, '', false) !== null));
     }
 
     /** Creates a form from a starter and opens it in the form builder (back to the page builder it was asked from, when it was). */
@@ -214,10 +213,17 @@ final class Forms extends Module
 
     protected function actionDetail(): Response
     {
-        $key = $this->request->get('id') !== '' ? $this->request->get('id') : SiteForms::internalSource($this->db, $this->request->get('source')) . '|' . $this->request->get('element');
-        $forms = $this->forms();
-        // an address by place (an older link, a form written inside a page before it became a record) names the record placed there
-        $form = $forms[$key] ?? array_values(array_filter($forms, fn (array $f): bool => in_array(explode('|', $key, 2), $f['places'], true)))[0] ?? null;
+        $id = $this->request->get('id');
+        $record = null;
+        if ($id !== '') {
+            $record = FormRecords::byPublicId($this->db, $id);
+            $form = $record === null ? null : $this->formSummary($record, FormRecords::placements($this->app, (string) $record['public_id']));
+        } else {
+            $key = SiteForms::internalSource($this->db, $this->request->get('source')) . '|' . $this->request->get('element');
+            $forms = $this->forms();
+            // an address by place (an older link, a form written inside a page before it became a record) names the record placed there
+            $form = $forms[$key] ?? array_values(array_filter($forms, fn (array $f): bool => in_array(explode('|', $key, 2), $f['places'], true)))[0] ?? null;
+        }
         if ($form === null) {
             return $this->error('The form does not exist.', 404);
         }
@@ -239,7 +245,7 @@ final class Forms extends Module
         }
         $sql = ' FROM {enquiries} WHERE ' . implode(' AND ', $where);
         $pageNumber = max(1, $this->request->getInt('page', 1));
-        $all = $this->db->one("SELECT COUNT(*) AS total, SUM(CASE WHEN status <> 2 THEN 1 ELSE 0 END) AS open, SUM(CASE WHEN created_at >= NOW() - INTERVAL 30 DAY THEN 1 ELSE 0 END) AS recent FROM {enquiries} WHERE "
+        $all = $this->db->one("SELECT COUNT(*) AS total, SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END) AS fresh, SUM(CASE WHEN status <> 2 THEN 1 ELSE 0 END) AS open, SUM(CASE WHEN created_at >= NOW() - INTERVAL 30 DAY THEN 1 ELSE 0 END) AS recent FROM {enquiries} WHERE "
             . implode(' AND ', $identity) . " AND category <> 'spam' AND deleted_at IS NULL", $identityParams) ?? [];
 
         $days = in_array($this->request->getInt('days'), [7, 30, 365], true) ? $this->request->getInt('days') : 30;
@@ -254,13 +260,15 @@ final class Forms extends Module
             $multiStep = $multiStep || \Talea\Front\FormSteps::stepCount($this->db, $source, $element) > 1 || (int) $this->db->value('SELECT COUNT(*) FROM {form_steps} WHERE source = ? AND element = ?', [$source, $element]) > 0;
             $sent += \Talea\Front\FormSteps::sent($this->db, $source, $element, $days);
         }
+        $record ??= $form['form_id'] > 0 ? FormRecords::byId($this->db, (int) $form['form_id']) : null;
+        $linkForm = $record !== null && self::opensByLink($record);
 
         return $this->view('detail', $form['name'] !== '' ? $form['name'] : t('Form'), ['days' => $days, 'steps' => array_values($steps), 'multiStep' => $multiStep,
-            'drop' => \Talea\Front\FormSteps::biggestDrop(array_values($steps)), 'sent' => $sent, 'linkForm' => ($linkForm = $form['form_id'] > 0 && ($record = FormRecords::byId($this->db, (int) $form['form_id'])) !== null && self::opensByLink($record)),
+            'drop' => \Talea\Front\FormSteps::biggestDrop(array_values($steps)), 'sent' => $sent, 'linkForm' => $linkForm,
             'linkFields' => $linkForm ? (array) (\Talea\Core\FormLinks::content($record)['fields'] ?? []) : [], 'links' => $linkForm ? \Talea\Core\FormLinks::ofForm($this->db, (int) $form['form_id']) : [], 'form' => $form, 'filter' => $filter, 'search' => $search, 'pageNumber' => $pageNumber, 'perPage' => self::PER_PAGE,
             'enquiries' => $this->db->all('SELECT public_id, created_at, email, status, page, data' . $sql . ' ORDER BY enquiry_id DESC LIMIT ' . self::PER_PAGE . ' OFFSET ' . (($pageNumber - 1) * self::PER_PAGE), $params),
             'shownTotal' => (int) $this->db->value('SELECT COUNT(*)' . $sql, $params),
-            'totals' => ['total' => (int) ($all['total'] ?? 0), 'new' => $form['new'], 'open' => (int) ($all['open'] ?? 0), 'recent' => (int) ($all['recent'] ?? 0)]]);
+            'totals' => ['total' => (int) ($all['total'] ?? 0), 'new' => (int) ($all['fresh'] ?? 0), 'open' => (int) ($all['open'] ?? 0), 'recent' => (int) ($all['recent'] ?? 0)]]);
     }
 
     /** The address of a form's answers. @param array{query: array<string, string>} $form */
@@ -332,6 +340,32 @@ final class Forms extends Module
     }
 
     /**
+     * Summary row for one form record and its placements (shared by forms() and actionDetail()).
+     *
+     * @param array<string, mixed> $f
+     * @param list<array{where: string, source: string, element: string, state: string, edit: string, widths: array<string, int>}> $places
+     * @return array{query: array<string, string>, form_id: int, source: string, element: string, name: string, fields: list<array<string, mixed>>, where: string, kind: string, edit: string, state: string, total: int, new: int, last: ?string, places: list<array{0: string, 1: string}>, deletable: bool}
+     */
+    private function formSummary(array $f, array $places): array
+    {
+        $live = array_values(array_filter($places, fn (array $p): bool => $p['state'] === 'live'));
+        $linkOnly = (FormRecords::definition(Build::fromJson($f['build']))['content']['access'] ?? 'open') === 'link'; // opened from personal links: no page needs to place it
+        $state = match (true) {
+            $f['build'] === null => 'draft',
+            $live === [] && !$linkOnly => 'unplaced',
+            $f['build_draft'] !== null && $f['build_draft'] !== $f['build'] => 'changes',
+            default => 'live',
+        };
+        $where = array_unique(array_column($places, 'where'));
+
+        return ['query' => ['id' => (string) $f['public_id']], 'form_id' => (int) $f['form_id'], 'source' => 'form:' . $f['form_id'], 'element' => '', 'name' => (string) $f['name'],
+            'fields' => array_values((array) (FormRecords::definition(Build::fromJson($f['build'] ?? $f['build_draft']))['content']['fields'] ?? [])),
+            'where' => implode(', ', $where), 'kind' => $places === [] ? '' : t('%d places', count($where)),
+            'edit' => $this->url('builder', ['id' => (string) $f['public_id']]), 'state' => $state, 'places' => array_map(fn (array $p): array => [$p['source'], $p['element']], $live),
+            'deletable' => $places === [] && !\Talea\Core\Testimonials::isSystem($f), 'total' => 0, 'new' => 0, 'last' => null];
+    }
+
+    /**
      * Every form of the site: the records first, then forms still written inside a draft, then forms that are gone but sent
      * answers; with their answer counts (spam left out, as in Enquiries). Records are keyed by public id, the others by
      * "source|element".
@@ -340,7 +374,8 @@ final class Forms extends Module
      */
     private function forms(): array
     {
-        FormRecords::adoptAll($this->app); // forms an import or a kit wrote into published builds become records
+        $draftPlaces = [];
+        FormRecords::adoptAll($this->app, $draftPlaces); // forms an import or a kit wrote into published builds become records
         // the testimonial form (Core\Testimonials) shows up here as soon as the site has a References collection to send answers to; before, it is made when first used
         if ($this->db->value('SELECT 1 FROM {collections} WHERE preset = ?', [\Talea\Core\Testimonials::PRESET]) !== null) {
             \Talea\Core\Testimonials::form($this->app);
@@ -351,28 +386,17 @@ final class Forms extends Module
         foreach ($this->db->all("SELECT form_id, COUNT(*) AS total, SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END) AS fresh, MAX(created_at) AS last FROM {enquiries} WHERE form_id IS NOT NULL AND category <> 'spam' AND deleted_at IS NULL GROUP BY form_id") as $e) {
             $answers[(int) $e['form_id']] = ['total' => (int) $e['total'], 'new' => (int) $e['fresh'], 'last' => (string) $e['last']];
         }
-        foreach (FormRecords::all($this->db) as $f) {
-            $places = FormRecords::placements($this->app, (string) $f['public_id']);
-            $live = array_values(array_filter($places, fn (array $p): bool => $p['state'] === 'live'));
+        $records = FormRecords::all($this->db);
+        $placements = $records !== [] ? FormRecords::allPlacements($this->app) : [];
+        foreach ($records as $f) {
+            $places = $placements[(string) $f['public_id']] ?? [];
             foreach ($places as $p) {
                 $placed[$p['source'] . '|' . $p['element']] = true;
             }
-            $linkOnly = (FormRecords::definition(Build::fromJson($f['build']))['content']['access'] ?? 'open') === 'link'; // opened from personal links: no page needs to place it
-            $state = match (true) {
-                $f['build'] === null => 'draft',
-                $live === [] && !$linkOnly => 'unplaced',
-                $f['build_draft'] !== null && $f['build_draft'] !== $f['build'] => 'changes',
-                default => 'live',
-            };
-            $forms[(string) $f['public_id']] = ['query' => ['id' => (string) $f['public_id']], 'form_id' => (int) $f['form_id'], 'source' => 'form:' . $f['form_id'], 'element' => '', 'name' => (string) $f['name'],
-                'fields' => array_values((array) (FormRecords::definition(Build::fromJson($f['build'] ?? $f['build_draft']))['content']['fields'] ?? [])),
-                'where' => implode(', ', array_unique(array_column($places, 'where'))), 'kind' => $places === [] ? '' : t('%d places', count(array_unique(array_column($places, 'where')))),
-                'edit' => $this->url('builder', ['id' => (string) $f['public_id']]), 'state' => $state, 'places' => array_map(fn (array $p): array => [$p['source'], $p['element']], $live),
-                'deletable' => $places === [] && !\Talea\Core\Testimonials::isSystem($f), 'total' => 0, 'new' => 0, 'last' => null];
-            $forms[(string) $f['public_id']] = ($answers[(int) $f['form_id']] ?? []) + $forms[(string) $f['public_id']];
+            $forms[(string) $f['public_id']] = ($answers[(int) $f['form_id']] ?? []) + $this->formSummary($f, $places);
         }
         // a form written inside a draft becomes a record when its build is published (FormRecords::adopt)
-        foreach (FormRecords::stored($this->db, '%"type":"' . Form::TYPE . '"%') as $place) {
+        foreach ($draftPlaces as $place) {
             foreach (SiteForms::elements($this->db, Build::fromJson($place['build_draft']), Form::TYPE, false) as $p) {
                 if ($place['source'] === '') {
                     continue;
