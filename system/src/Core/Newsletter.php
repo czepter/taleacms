@@ -325,11 +325,18 @@ final class Newsletter
         $done = 0;
         $tasks = $db->all('SELECT * FROM {subscription_queue} WHERE next_attempt_at IS NOT NULL AND next_attempt_at <= NOW()'
             . (self::isEnabled($s) ? '' : " AND action LIKE 'remove:%'") . ' ORDER BY queue_id LIMIT ' . max(1, $limit));
+        if ($tasks === []) {
+            if ($s->get('newsletter_previous') !== '') {
+                self::forgetUnused($app);
+            }
+
+            return 0;
+        }
         $s->reload(); // read after the rows: a row made by a change of the connection is sent with the connection of after it
         $current = self::connection($s);
         $enabled = self::isEnabled($s);
         $previous = self::previous($s);
-        $withdrawn = $tasks === [] ? null : self::withdrawn($db);
+        $withdrawn = self::withdrawn($db);
         foreach ($tasks as $u) {
             $email = (string) $u['email'];
             $action = (string) $u['action'];

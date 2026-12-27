@@ -208,10 +208,12 @@ final class Backup
      * Rotation of a folder: the KEEP newest backups stay, and so does nothing older than MAX_AGE_DAYS – except the newest backup, which is
      * never deleted for its age (a site that no longer makes backups keeps its last one). $keep (a file name) is never deleted and does not
      * count – the file a restore is about to read.
+     *
+     * @param list<array{file:string, size:int, time:int}>|null $listed already listed (newest first) to avoid globbing twice
      */
-    public static function prune(string $folder, ?string $keep = null): void
+    public static function prune(string $folder, ?string $keep = null, ?array $listed = null): void
     {
-        $others = array_values(array_filter(self::listIn($folder), fn (array $b): bool => $b['file'] !== $keep));
+        $others = array_values(array_filter($listed ?? self::listIn($folder), fn (array $b): bool => $b['file'] !== $keep));
         $oldest = time() - self::MAX_AGE_DAYS * 86400;
         foreach ($others as $i => $old) {
             if ($i >= self::KEEP || ($i > 0 && $old['time'] < $oldest)) {
@@ -607,12 +609,13 @@ final class Backup
         if (self::refusedInDemo() || Owners::sharedFilesRefusal($db) !== null) {
             return;
         }
-        self::prune(self::FOLDER); // the age limit holds even when no backup is made any more
+        $backups = self::listAll();
+        self::prune(self::FOLDER, null, $backups); // the age limit holds even when no backup is made any more
         self::pruneOwners($db);
         if (!$settings->bool('auto_backups')) {
             return;
         }
-        $last = self::listAll()[0]['time'] ?? 0;
+        $last = $backups[0]['time'] ?? 0;
         $age = time() - $last;
         if ($age > 7 * 86400 || ($age > 86400 && self::changedSince($db, $last))) {
             try {
