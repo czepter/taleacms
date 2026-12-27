@@ -49,8 +49,12 @@ final class News extends Element
     public static function render(array $p, string $a, string $children, Context $k): string
     {
         $o = $p['content'];
-        $reader = new NewsRepository($k->app->db(), $k->app->settings(), $k->app->request->basePath());
-        $idt = $o['category'] === '' ? null : $k->app->db()->value('SELECT category_id FROM {categories} WHERE slug = ? ORDER BY language = ? DESC LIMIT 1', [$o['category'], \Talea\Core\Language::siteColumn()]); // with slugs per language the version's own category first
+        $db = $k->app->db();
+        $reader = new NewsRepository($db, $k->app->settings(), $k->app->request->basePath());
+        $idt = $o['category'] === '' ? null : (
+            $db->value('SELECT category_id FROM {categories} WHERE language = ? AND slug = ? LIMIT 1', [\Talea\Core\Language::siteColumn(), $o['category']])
+            ?? $db->value('SELECT category_id FROM {categories} WHERE slug = ? LIMIT 1', [$o['category']])
+        ); // with slugs per language seek the version's own category first via (language, slug)
         // on a news item page the list leaves out the item being read: one more is asked for, so the count stays
         $asked = (int) $o['count'] + ($k->currentNewsId > 0 ? 1 : 0);
         [$news] = $idt === null ? $reader->listPublished(1, $asked) : $reader->inCategory((int) $idt, 1, $asked);

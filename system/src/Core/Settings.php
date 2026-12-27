@@ -189,6 +189,7 @@ final class Settings
         'fleet_site_id' => '',         // this site's public id on the console
         'fleet_last_sent' => '',
         'fleet_last_error' => '',
+        'fleet_backoff' => '',         // JSON written by Fleet\Link: consecutive failures, cooldown timestamp and 404/410 pause state
         'fleet_kit' => '0',            // receive the console's shared design kit as drafts (2.16, Fleet\Kit) – off by default
         'fleet_kit_version' => '0',    // the kit version applied here
         'fleet_kit_applied_at' => '',

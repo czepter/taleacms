@@ -694,7 +694,9 @@ final class Kernel
         }
         if ($path !== '' && $this->app->request->get('part') === '' && !\Talea\Core\NotFound::isBot($path) && !\Talea\Core\NotFound::isPrivate($path) && mb_check_encoding($path, 'UTF-8')) {
             try {
-                if ((int) $this->app->db()->value('SELECT COUNT(*) FROM {not_found}') < 2000 || $this->app->db()->value('SELECT 1 FROM {not_found} WHERE path = ?', [$path]) !== null) {
+                $db = $this->app->db();
+                $existing = $db->value('SELECT count FROM {not_found} WHERE path = ?', [$path]);
+                if ($existing !== null || (int) $db->value('SELECT COUNT(*) FROM {not_found}') < 2000) {
                     $request = $this->app->request;
                     $now = date('Y-m-d H:i:s');
                     $own = parse_url($this->app->settings()->get('site_url') ?: $request->origin());
@@ -702,10 +704,11 @@ final class Kernel
                     $ownHost = (string) ($own['host'] ?? '') . ($ownPort > 0 && $ownPort !== (($own['scheme'] ?? '') === 'https' ? 443 : 80) ? ':' . $ownPort : '');
                     $referrer = \Talea\Core\NotFound::referrer($request->referer(), $ownHost);
                     // the last known referrer stays when this visit has none; first_seen_at is written on insert only
-                    $this->app->db()->upsert('not_found', ['path' => $path, 'count' => 1, 'last_seen_at' => $now, 'referrer' => $referrer, 'first_seen_at' => $now], ['path'],
+                    $db->upsert('not_found', ['path' => $path, 'count' => 1, 'last_seen_at' => $now, 'referrer' => $referrer, 'first_seen_at' => $now], ['path'],
                         ['count' => '{old.count} + 1', 'last_seen_at', 'referrer' => "CASE WHEN {new.referrer} <> '' THEN {new.referrer} ELSE {old.referrer} END"]);
-                    if ((int) $this->app->db()->value('SELECT count FROM {not_found} WHERE path = ?', [$path]) === \Talea\Core\NotFound::SPIKE) {
-                        \Talea\Core\Events::record($this->app->db(), 'notfound.spike', 'warning', t('/%s was requested %d times and there is no page or redirect.', mb_substr($path, 0, 150), \Talea\Core\NotFound::SPIKE), ['path' => $path]);
+                    $count = $existing !== null ? (int) $existing + 1 : 1;
+                    if ($count === \Talea\Core\NotFound::SPIKE) {
+                        \Talea\Core\Events::record($db, 'notfound.spike', 'warning', t('/%s was requested %d times and there is no page or redirect.', mb_substr($path, 0, 150), \Talea\Core\NotFound::SPIKE), ['path' => $path]);
                     }
                 }
             } catch (\Throwable) {

@@ -31,6 +31,12 @@ final class InternalLinks
         return \Talea\Front\Cache::folder() . '/orphan-links.html';
     }
 
+    /** In the site's page cache folder (.html so Front\Cache::clear() deletes it with the pages). */
+    private static function pageCountsCacheFile(): string
+    {
+        return \Talea\Front\Cache::folder() . '/page-link-counts.html';
+    }
+
     /**
      * @return list<array{kind: string, id: int, title: string, path: string, edit: string, target: array<string, int|string>}>
      */
@@ -56,10 +62,25 @@ final class InternalLinks
      */
     public static function pageCounts(App $app): array
     {
+        $file = self::pageCountsCacheFile();
+        if (is_file($file) && filemtime($file) >= time() - self::CACHE_SECONDS && ($json = file_get_contents($file)) !== false && is_array($cached = json_decode($json, true))) {
+            return $cached;
+        }
+        $counts = self::computePageCounts($app);
+        if (!is_dir(dirname($file))) {
+            @mkdir(dirname($file), 0775, true);
+        }
+        @file_put_contents($file, json_encode($counts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+
+        return $counts;
+    }
+
+    /** @return array<int, array{in: int, out: int}> */
+    private static function computePageCounts(App $app): array
+    {
         $s = $app->settings();
         $home = (int) $s->get('home_page');
         $additional = Language::additional($s);
-        // ponytail: every page's content is read on each list view; a cache like orphans() once sites have thousands of pages
         $pages = $app->db()->all('SELECT page_id, public_id, title, slug, language, visible, translation_of, text, build, build_draft FROM {pages} WHERE deleted_at IS NULL');
         $byPath = [];
         $counts = [];
@@ -89,6 +110,7 @@ final class InternalLinks
     public static function forget(): void
     {
         @unlink(self::cacheFile());
+        @unlink(self::pageCountsCacheFile());
     }
 
     /** @return list<array{kind: string, id: int, title: string, path: string, edit: string, target: array<string, int|string>}> */

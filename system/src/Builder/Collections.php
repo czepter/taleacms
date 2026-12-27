@@ -527,9 +527,10 @@ final class Collections
      * Values for the placeholders: key => [value, type].
      *
      * @param callable(string): string $url url within the site
+     * @param array<string, array<string, int>>|null $courseCounts preloaded course counts keyed by slug (Registrations::countsMany)
      * @return array<string, array{0: string, 1: string}|array{0: string, 1: string, 2: int, 3: bool, 4: bool}>
      */
-    public static function values(array $collection, array $item, callable $url, ?Db $db = null): array
+    public static function values(array $collection, array $item, callable $url, ?Db $db = null, ?array $courseCounts = null): array
     {
         $h = [
             'name' => [(string) $item['name'], 'text'],
@@ -589,7 +590,9 @@ final class Collections
             $h[$p['key']] = [$value, $p['type']];
         }
         if ($db !== null && ($collection['preset'] ?? '') !== '') {
-            $calendar = \Talea\Core\Calendar::values($db, $collection, $item, $url, date('Y-m-d H:i')); // an event's when, where, status, iCal (2.11)
+            $slug = (string) ($item['slug'] ?? '');
+            $itemCounts = $courseCounts !== null && $slug !== '' ? ($courseCounts[$slug] ?? null) : null;
+            $calendar = \Talea\Core\Calendar::values($db, $collection, $item, $url, date('Y-m-d H:i'), $itemCounts); // an event's when, where, status, iCal (2.11)
             $h += $calendar;
             if (isset($calendar['waiting_list'])) {
                 $h['waiting_list'] = $calendar['waiting_list']; // the placeholder says whether the list is open; _choice_waiting_list keeps the field's on/off for conditions
