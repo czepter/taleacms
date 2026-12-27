@@ -298,6 +298,9 @@ final class Kernel
     /** The request changes things: the page cache is cleared a second time once it is done. */
     private bool $changes = false;
 
+    /** @var array<string, int>|null memo of waiting() for this request, shared between desktop() and page() */
+    private ?array $waiting = null;
+
     public function handle(): Response
     {
         try {
@@ -517,6 +520,7 @@ final class Kernel
             'username' => $app->auth()->user(),
             'flashes' => $app->session->takeFlashes(),
             'sidebar' => $this->sidebar,
+            'waiting' => $app->auth()->user() !== null ? ($this->waiting ??= self::waiting($app, $modules)) : [],
         ]), $status, $headers);
     }
 
@@ -591,11 +595,11 @@ final class Kernel
      */
     private function desktop(): array
     {
-        $data = ['app' => $this->app, 'modules' => $this->modules()];
+        $modules = $this->modules();
+        $data = ['app' => $this->app, 'modules' => $modules];
         $db = $this->app->db();
         $aliasedScope = ' AND c.deleted_at IS NULL' . $this->app->auth()->articleScope('c.');  // for queries with the alias c
 
-        $modules = $this->modules();
         $warnings = [];
         if (isset($modules['missing_pages'])) {
             // only addresses that still end in 404 and nobody ignored (Core\NotFound cleans the rest up)
@@ -633,6 +637,8 @@ final class Kernel
 
         // Home shows the box only once Claude is connected; until then it stays above the requests with the note how to connect
         $ask = $this->askClaude();
+        $waiting = $this->waiting ??= self::waiting($this->app, $modules);
+        $glance = $this->glance($modules, $waiting);
 
         return $data + [
             'ask' => $ask !== null && $ask['connected'] ? $ask : null,
@@ -649,11 +655,11 @@ final class Kernel
             'site' => [
                 'name' => $this->app->settings()->get('site_name'),
                 'url' => rtrim($this->app->settings()->get('site_url') ?: $this->app->request->origin(), '/') . rtrim($this->app->url(''), '/'),
-                'drafts' => isset($modules['pages']) ? (int) $db->value('SELECT COUNT(*) FROM {pages} WHERE build_draft IS NOT NULL AND deleted_at IS NULL') : 0,
+                'drafts' => isset($modules['pages']) && $glance !== null ? (int) ($glance['pages']['drafts'] ?? 0) : 0,
                 'look' => $this->app->auth()->isAdmin() && \Talea\Core\Look::hasDraft($this->app->settings()),
             ],
             'edited' => array_slice($edited, 0, 6),
-            'glance' => $this->glance($modules),
+            'glance' => $glance,
         ];
     }
 
@@ -662,9 +668,10 @@ final class Kernel
      * may open its section; null when there is none of them.
      *
      * @param array<string, class-string<Module>> $modules
+     * @param array<string, int>|null $waiting sidebar counts already queried for this request
      * @return array<string, mixed>|null
      */
-    private function glance(array $modules): ?array
+    private function glance(array $modules, ?array $waiting = null): ?array
     {
         $parts = array_intersect_key($modules, array_flip(['stats', 'enquiries', 'bookings', 'pages']));
         if ($parts === []) {
@@ -672,20 +679,33 @@ final class Kernel
         }
         $db = $this->app->db();
         $days = in_array($this->app->request->getInt('days'), self::GLANCE_PERIODS, true) ? $this->app->request->getInt('days') : 30;
-        $report = \Talea\Core\Report::glance($db, $days);
+        $report = \Talea\Core\Report::glance($db, $days, $this->app->settings());
         $since = date('Y-m-d 00:00:00', strtotime('-' . ($days - 1) . ' days'));
         $before = date('Y-m-d 00:00:00', strtotime('-' . (2 * $days - 1) . ' days'));
 
+        $bookings = [];
+        if (isset($parts['bookings'])) {
+            $b = $db->one(
+                'SELECT COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS current_n,'
+                . ' COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS prev_n,'
+                . " COALESCE(SUM(CASE WHEN status IN ('pending', 'confirmed') AND starts_at >= NOW() THEN 1 ELSE 0 END), 0) AS upcoming_n,"
+                . " MIN(CASE WHEN status IN ('pending', 'confirmed') AND starts_at >= NOW() THEN starts_at END) AS next_at"
+                . " FROM {bookings} WHERE created_at >= ? OR (status IN ('pending', 'confirmed') AND starts_at >= NOW())",
+                [$since, $before, $since, $before],
+            ) ?? [];
+            $bookings = ['bookings' => [
+                'count' => (int) ($b['current_n'] ?? 0),
+                'previous' => (int) ($b['prev_n'] ?? 0),
+                'upcoming' => (int) ($b['upcoming_n'] ?? 0),
+                'next' => (string) ($b['next_at'] ?? ''),
+            ]];
+        }
+
         return ['days' => $days, 'parts' => array_keys($parts), 'report' => $report]
-            + (isset($parts['enquiries']) ? ['unread' => (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE status = 0 AND category <> \'spam\' AND deleted_at IS NULL')] : [])
-            + (isset($parts['bookings']) ? ['bookings' => [
-                'count' => (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ?', [$since]),
-                'previous' => (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ? AND created_at < ?', [$before, $since]),
-                'upcoming' => (int) $db->value("SELECT COUNT(*) FROM {bookings} WHERE status IN ('pending', 'confirmed') AND starts_at >= NOW()"),
-                'next' => (string) $db->value("SELECT MIN(starts_at) FROM {bookings} WHERE status IN ('pending', 'confirmed') AND starts_at >= NOW()"),
-            ]] : [])
-            + (isset($parts['pages']) ? ['pages' => array_map(intval(...), $db->one('SELECT SUM(CASE WHEN visible = TRUE THEN 1 ELSE 0 END) AS published, SUM(CASE WHEN visible = FALSE THEN 1 ELSE 0 END) AS hidden,
-                SUM(CASE WHEN build_draft IS NOT NULL THEN 1 ELSE 0 END) AS drafts FROM {pages} WHERE deleted_at IS NULL') ?? [])] : []);
+            + (isset($parts['enquiries']) ? ['unread' => $waiting !== null ? (int) ($waiting['enquiries'] ?? 0) : (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE status = 0 AND category <> \'spam\' AND deleted_at IS NULL')] : [])
+            + $bookings
+            + (isset($parts['pages']) ? ['pages' => array_map(intval(...), $db->one('SELECT COALESCE(SUM(CASE WHEN visible = TRUE THEN 1 ELSE 0 END), 0) AS published, COALESCE(SUM(CASE WHEN visible = FALSE THEN 1 ELSE 0 END), 0) AS hidden,
+                COALESCE(SUM(CASE WHEN build_draft IS NOT NULL THEN 1 ELSE 0 END), 0) AS drafts FROM {pages} WHERE deleted_at IS NULL') ?? [])] : []);
     }
 
     /**
