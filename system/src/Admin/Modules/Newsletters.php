@@ -241,26 +241,35 @@ final class Newsletters extends Module
     {
         $s = $this->app->settings();
         $languages = Language::additional($s) === [] ? [] : [Language::defaults($s), ...Language::additional($s)];
-        $news = \Talea\Core\Extensions::isEnabled($s, 'news')
+        $newsEnabled = \Talea\Core\Extensions::isEnabled($s, 'news');
+        $news = $newsEnabled
             ? $this->db->all('SELECT news_id, public_id, title, published_at, language FROM {news} WHERE visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL ORDER BY published_at DESC, news_id DESC LIMIT 40') : [];
         // the chosen items come first, in their order, however old or not yet published: the browser sends the ticked boxes in the
         // order of the list, so saving keeps them and their order, and adds newly ticked ones after them
         $chosen = [];
-        foreach (\Talea\Core\Extensions::isEnabled($s, 'news') ? array_filter(explode(',', (string) $n['news_ids'])) : [] as $newsId) { // at most Mailing::MAX_NEWS
-            $chosen[] = $this->db->one('SELECT news_id, public_id, title, published_at, language, CASE WHEN visible = TRUE AND published_at <= NOW() THEN 0 ELSE 1 END AS unpublished FROM {news} WHERE news_id = ? AND deleted_at IS NULL', [(int) $newsId]);
+        $chosenIds = $newsEnabled ? array_values(array_filter(array_map('intval', explode(',', (string) $n['news_ids'])), static fn (int $id): bool => $id > 0)) : [];
+        if ($chosenIds !== []) {
+            $uniqueIds = array_values(array_unique($chosenIds));
+            $placeholders = implode(', ', array_fill(0, count($uniqueIds), '?'));
+            $byId = array_column(
+                $this->db->all('SELECT news_id, public_id, title, published_at, language, CASE WHEN visible = TRUE AND published_at <= NOW() THEN 0 ELSE 1 END AS unpublished FROM {news} WHERE news_id IN (' . $placeholders . ') AND deleted_at IS NULL', $uniqueIds),
+                null,
+                'news_id',
+            );
+            foreach ($chosenIds as $newsId) {
+                if (isset($byId[$newsId])) {
+                    $chosen[$newsId] = $byId[$newsId];
+                }
+            }
         }
-        $chosen = array_column(array_filter($chosen), null, 'news_id');
         $news = array_values($chosen + array_column($news, null, 'news_id'));
 
         // who it can go to and how many each audience is now (the person confirms the number of the saved audience)
-        $audiences = [];
-        foreach (MailingAudience::allowed($s) as $audience) {
-            $audiences[$audience] = MailingAudience::count($this->db, $s, $audience)['mailable'];
-        }
+        $audiences = MailingAudience::countsByAudience($this->db, $s);
         $audience = (string) ($n['audience'] ?? MailingAudience::fallback($s, (string) ($n['language'] ?? '')));
 
         return $this->view('form', (int) $n['id'] > 0 ? (string) $n['subject'] : 'New newsletter', [
-            'n' => $n + ['audience' => $audience], 'news' => $news, 'languages' => $languages, 'newsEnabled' => \Talea\Core\Extensions::isEnabled($s, 'news'),
+            'n' => $n + ['audience' => $audience], 'news' => $news, 'languages' => $languages, 'newsEnabled' => $newsEnabled,
             'audiences' => $audiences, 'confirmed' => $audiences[$audience] ?? 0, 'problem' => Mailing::problem($this->app), 'canPublish' => $this->app->auth()->canPublish(),
             'email' => (string) ($this->app->auth()->user()['email'] ?? ''),
         ]);
