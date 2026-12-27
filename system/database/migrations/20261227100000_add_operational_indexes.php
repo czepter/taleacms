@@ -6,8 +6,17 @@ use Phinx\Migration\AbstractMigration;
 
 /**
  * Composite and retention indexes on high-traffic operational tables (enquiries, change_log, subscribers, mail, webhook_deliveries,
- * events, ip_checks) so admin unread counts, monthly and statistics reports, guardrails, anti-spam lookups and 30/40-day retention
- * cleanups use index scans instead of full table scans.
+ * events, ip_checks) so admin unread counts, monthly and statistics reports, guardrails, anti-spam lookups and retention cleanups
+ * use index scans instead of full table scans.
+ *
+ * Notes:
+ * - Do not drop the existing `ix_enquiries_deleted_at` index as redundant: SQLite uses it (implicitly ordered by rowid) to serve
+ *   the enquiries inbox in ID order without a temporary B-tree.
+ * - `ix_subscribers_created_at` indexes `created_at` alone rather than `(status, created_at)`: `status = 1` has very low selectivity
+ *   and would steal the primary-key scan from chunked CSV exports and `MailingAudience`, while `(created_at)` keeps date-window
+ *   counts and unconfirmed-signup purges fast.
+ * - `ix_ip_checks_type_ip_checked_at` serves `Antispam::recall()` and `Antispam::forget()`, where `target` is an enquiry ID rather
+ *   than 0 (while `Auth`, `PasswordReset` and `Mcp\Server` use the existing `(type, target, ip, checked_at)` index).
  */
 final class AddOperationalIndexes extends AbstractMigration
 {
@@ -23,7 +32,7 @@ final class AddOperationalIndexes extends AbstractMigration
             ->update();
 
         $this->table('subscribers')
-            ->addIndex(['status', 'created_at'], ['name' => 'ix_subscribers_status_created_at'])
+            ->addIndex(['created_at'], ['name' => 'ix_subscribers_created_at'])
             ->update();
 
         $this->table('mail')

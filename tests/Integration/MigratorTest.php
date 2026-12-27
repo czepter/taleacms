@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Tests\Integration;
 
 use Talea\Core\Migrator;
+use Talea\Core\Sites;
 use Talea\Tests\Support\DatabaseTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
 
@@ -92,26 +93,98 @@ final class MigratorTest extends DatabaseTestCase
     public function testOperationalIndexesExist(): void
     {
         $expected = [
-            'enquiries' => ['ix_enquiries_deleted_at_created_at', 'ix_enquiries_status_deleted_at_category'],
-            'change_log' => ['ix_change_log_module_action_created_at'],
-            'subscribers' => ['ix_subscribers_status_created_at'],
-            'mail' => ['ix_mail_created_at'],
-            'webhook_deliveries' => ['ix_webhook_deliveries_created'],
-            'events' => ['ix_events_type_created_at'],
-            'ip_checks' => ['ix_ip_checks_type_ip_checked_at', 'ix_ip_checks_checked_at'],
+            'enquiries' => [
+                'ix_enquiries_deleted_at_created_at' => ['deleted_at', 'created_at'],
+                'ix_enquiries_status_deleted_at_category' => ['status', 'deleted_at', 'category'],
+            ],
+            'change_log' => [
+                'ix_change_log_module_action_created_at' => ['module', 'action', 'created_at'],
+            ],
+            'subscribers' => [
+                'ix_subscribers_created_at' => ['created_at'],
+            ],
+            'mail' => [
+                'ix_mail_created_at' => ['created_at'],
+            ],
+            'webhook_deliveries' => [
+                'ix_webhook_deliveries_created' => ['created'],
+            ],
+            'events' => [
+                'ix_events_type_created_at' => ['type', 'created_at'],
+            ],
+            'ip_checks' => [
+                'ix_ip_checks_type_ip_checked_at' => ['type', 'ip', 'checked_at'],
+                'ix_ip_checks_checked_at' => ['checked_at'],
+            ],
         ];
 
-        foreach ($expected as $table => $indexes) {
-            $realTable = self::PREFIX . $table;
-            $actual = match (true) {
-                $this->isSqlite() => array_column($this->db()->all("SELECT name AS n FROM sqlite_master WHERE type = 'index' AND tbl_name = ?", [$realTable]), 'n'),
-                $this->isPostgres() => array_column($this->db()->all('SELECT indexname AS n FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ?', [$realTable]), 'n'),
-                default => array_column($this->db()->all('SELECT DISTINCT index_name AS n FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ?', [$realTable]), 'n'),
-            };
-            foreach ($indexes as $index) {
-                $this->assertContains($index, $actual, "{$realTable} should have index {$index}");
+        $assertIndexes = function (string $tablePrefix, string $indexPrefix) use ($expected): void {
+            foreach ($expected as $table => $indexes) {
+                $realTable = $tablePrefix . $table;
+                $actual = $this->tableIndexes($realTable);
+                foreach ($indexes as $index => $columns) {
+                    $realIndex = $indexPrefix . $index;
+                    $this->assertArrayHasKey($realIndex, $actual, "{$realTable} should have index {$realIndex}");
+                    $this->assertSame($columns, $actual[$realIndex], "{$realTable}.{$realIndex} should cover the expected columns in order");
+                }
             }
+        };
+
+        // Site 1 (install prefix) keeps plain index names
+        $assertIndexes(self::PREFIX, '');
+
+        // A second multisite prefix gets prefixed index names without colliding with site 1
+        $secondPrefix = 'tl2_';
+        if ($this->db()->pdo()->inTransaction()) {
+            $this->db()->pdo()->rollBack(); // DDL runs outside the test transaction
         }
+        try {
+            Migrator::migratePrefix($this->db(), $secondPrefix);
+            $assertIndexes($secondPrefix, $secondPrefix);
+            $assertIndexes(self::PREFIX, '');
+        } finally {
+            Sites::dropTables($this->db(), $secondPrefix);
+        }
+    }
+
+    /** @return array<string, list<string>> index name => ordered column names */
+    private function tableIndexes(string $realTable): array
+    {
+        $rows = match (true) {
+            $this->isSqlite() => $this->db()->all(
+                'WITH t(name) AS (SELECT ?)'
+                . ' SELECT il.name AS index_name, ii.name AS column_name'
+                . ' FROM t, pragma_index_list(t.name) il, pragma_index_info(il.name) ii'
+                . ' ORDER BY il.name, ii.seqno',
+                [$realTable],
+            ),
+            $this->isPostgres() => $this->db()->all(
+                'SELECT i.relname AS index_name, a.attname AS column_name'
+                . ' FROM pg_index ix'
+                . ' JOIN pg_class t ON t.oid = ix.indrelid'
+                . ' JOIN pg_class i ON i.oid = ix.indexrelid'
+                . ' JOIN pg_namespace n ON n.oid = t.relnamespace'
+                . ' CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord)'
+                . ' JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum'
+                . ' WHERE n.nspname = current_schema() AND t.relname = ?'
+                . ' ORDER BY i.relname, k.ord',
+                [$realTable],
+            ),
+            default => $this->db()->all(
+                'SELECT index_name AS index_name, column_name AS column_name'
+                . ' FROM information_schema.statistics'
+                . ' WHERE table_schema = DATABASE() AND table_name = ?'
+                . ' ORDER BY index_name, seq_in_index',
+                [$realTable],
+            ),
+        };
+
+        $indexes = [];
+        foreach ($rows as $row) {
+            $indexes[(string) $row['index_name']][] = (string) $row['column_name'];
+        }
+
+        return $indexes;
     }
 
     public function testATestsChangesAreRolledBack(): void
