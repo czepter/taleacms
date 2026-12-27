@@ -52,6 +52,9 @@ final class DialectPostgresTest extends TestCase
     public function testInsertIgnore(): void
     {
         $this->assertSame('INSERT INTO {t} ("a", "b") VALUES (?, ?) ON CONFLICT DO NOTHING', $this->d->insertIgnore('t', ['a', 'b']));
+        $this->assertSame('INSERT INTO {t} ("a", "b") VALUES (?, ?), (?, ?), (?, ?) ON CONFLICT DO NOTHING', $this->d->insertIgnore('t', ['a', 'b'], 3));
+        $this->expectException(\InvalidArgumentException::class);
+        $this->d->insertIgnore('t', ['a', 'b'], 0);
     }
 
     public function testJsonExtract(): void

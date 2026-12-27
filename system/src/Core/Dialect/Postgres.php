@@ -81,9 +81,9 @@ final class Postgres extends Dialect
         return sprintf('INSERT INTO {%s} (%s) %s ON CONFLICT DO NOTHING', $this->identifier($table), $this->quoteAll($columns), $select);
     }
 
-    public function insertIgnore(string $table, array $columns): string
+    public function insertIgnore(string $table, array $columns, int $rows = 1): string
     {
-        return sprintf('INSERT INTO {%s} (%s) VALUES (%s) ON CONFLICT DO NOTHING', $this->identifier($table), $this->quoteAll($columns), implode(', ', array_fill(0, count($columns), '?')));
+        return sprintf('INSERT INTO {%s} (%s) VALUES %s ON CONFLICT DO NOTHING', $this->identifier($table), $this->quoteAll($columns), $this->valuePlaceholders(count($columns), $rows));
     }
 
     public function jsonExtract(string $column, string $path): string

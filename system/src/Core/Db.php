@@ -289,6 +289,34 @@ final class Db
     }
 
     /**
+     * Inserts rows in chunks, silently skipping any that violate a unique key; returns the total number of rows added.
+     *
+     * @param list<string> $columns
+     * @param list<list<scalar|null>> $rows
+     */
+    public function insertIgnoreBatch(string $table, array $columns, array $rows, int $chunkSize = 300): int
+    {
+        if ($rows === [] || $columns === []) {
+            return 0;
+        }
+        $colCount = count($columns);
+        $limit = max(1, min($chunkSize, intdiv(900, $colCount)));
+        $inserted = 0;
+        foreach (array_chunk($rows, $limit) as $chunk) {
+            $params = [];
+            foreach ($chunk as $row) {
+                if (count($row) !== $colCount) {
+                    throw new \InvalidArgumentException(sprintf('Row has %d values, expected %d.', count($row), $colCount));
+                }
+                array_push($params, ...$row);
+            }
+            $inserted += $this->run($this->dialect()->insertIgnore($table, $columns, count($chunk)), $params)->rowCount();
+        }
+
+        return $inserted;
+    }
+
+    /**
      * The table or column is not there (a site before its migration): MySQL/MariaDB 42S02 / 42S22, PostgreSQL 42P01 / 42703,
      * SQLite "no such table / column". Anything else (a lost connection, a refused row, a syntax error) is a real error.
      */
