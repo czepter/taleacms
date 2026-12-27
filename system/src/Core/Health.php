@@ -82,8 +82,19 @@ final class Health
 
         // --- accounts and access (2.8, Core\SecurityHygiene): what the daily check looks at, each item with a link to fix it
         $hygiene = SecurityHygiene::findings($app);
+        $blocked = $db->all('SELECT user_id, public_id, username, name, auto_blocked_at FROM {users} WHERE blocked = TRUE ORDER BY username');
+        foreach ($blocked as $b) {
+            $db->rememberPublicId('users', (int) $b['user_id'], (string) $b['public_id']);
+        }
+        $db->preloadPublicIds('users', array_map(intval(...), array_merge(
+            array_column($hygiene['two_step'], 'user_id'),
+            array_column($hygiene['unused_accounts'], 'user_id'),
+            array_column($hygiene['unused_connections'], 'user_id'),
+            array_column($hygiene['no_expiry'], 'user_id'),
+            array_column($blocked, 'user_id'),
+        )));
         $suspend = SecurityHygiene::autoSuspend($siteSettings);
-        $userLink = static fn (array $a, string $text): array => ['text' => $text, 'url' => $app->url('admin.php?module=users&action=edit&id=' . $app->db()->publicId('users', (int) $a['user_id']))];
+        $userLink = static fn (array $a, string $text): array => ['text' => $text, 'url' => $app->url('admin.php?module=users&action=edit&id=' . $db->publicId('users', (int) $a['user_id']))];
         $accountLinks = static fn (array $accounts, string $suffix = ''): array => array_map(static fn (array $a): array => $userLink($a, SecurityHygiene::displayName($a) . $suffix), $accounts);
         $group = t('Accounts and access');
         $add($group, t('Two-step sign-in for administrators'), $hygiene['two_step'] === [] ? 'ok' : 'warning',
@@ -95,7 +106,7 @@ final class Health
             in_array(SecurityHygiene::SUSPEND_ACCOUNTS, $suspend, true) => t('%d account(s) unused for %d days – the automatic suspension blocks them on its next daily run', count($unusedAccounts), SecurityHygiene::ACCOUNT_DAYS),
             default => t('%d account(s) unused for %d days – block them in Users, or switch on the automatic suspension in Settings → General', count($unusedAccounts), SecurityHygiene::ACCOUNT_DAYS),
         }, array_map(static fn (array $a): array => $userLink($a, SecurityHygiene::displayName($a) . ' (' . t('last activity %s', format_date((string) $a['last'])) . ')'), $unusedAccounts));
-        $connectionLink = static fn (array $c): array => ['text' => $c['name'] . ' (' . $c['username'] . ')', 'url' => $app->url('admin.php?module=users&action=edit&id=' . $app->db()->publicId('users', (int) $c['user_id']) . '#connections')];
+        $connectionLink = static fn (array $c): array => ['text' => $c['name'] . ' (' . $c['username'] . ')', 'url' => $app->url('admin.php?module=users&action=edit&id=' . $db->publicId('users', (int) $c['user_id']) . '#connections')];
         $unusedConnections = $hygiene['unused_connections'];
         $add($group, t('Unused Claude connections'), $unusedConnections === [] ? 'ok' : 'warning', match (true) {
             $unusedConnections === [] => t('every connection has been used in the last %d days', SecurityHygiene::CONNECTION_DAYS),
@@ -105,7 +116,6 @@ final class Health
         $add($group, t('Connections without an expiry'), $hygiene['no_expiry'] === [] ? 'ok' : 'warning',
             $hygiene['no_expiry'] === [] ? t('every personal token has an expiry date') : t('%d personal token(s) never expire – a token works until it is revoked; revoke those that are not needed, or create them again with an expiry', count($hygiene['no_expiry'])),
             array_map($connectionLink, $hygiene['no_expiry']));
-        $blocked = $db->all('SELECT user_id, username, name, auto_blocked_at FROM {users} WHERE blocked = TRUE ORDER BY username');
         $add($group, t('Blocked accounts'), $blocked === [] ? 'ok' : 'warning', $blocked === [] ? t('none') : t('%d – blocked by an administrator or by the automatic suspension; you can reactivate them in Users', count($blocked)),
             $accountLinks($blocked));
         $add($group, t('Automatic suspension'), 'ok', $suspend === [] ? t('off – unused accounts and connections are only reported (Settings → General)')

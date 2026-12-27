@@ -174,9 +174,9 @@ final class Search
     /** What the search index still lacks: the number of rows with NULL in search_text per kind. @return array{news: int, pages: int, items: int} */
     public static function pending(Db $db): array
     {
-        $count = fn (string $table): int => (int) $db->value("SELECT COUNT(*) FROM {{$table}} WHERE search_text IS NULL");
+        $row = $db->one('SELECT (SELECT COUNT(*) FROM {news} WHERE search_text IS NULL) AS news, (SELECT COUNT(*) FROM {pages} WHERE search_text IS NULL) AS pages, (SELECT COUNT(*) FROM {collection_items} WHERE search_text IS NULL) AS items');
 
-        return ['news' => $count('news'), 'pages' => $count('pages'), 'items' => $count('collection_items')];
+        return ['news' => (int) ($row['news'] ?? 0), 'pages' => (int) ($row['pages'] ?? 0), 'items' => (int) ($row['items'] ?? 0)];
     }
 
     /**
