@@ -23,21 +23,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
+  # Lightweight gate (no database service): rejects releases outside main before any engine job starts, and skips the
+  # MySQL 8.4 service job completely when CI already passed for the tagged commit.
+  gate:
+    name: Release gate
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
     permissions:
       contents: read
       # the gate reads CI's runs and jobs
       actions: read
-    services:
-      db:
-        image: mysql:8.4
-        env: { MYSQL_ROOT_PASSWORD: root }
-        ports: ['3306']
-        options: --tmpfs /var/lib/mysql --health-cmd="mysqladmin ping -proot" --health-interval=5s --health-timeout=5s --health-retries=20
+    outputs:
+      tested: ${{ steps.gate.outputs.tested }}
     steps:
-      # before anything is built: meta, and with it every build, waits for this job
+      # before anything is tested or built: every job below waits for this check
       - name: Release commit must be in main
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,19 +78,37 @@ jobs:
             done
             return 1
           }
-          if by=$(tested "$SHA" 'Tests on MySQL 8.4'); then echo "CI passed for the content of $SHA (at $by): the tests are not run again"; echo "tested=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.gate.outputs.tested != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          if by=$(tested "$SHA" 'Tests on MySQL 8.4'); then
+            echo "CI passed for the content of $SHA (at $by): the tests are not run again"
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tested=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: gate
+    if: needs.gate.outputs.tested != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    services:
+      db:
+        image: mysql:8.4
+        env: { MYSQL_ROOT_PASSWORD: root }
+        ports: ['3306']
+        options: --tmpfs /var/lib/mysql --health-cmd="mysqladmin ping -proot" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - if: steps.gate.outputs.tested != 'true'
-        uses: ./.github/actions/php-composer
-      - if: steps.gate.outputs.tested != 'true'
-        name: PHPUnit (unit, integration and whole installed sites)
+      - uses: ./.github/actions/php-composer
+      - name: PHPUnit (unit, integration and whole installed sites)
         run: vendor/bin/paratest --processes 4 --testsuite unit,integration,site
         env: { TALEA_CI_NETWORK: "${{ job.services.db.network }}", TALEA_TEST_DB_HOST: db, TALEA_TEST_DB_PORT: 3306, TALEA_TEST_DB_USER: root, TALEA_TEST_DB_PASSWORD: root }
 
   # CI tests MySQL only; the other engines are tested here, whatever CI passed: PostgreSQL 18 and SQLite (files, no server), in parallel
   postgres:
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -111,6 +128,7 @@ jobs:
         env: { TALEA_TEST_DB_DRIVER: pgsql, TALEA_CI_NETWORK: "${{ job.services.db.network }}", TALEA_TEST_PG_HOST: db, TALEA_TEST_PG_PORT: 5432, TALEA_TEST_PG_USER: postgres, TALEA_TEST_PG_PASSWORD: postgres }
 
   sqlite:
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -124,7 +142,13 @@ jobs:
         env: { TALEA_TEST_DB_DRIVER: sqlite }
 
   meta:
-    needs: [test, postgres, sqlite]
+    needs: [gate, test, postgres, sqlite]
+    if: >-
+      !cancelled() &&
+      needs.gate.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.gate.outputs.tested == 'true')) &&
+      needs.postgres.result == 'success' &&
+      needs.sqlite.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

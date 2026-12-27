@@ -8,11 +8,14 @@ config.php
 config.sample.php
 docs
 tools
+tests
+phpunit.xml.dist
 phpstan*
 CLAUDE.md
 CONTRIBUTING.md
 README*.md
 SECURITY.md
+docker/README.md
 docker-compose*.yaml
 storage/cache/*
 storage/log/*
