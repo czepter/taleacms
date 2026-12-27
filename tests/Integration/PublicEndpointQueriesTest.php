@@ -312,7 +312,7 @@ final class PublicEndpointQueriesTest extends DatabaseTestCase
         $repeatVisitorQueries = $db->queryCount - $before;
 
         $this->assertSame(204, $res2->status);
-        $this->assertContains($repeatVisitorQueries, [5, 8]);
+        $this->assertContains($repeatVisitorQueries, [4, 7]);
 
         $visitor = $db->one('SELECT views, machine FROM {stats_visitors} WHERE day = ? AND visitor_hash = ?', [$today, $hash]);
         $this->assertSame(2, (int) $visitor['views']);

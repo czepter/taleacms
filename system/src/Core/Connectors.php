@@ -154,6 +154,25 @@ final class Connectors
     }
 
     /**
+     * Which of the given connector keys are currently connected.
+     *
+     * @param list<string> $keys
+     * @return list<string>
+     */
+    public static function connected(Db $db, array $keys): array
+    {
+        if ($keys === []) {
+            return [];
+        }
+        $rows = $db->allIn(
+            'SELECT service FROM {connectors} WHERE service IN (:in) AND connected_at IS NOT NULL',
+            array_values(array_unique($keys)),
+        );
+
+        return array_map('strval', array_column($rows, 'service'));
+    }
+
+    /**
      * Saves what the administrator entered: the OAuth client (id, secret) or an API token, the account label and the
      * connection's settings. An empty secret keeps the stored one (the form never shows it back).
      *

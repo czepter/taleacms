@@ -193,22 +193,48 @@ trait EnquiryAndPopupTools
             (int) ($a['form'] ?? 0) > 0 => \Talea\Core\FormLinks::ofForm($db, (int) $a['form']),
             default => $db->all('SELECT * FROM {form_links} ORDER BY id DESC LIMIT 100'),
         };
+        if ($rows === []) {
+            return ['links' => []];
+        }
         $forms = [];
+        $formContents = [];
+        $formIds = array_values(array_unique(array_filter(array_map(static fn (array $l): int => (int) $l['form_id'], $rows), static fn (int $id): bool => $id > 0)));
+        foreach (array_chunk($formIds, 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            foreach ($db->all('SELECT form_id, public_id, name, build FROM {forms} WHERE form_id IN (' . $placeholders . ')', $chunk) as $formRow) {
+                $fid = (int) $formRow['form_id'];
+                $forms[$fid] = $formRow;
+                $formContents[$fid] = \Talea\Core\FormLinks::content($formRow);
+            }
+        }
+        $itemIds = [];
+        foreach ($rows as $l) {
+            if (!empty($l['item_id'])) {
+                $itemIds[] = (int) $l['item_id'];
+            }
+            if (!empty($l['target_item_id'])) {
+                $itemIds[] = (int) $l['target_item_id'];
+            }
+        }
+        $db->preloadPublicIds('collection_items', $itemIds);
 
-        return ['links' => array_map(function (array $l) use ($db, &$forms): array {
-            $form = $forms[(int) $l['form_id']] ??= \Talea\Builder\FormRecords::byId($db, (int) $l['form_id']);
+        return ['links' => array_map(function (array $l) use ($db, $forms, $formContents): array {
+            $fid = (int) $l['form_id'];
+            $form = $forms[$fid] ?? null;
+            $drafts = \Talea\Core\FormLinks::drafts($l);
+            $latestDraft = $drafts === [] ? [] : (array) $drafts[count($drafts) - 1]['values'];
 
-            return ['id' => $db->publicId('form_links', (int) $l['id']), 'form' => $form !== null ? (string) $form['public_id'] : '', 'form_name' => $form !== null ? (string) $form['name'] : '',
+            return ['id' => (string) $l['public_id'], 'form' => $form !== null ? (string) $form['public_id'] : '', 'form_name' => $form !== null ? (string) $form['name'] : '',
                 'label' => (string) $l['label'], 'status' => \Talea\Core\FormLinks::status($l), 'created' => substr((string) $l['created_at'], 0, 16), 'expires' => substr((string) $l['expires_at'], 0, 16),
                 'answered' => $l['used_at'] !== null ? substr((string) $l['used_at'], 0, 16) : null,
-                'prefill' => $form !== null ? $this->formLinkPrefill(\Talea\Core\FormLinks::content($form), \Talea\Core\FormLinks::draft($l)) : [],
-                'drafts' => array_map(static fn (array $d): array => ['at' => substr((string) $d['at'], 0, 16), 'by' => (string) ($d['by'] ?? 'site')], \Talea\Core\FormLinks::drafts($l)),
+                'prefill' => $form !== null ? $this->formLinkPrefill($formContents[$fid], $latestDraft) : [],
+                'drafts' => array_map(static fn (array $d): array => ['at' => substr((string) $d['at'], 0, 16), 'by' => (string) ($d['by'] ?? 'site')], $drafts),
                 'fixed' => \Talea\Core\FormLinks::fixed($l),
                 'answer_item' => !empty($l['item_id']) ? $db->publicId('collection_items', (int) $l['item_id']) : null,
                 'reviews' => !empty($l['target_item_id']) ? $db->publicId('collection_items', (int) $l['target_item_id']) : null,
                 'answer_state' => in_array((string) $l['state'], ['waiting', 'applied', 'discarded'], true) ? (string) $l['state'] : null]
                 // a draft a visitor saved on the link holds what they typed
-                + (in_array('person', array_column(\Talea\Core\FormLinks::drafts($l), 'by'), true) ? \Talea\Mcp\Untrusted::mark(['prefill']) : []);
+                + (in_array('person', array_column($drafts, 'by'), true) ? \Talea\Mcp\Untrusted::mark(['prefill']) : []);
         }, $rows)];
     }
 

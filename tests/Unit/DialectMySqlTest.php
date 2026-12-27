@@ -53,6 +53,9 @@ final class DialectMySqlTest extends TestCase
     public function testInsertIgnore(): void
     {
         $this->assertSame('INSERT IGNORE INTO {t} (`a`, `b`) VALUES (?, ?)', $this->d->insertIgnore('t', ['a', 'b']));
+        $this->assertSame('INSERT IGNORE INTO {t} (`a`, `b`) VALUES (?, ?), (?, ?), (?, ?)', $this->d->insertIgnore('t', ['a', 'b'], 3));
+        $this->expectException(\InvalidArgumentException::class);
+        $this->d->insertIgnore('t', ['a', 'b'], 0);
     }
 
     public function testJsonExtract(): void

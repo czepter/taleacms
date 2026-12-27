@@ -4,19 +4,26 @@ declare(strict_types=1);
 
 namespace Talea\Tests\Integration;
 
+use PDO;
+use PDOStatement;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Talea\Core\App;
 use Talea\Core\Audit;
+use Talea\Core\Blueprint;
 use Talea\Core\Events;
 use Talea\Core\Facts;
 use Talea\Core\InternalLinks;
 use Talea\Core\Links;
+use Talea\Core\NotFound;
+use Talea\Core\PgStatement;
 use Talea\Core\Request;
 use Talea\Core\Routes;
 use Talea\Front\Cache;
 use Talea\Tests\Support\DatabaseTestCase;
 
 #[CoversClass(Audit::class)]
+#[CoversClass(Blueprint::class)]
+#[CoversClass(NotFound::class)]
 #[CoversClass(InternalLinks::class)]
 #[CoversClass(Links::class)]
 #[CoversClass(Facts::class)]
@@ -488,5 +495,395 @@ final class AuditQueryBudgetTest extends DatabaseTestCase
         $this->assertSame('alice', $events[50]['data']['username']);
         $this->assertSame(42, $events[51]['data']['id']);
         $this->assertSame([], $events[52]['data']);
+    }
+
+    /**
+     * Records every SQL statement executed through the shared PDO during $fn.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return array{0: T, 1: list<string>}
+     */
+    private function recordQueries(callable $fn): array
+    {
+        $pdo = $this->db()->pdo();
+        $previous = $this->isPostgres() ? [PgStatement::class] : [PDOStatement::class];
+        AuditQuerySpyStatement::$queries = [];
+        AuditQuerySpyStatement::$normalizeBools = $this->isPostgres();
+        $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [AuditQuerySpyStatement::class]);
+        try {
+            $result = $fn();
+
+            return [$result, AuditQuerySpyStatement::$queries];
+        } finally {
+            $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, $previous);
+        }
+    }
+
+    public function testAuditResolvesStaysConstantQueriesInAuditRunAndStandalone(): void
+    {
+        $app = $this->app();
+        $db = $app->db();
+        $app->settings()->set('extensions', 'news,short_links,stats,languages');
+        $app->settings()->set('site_url', 'https://example.test');
+        $app->settings()->set('additional_languages', 'de');
+        $now = date('Y-m-d H:i:s');
+
+        // Pages: 12 visible default-language, 2 visible German, 1 hidden, 1 trashed
+        $largeBuild = $this->sampleBuild('big', 'Big', '<p>' . str_repeat('Body ', 100) . '</p>');
+        for ($i = 1; $i <= 12; $i++) {
+            $db->insert('pages', [
+                'slug' => "p-{$i}",
+                'title' => "Page {$i}",
+                'description' => "Desc {$i}",
+                'text' => "<p>Page {$i}</p>",
+                'build' => $largeBuild,
+                'visible' => 1,
+            ]);
+        }
+        $db->insert('pages', ['slug' => 'ueber-uns', 'language' => 'de', 'title' => 'Ueber uns', 'description' => 'DE', 'text' => '<p>DE</p>', 'visible' => 1]);
+        $db->insert('pages', ['slug' => 'p-1', 'language' => 'de', 'title' => 'Seite 1', 'description' => 'DE', 'text' => '<p>DE</p>', 'visible' => 1]);
+        $hiddenPageId = $db->insert('pages', ['slug' => 'secret-page', 'title' => 'Secret', 'description' => '', 'text' => '<p>Hidden</p>', 'visible' => 0]);
+        $db->insert('pages', ['slug' => 'trashed-page', 'title' => 'Trashed', 'description' => '', 'text' => '<p>Gone</p>', 'visible' => 1, 'deleted_at' => $now]);
+
+        // Detail collection vs non-detail collection
+        $detailColId = $db->insert('collections', ['name' => 'Projects', 'slug' => 'projects', 'fields' => '[]', 'detail' => 1]);
+        $nonDetailColId = $db->insert('collections', ['name' => 'FAQ', 'slug' => 'faq', 'fields' => '[]', 'detail' => 0]);
+        for ($i = 1; $i <= 10; $i++) {
+            $db->insert('collection_items', [
+                'collection_id' => $detailColId,
+                'name' => "Project {$i}",
+                'slug' => "proj-{$i}",
+                'data' => '{"body":"' . str_repeat('x', 200) . '"}',
+                'visible' => 1,
+                'created_at' => $now,
+            ]);
+        }
+        $db->insert('collection_items', ['collection_id' => $detailColId, 'language' => 'de', 'name' => 'Projekt DE', 'slug' => 'projekt-de', 'data' => '{}', 'visible' => 1, 'created_at' => $now]);
+        $db->insert('collection_items', ['collection_id' => $detailColId, 'name' => 'Hidden Proj', 'slug' => 'hidden-proj', 'data' => '{}', 'visible' => 0, 'created_at' => $now]);
+        $db->insert('collection_items', ['collection_id' => $detailColId, 'name' => 'Trashed Proj', 'slug' => 'trashed-proj', 'data' => '{}', 'visible' => 1, 'deleted_at' => $now, 'created_at' => $now]);
+        $db->insert('collection_items', ['collection_id' => $nonDetailColId, 'name' => 'Q1', 'slug' => 'q-1', 'data' => '{}', 'visible' => 1, 'created_at' => $now]);
+        $db->insert('collection_items', ['collection_id' => $nonDetailColId, 'name' => 'Q2', 'slug' => 'q-2', 'data' => '{}', 'visible' => 1, 'created_at' => $now]);
+
+        // News, categories (language-scoped), tags (not language-scoped)
+        $catId = $db->insert('categories', ['name' => 'Cat 1', 'slug' => 'cat-1', 'description' => '']);
+        $db->insert('categories', ['name' => 'Cat 2', 'slug' => 'cat-2', 'description' => '']);
+        $db->insert('categories', ['name' => 'Cat 3', 'slug' => 'cat-3', 'description' => '']);
+        $db->insert('categories', ['name' => 'Kat DE', 'slug' => 'kat-de', 'language' => 'de', 'description' => '']);
+        for ($i = 1; $i <= 4; $i++) {
+            $db->insert('tags', ['name' => "Tag {$i}", 'slug' => "tag-{$i}"]);
+        }
+        for ($i = 1; $i <= 5; $i++) {
+            $db->insert('news', ['slug' => "article-{$i}", 'title' => "Article {$i}", 'intro' => '', 'text' => '', 'category_id' => $catId, 'published_at' => $now, 'visible' => 1]);
+        }
+        // Scheduled (future) visible news item must still resolve (matching original resolves() without published_at filter)
+        $db->insert('news', ['slug' => 'article-6', 'title' => 'Scheduled', 'intro' => '', 'text' => '', 'category_id' => $catId, 'published_at' => date('Y-m-d H:i:s', strtotime('+3 days')), 'visible' => 1]);
+        $db->insert('news', ['slug' => 'draft-article', 'title' => 'Draft', 'intro' => '', 'text' => '', 'category_id' => $catId, 'published_at' => $now, 'visible' => 0]);
+        $db->insert('news', ['slug' => 'trashed-article', 'title' => 'Trashed', 'intro' => '', 'text' => '', 'category_id' => $catId, 'published_at' => $now, 'visible' => 1, 'deleted_at' => $now]);
+
+        // Redirects: active exact, inactive exact, active non-exact
+        for ($i = 1; $i <= 3; $i++) {
+            $db->insert('redirects', ['from_path' => "old-{$i}", 'to_path' => '/p-1', 'type' => 301, 'match_type' => 'exact', 'active' => 1, 'created_at' => $now]);
+        }
+        $db->insert('redirects', ['from_path' => 'de/alt-1', 'to_path' => '/de/ueber-uns', 'type' => 301, 'match_type' => 'exact', 'active' => 1, 'created_at' => $now]);
+        $db->insert('redirects', ['from_path' => 'inactive-old', 'to_path' => '/p-1', 'type' => 301, 'match_type' => 'exact', 'active' => 0, 'created_at' => $now]);
+        $db->insert('redirects', ['from_path' => 'prefix-old', 'to_path' => '/p-1', 'type' => 301, 'match_type' => 'starts', 'active' => 1, 'created_at' => $now]);
+
+        // 50 unique paths covering every branch & edge case (expected bool)
+        $cases = [
+            '/p-1' => true, '/p-2' => true, '/p-3' => true, '/p-4' => true, '/p-5' => true,
+            '/p-6' => true, '/p-7' => true, '/p-8' => true, '/p-9' => true, '/p-10' => true,
+            '/P-11' => true, '/P-12' => true,
+            '/de/ueber-uns' => true, '/de/Ueber-Uns' => true, '/ueber-uns' => false,
+            '/secret-page' => false, '/trashed-page' => false,
+            '/projects/proj-1' => true, '/projects/proj-2' => true, '/projects/proj-3' => true,
+            '/projects/proj-4' => true, '/projects/proj-5' => true, '/projects/proj-6' => true,
+            '/projects/proj-7' => true, '/projects/proj-8' => true, '/Projects/Proj-9' => true,
+            '/projects/PROJ-10' => true, '/de/projects/projekt-de' => true, '/projects/projekt-de' => false,
+            '/projects/hidden-proj' => false, '/projects/trashed-proj' => false,
+            '/faq/q-1' => false, '/faq/q-2' => false,
+            '/news' => true, '/news/article-1' => true, '/news/ARTICLE-2' => true, '/news/article-6' => true,
+            '/news/draft-article' => false, '/news/trashed-article' => false,
+            '/news/category/cat-1' => true, '/news/category/CAT-2' => true, '/de/news/category/kat-de' => true,
+            '/news/category/kat-de' => false, '/de/news/category/cat-1' => false,
+            '/news/tag/tag-1' => true, '/news/tag/TAG-2' => true, '/de/news/tag/tag-3' => true, '/news/tag/missing-tag' => false,
+            '/old-1' => true, '/OLD-2' => true, '/de/alt-1' => true, '/de/old-1' => true,
+            '/inactive-old' => false, '/prefix-old' => false,
+            '/missing-a' => false, '/missing-b' => false, '/missing-dir/sub' => false,
+        ];
+        $this->assertGreaterThanOrEqual(45, count($cases));
+
+        // 1. Standalone Audit::resolves() (as NotFound::pending() uses it): O(1) queries, never loads build/data blobs
+        $app->settings()->get('additional_languages');
+        Routes::publicPath('news', $db);
+        $standaloneAudit = new Audit($app);
+        [$results, $standaloneQueries] = $this->recordQueries(static function () use ($standaloneAudit, $cases): array {
+            $out = [];
+            foreach ($cases as $path => $_expected) {
+                $out[$path] = $standaloneAudit->resolves($path);
+            }
+
+            return $out;
+        });
+        foreach ($cases as $path => $expected) {
+            $this->assertSame($expected, $results[$path], "Standalone resolves('{$path}')");
+        }
+        $this->assertSame(6, count($standaloneQueries), 'Standalone resolves() loads at most 6 lightweight lookup sets: ' . implode(' | ', $standaloneQueries));
+        foreach ($standaloneQueries as $sql) {
+            $this->assertStringNotContainsString('build', strtolower($sql), 'Standalone resolves() must not load page build blobs');
+            $this->assertStringNotContainsString('data', strtolower($sql), 'Standalone resolves() must not load collection item data blobs');
+        }
+
+        // 2. NotFound::pending() on 15 paths (5 resolved, 10 broken): O(1) lookup queries and cleans up resolved rows
+        foreach (['p-1', 'projects/proj-1', 'old-1', 'news/article-1', 'P-12'] as $resolvedPath) {
+            $db->insert('not_found', ['path' => $resolvedPath, 'count' => 5, 'first_seen_at' => $now, 'last_seen_at' => $now, 'referrer' => '']);
+        }
+        for ($i = 1; $i <= 10; $i++) {
+            $db->insert('not_found', ['path' => "still-404-{$i}", 'count' => 5, 'first_seen_at' => $now, 'last_seen_at' => $now, 'referrer' => '']);
+        }
+        [$pending, $pendingQueries] = $this->recordQueries(static fn (): array => NotFound::pending($app, 30, 50));
+        $this->assertCount(10, $pending);
+        $selectQueries = array_values(array_filter($pendingQueries, static fn (string $sql): bool => str_starts_with(ltrim(strtoupper($sql)), 'SELECT')));
+        // 1 query for {not_found} + 4 lookup sets reached (pages, detail items, news, redirects) = 5 SELECTs total
+        $this->assertLessThanOrEqual(7, count($selectQueries), 'NotFound::pending() SELECT count must stay O(1)');
+        foreach ($selectQueries as $sql) {
+            $this->assertStringNotContainsString('build', strtolower($sql), 'NotFound::pending() must not load page build blobs');
+        }
+        // Clear remaining not_found rows before Audit::run() comparison
+        $db->run('DELETE FROM {not_found}');
+
+        // 3. Inside Audit::run(): adding 25+ more unique internal links keeps exact same query count
+        $initialLinks = [
+            '/p-1', '/p-2', '/projects/proj-1', '/faq/q-1', '/news', '/news/article-1',
+            '/news/category/cat-1', '/news/tag/tag-1', '/old-1', '/secret-page', '/missing-a',
+        ];
+        $linkHubId = $db->insert('pages', [
+            'slug' => 'link-hub',
+            'title' => 'Link Hub',
+            'description' => 'Links',
+            'text' => '<p>' . implode(' ', array_map(static fn (string $u): string => "<a href=\"{$u}\">Go</a>", $initialLinks)) . '</p>',
+            'visible' => 1,
+        ]);
+        $app->settings()->set('home_page', (string) $linkHubId);
+
+        Cache::clear();
+        Facts::all($app);
+        (new \ReflectionProperty($db, 'publicIds'))->setValue($db, []);
+        $db->queryCount = 0;
+        (new Audit($app))->run();
+        $queriesWith10Links = $db->queryCount;
+
+        // Expand page to all 50+ unique links (pages, mixed-case, hidden, detail vs non-detail items, news, categories, tags, redirects, broken)
+        $allLinksHtml = '<p>' . implode(' ', array_map(static fn (string $u): string => "<a href=\"{$u}\">Go</a>", array_keys($cases))) . '</p>';
+        $db->update('pages', ['text' => $allLinksHtml], ['page_id' => $linkHubId]);
+
+        Cache::clear();
+        (new \ReflectionProperty($db, 'publicIds'))->setValue($db, []);
+        $db->queryCount = 0;
+        $audit = new Audit($app);
+        $findings = $audit->run();
+        $queriesWith50Links = $db->queryCount;
+
+        $this->assertSame($queriesWith10Links, $queriesWith50Links, 'Audit::run() query count must stay O(1) as unique internal links scale from 10 to 50+');
+
+        $brokenMessages = array_column(array_filter($findings, static fn (array $f): bool => $f['kind'] === 'link'), 'message');
+        $brokenText = implode("\n", $brokenMessages);
+        foreach ($cases as $path => $expected) {
+            if ($expected) {
+                $this->assertStringNotContainsString("The link {$path} leads", $brokenText, "Valid link {$path} must not be flagged as broken");
+            } else {
+                $this->assertStringContainsString("The link {$path} leads", $brokenText, "Invalid link {$path} must be flagged as broken");
+            }
+        }
+
+        // 4. Re-running Audit::run() on the SAME instance resets lookup sets and sees newly published pages
+        $db->update('pages', ['visible' => 1], ['page_id' => $hiddenPageId]);
+        Cache::clear();
+        $rerunFindings = $audit->run();
+        $rerunBrokenText = implode("\n", array_column(array_filter($rerunFindings, static fn (array $f): bool => $f['kind'] === 'link'), 'message'));
+        $this->assertStringNotContainsString('The link /secret-page leads', $rerunBrokenText, 'Audit::run() must reset lookup caches between runs');
+    }
+
+    public function testBlueprintFindingsSkipsFactsWhenEmptyAndBatchesAllRuleTypes(): void
+    {
+        $app = $this->app();
+        $db = $app->db();
+        $now = date('Y-m-d H:i:s');
+        $factsCacheProp = new \ReflectionProperty(Facts::class, 'cache');
+
+        // 1. No blueprint applied: returns [] in 1 query (skips Facts::all())
+        $factsCacheProp->setValue(null, []);
+        $db->queryCount = 0;
+        $this->assertSame([], Blueprint::findings($app));
+        $this->assertSame(1, $db->queryCount, 'Blueprint::findings() with no blueprints must run exactly 1 query');
+
+        // 2. Blueprint without any 'fact' check must NOT query {facts}
+        [$noFactBp, $errors] = Blueprint::sanitize([
+            'talea_blueprint' => 1,
+            'key' => 'no_fact_bp',
+            'name' => 'No Fact BP',
+            'audit' => [
+                ['check' => 'setting', 'setting' => 'company_name', 'message' => 'Set company name'],
+                ['check' => 'page', 'slugs' => ['privacy'], 'message' => 'Add privacy page'],
+            ],
+        ]);
+        $this->assertSame([], $errors);
+        $db->insert('blueprints', ['bkey' => 'no_fact_bp', 'name' => 'No Fact BP', 'manifest' => (string) json_encode($noFactBp), 'applied_at' => $now]);
+
+        $factsCacheProp->setValue(null, []);
+        $app->settings()->get('company_name'); // warm settings once
+        [$noFactFindings, $noFactQueries] = $this->recordQueries(static fn (): array => Blueprint::findings($app));
+        $this->assertCount(2, $noFactFindings);
+        $this->assertCount(2, $noFactQueries, 'Expected 2 queries (blueprints + pages), got: ' . implode(' | ', $noFactQueries));
+        foreach ($noFactQueries as $sql) {
+            $this->assertStringNotContainsString('facts', strtolower($sql), 'Blueprint::findings() must not load facts when no fact rule exists');
+        }
+        $db->delete('blueprints', ['bkey' => 'no_fact_bp']);
+
+        // 3. Full batching test covering all 5 rule types & edge cases:
+        //    - Two collections sharing preset 'references': ORDER BY collection_id LIMIT 1 picks the first one (only 1 visible item + 2 hidden -> fails min:3)
+        //    - 'price_list' has an old visible item + a fresh HIDDEN item -> stale_items includes hidden items, so NOT stale
+        //    - 'products' has only an old HIDDEN item -> stale_items flags it with products collection public_id
+        //    - 'events' has only a deleted item -> MAX(...) is null -> NOT stale
+        //    - 'people' has no collection -> preset_items fails (generic collections link), stale_items passes
+        $refCol1 = $db->insert('collections', ['name' => 'Refs First', 'slug' => 'refs-1', 'fields' => '[]', 'detail' => 1, 'preset' => 'references']);
+        $refCol2 = $db->insert('collections', ['name' => 'Refs Second', 'slug' => 'refs-2', 'fields' => '[]', 'detail' => 1, 'preset' => 'references']);
+        $refCol1PublicId = (string) $db->value('SELECT public_id FROM {collections} WHERE collection_id = ?', [$refCol1]);
+        $svcCol = $db->insert('collections', ['name' => 'Services', 'slug' => 'services', 'fields' => '[]', 'detail' => 1, 'preset' => 'services']);
+        $priceCol = $db->insert('collections', ['name' => 'Price List', 'slug' => 'prices', 'fields' => '[]', 'detail' => 0, 'preset' => 'price_list']);
+        $prodCol = $db->insert('collections', ['name' => 'Products', 'slug' => 'products', 'fields' => '[]', 'detail' => 1, 'preset' => 'products']);
+        $prodColPublicId = (string) $db->value('SELECT public_id FROM {collections} WHERE collection_id = ?', [$prodCol]);
+        $eventsCol = $db->insert('collections', ['name' => 'Events', 'slug' => 'events', 'fields' => '[]', 'detail' => 1, 'preset' => 'events']);
+
+        // refCol1: 1 visible + 2 hidden; refCol2: 5 visible
+        $db->insert('collection_items', ['collection_id' => $refCol1, 'name' => 'R1', 'slug' => 'r1', 'data' => '{}', 'visible' => 1, 'created_at' => $now]);
+        $db->insert('collection_items', ['collection_id' => $refCol1, 'name' => 'R2', 'slug' => 'r2', 'data' => '{}', 'visible' => 0, 'created_at' => $now]);
+        $db->insert('collection_items', ['collection_id' => $refCol1, 'name' => 'R3', 'slug' => 'r3', 'data' => '{}', 'visible' => 0, 'created_at' => $now]);
+        for ($i = 1; $i <= 5; $i++) {
+            $db->insert('collection_items', ['collection_id' => $refCol2, 'name' => "R2-{$i}", 'slug' => "r2-{$i}", 'data' => '{}', 'visible' => 1, 'created_at' => $now]);
+        }
+        // svcCol: 2 visible (passes min:1)
+        $db->insert('collection_items', ['collection_id' => $svcCol, 'name' => 'S1', 'slug' => 's1', 'data' => '{}', 'visible' => 1, 'created_at' => $now]);
+        // priceCol: old visible + fresh hidden (updated_at 5 days ago) -> NOT stale
+        $db->insert('collection_items', ['collection_id' => $priceCol, 'name' => 'P1', 'slug' => 'p1', 'data' => '{}', 'visible' => 1, 'created_at' => date('Y-m-d H:i:s', strtotime('-400 days'))]);
+        $db->insert('collection_items', ['collection_id' => $priceCol, 'name' => 'P2', 'slug' => 'p2', 'data' => '{}', 'visible' => 0, 'created_at' => date('Y-m-d H:i:s', strtotime('-400 days')), 'updated_at' => date('Y-m-d H:i:s', strtotime('-5 days'))]);
+        // prodCol: old hidden only -> STALE
+        $db->insert('collection_items', ['collection_id' => $prodCol, 'name' => 'Prod1', 'slug' => 'prod1', 'data' => '{}', 'visible' => 0, 'created_at' => date('Y-m-d H:i:s', strtotime('-200 days'))]);
+        // eventsCol: only soft-deleted old item -> NOT stale
+        $db->insert('collection_items', ['collection_id' => $eventsCol, 'name' => 'Ev1', 'slug' => 'ev1', 'data' => '{}', 'visible' => 1, 'created_at' => date('Y-m-d H:i:s', strtotime('-400 days')), 'deleted_at' => $now]);
+
+        // Pages, facts, settings
+        $db->insert('pages', ['slug' => 'privacy-policy', 'title' => 'Privacy', 'description' => '', 'text' => '', 'visible' => 1]);
+        $db->insert('pages', ['slug' => 'imprint', 'title' => 'Imprint', 'description' => '', 'text' => '', 'visible' => 0]);
+        $db->insert('facts', ['fact_key' => 'focus_area', 'language' => '', 'label' => 'Focus', 'type' => 'text', 'value' => 'Web design', 'updated_at' => $now]);
+        $db->insert('facts', ['fact_key' => 'founded_year', 'language' => '', 'label' => 'Founded', 'type' => 'year', 'value' => '', 'updated_at' => $now]);
+        $app->settings()->set('company_name', 'Acme GmbH');
+        $app->settings()->set('company_phone', '');
+
+        [$bp1, $err1] = Blueprint::sanitize([
+            'talea_blueprint' => 1,
+            'key' => 'bp_one',
+            'name' => 'Blueprint One',
+            'facts' => [
+                ['key' => 'focus_area', 'label' => 'Focus', 'type' => 'text'],
+                ['key' => 'founded_year', 'label' => 'Founded', 'type' => 'year'],
+            ],
+            'audit' => [
+                ['check' => 'fact', 'fact' => 'focus_area', 'message' => 'Focus missing'],
+                ['check' => 'fact', 'fact' => 'founded_year', 'message' => 'Founded missing'],
+                ['check' => 'setting', 'setting' => 'company_name', 'message' => 'Name missing'],
+                ['check' => 'setting', 'setting' => 'company_phone', 'message' => 'Phone missing'],
+                ['check' => 'page', 'slugs' => ['privacy', 'privacy-policy'], 'message' => 'Privacy missing'],
+                ['check' => 'page', 'slugs' => ['imprint', 'impressum'], 'message' => 'Imprint missing'],
+            ],
+        ]);
+        [$bp2, $err2] = Blueprint::sanitize([
+            'talea_blueprint' => 1,
+            'key' => 'bp_two',
+            'name' => 'Blueprint Two',
+            'audit' => [
+                ['check' => 'preset_items', 'preset' => 'references', 'min' => 3, 'message' => 'Need 3 refs'],
+                ['check' => 'preset_items', 'preset' => 'services', 'min' => 1, 'message' => 'Need 1 service'],
+                ['check' => 'preset_items', 'preset' => 'people', 'min' => 1, 'message' => 'Need 1 person'],
+                ['check' => 'stale_items', 'preset' => 'price_list', 'days' => 180, 'message' => 'Prices stale'],
+                ['check' => 'stale_items', 'preset' => 'products', 'days' => 90, 'message' => 'Products stale'],
+                ['check' => 'stale_items', 'preset' => 'events', 'days' => 90, 'message' => 'Events stale'],
+                ['check' => 'stale_items', 'preset' => 'people', 'days' => 90, 'message' => 'People stale'],
+            ],
+        ]);
+        $this->assertSame([], $err1);
+        $this->assertSame([], $err2);
+        $db->insert('blueprints', ['bkey' => 'bp_one', 'name' => 'Blueprint One', 'manifest' => (string) json_encode($bp1), 'applied_at' => '2026-10-01 00:00:00']);
+        $db->insert('blueprints', ['bkey' => 'bp_two', 'name' => 'Blueprint Two', 'manifest' => (string) json_encode($bp2), 'applied_at' => '2026-10-02 00:00:00']);
+
+        $factsCacheProp->setValue(null, []);
+        (new \ReflectionProperty($db, 'publicIds'))->setValue($db, []);
+        $db->queryCount = 0;
+
+        $findings = Blueprint::findings($app);
+
+        // 1 {blueprints} + 1 {facts} + 1 {collections} + 1 {collection_items} grouped + 1 {pages} = 5 queries for all 13 rules across 2 blueprints
+        $this->assertSame(5, $db->queryCount, 'Blueprint::findings() must batch all rules across applied blueprints into 5 queries');
+        $this->assertSame([
+            ['Blueprint One', 'Founded missing', 'admin.php?module=facts'],
+            ['Blueprint One', 'Phone missing', 'admin.php?module=settings&action=company'],
+            ['Blueprint One', 'Imprint missing', 'admin.php?module=pages'],
+            ['Blueprint Two', 'Need 3 refs', 'admin.php?module=collections&action=items&id=' . $refCol1PublicId],
+            ['Blueprint Two', 'Need 1 person', 'admin.php?module=collections'],
+            ['Blueprint Two', 'Products stale', 'admin.php?module=collections&action=items&id=' . $prodColPublicId],
+        ], $findings);
+    }
+}
+
+/** @internal PDOStatement recorder for query assertions in AuditQueryBudgetTest. */
+final class AuditQuerySpyStatement extends PDOStatement
+{
+    /** @var list<string> */
+    public static array $queries = [];
+
+    public static bool $normalizeBools = false;
+
+    protected function __construct()
+    {
+    }
+
+    public function execute(?array $params = null): bool
+    {
+        self::$queries[] = $this->queryString;
+
+        return parent::execute($params);
+    }
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
+    {
+        $row = parent::fetch($mode, $cursorOrientation, $cursorOffset);
+
+        return $row === false || !self::$normalizeBools ? $row : self::ints($row);
+    }
+
+    public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array
+    {
+        $rows = parent::fetchAll($mode, ...$args);
+
+        return self::$normalizeBools ? array_map(self::ints(...), $rows) : $rows;
+    }
+
+    public function fetchColumn(int $column = 0): mixed
+    {
+        if (!self::$normalizeBools) {
+            return parent::fetchColumn($column);
+        }
+        $row = parent::fetch(PDO::FETCH_NUM);
+
+        return $row === false ? false : self::ints($row[$column] ?? null);
+    }
+
+    private static function ints(mixed $value): mixed
+    {
+        if (is_bool($value)) {
+            return $value ? 1 : 0;
+        }
+
+        return is_array($value) ? array_map(self::ints(...), $value) : $value;
     }
 }
