@@ -750,7 +750,9 @@ final class Media extends Module
     /** @return list<array<string, mixed>> */
     private function load(string $where, array $params, int $offset, int $count): array
     {
-        $order = self::SORT_ORDERS[$this->request->get('sort')][1] ?? self::SORT_ORDERS['newest'][1];
+        $sort = $this->request->get('sort');
+        $order = self::SORT_ORDERS[$sort][1] ?? self::SORT_ORDERS['newest'][1];
+        $usedAt = $sort === 'unused' ? ', (SELECT COUNT(*) FROM {media_usage} p WHERE p.media_id = o.media_id) AS used_at' : '';
         $usages = $this->usages();
 
         return array_map(function (array $o) use ($usages): array {
@@ -759,7 +761,7 @@ final class Media extends Module
 
             return $o;
         }, $this->db->all(
-            "SELECT o.*, (SELECT COUNT(*) FROM {media_usage} p WHERE p.media_id = o.media_id) AS used_at
+            "SELECT o.*{$usedAt}
              FROM {media} o WHERE {$where} ORDER BY {$order} LIMIT ? OFFSET ?",
             [...$params, $count, $offset],
         ));

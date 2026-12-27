@@ -104,6 +104,8 @@ final class DialectPostgresTest extends TestCase
     {
         $this->assertSame('SELECT current_database()', $this->d->currentDatabaseSql());
         $this->assertStringContainsString('current_schema()', $this->d->tableExistsSql());
+        $this->assertStringContainsString('current_schema()', $this->d->listTablesSql());
+        $this->assertStringContainsString('table_name LIKE ?', $this->d->listTablesSql());
         $this->assertSame(' RETURNING "user_id"', $this->d->returning('user_id'));
     }
 

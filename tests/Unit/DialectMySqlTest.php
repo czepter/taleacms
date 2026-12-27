@@ -95,6 +95,8 @@ final class DialectMySqlTest extends TestCase
     {
         $this->assertSame('SELECT DATABASE()', $this->d->currentDatabaseSql());
         $this->assertStringContainsString('DATABASE()', $this->d->tableExistsSql());
+        $this->assertStringContainsString('DATABASE()', $this->d->listTablesSql());
+        $this->assertStringContainsString('table_name LIKE ?', $this->d->listTablesSql());
         $this->assertSame('', $this->d->returning('id'));
     }
 

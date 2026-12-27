@@ -155,18 +155,25 @@ final class MediaUsage
     private static function scan(Db $db, array $sources, int $step = self::STEP): \Generator
     {
         $files = self::files($db);
-        foreach (self::sites($db) as $turn => [$suffix, $site]) {
+        $tablesByPrefix = [];
+        $exists = static function (Db $site, string $table) use (&$tablesByPrefix): bool {
+            $prefix = $site->tablePrefix($table);
+            $tablesByPrefix[$prefix] ??= self::existingTables($site, $prefix);
+
+            return isset($tablesByPrefix[$prefix][$site->table($table)]);
+        };
+        foreach (self::sites($db, $exists) as $turn => [$suffix, $site, $siteId]) {
             foreach ($sources as $source) {
                 [$kind, $table, $key, $name, $columns] = $source;
                 $where = $source[5] ?? '1 = 1';
                 $shared = in_array($table, Db::OWNER_TABLES, true);
                 // the owner's shared tables: their rows are read once, and each site's own components and facts on its turn
                 if ($table === 'components' || $table === 'facts') {
-                    $where = $turn === 0 ? Sites::visible($site, 't') : 't.site_id = ' . Sites::currentId($site);
-                } elseif ($shared && ($turn > 0 || !$site->tableExists($table))) {
+                    $where = $turn === 0 ? Sites::visible($site, 't') : 't.site_id = ' . $siteId;
+                } elseif ($shared && ($turn > 0 || !$exists($site, $table))) {
                     continue;
                 }
-                if (!$shared && $turn > 0 && !$site->tableExists($table)) {
+                if (!$shared && $turn > 0 && !$exists($site, $table)) {
                     continue; // a site without its tables yet
                 }
                 $select = 'SELECT ' . ($key === '' ? '' : 't.' . $key . ' AS row_key, ') . ($source[6] ?? ($key === '' ? $name : 't.' . $key)) . ' AS place, '
@@ -185,18 +192,28 @@ final class MediaUsage
         }
     }
 
+    /** @return array<string, true> real table names matching $prefix in one catalogue query */
+    private static function existingTables(Db $db, string $prefix): array
+    {
+        return array_fill_keys(
+            array_map('strval', array_column($db->all($db->dialect()->listTablesSql(), [addcslashes($prefix, '_%\\') . '%']), 'name')),
+            true,
+        );
+    }
+
     /**
      * This site and every other site of the owner, also one still being imported (or whose import failed), paused, archived or
      * in the trash: it can come back, and its files must still be there.
      *
-     * @return list<array{string, Db}> what follows the name of a place, and the site
+     * @param \Closure(Db, string): bool $exists
+     * @return list<array{string, Db, int}> what follows the name of a place, the site, and its site_id (0 on turn 0)
      */
-    private static function sites(Db $db): array
+    private static function sites(Db $db, \Closure $exists): array
     {
-        $sites = [['', $db]];
-        if (Sites::enabled() && $db->tableExists('sites')) {
-            foreach ($db->all('SELECT name, prefix FROM {sites} WHERE prefix <> ? ORDER BY site_id', [$db->prefix]) as $r) {
-                $sites[] = [' (' . $r['name'] . ')', $db->forSite((string) $r['prefix'])];
+        $sites = [['', $db, 0]];
+        if (Sites::enabled() && $exists($db, 'sites')) {
+            foreach ($db->all('SELECT site_id, name, prefix FROM {sites} WHERE prefix <> ? ORDER BY site_id', [$db->prefix]) as $r) {
+                $sites[] = [' (' . $r['name'] . ')', $db->forSite((string) $r['prefix']), (int) $r['site_id']];
             }
         }
 

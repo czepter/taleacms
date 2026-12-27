@@ -334,6 +334,11 @@ final class Sqlite extends Dialect
         return "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?";
     }
 
+    public function listTablesSql(): string
+    {
+        return "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ? ESCAPE '\\'";
+    }
+
     public function currentDatabaseSql(): string
     {
         return "SELECT file FROM pragma_database_list WHERE name = 'main'";
