@@ -19,7 +19,7 @@ final class Scheduler
 {
     /**
      * name => [interval in seconds, 'any' (also on visits) | 'cron' (only from cron), label]. Interval 0 = on every trigger:
-     * the queues decide themselves what is due, and the clean-up keeps its own pace.
+     * the queues and cache maintenance decide themselves what is due.
      */
     public const array JOBS = [
         'notifications' => [0, 'any', 'Scheduled publishing and announcements'],
@@ -122,22 +122,17 @@ final class Scheduler
                 return 'ok';
             },
             'redirects' => fn (App $app): string => RedirectMatcher::run($app),
-            'cleanup' => function (App $app): string {
-                // a step that fails does not keep the others from running; counters run every 15 minutes, personal data and logs once a day
+            'cleanup' => function (App $app, string $source): string {
+                // a step that fails does not keep the others from running; counters run every 15 minutes, personal data and retention prunes once a day
                 $failed = Notifications::runEach([
                     'counters' => fn () => Antispam::cleanUpCounters(),
                 ]);
                 $s = $app->settings();
                 $waiting = Notifications::cleanupWaiting($s);
-                if (!$waiting && time() - $s->int('data_cleanup') >= 86400) {
+                $deferToCron = $source !== 'cron' && self::cronActive($s) && Notifications::cleanupDue($s);
+                if (!$waiting && !$deferToCron) {
                     $failed = [
-                        ...Notifications::purgePersonalData($app, false),
-                        ...Notifications::runEach([
-                            'events' => fn () => Events::prune($app->db()),
-                            'search statistics' => fn () => SearchStats::prune($app->db()), // what visitors searched for, 400 days
-                            'webhooks' => fn () => Webhook::prune($app->db()), // delivery payloads may carry enquiry data, 30 days
-                            'connectors' => fn () => Connectors::prune($app->db()), // queued payloads may carry personal data, 30 days
-                        ]),
+                        ...Notifications::purgePersonalData($app),
                         ...$failed,
                     ];
                 }
@@ -145,7 +140,7 @@ final class Scheduler
                     throw new \RuntimeException('Clean-up failed: ' . implode(', ', $failed)); // recorded as a failure of the job; the personal data are tried again after about an hour
                 }
 
-                return $waiting ? self::WAITING : 'ok';
+                return $waiting || $deferToCron ? self::WAITING : 'ok';
             },
             'trash' => fn (App $app): string => 'news ' . \Talea\Admin\Modules\News::emptyTrash($app->db()) . ', pages ' . \Talea\Admin\Modules\Pages::emptyTrash($app->db())
                 . ', items ' . \Talea\Admin\Modules\Collections::emptyTrash($app->db()) . ', enquiries ' . \Talea\Admin\Modules\Enquiries::emptyTrash($app->db()),
@@ -256,6 +251,14 @@ final class Scheduler
         return $source !== 'visit' || Notifications::detached();
     }
 
+    /** Whether cron has called /tasks recently enough to take over heavy daily clean-up from visitor requests. */
+    public static function cronActive(Settings $s): bool
+    {
+        $last = $s->int('tasks_last_run');
+
+        return $last > 0 && time() - $last <= Mailing::CRON_MINUTES * 60;
+    }
+
     /** Jobs of a role or feature the site does not have: disabled features stay off the schedule and out of System status. */
     public static function applies(string $name, Settings $s): bool
     {
@@ -268,7 +271,6 @@ final class Scheduler
             'triage' => Extensions::isEnabled($s, 'enquiries') && Extensions::isEnabled($s, 'assistant') && $s->bool('triage_assistant') && $s->get('ai_key') !== '',
             'monthly_report' => $s->bool('report_monthly') && !Demo::active(),
             'booking_reminders' => Booking::isOn($s),
-            'registration_reminders' => Extensions::isEnabled($s, 'enquiries'),
             'agent_runs' => Extensions::isEnabled($s, 'claude'),
             'sites_cleanup' => Sites::enabled(),
             'page_cache' => $s->bool('page_cache'),

@@ -6,13 +6,14 @@ namespace Talea\Tests\Unit;
 
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use Talea\Core\Mailing;
 use Talea\Core\Scheduler;
 use Talea\Tests\Support\FakeSettings;
 
 #[CoversClass(Scheduler::class)]
 final class SchedulerAppliesTest extends TestCase
 {
-    public function testGatesTwelveDisabledJobsAndKeepsInvariantJobsActive(): void
+    public function testGatesElevenDisabledJobsAndKeepsInvariantJobsActive(): void
     {
         $minimal = FakeSettings::site([
             'extensions' => '-',
@@ -35,7 +36,7 @@ final class SchedulerAppliesTest extends TestCase
             'indexnow' => '0',
         ]);
 
-        // All 12 gated jobs are skipped when their features are disabled.
+        // All 11 gated jobs are skipped when their features are disabled.
         foreach ([
             'media_sync',
             'links',
@@ -43,7 +44,6 @@ final class SchedulerAppliesTest extends TestCase
             'triage',
             'monthly_report',
             'booking_reminders',
-            'registration_reminders',
             'agent_runs',
             'sites_cleanup',
             'page_cache',
@@ -53,12 +53,14 @@ final class SchedulerAppliesTest extends TestCase
             $this->assertFalse(Scheduler::applies($job, $minimal), "disabled job $job must be gated");
         }
 
-        // Jobs with post-disable cleanup or explicit invariants stay ungated.
+        // Jobs with post-disable cleanup or explicit invariants stay ungated (including registration_reminders,
+        // because existing open course registrations can still be answered when enquiries is switched off).
         foreach ([
             'backup',
             'redirects',
             'indexnow',
             'newsletter_mailing',
+            'registration_reminders',
             'reservation_requests',
             'notices',
         ] as $job) {
@@ -97,7 +99,6 @@ final class SchedulerAppliesTest extends TestCase
         $this->assertTrue(Scheduler::applies('triage', $enabled));
         $this->assertTrue(Scheduler::applies('monthly_report', $enabled));
         $this->assertTrue(Scheduler::applies('booking_reminders', $enabled), 'booking_reminders stays active when Booking::isOn() even with booking_reminder_hours = 0');
-        $this->assertTrue(Scheduler::applies('registration_reminders', $enabled));
         $this->assertTrue(Scheduler::applies('agent_runs', $enabled));
         $this->assertTrue(Scheduler::applies('page_cache', $enabled));
         $this->assertTrue(Scheduler::applies('newsletter_sync', $enabled));
@@ -144,5 +145,14 @@ final class SchedulerAppliesTest extends TestCase
             putenv('TALEA_MULTISITE');
         }
         $this->assertFalse(Scheduler::applies('sites_cleanup', $enabled));
+    }
+
+    public function testCronActiveFollowsMailingCronThreshold(): void
+    {
+        $now = time();
+        $this->assertFalse(Scheduler::cronActive(FakeSettings::site(['tasks_last_run' => '0'])), 'unset cron is inactive');
+        $this->assertTrue(Scheduler::cronActive(FakeSettings::site(['tasks_last_run' => (string) ($now - 300)])), 'recent cron run is active');
+        $this->assertTrue(Scheduler::cronActive(FakeSettings::site(['tasks_last_run' => (string) ($now - Mailing::CRON_MINUTES * 60)])), 'cron run at the threshold is active');
+        $this->assertFalse(Scheduler::cronActive(FakeSettings::site(['tasks_last_run' => (string) ($now - Mailing::CRON_MINUTES * 60 - 60)])), 'stale cron run is inactive');
     }
 }

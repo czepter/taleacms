@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use Talea\Core\Antispam;
 use Talea\Core\App;
 use Talea\Core\Connectors;
+use Talea\Core\Mailing;
 use Talea\Core\Notifications;
 use Talea\Core\Request;
 use Talea\Core\Scheduler;
@@ -102,10 +103,102 @@ final class SchedulerGatingAndCleanupTest extends DatabaseTestCase
         $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {connector_queue}'));
     }
 
-    public function testAntispamIpChecksRetentionIsOneDay(): void
+    public function testAntispamPruneDeletesRowsOlderThanOneDayAndRunsInDailyCleanup(): void
     {
-        $source = (string) file_get_contents(TALEA_SYSTEM . '/src/Core/Antispam.php');
-        $this->assertStringContainsString('DELETE FROM {ip_checks} WHERE checked_at < NOW() - INTERVAL 1 DAY', $source);
-        $this->assertStringNotContainsString('INTERVAL 40 DAY', $source);
+        $app = $this->app();
+        $db = $this->db();
+        $settings = $app->settings();
+
+        $db->run('DELETE FROM {ip_checks}');
+        $twoDaysAgo = date('Y-m-d H:i:s', time() - 2 * 86400);
+        $oneHourAgo = date('Y-m-d H:i:s', time() - 3600);
+
+        $db->insert('ip_checks', ['ip' => Antispam::hash('198.51.100.1'), 'type' => 'login', 'target' => 0, 'checked_at' => $twoDaysAgo]);
+        $db->insert('ip_checks', ['ip' => Antispam::hash('198.51.100.2'), 'type' => 'login', 'target' => 0, 'checked_at' => $oneHourAgo]);
+
+        $this->assertSame(1, Antispam::prune($db), 'Antispam::prune() removes only rows older than 1 day');
+        $this->assertSame(
+            [Antispam::hash('198.51.100.2')],
+            array_column($db->all('SELECT ip FROM {ip_checks}'), 'ip'),
+            '2-day-old ip_checks row is deleted while 1-hour-old row survives',
+        );
+
+        // Verify daily cleanup invokes Antispam::prune() deterministically without any Antispam::write() calls.
+        $settings->set('data_cleanup', '0');
+        $settings->set('data_cleanup_started', '0');
+        $db->insert('ip_checks', ['ip' => Antispam::hash('198.51.100.3'), 'type' => 'mcp', 'target' => 0, 'checked_at' => $twoDaysAgo]);
+
+        $this->assertSame('ok', Scheduler::jobs()['cleanup'][3]($app, 'cron'));
+        $this->assertSame(
+            [Antispam::hash('198.51.100.2')],
+            array_column($db->all('SELECT ip FROM {ip_checks}'), 'ip'),
+            'daily cleanup prunes >1-day ip_checks rows and keeps 1-hour-old rows',
+        );
+    }
+
+    public function testVisitorCleanupDefersDailyDeletesWhenCronIsActiveAndRunsThemWhenCronIsInactive(): void
+    {
+        $app = $this->app();
+        $db = $this->db();
+        $settings = $app->settings();
+
+        $oldDate = date('Y-m-d H:i:s', time() - 40 * 86400);
+        $db->run('DELETE FROM {subscribers}');
+        $db->run('DELETE FROM {webhook_deliveries}');
+        $db->run("DELETE FROM {jobs} WHERE name = 'cleanup'");
+        $db->insert('subscribers', ['email' => 'defer@example.test', 'token' => bin2hex(random_bytes(16)), 'status' => 0, 'created_at' => $oldDate]);
+        $db->insert('webhook_deliveries', ['event' => 'enquiry_received', 'url' => 'https://hook.example.test/defer', 'body' => null, 'created' => $oldDate, 'next_attempt' => null]);
+
+        $settings->set('data_cleanup', '0');
+        $settings->set('data_cleanup_started', '0');
+        $settings->set('tasks_last_run', (string) (time() - 300)); // cron ran 5 minutes ago
+
+        $limitsDir = TALEA_ROOT . '/storage/cache/limits';
+        @mkdir($limitsDir, 0775, true);
+        $counterFile = $limitsDir . '/view-defer-' . bin2hex(random_bytes(6));
+        file_put_contents($counterFile, '.');
+        touch($counterFile, time() - 180);
+
+        try {
+            // Visitor request while cron is active: cleans up counters, defers heavy daily DB deletes to cron, returns WAITING.
+            $visitResult = Scheduler::jobs()['cleanup'][3]($app, 'visit');
+            $this->assertSame(Scheduler::WAITING, $visitResult);
+            $this->assertFileDoesNotExist($counterFile, 'visitor cleanup still removes expired counter files while deferring DB deletes');
+            $this->assertSame(1, (int) $db->value('SELECT COUNT(*) FROM {subscribers}'), 'daily personal-data purge deferred when cron is active');
+            $this->assertSame(1, (int) $db->value('SELECT COUNT(*) FROM {webhook_deliveries}'), 'daily retention prunes deferred when cron is active');
+            $this->assertSame(0, $settings->int('data_cleanup'));
+            $this->assertSame(0, $settings->int('data_cleanup_started'));
+
+            // Cron request runs the deferred daily purge and prunes.
+            $cronResult = Scheduler::jobs()['cleanup'][3]($app, 'cron');
+            $this->assertSame('ok', $cronResult);
+            $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {subscribers}'));
+            $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {webhook_deliveries}'));
+            $this->assertGreaterThan(time() - 60, $settings->int('data_cleanup'));
+
+            // Once daily cleanup is fresh, a visitor request runs counters and returns ok (stamping last_run).
+            $this->assertSame('ok', Scheduler::jobs()['cleanup'][3]($app, 'visit'));
+
+            // When cron is stale (> Mailing::CRON_MINUTES), a visitor request runs daily cleanup itself.
+            $settings->set('data_cleanup', '0');
+            $settings->set('data_cleanup_started', '0');
+            $settings->set('tasks_last_run', (string) (time() - (Mailing::CRON_MINUTES + 5) * 60));
+            $db->insert('subscribers', ['email' => 'stale-cron@example.test', 'token' => bin2hex(random_bytes(16)), 'status' => 0, 'created_at' => $oldDate]);
+
+            $this->assertSame('ok', Scheduler::jobs()['cleanup'][3]($app, 'visit'));
+            $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {subscribers}'), 'visitor runs daily cleanup when cron is stale');
+            $this->assertGreaterThan(time() - 60, $settings->int('data_cleanup'));
+
+            // When cron has never been set up (tasks_last_run = 0), a visitor request also runs daily cleanup.
+            $settings->set('data_cleanup', '0');
+            $settings->set('data_cleanup_started', '0');
+            $settings->set('tasks_last_run', '0');
+            $db->insert('subscribers', ['email' => 'no-cron@example.test', 'token' => bin2hex(random_bytes(16)), 'status' => 0, 'created_at' => $oldDate]);
+
+            $this->assertSame('ok', Scheduler::jobs()['cleanup'][3]($app, 'visit'));
+            $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {subscribers}'), 'visitor runs daily cleanup when cron is unset');
+        } finally {
+            @unlink($counterFile);
+        }
     }
 }

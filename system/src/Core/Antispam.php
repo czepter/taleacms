@@ -161,8 +161,14 @@ final class Antispam
     {
         $this->db->insert('ip_checks', ['ip' => self::hash($ip), 'type' => $type, 'target' => $target, 'checked_at' => date('Y-m-d H:i:s')]);
         if (random_int(1, 50) === 1) {
-            $this->db->run("DELETE FROM {ip_checks} WHERE checked_at < NOW() - INTERVAL 1 DAY");
+            self::prune($this->db);
         }
+    }
+
+    /** Deletes IP check records older than 1 day (the longest queried window is 60 minutes); returns the number of rows removed. */
+    public static function prune(Db $db): int
+    {
+        return $db->run('DELETE FROM {ip_checks} WHERE checked_at < NOW() - INTERVAL 1 DAY')->rowCount();
     }
 
     /** Keeps what a key led to (the enquiry a form submission was stored as), so the same submission is recognised for a while. */
