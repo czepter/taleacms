@@ -63,7 +63,8 @@ final class GhostBloggerImportTest extends SiteTestCase
     {
         $answer = $this->ghostRun();
         $this->assertTrue(str_contains($answer->body, 'The content import is finished'), 'Ghost: the import finished in one batch');
-        $today = $this->site()->php('echo date("Y-m-d");');
+        // the site's day, not the test's: the import dates a draft in the zone of the site (the installer's choice)
+        $today = $this->site()->php('Talea\\Core\\App::boot()->applyTimezone(); echo date("Y-m-d");');
         $this->assertSame(
             "firing-the-first-kiln:1:2024-03-10:Workshop:Glazes:Firing the first kiln – Clay Notes|glaze-recipes-we-keep:0:$today:Glazes:-:|spring-market:1:2099-05-01:Uncategorized:-:",
             $this->newsRow("SELECT GROUP_CONCAT(CONCAT(n.slug, ':', n.visible, ':', DATE(n.published_at), ':', k.name, ':', IFNULL((SELECT GROUP_CONCAT(s.name) FROM tl_news_tags ns JOIN tl_tags s ON s.tag_id = ns.tag_id WHERE ns.news_id = n.news_id), '-'), ':', n.seo_title) ORDER BY n.news_id SEPARATOR '|') FROM tl_news n JOIN tl_categories k ON k.category_id = n.category_id WHERE n.slug IN ('firing-the-first-kiln', 'glaze-recipes-we-keep', 'spring-market')"),
