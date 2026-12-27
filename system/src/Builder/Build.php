@@ -484,15 +484,26 @@ final class Build
     }
 
     /**
-     * Whether a page with these conditions must be assembled anew for every visit: a language version has its own address
-     * (and its own entry in the page cache) and "filled", "equals" and "not_equals" depend on the item the page shows (an edit of
-     * the item clears the cache), everything else (date, sign-in, URL parameter) can differ between two visits of the same address.
+     * Whether a page with these conditions must bypass the page cache altogether: a language version has its own address
+     * (and its own entry in the page cache), "filled", "equals" and "not_equals" depend on the item the page shows (an edit of
+     * the item clears the cache), and "from"/"to" only change at midnight (conditionsDayBound()). Everything else (sign-in,
+     * URL parameter) can differ between two visits of the same address on the same day.
      *
      * @param array<string, mixed> $conditions
      */
     public static function conditionsBypassCache(array $conditions): bool
     {
-        return array_diff(array_keys($conditions), ['languages', 'filled', 'equals', 'not_equals']) !== [];
+        return array_diff(array_keys($conditions), ['languages', 'filled', 'equals', 'not_equals', 'from', 'to']) !== [];
+    }
+
+    /**
+     * Whether a page with these conditions depends on today's date (from/to, YYYY-MM-DD) and may be cached only until midnight.
+     *
+     * @param array<string, mixed> $conditions
+     */
+    public static function conditionsDayBound(array $conditions): bool
+    {
+        return isset($conditions['from']) || isset($conditions['to']);
     }
 
     /**
