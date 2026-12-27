@@ -140,8 +140,25 @@ final class DesignSystem
     /** @return array<string, mixed> the stored value completed with the defaults */
     public static function load(Settings $siteSettings): array
     {
-        // a preview of the draft look (Core\Look) renders with the draft design system
-        $stored = \Talea\Core\Look::activeDesignSystem() ?? json_decode($siteSettings->get('design_system'), true);
+        // a preview of the draft look (Core\Look) renders with the draft design system without touching the memo cache
+        $active = \Talea\Core\Look::activeDesignSystem();
+        if ($active !== null) {
+            return self::complete($active);
+        }
+        static $lastRaw = null;
+        static $lastDs = null;
+        $raw = $siteSettings->get('design_system');
+        if ($lastRaw === $raw && $lastDs !== null) {
+            return $lastDs;
+        }
+        $lastRaw = $raw;
+
+        return $lastDs = self::complete(json_decode($raw, true));
+    }
+
+    /** @return array<string, mixed> */
+    private static function complete(mixed $stored): array
+    {
         $ds = is_array($stored) ? $stored + self::DEFAULTS : self::DEFAULTS;
         $ds['colors'] = (is_array($stored['colors'] ?? null) ? $stored['colors'] : []) + self::DEFAULTS['colors'];
         $ds['colors_dark'] = (is_array($stored['colors_dark'] ?? null) ? $stored['colors_dark'] : []) + self::DEFAULTS['colors_dark'];
@@ -163,8 +180,8 @@ final class DesignSystem
         $clean = [
             'colors' => [], 'colors_dark' => [],
             'custom_fonts' => self::customFonts($ds['custom_fonts'] ?? []),
-            'font_heading' => isset(SiteIdentity::TITLE_FONTS[$ds['font_heading'] ?? '']) && $ds['font_heading'] !== 'default' ? $ds['font_heading'] : $v['font_heading'],
-            'font_body' => isset(SiteIdentity::TEXT_FONTS[$ds['font_body'] ?? '']) && $ds['font_body'] !== 'default' ? $ds['font_body'] : $v['font_body'],
+            'font_heading' => is_string($ds['font_heading'] ?? null) && isset(SiteIdentity::TITLE_FONTS[$ds['font_heading']]) && $ds['font_heading'] !== 'default' ? $ds['font_heading'] : $v['font_heading'],
+            'font_body' => is_string($ds['font_body'] ?? null) && isset(SiteIdentity::TEXT_FONTS[$ds['font_body']]) && $ds['font_body'] !== 'default' ? $ds['font_body'] : $v['font_body'],
             'base_min' => $number($ds['base_min'] ?? null, 0.8, 1.5, $v['base_min']),
             'base_max' => $number($ds['base_max'] ?? null, 0.8, 1.6, $v['base_max']),
             'ratio_min' => $number($ds['ratio_min'] ?? null, 1.05, 1.5, $v['ratio_min']),
@@ -188,11 +205,17 @@ final class DesignSystem
                 $clean['typography'][$key] = $change;
             }
         }
-        // a custom font (custom-1…3) can be selected only when it is uploaded
-        foreach (['font_heading', 'font_body'] as $key) {
-            if (preg_match('/^custom-([1-3])$/', (string) ($ds[$key] ?? ''), $m) && isset($clean['custom_fonts'][(int) $m[1] - 1])) {
-                $clean[$key] = $ds[$key];
-            } elseif (($library = self::libraryKey((string) ($ds[$key] ?? ''))) !== null) {
+        // built-in system fonts are already resolved above; only check custom-1…3 or the bundled library otherwise
+        foreach (['font_heading' => SiteIdentity::TITLE_FONTS, 'font_body' => SiteIdentity::TEXT_FONTS] as $key => $builtIn) {
+            $raw = $ds[$key] ?? null;
+            if (!is_string($raw) || $raw === '' || $raw === 'default' || isset($builtIn[$raw])) {
+                continue;
+            }
+            if (preg_match('/^custom-([1-3])$/', $raw, $m)) {
+                if (isset($clean['custom_fonts'][(int) $m[1] - 1])) {
+                    $clean[$key] = $raw;
+                }
+            } elseif (($library = self::libraryKey($raw)) !== null) {
                 $clean[$key] = $library; // a font of the bundled library, stored as lib:<slug>
             }
         }
@@ -269,6 +292,67 @@ final class DesignSystem
     ];
 
     /**
+     * Single-slug cache for bundled library fonts (read-only repo assets under image/fonts/).
+     *
+     * @var array<string, array{slug: string, name: string, category: string, weights: list<int>, italic: bool, variable: bool, files: list<array{file: string, weight: string, style: string}>, scripts: list<string>}|null>
+     */
+    private static array $singleLibraryFont = [];
+
+    /**
+     * Full sorted list of bundled library fonts, populated only when libraryFonts() is called.
+     *
+     * @var array<string, array{slug: string, name: string, category: string, weights: list<int>, italic: bool, variable: bool, files: list<array{file: string, weight: string, style: string}>, scripts: list<string>}>|null
+     */
+    private static ?array $allLibraryFonts = null;
+
+    /**
+     * Reads and validates one bundled library font from image/fonts/<slug>/font.json without scanning the whole library.
+     *
+     * @return array{slug: string, name: string, category: string, weights: list<int>, italic: bool, variable: bool, files: list<array{file: string, weight: string, style: string}>, scripts: list<string>}|null
+     */
+    private static function readLibraryFont(string $slug): ?array
+    {
+        if (!preg_match('/^[a-z0-9-]+$/', $slug)) {
+            return null;
+        }
+        if (array_key_exists($slug, self::$singleLibraryFont)) {
+            return self::$singleLibraryFont[$slug];
+        }
+        if (self::$allLibraryFonts !== null) {
+            return null;
+        }
+        $dir = TALEA_ROOT . '/image/fonts/' . $slug;
+        $json = $dir . '/font.json';
+        if (!is_file($json)) {
+            return self::$singleLibraryFont[$slug] = null;
+        }
+        $f = json_decode((string) file_get_contents($json), true);
+        if (!is_array($f) || !is_string($f['name'] ?? null) || !isset(self::FONT_CATEGORIES[$f['category'] ?? '']) || !is_array($f['files'] ?? null) || $f['files'] === []) {
+            return self::$singleLibraryFont[$slug] = null;
+        }
+        $files = [];
+        foreach ($f['files'] as $file) {
+            if (is_array($file) && preg_match('/^[a-z0-9-]+\.woff2$/', (string) ($file['file'] ?? '')) && is_file($dir . '/' . $file['file']) && preg_match('/^\d{3,4}( \d{3,4})?$/', (string) ($file['weight'] ?? ''))) {
+                $files[] = ['file' => $file['file'], 'weight' => (string) $file['weight'], 'style' => ($file['style'] ?? '') === 'italic' ? 'italic' : 'normal'];
+            }
+        }
+        if ($files === []) {
+            return self::$singleLibraryFont[$slug] = null;
+        }
+
+        return self::$singleLibraryFont[$slug] = [
+            'slug' => $slug,
+            'name' => (string) preg_replace('/[^\p{L}\p{N} -]/u', '', $f['name']),
+            'category' => $f['category'],
+            'weights' => array_map('intval', (array) ($f['weights'] ?? [])),
+            'italic' => (bool) ($f['italic'] ?? false),
+            'variable' => (bool) ($f['variable'] ?? false),
+            'files' => $files,
+            'scripts' => array_values(array_filter((array) ($f['scripts'] ?? []), 'is_string')),
+        ];
+    }
+
+    /**
      * The font library (image/fonts/<slug>/font.json): slug => name, category, weights, italic, variable, files [file, weight, style],
      * scripts [latin, latin-ext, cyrillic…] (what Builder\FontScripts checks against the site's languages).
      * A folder with a missing or broken font.json or a missing WOFF2 file is skipped.
@@ -277,44 +361,41 @@ final class DesignSystem
      */
     public static function libraryFonts(): array
     {
-        static $fonts = null;
-        if ($fonts !== null) {
-            return $fonts;
+        if (self::$allLibraryFonts !== null) {
+            return self::$allLibraryFonts;
         }
         $fonts = [];
         foreach (glob(TALEA_ROOT . '/image/fonts/*/font.json') ?: [] as $json) {
-            $dir = dirname($json);
-            $slug = basename($dir);
-            $f = json_decode((string) file_get_contents($json), true);
-            if (!is_array($f) || !preg_match('/^[a-z0-9-]+$/', $slug) || !is_string($f['name'] ?? null) || !isset(self::FONT_CATEGORIES[$f['category'] ?? '']) || !is_array($f['files'] ?? null) || $f['files'] === []) {
-                continue;
-            }
-            $files = [];
-            foreach ($f['files'] as $file) {
-                if (is_array($file) && preg_match('/^[a-z0-9-]+\.woff2$/', (string) ($file['file'] ?? '')) && is_file($dir . '/' . $file['file']) && preg_match('/^\d{3,4}( \d{3,4})?$/', (string) ($file['weight'] ?? ''))) {
-                    $files[] = ['file' => $file['file'], 'weight' => (string) $file['weight'], 'style' => ($file['style'] ?? '') === 'italic' ? 'italic' : 'normal'];
-                }
-            }
-            if ($files !== []) {
-                $fonts[$slug] = ['slug' => $slug, 'name' => preg_replace('/[^\p{L}\p{N} -]/u', '', $f['name']), 'category' => $f['category'], 'weights' => array_map('intval', (array) ($f['weights'] ?? [])),
-                    'italic' => (bool) ($f['italic'] ?? false), 'variable' => (bool) ($f['variable'] ?? false), 'files' => $files,
-                    'scripts' => array_values(array_filter((array) ($f['scripts'] ?? []), 'is_string'))];
+            $slug = basename(dirname($json));
+            if (($font = self::readLibraryFont($slug)) !== null) {
+                $fonts[$slug] = $font;
             }
         }
-        uasort($fonts, fn (array $a, array $b): int => [array_search($a['category'], array_keys(self::FONT_CATEGORIES)), $a['name']] <=> [array_search($b['category'], array_keys(self::FONT_CATEGORIES)), $b['name']]);
+        $categories = array_keys(self::FONT_CATEGORIES);
+        uasort($fonts, fn (array $a, array $b): int => [array_search($a['category'], $categories, true), $a['name']] <=> [array_search($b['category'], $categories, true), $b['name']]);
 
-        return $fonts;
+        return self::$allLibraryFonts = $fonts;
     }
 
     /** "lib:<slug>" for a library font given as lib:<slug>, a bare slug or the family name ("Source Sans 3"); null when it is not in the library. */
     public static function libraryKey(string $value): ?string
     {
-        $fonts = self::libraryFonts();
-        $v = trim(str_starts_with($value, 'lib:') ? substr($value, 4) : $value);
-        if (isset($fonts[$v])) {
+        $hasPrefix = str_starts_with($value, 'lib:');
+        $v = trim($hasPrefix ? substr($value, 4) : $value);
+        if ($v === '') {
+            return null;
+        }
+        if (self::readLibraryFont($v) !== null) {
             return 'lib:' . $v;
         }
-        foreach ($fonts as $slug => $font) {
+        $candidate = strtolower((string) preg_replace('/\s+/', '-', $v));
+        if ($candidate !== $v && ($font = self::readLibraryFont($candidate)) !== null && strcasecmp($font['name'], $v) === 0) {
+            return 'lib:' . $candidate;
+        }
+        if ($hasPrefix) {
+            return null;
+        }
+        foreach (self::libraryFonts() as $slug => $font) {
             if (strcasecmp($font['name'], $v) === 0) {
                 return 'lib:' . $slug;
             }
@@ -330,7 +411,7 @@ final class DesignSystem
      */
     public static function libraryFont(string $key): ?array
     {
-        return str_starts_with($key, 'lib:') ? (self::libraryFonts()[substr($key, 4)] ?? null) : null;
+        return str_starts_with($key, 'lib:') ? self::readLibraryFont(substr($key, 4)) : null;
     }
 
     /**
@@ -341,11 +422,22 @@ final class DesignSystem
      */
     public static function libraryFontFaces(?array $slugs, string $base = ''): string
     {
-        $css = '';
-        foreach (self::libraryFonts() as $slug => $font) {
-            if ($slugs !== null && !in_array($slug, $slugs, true)) {
-                continue;
+        if ($slugs === null) {
+            $fonts = self::libraryFonts();
+        } else {
+            $fonts = [];
+            foreach (array_unique($slugs) as $slug) {
+                if (is_string($slug) && ($font = self::readLibraryFont($slug)) !== null) {
+                    $fonts[$slug] = $font;
+                }
             }
+            if (count($fonts) > 1) {
+                $categories = array_keys(self::FONT_CATEGORIES);
+                uasort($fonts, fn (array $a, array $b): int => [array_search($a['category'], $categories, true), $a['name']] <=> [array_search($b['category'], $categories, true), $b['name']]);
+            }
+        }
+        $css = '';
+        foreach ($fonts as $slug => $font) {
             foreach (['normal', 'italic'] as $style) {
                 $files = array_values(array_filter($font['files'], fn (array $f): bool => $f['style'] === $style));
                 usort($files, fn (array $a, array $b): int => (int) $a['weight'] <=> (int) $b['weight']);
