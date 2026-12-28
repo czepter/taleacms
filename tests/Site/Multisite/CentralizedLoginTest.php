@@ -312,26 +312,41 @@ final class CentralizedLoginTest extends SiteTestCase
         ], $this->onSecond());
         $this->assertSame('[2]', (string) $site->value("SELECT allowed_sites FROM tl_api_tokens WHERE public_id = '11111111-2222-4333-8444-555555555555'"), 'expansion refused without fresh proof');
 
-        // 3. Start remote passkey proof on second.test -> verify on primary -> test Condition 3 rejection for unauthenticated & Bob -> claim as Admin
+        // 3. Start remote passkey proof on second.test -> browser-bound handoff to primary /admin/proof (POST body only, no bearer sig in URL)
         $startRes = $secondStale->post('/admin.php?action=proof', ['_csrf' => $acctPage->csrf(), 'step' => 'remote_start'], $this->onSecond());
         $this->assertSame(200, $startRes->status);
-        $proofUrl = (string) ($startRes->json()['url'] ?? '');
-        $this->assertStringStartsWith('http://127.0.0.1:' . $site->port . '/admin/proof?', $proofUrl);
+        $startUrl = (string) ($startRes->json()['url'] ?? '');
+        $this->assertStringStartsWith('http://127.0.0.1:' . $site->port . '/admin/handoff?', $startUrl);
+        $this->assertStringNotContainsString('sig=', $startUrl, 'no signed bearer link in URL');
+        $this->assertStringContainsString('purpose=proof_start', $startUrl);
 
+        // Popup runs start on primary (sets primary flow cookie) -> finish on second.test (mints POST token) -> POST /admin/proof -> GET /admin/proof
         $popup = $site->client('pk-proof-popup');
-        $proofPage = $popup->get($this->pathOf($proofUrl));
+        $pStart = $popup->get($this->pathOf($startUrl));
+        $this->assertSame(303, $pStart->status);
+        $this->assertArrayHasKey('tl_auth_flow', $popup->cookies(), 'primary sets browser-binding flow cookie for /admin/proof');
+        $sFinish = $secondStale->get($this->pathOf($pStart->headers['location']), $this->onSecond());
+        $this->assertSame(200, $sFinish->status, $sFinish->body);
+        $this->assertStringContainsString('action="http://127.0.0.1:' . $site->port . '/admin/proof"', $sFinish->body);
+        $proofStartToken = $this->extractHidden($sFinish->body, 'token');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $proofStartToken);
+
+        // Foreign browser on the same IP cannot open /admin/proof with a stolen proof_start token
+        $proofAttacker = $site->client('proof-start-attacker');
+        $proofAttacker->post('/admin/proof', ['token' => $proofStartToken]);
+        $this->assertSame(400, $proofAttacker->get('/admin/proof')->status, 'foreign browser without primary flow cookie cannot open /admin/proof');
+
+        // Original popup POSTs proof_start token to /admin/proof -> 303 -> clean GET /admin/proof (zero query params)
+        $pPost = $popup->post('/admin/proof', ['token' => $proofStartToken]);
+        $this->assertSame(303, $pPost->status);
+        $this->assertStringNotContainsString($proofStartToken, $pPost->headers['location'] ?? '');
+        $proofPage = $popup->get($this->pathOf($pPost->headers['location']));
         $this->assertSame(200, $proofPage->status);
-        $pFields = [
-            '_csrf' => $proofPage->csrf(),
-            'target' => $this->extractHidden($proofPage->body, 'target'),
-            'host' => $this->extractHidden($proofPage->body, 'host'),
-            'flow' => $this->extractHidden($proofPage->body, 'flow'),
-            'user' => $this->extractHidden($proofPage->body, 'user'),
-            'exp' => $this->extractHidden($proofPage->body, 'exp'),
-            'sig' => $this->extractHidden($proofPage->body, 'sig'),
-        ];
-        $pOpts = $popup->post('/admin.php?action=proof', $pFields + ['step' => 'options'])->json();
-        $pVerify = $popup->post('/admin.php?action=proof', $pFields + [
+        $this->assertStringContainsString('Second Site', $proofPage->body);
+        $this->assertStringContainsString('admin', $proofPage->body);
+        $pFields = ['_csrf' => $proofPage->csrf(), 'central_proof' => '1'];
+        $pOpts = $popup->post('/admin/proof', $pFields + ['step' => 'options'])->json();
+        $pVerify = $popup->post('/admin/proof', $pFields + [
             'step' => 'verify',
             'answer' => $this->keyAnswer($key, $credId, (string) $pOpts['challenge'], 0x05),
         ])->json();
@@ -339,6 +354,10 @@ final class CentralizedLoginTest extends SiteTestCase
         $proofToken = (string) ($pVerify['handoff_token'] ?? '');
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $proofToken);
         $this->assertSame('signed-out', $popup->get('/admin.php?action=token')->headers['x-talea-refused'] ?? '', 'remote proof leaves no primary session');
+
+        // Reusing the proof_start token a second time is refused (single-use, consumed atomically on verify)
+        $popup->post('/admin/proof', ['token' => $proofStartToken]);
+        $this->assertSame(400, $popup->get('/admin/proof')->status, 'proof_start token cannot be reused after verify');
 
         // Condition 3: Unauthenticated browser (even if it had the flow cookie!) cannot claim a proof token
         $flowVal = $secondStale->cookies()['tl_auth_flow'] ?? '';
@@ -389,6 +408,106 @@ final class CentralizedLoginTest extends SiteTestCase
         $r = $direct->post('/admin.php', ['_csrf' => $direct->get('/admin.php')->csrf(), 'username' => 'ed2', 'password' => $site->password]);
         $this->assertSame(401, $r->status);
         $this->assertStringContainsString('no access to this site', $r->body);
+    }
+
+    /** Primary passkey registration from a non-primary site (/admin/passkey_setup): POST-body only, browser- & network-bound, single-use, expires, clearly shows account & target site. */
+    public function testPrimaryPasskeySetupIsPostBodyBrowserBoundSingleUseAndExpires(): void
+    {
+        $site = $this->site();
+        $ed2Id = (int) $site->value("SELECT user_id FROM tl_users WHERE username = 'ed2'");
+        $this->assertGreaterThan(0, $ed2Id);
+        $site->exec('DELETE FROM tl_user_passkeys WHERE user_id = ?', [$ed2Id]);
+
+        // Helper that initiates passkey_primary_start as ed2 (site-2-only user with NO site 1 access!) and returns [primaryBrowser, secondBrowser, token]
+        $startSetup = function (string $prefix) use ($site): array {
+            [$p, $s] = $this->centralSignInWithPassword($prefix, 'ed2', $site->password);
+            $acct = $s->get('/admin.php?action=account&tab=sign-in', $this->onSecond());
+            $this->assertSame(200, $acct->status);
+            $init = $s->post('/admin.php?action=account&tab=sign-in', [
+                '_csrf' => $acct->csrf(),
+                'op' => 'passkey_primary_start',
+                'name' => 'Editor Laptop',
+                'current_password' => $site->password,
+            ], $this->onSecond());
+            $this->assertSame(303, $init->status, $init->body);
+            $startUrl = $init->headers['location'] ?? '';
+            $this->assertStringStartsWith('http://127.0.0.1:' . $site->port . '/admin/handoff?', $startUrl);
+            $this->assertStringNotContainsString('sig=', $startUrl, 'no signed bearer link in URL');
+            $this->assertStringContainsString('purpose=passkey_setup', $startUrl);
+
+            // Step on primary: sets primary browser flow cookie, bounces back to second.test
+            $pStart = $p->get($this->pathOf($startUrl));
+            $this->assertSame(303, $pStart->status);
+            $this->assertArrayHasKey('tl_auth_flow', $p->cookies());
+            $sFinish = $s->get($this->pathOf($pStart->headers['location']), $this->onSecond());
+            $this->assertSame(200, $sFinish->status, $sFinish->body);
+            $this->assertSame('no-referrer', $sFinish->headers['referrer-policy'] ?? '');
+            $this->assertStringContainsString('action="http://127.0.0.1:' . $site->port . '/admin/passkey_setup"', $sFinish->body);
+            $token = $this->extractHidden($sFinish->body, 'token');
+            $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $token);
+
+            return [$p, $s, $token];
+        };
+
+        [$primary, , $token] = $startSetup('pksetup-main');
+
+        // 1. Copied URL or stolen POST token in a foreign browser (same IP) is REFUSED and leaves token untouched
+        $foreign = $site->client('pksetup-foreign');
+        $this->assertSame(400, $foreign->get('/admin/passkey_setup')->status, 'direct GET in foreign browser is refused');
+        $foreign->post('/admin/passkey_setup', ['token' => $token]);
+        $this->assertSame(400, $foreign->get('/admin/passkey_setup')->status, 'stolen token in foreign browser without flow cookie is refused');
+        $this->assertNull($site->value('SELECT used_at FROM tl_handoff_tokens WHERE token_hash = ?', [hash('sha256', $token)]), 'rejected attempt did not consume token');
+
+        // 2. Purpose confusion: passkey_setup token cannot be redeemed at /admin/handoff to sign in on site 1
+        $primary->post('/admin/handoff', ['token' => $token]);
+        $this->assertSame(400, $primary->get('/admin/handoff')->status, 'passkey_setup token cannot sign in via /admin/handoff');
+        $this->assertSame('signed-out', $primary->get('/admin.php?action=token')->headers['x-talea-refused'] ?? '');
+
+        // 3. Initiating browser POSTs token -> 303 -> clean GET /admin/passkey_setup showing account & target site -> registers passkey!
+        $pPost = $primary->post('/admin/passkey_setup', ['token' => $token]);
+        $this->assertSame(303, $pPost->status);
+        $this->assertStringNotContainsString($token, $pPost->headers['location'] ?? '');
+        $setupPage = $primary->get($this->pathOf($pPost->headers['location']));
+        $this->assertSame(200, $setupPage->status);
+        $this->assertStringContainsString('Editor Two (ed2)', $setupPage->body, 'page clearly shows the account');
+        $this->assertStringContainsString('Second Site', $setupPage->body, 'page clearly shows the target site name');
+        $this->assertStringContainsString(self::SECOND, $setupPage->body, 'page clearly shows the target host');
+
+        $csrf = $setupPage->csrf();
+        $opts = $primary->post('/admin/passkey_setup', ['_csrf' => $csrf, 'step' => 'options']);
+        $this->assertSame(200, $opts->status, $opts->body);
+        $reg1 = $this->registrationAnswer($opts->json());
+        $save1 = $primary->post('/admin/passkey_setup', ['_csrf' => $csrf, 'step' => 'save', 'name' => 'Editor Laptop', 'answer' => $reg1['answer']]);
+        $this->assertSame(200, $save1->status, $save1->body);
+        $this->assertTrue($save1->json()['ok'] ?? false);
+        $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tl_user_passkeys WHERE user_id = ? AND rp_id = '127.0.0.1'", [$ed2Id]));
+        $this->assertNotNull($site->value('SELECT used_at FROM tl_handoff_tokens WHERE token_hash = ?', [hash('sha256', $token)]), 'token atomically consumed on save');
+        $this->assertSame('signed-out', $primary->get('/admin.php?action=token')->headers['x-talea-refused'] ?? '', 'no session left on primary');
+
+        // 4. Second use (re-POSTing the same token or reloading /admin/passkey_setup) is REFUSED
+        $primary->post('/admin/passkey_setup', ['token' => $token]);
+        $this->assertSame(400, $primary->get('/admin/passkey_setup')->status, 'second use of passkey_setup token is refused');
+        $this->assertSame(1, (int) $site->value('SELECT COUNT(*) FROM tl_user_passkeys WHERE user_id = ?', [$ed2Id]), 'no second passkey added');
+
+        // 5. Expired token is REFUSED (both before opening and on save after expiry)
+        $site->exec('DELETE FROM tl_user_passkeys WHERE user_id = ?', [$ed2Id]);
+        [$primaryExp, , $expToken] = $startSetup('pksetup-exp');
+        $site->exec('UPDATE tl_handoff_tokens SET expires_at = ? WHERE token_hash = ?', [gmdate('Y-m-d H:i:s', time() - 60), hash('sha256', $expToken)]);
+        $primaryExp->post('/admin/passkey_setup', ['token' => $expToken]);
+        $this->assertSame(400, $primaryExp->get('/admin/passkey_setup')->status, 'expired passkey_setup token is refused');
+
+        [$primaryMidExp, , $midExpToken] = $startSetup('pksetup-midexp');
+        $primaryMidExp->post('/admin/passkey_setup', ['token' => $midExpToken]);
+        $midPage = $primaryMidExp->get('/admin/passkey_setup');
+        $this->assertSame(200, $midPage->status);
+        $midCsrf = $midPage->csrf();
+        $midOpts = $primaryMidExp->post('/admin/passkey_setup', ['_csrf' => $midCsrf, 'step' => 'options'])->json();
+        $reg2 = $this->registrationAnswer($midOpts);
+        // Expire token right before step=save
+        $site->exec('UPDATE tl_handoff_tokens SET expires_at = ? WHERE token_hash = ?', [gmdate('Y-m-d H:i:s', time() - 60), hash('sha256', $midExpToken)]);
+        $saveExp = $primaryMidExp->post('/admin/passkey_setup', ['_csrf' => $midCsrf, 'step' => 'save', 'name' => 'Late Key', 'answer' => $reg2['answer']]);
+        $this->assertSame(400, $saveExp->status, 'expired token is refused at step=save');
+        $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM tl_user_passkeys WHERE user_id = ?', [$ed2Id]), 'expired token never registers a passkey');
     }
 
     /** Criterion 4 & 5: Legacy local passkey and /admin/local emergency access keep working with transition notice. */

@@ -1,27 +1,22 @@
 <?php
 /**
  * Focused passkey registration on the primary website started from a non-primary site's My account screen.
+ * Authorized via a single-use, browser- and network-bound POST handoff token (never a bearer URL).
  *
  * @var Talea\Core\App $app
  * @var string $csrf
  * @var array{name: string, host: string} $target
- * @var array{target: string, host: string, user: string, name: string, exp: int} $payload
- * @var string $sig
+ * @var string $accountLabel
+ * @var string $deviceName
  * @var string $primaryHost
  * @var string $returnUrl
  */
 ?>
 <div class="oauth-consent">
-	<p><?= e(t('Register your passkey on the primary website (%s). It will then work for signing in to all websites, including %s.', $primaryHost, $target['name'])) ?></p>
+	<p><?= e(t('Add a passkey for %s on %s. It will work for signing in to %s (%s) and all other websites.', $accountLabel, $primaryHost, $target['name'], $target['host'])) ?></p>
 	<form method="post" action="<?= e($app->url('admin.php?action=passkey_setup')) ?>" data-passkey-central-setup="<?= e($app->url('admin.php?action=passkey_setup')) ?>">
 		<?= $csrf ?>
-		<input type="hidden" name="target" value="<?= e($payload['target']) ?>">
-		<input type="hidden" name="host" value="<?= e($payload['host']) ?>">
-		<input type="hidden" name="user" value="<?= e($payload['user']) ?>">
-		<input type="hidden" name="device_name" value="<?= e($payload['name']) ?>">
-		<input type="hidden" name="exp" value="<?= e((string) $payload['exp']) ?>">
-		<input type="hidden" name="sig" value="<?= e($sig) ?>">
-		<div class="row"><label for="central-passkey-name"><?= e(t('Device name')) ?></label><div><input class="textfield" type="text" id="central-passkey-name" name="name" value="<?= e($payload['name']) ?>" size="30" maxlength="80" placeholder="<?= e(t('e.g. MacBook, phone')) ?>"></div></div>
+		<div class="row"><label for="central-passkey-name"><?= e(t('Device name')) ?></label><div><input class="textfield" type="text" id="central-passkey-name" name="name" value="<?= e($deviceName) ?>" size="30" maxlength="80" placeholder="<?= e(t('e.g. MacBook, phone')) ?>"></div></div>
 		<p class="buttons">
 			<button class="btn" type="button" data-passkey-setup-button><?= e(t('Add a passkey from this device')) ?></button>
 			<a class="navigation" href="<?= e($returnUrl) ?>"><?= e(t('Back to %s', $target['name'])) ?></a>

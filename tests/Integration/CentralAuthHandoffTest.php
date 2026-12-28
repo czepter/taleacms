@@ -66,8 +66,46 @@ final class CentralAuthHandoffTest extends DatabaseTestCase
 
         // matching browser flow cookie, confirmed host, site and network: claimed once
         $claimed = Sites::claimHandoff($db, $token, $this->secondId, 'second.example', $flowSecret, '198.51.100.9');
-        $this->assertSame(['user_id' => $user, 'purpose' => 'login', 'remember' => null, 'proof_kind' => 'passkey', 'landing' => 'action=oauth'], $claimed);
+        $this->assertSame(['user_id' => $user, 'purpose' => 'login', 'remember' => null, 'proof_kind' => 'passkey', 'landing' => 'action=oauth', 'context' => null], $claimed);
         $this->assertNull(Sites::claimHandoff($db, $token, $this->secondId, 'second.example', $flowSecret, '198.51.100.9'), 'single use');
+    }
+
+    public function testCeremonyTokensAreBrowserNetworkBoundSingleUseAndCannotSignIn(): void
+    {
+        $db = $this->db();
+        // Site-2-only editor (no Site 1 access!) must still be able to run passkey_setup and proof_start on Site 1
+        $ed2 = $db->insert('users', ['username' => 'ed2_int', 'password' => 'x', 'email' => 'ed2_int@example.test', 'admin' => 1, 'sites_limited' => true]);
+        $db->insert('user_sites', ['user_id' => $ed2, 'site_id' => $this->secondId]);
+        $secondPublicId = (string) $db->value('SELECT public_id FROM {sites} WHERE site_id = ?', [$this->secondId]);
+
+        $flowSecret = bin2hex(random_bytes(32));
+        $wrongSecret = bin2hex(random_bytes(32));
+        $token = Sites::handoffToken($db, $ed2, 1, 'primary.example', Sites::flowHash($flowSecret), '198.51.100.9', 'passkey_setup', null, null, null, [
+            'origin_site_id' => $this->secondId,
+            'origin_public_id' => $secondPublicId,
+            'origin_host' => 'second.example',
+            'device_name' => 'YubiKey',
+        ]);
+
+        // Wrong browser, wrong network, wrong host or wrong purpose are all refused
+        $this->assertNull(Sites::pendingCeremonyHandoff($db, $token, 'primary.example', $wrongSecret, '198.51.100.9', 'passkey_setup'));
+        $this->assertNull(Sites::pendingCeremonyHandoff($db, $token, 'primary.example', $flowSecret, '203.0.113.7', 'passkey_setup'));
+        $this->assertNull(Sites::pendingCeremonyHandoff($db, $token, 'second.example', $flowSecret, '198.51.100.9', 'passkey_setup'));
+        $this->assertNull(Sites::pendingCeremonyHandoff($db, $token, 'primary.example', $flowSecret, '198.51.100.9', 'proof_start'));
+
+        // Cannot be redeemed on /admin/handoff to sign in on Site 1!
+        $this->assertFalse(Sites::handoffPending($db, $token, 1, 'primary.example', ['login', 'switch', 'proof']));
+        $this->assertNull(Sites::claimHandoff($db, $token, 1, 'primary.example', $flowSecret, '198.51.100.9'));
+
+        // Valid pending check, then atomic single-use claim for passkey_setup
+        $pending = Sites::pendingCeremonyHandoff($db, $token, 'primary.example', $flowSecret, '198.51.100.9', 'passkey_setup');
+        $this->assertNotNull($pending);
+        $this->assertSame('YubiKey', $pending['context']['device_name']);
+        $claimed = Sites::claimHandoff($db, $token, 1, 'primary.example', $flowSecret, '198.51.100.9', null, ['passkey_setup']);
+        $this->assertSame('passkey_setup', $claimed['purpose'] ?? null);
+        // Second use is refused
+        $this->assertNull(Sites::claimHandoff($db, $token, 1, 'primary.example', $flowSecret, '198.51.100.9', null, ['passkey_setup']));
+        $this->assertNull(Sites::pendingCeremonyHandoff($db, $token, 'primary.example', $flowSecret, '198.51.100.9', 'passkey_setup'));
     }
 
     public function testProofTokenCanOnlyBeClaimedByTheExactSameSignedInUser(): void
@@ -95,7 +133,7 @@ final class CentralAuthHandoffTest extends DatabaseTestCase
     {
         $db = $this->db();
         $columns = $db->columns('handoff_tokens');
-        foreach (['target_host', 'flow_hash', 'purpose', 'proof_kind', 'landing'] as $col) {
+        foreach (['target_host', 'flow_hash', 'purpose', 'proof_kind', 'landing', 'context'] as $col) {
             $this->assertContains($col, $columns);
         }
         // release DatabaseTestCase's test transaction so SQLite does not lock while Migrator runs on its own connection

@@ -265,20 +265,23 @@ final class Account
                         $message = ['error', $refusal];
                         break;
                     }
-                    $payload = [
-                        'kind' => 'passkey_setup',
-                        'target' => (string) $app->site['public_id'],
-                        'host' => (string) $app->site['host'],
-                        'user' => (string) $user['public_id'],
+                    $nonce = bin2hex(random_bytes(16));
+                    $app->session->set('passkey_setup_intent', [
+                        'nonce' => $nonce,
+                        'user_id' => (int) $user['user_id'],
                         'name' => mb_substr(trim($r->post('name')), 0, 80),
-                        'exp' => time() + \Talea\Core\Sites::FLOW_SECONDS,
-                    ];
-                    $sig = \Talea\Core\Sites::signBrokerRequest($db, $payload);
+                        'expires' => time() + 120,
+                    ]);
                     $primaryOrigin = \Talea\Core\Sites::confirmedOrigin($db, 1, $primaryHost);
-                    $query = $payload + ['device_name' => $payload['name'], 'sig' => $sig];
-                    unset($query['name']);
+                    $query = [
+                        'start' => $nonce,
+                        'from' => (string) $app->site['public_id'],
+                        'from_host' => (string) $app->site['host'],
+                        'purpose' => 'passkey_setup',
+                    ];
 
-                    return Response::redirect($primaryOrigin . $r->basePath() . '/admin/passkey_setup?' . http_build_query($query), 303)
+                    return Response::redirect($primaryOrigin . $r->basePath() . '/admin/handoff?' . http_build_query($query), 303)
+                        ->withHeader('Cache-Control', 'no-store, private')
                         ->withHeader('Referrer-Policy', 'no-referrer');
                 case 'passkey_delete':
                     // the last key may be the whole second factor: a stolen session alone must not take it away (as totp_off)

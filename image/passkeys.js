@@ -40,7 +40,7 @@
 	function post(form, url, field) {
 		var data = new FormData();
 		data.append('_csrf', form.querySelector('input[name="_csrf"]').value);
-		['local_login', 'central_target', 'central_host', 'central_flow', 'central_to', 'target', 'host', 'flow', 'user', 'device_name', 'exp', 'sig'].forEach(function (name) {
+		['local_login', 'central_target', 'central_host', 'central_flow', 'central_to', 'central_proof'].forEach(function (name) {
 			var input = form.querySelector('input[name="' + name + '"]');
 			if (input) { data.append(name, input.value); }
 		});

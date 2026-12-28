@@ -342,9 +342,13 @@ final class Kernel
                 'text' => t('The upload is larger than the server allows (at most %s), so nothing arrived. Upload a smaller file or raise post_max_size on the server.', \Talea\Core\Files::size(\Talea\Core\Files::iniBytes((string) ini_get('post_max_size')))),
             ]), 413);
         }
-        // cross-site POST /admin/handoff carries only a one-time handoff token in the POST body (never URLs) and sets a
-        // short-lived SameSite=Lax claim cookie without mutating state; the subsequent same-origin GET claims it with the flow cookie
-        $isHandoffPost = $request->isPost() && $action === 'handoff' && $request->get('module') === '';
+        // cross-site POST /admin/handoff (and initial token-only POST to /admin/passkey_setup or /admin/proof) carries only
+        // a one-time handoff token in the POST body (never URLs) and sets a short-lived SameSite=Lax claim cookie without
+        // mutating state; subsequent same-origin GET/POST steps remain fully CSRF-protected and browser-bound via flow_hash
+        $isHandoffPost = $request->isPost() && $request->get('module') === '' && (
+            $action === 'handoff'
+            || (in_array($action, ['passkey_setup', 'proof'], true) && $request->post('token') !== '' && $request->post('step') === '')
+        );
         if ($request->isPost() && !$isHandoffPost && !$app->session->csrfValid($request)) {
             return $this->page('Invalid request', $app->view->render('admin/error', ['app' => $app,
                 'text' => 'Nothing was saved. Go back and copy what you wrote before you reload the page. Then send it again.',
@@ -367,8 +371,8 @@ final class Kernel
         if ($action === 'handoff' && $request->get('module') === '') {
             return $central->handleHandoff();
         }
-        // primary website: remote passkey proof and primary passkey registration initiated from a non-primary site (signed broker request, no primary login required)
-        if ($action === 'proof' && $request->get('module') === '' && ($request->get('sig') !== '' || $request->post('sig') !== '')) {
+        // primary website: remote passkey proof and primary passkey registration initiated from a non-primary site (browser-bound POST handoff, no primary login required)
+        if ($action === 'proof' && $request->get('module') === '' && (!$request->isPost() || $request->post('central_proof') === '1' || ($request->post('token') !== '' && $request->post('step') === ''))) {
             return $central->handlePrimaryProof();
         }
         if ($action === 'passkey_setup' && $request->get('module') === '') {

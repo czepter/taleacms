@@ -17,7 +17,8 @@ trait SiteHandoff
     public const string FLOW_COOKIE = 'tl_auth_flow';
     public const string CLAIM_COOKIE = 'tl_handoff_claim';
     public const int FLOW_SECONDS = 600;
-    public const array HANDOFF_PURPOSES = ['login', 'switch', 'proof'];
+    public const int CEREMONY_SECONDS = 300;
+    public const array HANDOFF_PURPOSES = ['login', 'switch', 'proof', 'passkey_setup', 'proof_start'];
     public const array HANDOFF_PROOF_KINDS = ['password', 'code', 'backup', 'passkey'];
 
     /**
@@ -219,33 +220,11 @@ trait SiteHandoff
         ];
     }
 
-    /** Signs a short-lived broker request (remote passkey proof or passkey setup) with the owner's site-1 key. @param array<string, scalar> $payload */
-    public static function signBrokerRequest(Db $db, array $payload): string
-    {
-        ksort($payload);
-        $site1 = $db->forSite($db->ownerPrefix);
-        $key = (new Antispam($site1, new Settings($site1)))->key();
-
-        return hash_hmac('sha256', 'talea-central-broker|' . json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $key);
-    }
-
-    /** Verifies a signed broker request from signBrokerRequest(). @param array<string, scalar> $payload */
-    public static function verifyBrokerRequest(Db $db, array $payload, string $signature): bool
-    {
-        if (preg_match('/^[a-f0-9]{64}$/', $signature) !== 1) {
-            return false;
-        }
-        $exp = (int) ($payload['exp'] ?? 0);
-        if ($exp < time() || $exp > time() + self::FLOW_SECONDS + 60) {
-            return false;
-        }
-
-        return hash_equals(self::signBrokerRequest($db, $payload), $signature);
-    }
-
     /**
      * Issues a one-time handoff token: only its sha256 is stored, bound to target site, confirmed target host,
-     * initiating browser (flow_hash), visitor network, purpose and optional remember grant / fresh proof / landing query.
+     * initiating browser (flow_hash), visitor network, purpose and optional remember grant / fresh proof / landing / context.
+     *
+     * @param array<string, scalar>|null $context structured metadata for passkey_setup / proof_start tokens
      */
     public static function handoffToken(
         Db $db,
@@ -258,6 +237,7 @@ trait SiteHandoff
         ?string $remember = null,
         ?string $proofKind = null,
         ?string $landing = null,
+        ?array $context = null,
     ): string {
         $db->run('DELETE FROM {handoff_tokens} WHERE expires_at < ?', [gmdate('Y-m-d H:i:s', time() - 3600)]);
         if (preg_match('/^[a-f0-9]{64}$/', $flowHash) !== 1) {
@@ -274,14 +254,26 @@ trait SiteHandoff
         if ($proofKind !== null && !in_array($proofKind, self::HANDOFF_PROOF_KINDS, true)) {
             throw new \InvalidArgumentException('Unknown proof kind.');
         }
-        $user = $db->one('SELECT user_id, admin, sites_limited, blocked FROM {users} WHERE user_id = ?', [$userId]);
-        if ($user === null || !empty($user['blocked']) || !self::allows($db, $user, $siteId)) {
+        $user = $db->one('SELECT user_id, admin, sites_limited, blocked, operator_user_id FROM {users} WHERE user_id = ?', [$userId]);
+        $isCeremony = in_array($purpose, ['passkey_setup', 'proof_start'], true);
+        if ($user === null || !empty($user['blocked'])) {
             throw new \DomainException('This person may not work on that site.');
         }
-        if (($moving = self::transferRefusal($db, $siteId, true)) !== null) {
-            throw new \DomainException($moving);
+        if ($isCeremony) {
+            $originSiteId = (int) ($context['origin_site_id'] ?? 0);
+            if (($user['operator_user_id'] ?? null) !== null || $siteId !== 1 || $originSiteId <= 0 || !self::allows($db, $user, $originSiteId)) {
+                throw new \DomainException('This person may not work on that site.');
+            }
+        } else {
+            if (!self::allows($db, $user, $siteId)) {
+                throw new \DomainException('This person may not work on that site.');
+            }
+            if (($moving = self::transferRefusal($db, $siteId, true)) !== null) {
+                throw new \DomainException($moving);
+            }
         }
         $safeLanding = $landing !== null && $landing !== '' ? self::landing($landing) : null;
+        $ttl = $isCeremony ? self::CEREMONY_SECONDS : self::HANDOFF_SECONDS;
         $token = bin2hex(random_bytes(32));
         // UTC: the token is written on one site and claimed on another, and the two may run in different time zones
         $db->insert('handoff_tokens', [
@@ -294,7 +286,8 @@ trait SiteHandoff
             'purpose' => $purpose,
             'proof_kind' => $proofKind,
             'landing' => $safeLanding,
-            'expires_at' => gmdate('Y-m-d H:i:s', time() + self::HANDOFF_SECONDS),
+            'context' => $context === null ? null : json_encode($context, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            'expires_at' => gmdate('Y-m-d H:i:s', time() + $ttl),
             'remember' => $remember,
         ]);
 
@@ -306,24 +299,78 @@ trait SiteHandoff
         return hash('sha256', 'talea-handoff|' . $network);
     }
 
-    /** Checks without consuming whether a token is currently pending for this site and confirmed host (used by POST /admin/handoff). */
-    public static function handoffPending(Db $db, string $token, int $siteId, string $currentHost): bool
-    {
-        if (preg_match('/^[a-f0-9]{64}$/', $token) !== 1 || $currentHost === '') {
+    /**
+     * Checks without consuming whether a token is currently pending for this site, confirmed host and allowed purpose(s)
+     * (used by cross-site POST token delivery before setting the short-lived SameSite=Lax claim cookie).
+     *
+     * @param list<string> $allowedPurposes
+     */
+    public static function handoffPending(
+        Db $db,
+        string $token,
+        int $siteId,
+        string $currentHost,
+        array $allowedPurposes = ['login', 'switch', 'proof'],
+    ): bool {
+        if (preg_match('/^[a-f0-9]{64}$/', $token) !== 1 || $currentHost === '' || $allowedPurposes === []) {
             return false;
         }
+        $placeholders = implode(', ', array_fill(0, count($allowedPurposes), '?'));
 
         return $db->value(
-            'SELECT 1 FROM {handoff_tokens} WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? AND site_id = ? AND target_host = ?',
-            [hash('sha256', $token), gmdate('Y-m-d H:i:s'), $siteId, $currentHost],
+            "SELECT 1 FROM {handoff_tokens} WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? AND site_id = ? AND target_host = ? AND purpose IN ($placeholders)",
+            [hash('sha256', $token), gmdate('Y-m-d H:i:s'), $siteId, $currentHost, ...$allowedPurposes],
         ) !== null;
+    }
+
+    /**
+     * Validates a pending (unconsumed, unexpired) primary-site ceremony token (passkey_setup or proof_start) against
+     * confirmed host, browser flow cookie and visitor network without consuming it yet (consumed atomically on save/verify).
+     *
+     * @return array{user: array<string, mixed>, target: array{site_id: int, public_id: string, name: string, prefix: string, host: string}, context: array<string, mixed>}|null
+     */
+    public static function pendingCeremonyHandoff(
+        Db $db,
+        string $token,
+        string $primaryHost,
+        string $flowSecret,
+        string $network,
+        string $purpose,
+    ): ?array {
+        if (!in_array($purpose, ['passkey_setup', 'proof_start'], true)
+            || preg_match('/^[a-f0-9]{64}$/', $token) !== 1
+            || preg_match('/^[a-f0-9]{64}$/', $flowSecret) !== 1
+            || $primaryHost === ''
+        ) {
+            return null;
+        }
+        $row = $db->one(
+            'SELECT user_id, context FROM {handoff_tokens} WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? AND site_id = 1 AND target_host = ? AND flow_hash = ? AND network_hash = ? AND purpose = ?',
+            [hash('sha256', $token), gmdate('Y-m-d H:i:s'), $primaryHost, self::flowHash($flowSecret), self::networkHash($network), $purpose],
+        );
+        if ($row === null) {
+            return null;
+        }
+        $context = json_decode((string) ($row['context'] ?? ''), true);
+        if (!is_array($context)) {
+            return null;
+        }
+        $target = self::resolveTargetSite($db, (string) ($context['origin_public_id'] ?? ''), (string) ($context['origin_host'] ?? ''));
+        $user = $db->one('SELECT * FROM {users} WHERE user_id = ? AND blocked = FALSE AND operator_user_id IS NULL', [(int) $row['user_id']]);
+        if ($target === null || $user === null || $target['site_id'] !== (int) ($context['origin_site_id'] ?? 0) || !self::allows($db, $user, $target['site_id'])) {
+            return null;
+        }
+
+        return ['user' => $user, 'target' => $target, 'context' => $context];
     }
 
     /**
      * Atomically claims a one-time handoff token on its confirmed target site and host for the browser that started the
      * flow. A proof token is only claimed when $expectedUserId matches the token's user_id (otherwise untouched and refused).
+     * Restricts claimed rows to $allowedPurposes so ceremony tokens (passkey_setup / proof_start) can never sign in.
      *
-     * @return array{user_id: int, purpose: string, remember: ?string, proof_kind: ?string, landing: ?string}|null
+     * @param list<string> $allowedPurposes
+     * @return array{user_id: int, purpose: string, remember: ?string, proof_kind: ?string, landing: ?string, context: ?array<string, mixed>}|null
      */
     public static function claimHandoff(
         Db $db,
@@ -333,39 +380,56 @@ trait SiteHandoff
         string $flowSecret,
         string $network,
         ?int $expectedUserId = null,
+        array $allowedPurposes = ['login', 'switch', 'proof'],
     ): ?array {
-        if (preg_match('/^[a-f0-9]{64}$/', $token) !== 1 || preg_match('/^[a-f0-9]{64}$/', $flowSecret) !== 1 || $currentHost === '') {
+        if (preg_match('/^[a-f0-9]{64}$/', $token) !== 1 || preg_match('/^[a-f0-9]{64}$/', $flowSecret) !== 1 || $currentHost === '' || $allowedPurposes === []) {
             return null;
         }
-        if (self::transferRefusal($db, $siteId) !== null) {
+        $isCeremonyOnly = array_diff($allowedPurposes, ['passkey_setup', 'proof_start']) === [];
+        if (!$isCeremonyOnly && self::transferRefusal($db, $siteId) !== null) {
             return null;
         }
         $hash = hash('sha256', $token);
         $now = gmdate('Y-m-d H:i:s');
+        $placeholders = implode(', ', array_fill(0, count($allowedPurposes), '?'));
         $claimed = $db->run(
-            "UPDATE {handoff_tokens} SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? AND site_id = ? AND target_host = ? AND flow_hash = ? AND network_hash = ? AND (purpose <> 'proof' OR user_id = ?)",
-            [$now, $hash, $now, $siteId, $currentHost, self::flowHash($flowSecret), self::networkHash($network), $expectedUserId ?? 0],
+            "UPDATE {handoff_tokens} SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? AND site_id = ? AND target_host = ? AND flow_hash = ? AND network_hash = ? AND purpose IN ($placeholders) AND (purpose <> 'proof' OR user_id = ?)",
+            [$now, $hash, $now, $siteId, $currentHost, self::flowHash($flowSecret), self::networkHash($network), ...$allowedPurposes, $expectedUserId ?? 0],
         )->rowCount();
 
         if ($claimed !== 1) {
             return null;
         }
-        $row = $db->one('SELECT user_id, purpose, remember, proof_kind, landing FROM {handoff_tokens} WHERE token_hash = ?', [$hash]);
+        $row = $db->one('SELECT user_id, purpose, remember, proof_kind, landing, context FROM {handoff_tokens} WHERE token_hash = ?', [$hash]);
         if ($row === null) {
             return null;
         }
         $userId = (int) $row['user_id'];
-        $user = $db->one('SELECT user_id, admin, sites_limited, blocked FROM {users} WHERE user_id = ?', [$userId]);
-        if ($user === null || !empty($user['blocked']) || !self::allows($db, $user, $siteId)) {
+        $purpose = (string) ($row['purpose'] ?: 'login');
+        $context = $row['context'] === null ? null : json_decode((string) $row['context'], true);
+        if ($row['context'] !== null && !is_array($context)) {
+            $context = null;
+        }
+        $user = $db->one('SELECT user_id, admin, sites_limited, blocked, operator_user_id FROM {users} WHERE user_id = ?', [$userId]);
+        if ($user === null || !empty($user['blocked'])) {
+            return null;
+        }
+        if (in_array($purpose, ['passkey_setup', 'proof_start'], true)) {
+            $originSiteId = (int) ($context['origin_site_id'] ?? 0);
+            if (($user['operator_user_id'] ?? null) !== null || $originSiteId <= 0 || !self::allows($db, $user, $originSiteId)) {
+                return null;
+            }
+        } elseif (!self::allows($db, $user, $siteId)) {
             return null;
         }
 
         return [
             'user_id' => $userId,
-            'purpose' => (string) ($row['purpose'] ?: 'login'),
+            'purpose' => $purpose,
             'remember' => $row['remember'] === null ? null : (string) $row['remember'],
             'proof_kind' => $row['proof_kind'] === null ? null : (string) $row['proof_kind'],
             'landing' => $row['landing'] === null ? null : self::landing((string) $row['landing']),
+            'context' => $context,
         ];
     }
 }

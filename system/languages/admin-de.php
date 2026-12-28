@@ -568,6 +568,7 @@ return [
     'Add a host name to this site first.' => 'Fügen Sie dieser Website zuerst einen Hostnamen hinzu.',
     'Add a message' => 'Nachricht hinzufügen',
     'Add a passkey' => 'Passkey hinzufügen',
+    'Add a passkey for %s on %s. It will work for signing in to %s (%s) and all other websites.' => 'Passkey für %s auf %s hinzufügen. Er gilt für die Anmeldung bei %s (%s) und allen anderen Websites.',
     'Add a passkey from this device' => 'Passkey von diesem Gerät hinzufügen',
     'Add a passkey on %s' => 'Passkey auf %s hinzufügen',
     'Add a service' => 'Leistung hinzufügen',

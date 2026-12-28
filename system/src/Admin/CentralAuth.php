@@ -217,10 +217,10 @@ final class CentralAuth
     }
 
     /** Renders the minimal auto-submitting POST form that carries the one-time token strictly in the POST body. */
-    public function handoffPostResponse(string $targetOrigin, string $targetName, string $token): Response
+    public function handoffPostResponse(string $targetOrigin, string $targetName, string $token, string $endpoint = '/admin/handoff'): Response
     {
         $app = $this->kernel->app;
-        $action = $targetOrigin . $app->request->basePath() . '/admin/handoff';
+        $action = $targetOrigin . $app->request->basePath() . $endpoint;
 
         return Response::html($app->view->render('admin/handoff_post', [
             'app' => $app,
@@ -251,7 +251,7 @@ final class CentralAuth
         // Step 1: cross-site POST carries the token strictly in the POST body (never URL/logs/Referer)
         if ($request->isPost()) {
             $token = $request->post('token');
-            if (Sites::handoffPending($app->db(), $token, (int) $app->site['site_id'], (string) $app->site['host'])) {
+            if (Sites::handoffPending($app->db(), $token, (int) $app->site['site_id'], (string) $app->site['host'], ['login', 'switch', 'proof'])) {
                 Sites::setClaimCookie($app->session, $request, $token);
             }
 
@@ -286,6 +286,7 @@ final class CentralAuth
             $flowSecret,
             Antispam::visitorKey($request, $app->settings()),
             $currentUserId,
+            ['login', 'switch', 'proof'],
         );
         if ($claimed === null) {
             return $this->failedHandoff();
@@ -329,7 +330,11 @@ final class CentralAuth
         $fromId = $request->get('from');
         $fromHost = $request->get('from_host');
         $isOperator = $request->get('operator') === '1';
-        if (preg_match('/^[a-f0-9]{32}$/', $nonce) !== 1 || $fromId === '') {
+        $purpose = $request->get('purpose');
+        if (preg_match('/^[a-f0-9]{32}$/', $nonce) !== 1 || $fromId === '' || !in_array($purpose, ['', 'passkey_setup', 'proof_start'], true)) {
+            return $this->invalidRequest();
+        }
+        if ($purpose !== '' && ($isOperator || !Sites::isPrimaryLoginHost($app))) {
             return $this->invalidRequest();
         }
         if ($isOperator) {
@@ -347,14 +352,16 @@ final class CentralAuth
         $flowSecret = Sites::issueFlowCookie($app->session, $request);
         $flowHash = Sites::flowHash($flowSecret);
         $sourceOrigin = Sites::confirmedOrigin($sourceDb, $source['site_id'], $source['host']);
-        $query = ['finish' => $nonce, 'flow' => $flowHash] + ($isOperator ? ['operator' => '1'] : []);
+        $query = ['finish' => $nonce, 'flow' => $flowHash]
+            + ($isOperator ? ['operator' => '1'] : [])
+            + ($purpose !== '' ? ['purpose' => $purpose] : []);
 
         return Response::redirect($sourceOrigin . $request->basePath() . '/admin/handoff?' . http_build_query($query), 303)
             ->withHeader('Cache-Control', 'no-store, private')
             ->withHeader('Referrer-Policy', 'no-referrer');
     }
 
-    /** Source site verifies the session switch intent created by the CSRF-protected POST and auto-POSTs the token. */
+    /** Source site verifies the session intent created by the CSRF-protected POST and auto-POSTs the one-time token. */
     private function handleSwitchFinish(): Response
     {
         $app = $this->kernel->app;
@@ -362,9 +369,90 @@ final class CentralAuth
         $nonce = $request->get('finish');
         $flowHash = $request->get('flow');
         $isOperator = $request->get('operator') === '1';
+        $purpose = $request->get('purpose');
         $user = $app->auth()->user();
-        if ($user === null || preg_match('/^[a-f0-9]{32}$/', $nonce) !== 1 || preg_match('/^[a-f0-9]{64}$/', $flowHash) !== 1) {
+        if ($user === null || preg_match('/^[a-f0-9]{32}$/', $nonce) !== 1 || preg_match('/^[a-f0-9]{64}$/', $flowHash) !== 1 || !in_array($purpose, ['', 'passkey_setup', 'proof_start'], true)) {
             return $this->invalidRequest();
+        }
+        if ($purpose === 'passkey_setup') {
+            $intent = $app->session->get('passkey_setup_intent');
+            $app->session->remove('passkey_setup_intent');
+            $primaryHost = Sites::primaryLoginHost($app->db());
+            if (!is_array($intent)
+                || !hash_equals((string) ($intent['nonce'] ?? ''), $nonce)
+                || (int) ($intent['user_id'] ?? 0) !== (int) $user['user_id']
+                || time() > (int) ($intent['expires'] ?? 0)
+                || $primaryHost === null
+                || $app->site === null
+                || Sites::isPrimaryLoginHost($app)
+            ) {
+                return $this->invalidRequest();
+            }
+            try {
+                $token = Sites::handoffToken(
+                    $app->db(),
+                    (int) $user['user_id'],
+                    1,
+                    $primaryHost,
+                    $flowHash,
+                    Antispam::visitorKey($request, $app->settings()),
+                    'passkey_setup',
+                    null,
+                    null,
+                    null,
+                    [
+                        'origin_site_id' => (int) $app->site['site_id'],
+                        'origin_public_id' => (string) $app->site['public_id'],
+                        'origin_host' => (string) $app->site['host'],
+                        'device_name' => (string) ($intent['name'] ?? ''),
+                    ],
+                );
+            } catch (\DomainException) {
+                return $this->invalidRequest();
+            }
+            $primaryOrigin = Sites::confirmedOrigin($app->db(), 1, $primaryHost);
+
+            return $this->handoffPostResponse($primaryOrigin, $primaryHost, $token, '/admin/passkey_setup');
+        }
+        if ($purpose === 'proof_start') {
+            $intent = $app->session->get('remote_proof_intent');
+            $app->session->remove('remote_proof_intent');
+            $primaryHost = Sites::primaryLoginHost($app->db());
+            if (!is_array($intent)
+                || !hash_equals((string) ($intent['nonce'] ?? ''), $nonce)
+                || (int) ($intent['user_id'] ?? 0) !== (int) $user['user_id']
+                || time() > (int) ($intent['expires'] ?? 0)
+                || $primaryHost === null
+                || $app->site === null
+                || Sites::isPrimaryLoginHost($app)
+            ) {
+                return $this->invalidRequest();
+            }
+            try {
+                $token = Sites::handoffToken(
+                    $app->db(),
+                    (int) $user['user_id'],
+                    1,
+                    $primaryHost,
+                    $flowHash,
+                    Antispam::visitorKey($request, $app->settings()),
+                    'proof_start',
+                    null,
+                    null,
+                    null,
+                    [
+                        'origin_site_id' => (int) $app->site['site_id'],
+                        'origin_public_id' => (string) $app->site['public_id'],
+                        'origin_host' => (string) $app->site['host'],
+                        'target_flow_hash' => (string) ($intent['target_flow_hash'] ?? ''),
+                    ],
+                );
+            } catch (\DomainException) {
+                return $this->invalidRequest();
+            }
+            $primaryOrigin = Sites::confirmedOrigin($app->db(), 1, $primaryHost);
+
+            return $this->handoffPostResponse($primaryOrigin, $primaryHost, $token, '/admin/proof');
         }
         if ($isOperator) {
             $intent = $app->session->get('operator_switch_intent');
@@ -445,8 +533,9 @@ final class CentralAuth
     }
 
     /**
-     * Non-primary site (signed-in): starts a remote passkey confirmation on the primary website by setting the
-     * browser-binding flow cookie on this host and returning the signed primary proof URL.
+     * Non-primary site (signed-in): starts a remote passkey confirmation on the primary website by setting this host's
+     * browser-binding flow cookie (for the return proof token), storing a short-lived session intent and returning the
+     * opaque primary handoff start URL (no bearer token or signature in any URL).
      */
     public function startRemoteProof(): Response
     {
@@ -459,219 +548,290 @@ final class CentralAuth
         if ($app->auth()->primaryKeys((int) $user['user_id']) === []) {
             return Response::json(['error' => t('This account has no passkey on the primary website.')], 400);
         }
-        $flowSecret = Sites::issueFlowCookie($app->session, $app->request);
-        $payload = [
-            'kind' => 'proof',
-            'target' => (string) $app->site['public_id'],
-            'host' => (string) $app->site['host'],
-            'flow' => Sites::flowHash($flowSecret),
-            'user' => (string) $user['public_id'],
-            'exp' => time() + Sites::FLOW_SECONDS,
-        ];
-        $sig = Sites::signBrokerRequest($app->db(), $payload);
+        $targetFlowSecret = Sites::issueFlowCookie($app->session, $app->request);
+        $nonce = bin2hex(random_bytes(16));
+        $app->session->set('remote_proof_intent', [
+            'nonce' => $nonce,
+            'user_id' => (int) $user['user_id'],
+            'target_flow_hash' => Sites::flowHash($targetFlowSecret),
+            'expires' => time() + 120,
+        ]);
         $primaryOrigin = Sites::confirmedOrigin($app->db(), 1, $primaryHost);
+        $query = [
+            'start' => $nonce,
+            'from' => (string) $app->site['public_id'],
+            'from_host' => (string) $app->site['host'],
+            'purpose' => 'proof_start',
+        ];
 
         return Response::json([
-            'url' => $primaryOrigin . $app->request->basePath() . '/admin/proof?' . http_build_query($payload + ['sig' => $sig]),
+            'url' => $primaryOrigin . $app->request->basePath() . '/admin/handoff?' . http_build_query($query),
         ]);
     }
 
     /**
-     * Primary website: renders and verifies a remote passkey confirmation for a non-primary site without creating any
-     * login session on the primary website.
+     * Primary website: handles remote passkey confirmation delivered strictly via a one-time, browser- and network-bound
+     * POST handoff token (never a bearer URL), without creating any login session on the primary website.
      */
     public function handlePrimaryProof(): Response
     {
         $app = $this->kernel->app;
         $r = $app->request;
         $db = $app->db();
-        if (!Sites::enabled() || !Sites::isPrimaryLoginHost($app)) {
-            return $this->invalidRequest();
+        $primaryHost = Sites::enabled() ? Sites::primaryLoginHost($db) : null;
+        if (!Sites::enabled() || !Sites::isPrimaryLoginHost($app) || $primaryHost === null) {
+            return $r->isPost() && $r->post('step') !== '' ? Response::json(['error' => t('The confirmation request is not valid.')], 400) : $this->invalidRequest();
         }
-        $read = static fn (string $k): string => $r->isPost() ? $r->post($k) : $r->get($k);
-        $payload = [
-            'kind' => 'proof',
-            'target' => $read('target'),
-            'host' => $read('host'),
-            'flow' => $read('flow'),
-            'user' => $read('user'),
-            'exp' => (int) $read('exp'),
-        ];
-        $sig = $read('sig');
-        if (!Sites::verifyBrokerRequest($db, $payload, $sig) || preg_match('/^[a-f0-9]{64}$/', $payload['flow']) !== 1) {
-            return $r->isPost() ? Response::json(['error' => t('The confirmation request has expired. Close this window and try again.')], 400) : $this->invalidRequest();
+
+        // Step 1: cross-site POST carries the one-time proof_start token strictly in the POST body
+        if ($r->isPost() && $r->post('step') === '' && $r->post('token') !== '') {
+            $token = $r->post('token');
+            if (Sites::handoffPending($db, $token, 1, $primaryHost, ['proof_start'])) {
+                Sites::setClaimCookie($app->session, $r, $token);
+            }
+
+            return Response::redirect($app->url('admin.php?action=proof'), 303)
+                ->withHeader('Cache-Control', 'no-store, private')
+                ->withHeader('Referrer-Policy', 'no-referrer');
         }
-        $target = Sites::resolveTargetSite($db, $payload['target'], $payload['host']);
-        $user = $db->byPublicId('users', $payload['user']);
-        if ($target === null || $user === null || !empty($user['blocked']) || ($user['operator_user_id'] ?? null) !== null || !Sites::allows($db, $user, $target['site_id'])) {
-            return $r->isPost() ? Response::json(['error' => t('The confirmation request is not valid.')], 403) : $this->invalidRequest();
+
+        $address = Antispam::visitorKey($r, $app->settings());
+        $flowSecret = Sites::readFlowCookie($r);
+
+        // Step 2: same-origin GET validates claim cookie (or active session token) against flow cookie & network
+        if (!$r->isPost()) {
+            $claimToken = Sites::readClaimCookie($r);
+            Sites::clearClaimCookie($app->session, $r);
+            $token = $claimToken !== '' ? $claimToken : (string) $app->session->get('central_proof_token', '');
+            $pending = Sites::pendingCeremonyHandoff($db, $token, $primaryHost, $flowSecret, $address, 'proof_start');
+            if ($pending === null) {
+                $app->session->remove('central_proof_token');
+
+                return $this->invalidRequest('The confirmation request has expired. Close this window and try again.');
+            }
+            $app->session->set('central_proof_token', $token);
+            $user = $pending['user'];
+            $target = $pending['target'];
+            $targetOrigin = Sites::confirmedOrigin($db, $target['site_id'], $target['host']);
+            $accountLabel = (string) ($user['name'] !== '' ? $user['name'] . ' (' . $user['username'] . ')' : $user['username']);
+
+            return Response::html($app->view->render('admin/bare', [
+                'app' => $app,
+                'heading' => t('Confirm with your passkey'),
+                'content' => $app->view->render('admin/proof_central', [
+                    'app' => $app,
+                    'csrf' => $app->session->csrfField(),
+                    'target' => $target,
+                    'accountLabel' => $accountLabel,
+                ]),
+            ]))
+                ->withHeader('X-Talea-Form-Action', $targetOrigin)
+                ->withHeader('Cache-Control', 'no-store, private')
+                ->withHeader('Referrer-Policy', 'no-referrer');
         }
-        $primaryHost = (string) Sites::primaryLoginHost($db);
+
+        // Step 3 & 4: CSRF-protected AJAX steps bound to the active ceremony token, primary flow cookie and network
+        $token = (string) $app->session->get('central_proof_token', '');
+        $pending = Sites::pendingCeremonyHandoff($db, $token, $primaryHost, $flowSecret, $address, 'proof_start');
+        if ($pending === null) {
+            $app->session->remove('central_proof_token');
+
+            return Response::json(['error' => t('The confirmation request has expired. Close this window and try again.')], 400);
+        }
+        $user = $pending['user'];
+        $target = $pending['target'];
+        $targetFlowHash = (string) ($pending['context']['target_flow_hash'] ?? '');
         $primaryOrigin = Sites::confirmedOrigin($db, 1, $primaryHost);
         $targetOrigin = Sites::confirmedOrigin($db, $target['site_id'], $target['host']);
 
-        if ($r->isPost()) {
-            if ($r->post('step') === 'options') {
-                $options = $app->auth()->remoteProofChallenge((int) $user['user_id'], $primaryOrigin);
+        if ($r->post('step') === 'options') {
+            $options = $app->auth()->remoteProofChallenge((int) $user['user_id'], $primaryOrigin);
 
-                return Response::json($options ?? ['error' => t('This account has no passkey on the primary website.')], $options === null ? 400 : 200);
+            return Response::json($options ?? ['error' => t('This account has no passkey on the primary website.')], $options === null ? 400 : 200);
+        }
+        if ($r->post('step') === 'verify') {
+            $error = $app->auth()->verifyRemoteProof((int) $user['user_id'], (array) json_decode((string) ($_POST['answer'] ?? ''), true), $primaryOrigin, $address);
+            if ($error !== null) {
+                return Response::json(['error' => t($error)], 401);
             }
-            if ($r->post('step') === 'verify') {
-                $address = Antispam::visitorKey($r, $app->settings());
-                $error = $app->auth()->verifyRemoteProof((int) $user['user_id'], (array) json_decode((string) ($_POST['answer'] ?? ''), true), $primaryOrigin, $address);
-                if ($error !== null) {
-                    return Response::json(['error' => t($error)], 401);
-                }
-                $token = Sites::handoffToken(
-                    $db,
-                    (int) $user['user_id'],
-                    $target['site_id'],
-                    $target['host'],
-                    $payload['flow'],
-                    $address,
-                    'proof',
-                    null,
-                    'passkey',
-                );
-                if ($app->auth()->user() === null) {
-                    $app->session->destroy(); // never leave an unauthenticated session behind on the primary website
-                }
-
-                return Response::json([
-                    'ok' => true,
-                    'handoff_action' => $targetOrigin . $r->basePath() . '/admin/handoff',
-                    'handoff_token' => $token,
-                ])->withHeader('Referrer-Policy', 'no-referrer');
+            // Atomically consume the one-time proof_start token before minting the return proof token
+            $claimed = Sites::claimHandoff($db, $token, 1, $primaryHost, $flowSecret, $address, null, ['proof_start']);
+            $app->session->remove('central_proof_token');
+            Sites::clearFlowCookie($app->session, $r);
+            if ($claimed === null || preg_match('/^[a-f0-9]{64}$/', $targetFlowHash) !== 1) {
+                return Response::json(['error' => t('The confirmation request has expired. Close this window and try again.')], 400);
+            }
+            $returnToken = Sites::handoffToken(
+                $db,
+                (int) $user['user_id'],
+                $target['site_id'],
+                $target['host'],
+                $targetFlowHash,
+                $address,
+                'proof',
+                null,
+                'passkey',
+            );
+            if ($app->auth()->user() === null) {
+                $app->session->destroy();
+                $app->session->cookie(\Talea\Core\Session::COOKIE, '', time() - 86400);
             }
 
-            return Response::json(['error' => t('Invalid request')], 400);
+            return Response::json([
+                'ok' => true,
+                'handoff_action' => $targetOrigin . $r->basePath() . '/admin/handoff',
+                'handoff_token' => $returnToken,
+            ])->withHeader('Referrer-Policy', 'no-referrer');
         }
 
-        return Response::html($app->view->render('admin/bare', [
-            'app' => $app,
-            'heading' => t('Confirm with your passkey'),
-            'content' => $app->view->render('admin/proof_central', [
-                'app' => $app,
-                'csrf' => $app->session->csrfField(),
-                'target' => $target,
-                'payload' => $payload,
-                'sig' => $sig,
-                'username' => (string) $user['username'],
-            ]),
-        ]))
-            ->withHeader('X-Talea-Form-Action', $targetOrigin)
-            ->withHeader('Referrer-Policy', 'no-referrer');
+        return Response::json(['error' => t('Invalid request')], 400);
     }
 
     /**
-     * Primary website: focused passkey registration started from a non-primary site's My account screen (so even
-     * site-restricted users without access to site 1 can register a passkey on the primary host).
+     * Primary website: focused passkey registration started from a non-primary site's My account screen, authorized
+     * strictly via a single-use, browser- and network-bound POST handoff token (consumed atomically on save, never a
+     * reusable bearer URL). Works even for site-restricted users without access to site 1.
      */
     public function handlePrimaryPasskeySetup(): Response
     {
         $app = $this->kernel->app;
         $r = $app->request;
         $db = $app->db();
-        if (!Sites::enabled() || !Sites::isPrimaryLoginHost($app)) {
-            return $this->invalidRequest();
+        $primaryHost = Sites::enabled() ? Sites::primaryLoginHost($db) : null;
+        if (!Sites::enabled() || !Sites::isPrimaryLoginHost($app) || $primaryHost === null) {
+            return $r->isPost() && $r->post('step') !== '' ? Response::json(['error' => t('The request is not valid.')], 400) : $this->invalidRequest();
         }
-        $read = static fn (string $k): string => $r->isPost() ? $r->post($k) : $r->get($k);
-        $payload = [
-            'kind' => 'passkey_setup',
-            'target' => $read('target'),
-            'host' => $read('host'),
-            'user' => $read('user'),
-            'name' => $read('device_name'),
-            'exp' => (int) $read('exp'),
-        ];
-        $sig = $read('sig');
-        if (!Sites::verifyBrokerRequest($db, $payload, $sig)) {
-            return $r->isPost() ? Response::json(['error' => t('The request has expired. Start again from My account.')], 400) : $this->invalidRequest();
+
+        // Step 1: cross-site POST carries the one-time passkey_setup token strictly in the POST body
+        if ($r->isPost() && $r->post('step') === '' && $r->post('token') !== '') {
+            $token = $r->post('token');
+            if (Sites::handoffPending($db, $token, 1, $primaryHost, ['passkey_setup'])) {
+                Sites::setClaimCookie($app->session, $r, $token);
+            }
+
+            return Response::redirect($app->url('admin.php?action=passkey_setup'), 303)
+                ->withHeader('Cache-Control', 'no-store, private')
+                ->withHeader('Referrer-Policy', 'no-referrer');
         }
-        $target = Sites::resolveTargetSite($db, $payload['target'], $payload['host']);
-        $user = $db->byPublicId('users', $payload['user']);
-        if ($target === null || $user === null || !empty($user['blocked']) || ($user['operator_user_id'] ?? null) !== null || !Sites::allows($db, $user, $target['site_id'])) {
-            return $r->isPost() ? Response::json(['error' => t('The request is not valid.')], 403) : $this->invalidRequest();
+
+        $address = Antispam::visitorKey($r, $app->settings());
+        $flowSecret = Sites::readFlowCookie($r);
+
+        // Step 2: same-origin GET validates claim cookie (or active session token) against flow cookie & network
+        if (!$r->isPost()) {
+            $claimToken = Sites::readClaimCookie($r);
+            Sites::clearClaimCookie($app->session, $r);
+            $token = $claimToken !== '' ? $claimToken : (string) $app->session->get('central_passkey_setup_token', '');
+            $pending = Sites::pendingCeremonyHandoff($db, $token, $primaryHost, $flowSecret, $address, 'passkey_setup');
+            if ($pending === null) {
+                $app->session->remove('central_passkey_setup_token');
+
+                return $this->invalidRequest('The request has expired. Start again from My account.');
+            }
+            $app->session->set('central_passkey_setup_token', $token);
+            $user = $pending['user'];
+            $target = $pending['target'];
+            $targetOrigin = Sites::confirmedOrigin($db, $target['site_id'], $target['host']);
+            $returnUrl = $targetOrigin . $r->basePath() . '/admin/account?tab=sign-in';
+            $accountLabel = (string) ($user['name'] !== '' ? $user['name'] . ' (' . $user['username'] . ')' : $user['username']);
+
+            return Response::html($app->view->render('admin/bare', [
+                'app' => $app,
+                'heading' => t('Add a passkey'),
+                'content' => $app->view->render('admin/passkey_setup', [
+                    'app' => $app,
+                    'csrf' => $app->session->csrfField(),
+                    'target' => $target,
+                    'accountLabel' => $accountLabel,
+                    'deviceName' => (string) ($pending['context']['device_name'] ?? ''),
+                    'primaryHost' => $primaryHost,
+                    'returnUrl' => $returnUrl,
+                ]),
+            ]))
+                ->withHeader('Cache-Control', 'no-store, private')
+                ->withHeader('Referrer-Policy', 'no-referrer');
         }
-        $primaryHost = (string) Sites::primaryLoginHost($db);
+
+        // Step 3 & 4: CSRF-protected AJAX steps bound to the active ceremony token, primary flow cookie and network
+        $token = (string) $app->session->get('central_passkey_setup_token', '');
+        $pending = Sites::pendingCeremonyHandoff($db, $token, $primaryHost, $flowSecret, $address, 'passkey_setup');
+        if ($pending === null) {
+            $app->session->remove('central_passkey_setup_token');
+
+            return Response::json(['error' => t('The request has expired. Start again from My account.')], 400);
+        }
+        $user = $pending['user'];
+        $target = $pending['target'];
         $primaryOrigin = Sites::confirmedOrigin($db, 1, $primaryHost);
         $targetOrigin = Sites::confirmedOrigin($db, $target['site_id'], $target['host']);
         $returnUrl = $targetOrigin . $r->basePath() . '/admin/account?tab=sign-in';
 
-        if ($r->isPost()) {
-            if ($r->post('step') === 'options') {
-                $challenge = Passkey::challenge();
-                $app->session->set('central_passkey_reg', ['challenge' => $challenge, 'user_id' => (int) $user['user_id'], 'time' => time()]);
+        if ($r->post('step') === 'options') {
+            $challenge = Passkey::challenge();
+            $app->session->set('central_passkey_reg', ['challenge' => $challenge, 'user_id' => (int) $user['user_id'], 'time' => time()]);
 
-                return Response::json(Passkey::registrationOptions(
-                    $challenge,
-                    Passkey::rpId($primaryOrigin),
-                    $app->settings()->get('site_name'),
-                    Passkey::b64(substr(hash('sha256', 'talea-passkey|' . $primaryOrigin . '|' . $user['user_id'], true), 0, 16)),
-                    (string) $user['username'],
-                    (string) $user['name'],
-                    array_map(static fn (array $k): string => (string) $k['credential_id'], $app->auth()->accountKeys((int) $user['user_id'])),
-                ));
+            return Response::json(Passkey::registrationOptions(
+                $challenge,
+                Passkey::rpId($primaryOrigin),
+                $app->settings()->get('site_name'),
+                Passkey::b64(substr(hash('sha256', 'talea-passkey|' . $primaryOrigin . '|' . $user['user_id'], true), 0, 16)),
+                (string) $user['username'],
+                (string) $user['name'],
+                array_map(static fn (array $k): string => (string) $k['credential_id'], $app->auth()->accountKeys((int) $user['user_id'])),
+            ));
+        }
+        if ($r->post('step') === 'save') {
+            $stored = $app->session->get('central_passkey_reg');
+            $app->session->remove('central_passkey_reg');
+            if (!is_array($stored) || (int) ($stored['user_id'] ?? 0) !== (int) $user['user_id'] || time() - (int) ($stored['time'] ?? 0) > 300) {
+                return Response::json(['error' => t('The response does not belong to this attempt. Please try again.')], 400);
             }
-            if ($r->post('step') === 'save') {
-                $stored = $app->session->get('central_passkey_reg');
-                $app->session->remove('central_passkey_reg');
-                if (!is_array($stored) || (int) ($stored['user_id'] ?? 0) !== (int) $user['user_id'] || time() - (int) ($stored['time'] ?? 0) > 300) {
-                    return Response::json(['error' => t('The response does not belong to this attempt. Please try again.')], 400);
-                }
-                try {
-                    $new = Passkey::verifyRegistration((array) json_decode((string) ($_POST['answer'] ?? ''), true), (string) $stored['challenge'], Passkey::origin($primaryOrigin), Passkey::rpId($primaryOrigin));
-                } catch (\RuntimeException $e) {
-                    return Response::json(['error' => t($e->getMessage())], 400);
-                }
-                $hash = hash('sha256', Passkey::fromB64($new['id']));
-                if ($db->value('SELECT passkey_id FROM {user_passkeys} WHERE credential_hash = ?', [$hash]) !== null) {
-                    return Response::json(['error' => t('This key is already registered.')], 400);
-                }
-                $name = mb_substr(trim($r->post('name') ?: $payload['name']), 0, 80);
-                $first = !$app->auth()->hasTwoStep($user);
-                $db->insert('user_passkeys', [
-                    'user_id' => $user['user_id'],
-                    'name' => $name !== '' ? $name : t('Passkey'),
-                    'credential_hash' => $hash,
-                    'credential_id' => $new['id'],
-                    'public_key' => $new['key'],
-                    'alg' => $new['alg'],
-                    'rp_id' => Passkey::rpId($primaryOrigin),
-                    'sign_count' => $new['counter'],
-                    'created_at' => date('Y-m-d H:i:s'),
-                    'discoverable' => match ($r->post('discoverable')) { '1' => 1, '0' => 0, default => null },
-                ]);
-                $backupCodes = [];
-                if ($first) {
-                    [$backupCodes, $json] = Totp::backupCodes();
-                    $db->update('users', ['totp_backup_codes' => $json], ['user_id' => $user['user_id']]);
-                    ChangeLog::write($app, 'account', 'two_step_on', 'passkey');
-                }
-                ChangeLog::write($app, 'account', 'passkey_added', $name);
-                if ($app->auth()->user() === null) {
-                    $app->session->destroy();
-                }
-
-                return Response::json(['ok' => true, 'backup_codes' => $backupCodes, 'return_url' => $returnUrl]);
+            try {
+                $new = Passkey::verifyRegistration((array) json_decode((string) ($_POST['answer'] ?? ''), true), (string) $stored['challenge'], Passkey::origin($primaryOrigin), Passkey::rpId($primaryOrigin));
+            } catch (\RuntimeException $e) {
+                return Response::json(['error' => t($e->getMessage())], 400);
+            }
+            $hash = hash('sha256', Passkey::fromB64($new['id']));
+            if ($db->value('SELECT passkey_id FROM {user_passkeys} WHERE credential_hash = ?', [$hash]) !== null) {
+                return Response::json(['error' => t('This key is already registered.')], 400);
+            }
+            // Atomically consume the one-time passkey_setup token before writing the new passkey
+            $claimed = Sites::claimHandoff($db, $token, 1, $primaryHost, $flowSecret, $address, null, ['passkey_setup']);
+            $app->session->remove('central_passkey_setup_token');
+            Sites::clearFlowCookie($app->session, $r);
+            if ($claimed === null) {
+                return Response::json(['error' => t('The request has expired. Start again from My account.')], 400);
+            }
+            $name = mb_substr(trim($r->post('name') ?: (string) ($pending['context']['device_name'] ?? '')), 0, 80);
+            $first = !$app->auth()->hasTwoStep($user);
+            $db->insert('user_passkeys', [
+                'user_id' => $user['user_id'],
+                'name' => $name !== '' ? $name : t('Passkey'),
+                'credential_hash' => $hash,
+                'credential_id' => $new['id'],
+                'public_key' => $new['key'],
+                'alg' => $new['alg'],
+                'rp_id' => Passkey::rpId($primaryOrigin),
+                'sign_count' => $new['counter'],
+                'created_at' => date('Y-m-d H:i:s'),
+                'discoverable' => match ($r->post('discoverable')) { '1' => 1, '0' => 0, default => null },
+            ]);
+            $backupCodes = [];
+            if ($first) {
+                [$backupCodes, $json] = Totp::backupCodes();
+                $db->update('users', ['totp_backup_codes' => $json], ['user_id' => $user['user_id']]);
+                ChangeLog::write($app, 'account', 'two_step_on', 'passkey');
+            }
+            ChangeLog::write($app, 'account', 'passkey_added', $name);
+            if ($app->auth()->user() === null) {
+                $app->session->destroy();
+                $app->session->cookie(\Talea\Core\Session::COOKIE, '', time() - 86400);
             }
 
-            return Response::json(['error' => t('Invalid request')], 400);
+            return Response::json(['ok' => true, 'backup_codes' => $backupCodes, 'return_url' => $returnUrl]);
         }
 
-        return Response::html($app->view->render('admin/bare', [
-            'app' => $app,
-            'heading' => t('Add a passkey'),
-            'content' => $app->view->render('admin/passkey_setup', [
-                'app' => $app,
-                'csrf' => $app->session->csrfField(),
-                'target' => $target,
-                'payload' => $payload,
-                'sig' => $sig,
-                'primaryHost' => $primaryHost,
-                'returnUrl' => $returnUrl,
-            ]),
-        ]))->withHeader('Referrer-Policy', 'no-referrer');
+        return Response::json(['error' => t('Invalid request')], 400);
     }
 
     /** Extracts a safe relative admin landing query from the current request, or null. */

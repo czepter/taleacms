@@ -30,7 +30,7 @@ final class HardenHandoffTokens extends AbstractMigration
             $changed = true;
         }
         if (!$table->hasColumn('purpose')) {
-            $table->addColumn('purpose', 'string', ['limit' => 16, 'null' => false, 'default' => 'login', 'comment' => 'login | switch | proof']);
+            $table->addColumn('purpose', 'string', ['limit' => 16, 'null' => false, 'default' => 'login', 'comment' => 'login | switch | proof | passkey_setup | proof_start']);
             $changed = true;
         }
         if (!$table->hasColumn('proof_kind')) {
@@ -39,6 +39,10 @@ final class HardenHandoffTokens extends AbstractMigration
         }
         if (!$table->hasColumn('landing')) {
             $table->addColumn('landing', 'string', ['limit' => 255, 'null' => true, 'comment' => 'validated internal admin landing query']);
+            $changed = true;
+        }
+        if (!$table->hasColumn('context')) {
+            $table->addColumn('context', 'text', ['null' => true, 'comment' => 'JSON context for primary-site passkey setup and remote proof tokens']);
             $changed = true;
         }
         if (!$this->getAdapter()->hasIndexByName('handoff_tokens', 'ix_handoff_tokens_expires_at')) {
@@ -61,7 +65,7 @@ final class HardenHandoffTokens extends AbstractMigration
             $table->removeIndexByName('ix_handoff_tokens_expires_at');
             $changed = true;
         }
-        foreach (['landing', 'proof_kind', 'purpose', 'flow_hash', 'target_host'] as $column) {
+        foreach (['context', 'landing', 'proof_kind', 'purpose', 'flow_hash', 'target_host'] as $column) {
             if ($table->hasColumn($column)) {
                 $table->removeColumn($column);
                 $changed = true;
