@@ -363,7 +363,7 @@ final class Forms
             }
             if ($field['type'] === 'basket') {
                 // the enquiry basket (2.11): every line is rebuilt from the products in the database, nothing the visitor typed
-                $lines = \Talea\Builder\Products::basketLines($this->app->db(), mb_substr($r->post($name), 0, 20000));
+                $lines = \Talea\Builder\Products::basketLines($this->app->db(), mb_substr($r->post($name), 0, 20000), $this->app);
                 if ($lines === null || ($field['required'] && $lines === [])) {
                     return $redirectUri('field', $i);
                 }

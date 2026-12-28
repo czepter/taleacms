@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Talea\Builder;
 
+use Talea\Core\App;
 use Talea\Core\Db;
 use Talea\Core\Members;
 
@@ -150,7 +151,7 @@ final class Products
      *
      * @return list<string>|null
      */
-    public static function basketLines(Db $db, string $json): ?array
+    public static function basketLines(Db $db, string $json, ?App $app = null): ?array
     {
         if (trim($json) === '' || trim($json) === '[]') {
             return [];
@@ -201,7 +202,7 @@ final class Products
             $itemSlugs = array_keys($slugMap);
             $inItems = implode(',', array_fill(0, count($itemSlugs), '?'));
             foreach ($db->all(
-                'SELECT slug, name, data FROM {collection_items} WHERE collection_id = ? AND slug IN (' . $inItems . ') AND visible = TRUE AND deleted_at IS NULL AND ' . Members::notGated('item', 'item_id') . ' ORDER BY item_id ASC',
+                'SELECT slug, name, data FROM {collection_items} WHERE collection_id = ? AND slug IN (' . $inItems . ') AND visible = TRUE AND deleted_at IS NULL AND ' . Members::accessible($app, 'item', 'item_id') . ' ORDER BY item_id ASC',
                 [$collectionId, ...$itemSlugs],
             ) as $row) {
                 $key = $collectionId . '|' . strtolower((string) $row['slug']);

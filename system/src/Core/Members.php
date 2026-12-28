@@ -70,6 +70,31 @@ final class Members
         return "NOT EXISTS (SELECT 1 FROM {content_groups} cg WHERE cg.content_type = '" . $type . "' AND cg.content_id = " . $idColumn . ')';
     }
 
+    /**
+     * SQL condition: the content row is public, or readable by the signed-in member (in one of its groups) or an administration
+     * user who may edit this kind of content. With $app null (or an anonymous visitor) it is the same as notGated().
+     */
+    public static function accessible(?App $app, string $type, string $idColumn): string
+    {
+        $public = self::notGated($type, $idColumn);
+        if ($app === null) {
+            return $public;
+        }
+        if ($app->auth()->hasModule(self::TYPES[$type])) {
+            return '1 = 1';
+        }
+        $member = self::current($app);
+        if ($member === null) {
+            return $public;
+        }
+        $groups = self::groupIds($app->db(), (int) $member['member_id']);
+        if ($groups === []) {
+            return $public;
+        }
+
+        return '(' . $public . " OR EXISTS (SELECT 1 FROM {content_groups} cg WHERE cg.content_type = '" . $type . "' AND cg.content_id = " . $idColumn . ' AND cg.group_id IN (' . implode(',', $groups) . ')))';
+    }
+
     /* ---------- the signed-in member ---------- */
 
     /** The member of this request, null for everybody else. Reads nothing when there is no cookie, never starts a PHP session. @return array<string, mixed>|null */
