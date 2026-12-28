@@ -437,4 +437,188 @@ final class McpSiteSelectionTest extends SiteTestCase
         // Restore admin's personal token to NULL so teardown / any subsequent checks stay clean
         $site->exec('UPDATE tl_api_tokens SET allowed_sites = NULL WHERE public_id = ?', [$adminTokenPublicId]);
     }
+
+    public function testAuditFollowUpReauthOnExpansionConcurrentRefreshAndMultiLoginApps(): void
+    {
+        $site = $this->site();
+        $admin = $site->admin();
+
+        // 1. Finding 1: Expanding site selection requires fresh password/passkey confirmation; narrowing does not (personal token + OAuth app)
+        $acc = $admin->get('/admin.php?action=account&tab=claude');
+        $created = $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(),
+            'op' => 'token_new',
+            'name' => 'Reauth Test Token',
+            'lifetime' => '365',
+            'access' => 'full',
+            'tool_set' => 'all',
+            'sites' => [self::$first, self::$second],
+            'current_password' => $site->password,
+        ])->body;
+        $this->assertStringContainsString('The token has been created.', $created);
+        $this->assertSame(1, preg_match('/talea_[a-f0-9]{48}/', $created, $tm));
+        $personalToken = $tm[0];
+        $personalPublicId = (string) $site->value('SELECT public_id FROM tl_api_tokens WHERE token_hash = ?', [hash('sha256', $personalToken)]);
+        $this->assertSame('[1,2]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE public_id = ?', [$personalPublicId]));
+
+        // Narrowing personal token [1,2] -> [1] works WITHOUT password
+        $acc = $admin->get('/admin.php?action=account&tab=claude');
+        $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(), 'op' => 'connection_sites', 'target' => 'token:' . $personalPublicId, 'sites' => [self::$first],
+        ]);
+        $this->assertSame('[1]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE public_id = ?', [$personalPublicId]), 'narrowing personal token works without password');
+        $this->assertStringContainsString('Unknown site', $this->call('list_pages', ['site' => self::$second], $personalToken)['text']);
+
+        // Expanding personal token [1] -> [1,2] WITHOUT password is refused server-side
+        $acc = $admin->get('/admin.php?action=account&tab=claude');
+        $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(), 'op' => 'connection_sites', 'target' => 'token:' . $personalPublicId, 'sites' => [self::$first, self::$second],
+        ]);
+        $afterNoPass = $admin->get('/admin.php?action=account&tab=claude')->body;
+        $this->assertStringContainsString('Enter your current password to allow additional sites.', $afterNoPass);
+        $this->assertSame('[1]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE public_id = ?', [$personalPublicId]), 'personal token expansion refused without password');
+
+        // Expanding personal token [1] -> [1,2] WITH WRONG password is refused
+        $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(), 'op' => 'connection_sites', 'target' => 'token:' . $personalPublicId,
+            'sites' => [self::$first, self::$second], 'current_password' => 'WrongPassword123!',
+        ]);
+        $this->assertSame('[1]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE public_id = ?', [$personalPublicId]), 'personal token expansion refused with wrong password');
+
+        // Expanding personal token [1] -> [1,2] WITH RIGHT password succeeds
+        $acc = $admin->get('/admin.php?action=account&tab=claude');
+        $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(), 'op' => 'connection_sites', 'target' => 'token:' . $personalPublicId,
+            'sites' => [self::$first, self::$second], 'current_password' => $site->password,
+        ]);
+        $this->assertSame('[1,2]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE public_id = ?', [$personalPublicId]), 'personal token expansion succeeds with current password');
+        $this->assertFalse($this->call('list_pages', ['site' => self::$second], $personalToken)['error']);
+
+        // Same for OAuth app (self::$oauthClient is currently [1]): expansion requires password, narrowing does not
+        $acc = $admin->get('/admin.php?action=account&tab=claude');
+        $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(), 'op' => 'connection_sites', 'target' => 'app:' . self::$oauthClient, 'sites' => [self::$first, self::$second],
+        ]);
+        $this->assertSame('[1]', $site->value("SELECT allowed_sites FROM tl_api_tokens WHERE client_id = ? AND kind = 'refresh' ORDER BY token_id DESC LIMIT 1", [self::$oauthClient]), 'OAuth app expansion refused without password');
+
+        $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(), 'op' => 'connection_sites', 'target' => 'app:' . self::$oauthClient,
+            'sites' => [self::$first, self::$second], 'current_password' => $site->password,
+        ]);
+        $this->assertSame('[1,2]', $site->value("SELECT allowed_sites FROM tl_api_tokens WHERE client_id = ? AND kind = 'refresh' ORDER BY token_id DESC LIMIT 1", [self::$oauthClient]), 'OAuth app expansion succeeds with current password');
+
+        // 2. Finding 3: Multiple active logins of the same OAuth app
+        $multiClient = $this->registerClient();
+
+        // Login 1 with [1, 2]
+        $c1 = $this->authorizeAndGetConsent($admin, $multiClient, 'ml1');
+        $a1 = $admin->post('/admin.php?action=oauth', ['_csrf' => $c1->csrf(), 'request' => $c1->field('request'), 'allow' => '1', 'access' => 'full', 'tool_set' => 'all', 'sites' => [self::$first, self::$second], 'current_password' => $site->password]);
+        $this->assertSame(1, preg_match('/code=([a-f0-9]+)/', $a1->redirect, $m1));
+        $tok1 = $this->exchangeCode($multiClient, $m1[1]);
+        $access1 = (string) $tok1['access_token'];
+        $refresh1 = (string) $tok1['refresh_token'];
+
+        // Login 2 of the SAME app with ONLY [1]
+        $c2 = $this->authorizeAndGetConsent($admin, $multiClient, 'ml2');
+        $a2 = $admin->post('/admin.php?action=oauth', ['_csrf' => $c2->csrf(), 'request' => $c2->field('request'), 'allow' => '1', 'access' => 'full', 'tool_set' => 'all', 'sites' => [self::$first], 'current_password' => $site->password]);
+        $this->assertSame(1, preg_match('/code=([a-f0-9]+)/', $a2->redirect, $m2));
+        $tok2 = $this->exchangeCode($multiClient, $m2[1]);
+        $access2 = (string) $tok2['access_token'];
+
+        // My account MUST show the union (both Site 1 and Site 2 — never hiding Login 1's Site 2 behind Login 2's newer [1] token)
+        $acc = $admin->get('/admin.php?action=account&tab=claude');
+        $multiBlock = '';
+        foreach (explode('<div class="connection">', $acc->body) as $part) {
+            if (str_contains($part, 'value="app:' . $multiClient . '"')) {
+                $multiBlock = $part;
+                break;
+            }
+        }
+        $this->assertNotSame('', $multiBlock, 'multiClient block present');
+        $this->assertStringContainsString('<bdi>main</bdi>, <bdi>Second Renamed</bdi>', $multiBlock, 'union badge shows both Site 1 and Site 2');
+        $this->assertStringContainsString('id="sites-confirm-app-' . $multiClient . '" data-reauth-adds="sites[]" data-reauth-allowed="' . self::$first . '"', $multiBlock, 'dialog baseline is the intersection (Site 1 only)');
+
+        // Trying to save [1, 2] without password is refused because it would expand Login 2 from [1] to [1, 2]
+        $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(), 'op' => 'connection_sites', 'target' => 'app:' . $multiClient, 'sites' => [self::$first, self::$second],
+        ]);
+        $this->assertSame('[1]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE token_hash = ?', [hash('sha256', $access2)]), 'Login 2 not expanded without password');
+
+        // Narrowing to [1] works WITHOUT password and updates ALL active logins (both Login 1 and Login 2)
+        $acc = $admin->get('/admin.php?action=account&tab=claude');
+        $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(), 'op' => 'connection_sites', 'target' => 'app:' . $multiClient, 'sites' => [self::$first],
+        ]);
+        $this->assertSame('[1]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE token_hash = ?', [hash('sha256', $access1)]), 'Login 1 access narrowed');
+        $this->assertSame('[1]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE token_hash = ?', [hash('sha256', $refresh1)]), 'Login 1 refresh narrowed');
+        $this->assertSame('[1]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE token_hash = ?', [hash('sha256', $access2)]), 'Login 2 access narrowed');
+        $this->assertStringContainsString('Unknown site', $this->call('list_pages', ['site' => self::$second], $access1)['text'], 'Login 1 loses Site 2 immediately');
+
+        // If Login 1 was an unrestricted legacy login (NULL) alongside Login 2 ([1]), My account shows "all allowed sites"
+        $site->exec('UPDATE tl_api_tokens SET allowed_sites = NULL WHERE token_hash IN (?, ?)', [hash('sha256', $access1), hash('sha256', $refresh1)]);
+        $accLegacy = $admin->get('/admin.php?action=account&tab=claude');
+        $multiLegacyBlock = '';
+        foreach (explode('<div class="connection">', $accLegacy->body) as $part) {
+            if (str_contains($part, 'value="app:' . $multiClient . '"')) {
+                $multiLegacyBlock = $part;
+                break;
+            }
+        }
+        $this->assertStringContainsString('all allowed sites', $multiLegacyBlock, 'unrestricted older login is shown as all allowed sites');
+        // Restricting to [1] without password narrows BOTH the NULL login and the [1] login
+        $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $accLegacy->csrf(), 'op' => 'connection_sites', 'target' => 'app:' . $multiClient, 'sites' => [self::$first],
+        ]);
+        $this->assertSame('[1]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE token_hash = ?', [hash('sha256', $access1)]));
+        $this->assertSame('[1]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE token_hash = ?', [hash('sha256', $refresh1)]));
+
+        // 3. Finding 2: Concurrent HTTP token refresh vs My account site restriction
+        // Expand multiClient to [1, 2] with password, then run refresh + restriction concurrently over HTTP
+        $acc = $admin->get('/admin.php?action=account&tab=claude');
+        $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(), 'op' => 'connection_sites', 'target' => 'app:' . $multiClient,
+            'sites' => [self::$first, self::$second], 'current_password' => $site->password,
+        ]);
+        $this->assertSame('[1,2]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE token_hash = ?', [hash('sha256', $refresh1)]));
+
+        $acc = $admin->get('/admin.php?action=account&tab=claude');
+        $baseUrl = rtrim($site->base, '/');
+        $refreshWorker = <<<'PHP'
+$ch = curl_init($argv[1] . '/oauth/token');
+curl_setopt_array($ch, [
+    CURLOPT_POST => true,
+    CURLOPT_POSTFIELDS => http_build_query(['grant_type' => 'refresh_token', 'refresh_token' => $argv[3], 'client_id' => $argv[2]]),
+    CURLOPT_HTTPHEADER => ['X-Forwarded-Proto: https'],
+    CURLOPT_RETURNTRANSFER => true,
+]);
+$body = curl_exec($ch);
+echo json_encode(['status' => curl_getinfo($ch, CURLINFO_RESPONSE_CODE), 'body' => $body]);
+PHP;
+        $proc = proc_open([PHP_BINARY, '-r', $refreshWorker, '--', $baseUrl, $multiClient, $refresh1], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $this->assertIsResource($proc);
+        $restrictResp = $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(), 'op' => 'connection_sites', 'target' => 'app:' . $multiClient, 'sites' => [self::$first],
+        ]);
+        $refreshOut = (string) stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $this->assertSame(0, proc_close($proc));
+        $this->assertSame(302, $restrictResp->status);
+
+        $refreshRes = json_decode($refreshOut, true);
+        $this->assertContains($refreshRes['status'] ?? 0, [200, 503], 'concurrent refresh either succeeded or returned 503: ' . $refreshOut);
+
+        // Every active token row of multiClient MUST now be [1] — never reverted to [1,2]!
+        $remaining = $site->rows("SELECT allowed_sites FROM tl_api_tokens WHERE client_id = ? AND expires_at > NOW()", [$multiClient]);
+        $this->assertNotEmpty($remaining);
+        foreach ($remaining as $row) {
+            $this->assertSame('[1]', $row['allowed_sites'], 'concurrent refresh never reverts a saved site restriction');
+        }
+        if (($refreshRes['status'] ?? 0) === 200) {
+            $newTokens = json_decode((string) ($refreshRes['body'] ?? ''), true);
+            $newAccess = (string) ($newTokens['access_token'] ?? '');
+            $this->assertNotSame('', $newAccess);
+            $this->assertStringContainsString('Unknown site', $this->call('list_pages', ['site' => self::$second], $newAccess)['text'], 'freshly rotated access token enforces [1]');
+        }
+    }
 }

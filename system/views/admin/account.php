@@ -246,11 +246,16 @@ $siteBadge = function (?string $raw) use ($sitesList): string {
 
     return ' <span class="badge">' . implode(', ', array_map(bdi(...), $shown)) . ($more > 0 ? ' (+' . $more . ')' : '') . '</span>';
 };
-$siteSwitch = function (?string $raw, string $target) use ($sitesList, $action, $csrf): string {
+$ownFresh = (int) ($ownFresh ?? 0);
+$siteSwitch = function (?string $raw, string $target, ?array $commonAllowed) use ($app, $sitesList, $action, $csrf, $ownFresh): string {
     if ($sitesList === []) {
         return '';
     }
     $summary = Talea\Core\ClaudeConnection::siteSummary($raw, $sitesList);
+    $allowedPublicIds = $commonAllowed === null
+        ? array_column($sitesList, 'public_id')
+        : array_values(array_map(static fn (array $s): string => $s['public_id'], array_filter($sitesList, static fn (array $s): bool => in_array($s['site_id'], $commonAllowed, true))));
+    $dialogId = 'sites-confirm-' . preg_replace('/[^a-zA-Z0-9_-]/', '-', $target);
     $checks = '';
     foreach ($sitesList as $site) {
         $checked = in_array($site['public_id'], $summary['selected_public_ids'], true) ? ' checked' : '';
@@ -264,24 +269,34 @@ $siteSwitch = function (?string $raw, string $target) use ($sitesList, $action, 
         . '<input type="hidden" name="op" value="connection_sites"><input type="hidden" name="target" value="' . e($target) . '">'
         . '<div class="connection-sites-list">' . $checks . '</div>'
         . '<p class="help">' . e(t('Changes take effect from the next call without creating a new token.')) . '</p>'
+        . '<noscript>' . $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => $dialogId . '-plain', 'help' => t('Only needed when adding sites.')]) . '</noscript>'
         . '<div class="navigation-row"><button class="navigation" type="submit">' . e(t('Save sites')) . '</button></div>'
+        . '<dialog class="confirmation reauth" id="' . e($dialogId) . '" data-reauth-adds="sites[]" data-reauth-allowed="' . e(implode(' ', $allowedPublicIds)) . '"' . ($ownFresh > 0 ? ' data-fresh="' . $ownFresh . '"' : '') . ' aria-labelledby="' . e($dialogId) . '-title" aria-describedby="' . e($dialogId) . '-text">'
+        . '<h2 id="' . e($dialogId) . '-title">' . e(t('Allow additional sites')) . '</h2>'
+        . '<p class="reauth-text" id="' . e($dialogId) . '-text">' . e(t('Allowing additional sites expands what this connection can reach. Confirm with your current password or passkey.')) . '</p>'
+        . $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => $dialogId])
+        . '<div><button class="btn" type="submit">' . e(t('Save sites')) . '</button> <button class="navigation" type="button" commandfor="' . e($dialogId) . '" command="close">' . e(t('Cancel')) . '</button></div>'
+        . '</dialog>'
         . '</form></details>';
 };
 $defaultSelectedSites = array_values(array_map(static fn (array $s): string => $s['public_id'], array_filter($sitesList, static fn (array $s): bool => $s['current'])));
 ?>
 <?php if ($apps !== []): ?>
 <h2><?= e(t('Connected applications')) ?></h2>
-<?php foreach ($apps as $a): ?>
-<div class="connection"><p><span class="badge"><?= e($a['name']) ?></span> <span class="badge"><?= e($accessLabel[$a['access']] ?? $accessLabel['read']) ?></span> <?= $toolSetLabel((string) $a['tool_set']) ?><?= $siteBadge(array_key_exists('allowed_sites', $a) && $a['allowed_sites'] !== null ? (string) $a['allowed_sites'] : null) ?> <?= e(t('connected %s', format_date($a['created_at']))) ?>, <?= e($a['used_at'] ? t('last used %s', format_date($a['used_at'], true)) : t('not used yet')) ?></p>
-	<div class="navigation-row"><?= $toolSetSwitch((string) $a['tool_set'], 'app:' . $a['client_id']) ?><?= $siteSwitch(array_key_exists('allowed_sites', $a) && $a['allowed_sites'] !== null ? (string) $a['allowed_sites'] : null, 'app:' . $a['client_id']) ?>
+<?php foreach ($apps as $a):
+    $appAllowedRaw = array_key_exists('allowed_sites', $a) && $a['allowed_sites'] !== null ? (string) $a['allowed_sites'] : null;
+    $appCommon = array_key_exists('common_allowed_sites', $a) ? $a['common_allowed_sites'] : Talea\Core\ClaudeConnection::parseAllowedSites($appAllowedRaw); ?>
+<div class="connection"><p><span class="badge"><?= e($a['name']) ?></span> <span class="badge"><?= e($accessLabel[$a['access']] ?? $accessLabel['read']) ?></span> <?= $toolSetLabel((string) $a['tool_set']) ?><?= $siteBadge($appAllowedRaw) ?> <?= e(t('connected %s', format_date($a['created_at']))) ?>, <?= e($a['used_at'] ? t('last used %s', format_date($a['used_at'], true)) : t('not used yet')) ?></p>
+	<div class="navigation-row"><?= $toolSetSwitch((string) $a['tool_set'], 'app:' . $a['client_id']) ?><?= $siteSwitch($appAllowedRaw, 'app:' . $a['client_id'], $appCommon) ?>
 	<button class="navigation danger" type="submit" form="claude-connections" name="disconnect_client" value="<?= e($a['client_id']) ?>" data-confirm="<?= e(t('Disconnect the application? It will not get into the website until you allow it again.')) ?>"><?= e(t('Disconnect')) ?></button></div></div>
 <?php endforeach ?>
 <?php endif ?>
 <p><?= e(t('Claude will work with the site')) ?> <strong><?= e(t('in your name and with your permissions')) ?></strong>: <?= e(t((int) $username['admin'] === 2 ? 'write and edit pages and news, and manage categories, collections and the look of the site.' : 'write and edit news.')) ?> <?= e(t('It creates new news items as drafts and new pages as hidden. All its changes are in the Change log. Protect the token like a password.')) ?></p>
-<?php foreach ($tokens as $t): ?>
-<div class="connection"><p><span class="badge"><?= e($t['name']) ?></span> <span class="badge"><?= e($accessLabel[$t['access']] ?? $accessLabel['read']) ?></span> <?= $toolSetLabel((string) $t['tool_set']) ?><?= $siteBadge(array_key_exists('allowed_sites', $t) && $t['allowed_sites'] !== null ? (string) $t['allowed_sites'] : null) ?> <?= e(t('created %s', format_date($t['created_at']))) ?>, <?= e($t['used_at'] ? t('last used %s', format_date($t['used_at'], true)) : t('not used yet')) ?>,
+<?php foreach ($tokens as $t):
+    $tokenAllowedRaw = array_key_exists('allowed_sites', $t) && $t['allowed_sites'] !== null ? (string) $t['allowed_sites'] : null; ?>
+<div class="connection"><p><span class="badge"><?= e($t['name']) ?></span> <span class="badge"><?= e($accessLabel[$t['access']] ?? $accessLabel['read']) ?></span> <?= $toolSetLabel((string) $t['tool_set']) ?><?= $siteBadge($tokenAllowedRaw) ?> <?= e(t('created %s', format_date($t['created_at']))) ?>, <?= e($t['used_at'] ? t('last used %s', format_date($t['used_at'], true)) : t('not used yet')) ?>,
 	<?= $t['expires_at'] === null ? e(t('no expiry')) : ($t['expires_at'] < date('Y-m-d H:i:s') ? '<strong>' . e(t('expired %s', format_date($t['expires_at']))) . '</strong>' : e(t('valid until %s', format_date($t['expires_at'])))) ?></p>
-	<div class="navigation-row"><?= $toolSetSwitch((string) $t['tool_set'], 'token:' . $t['public_id']) ?><?= $siteSwitch(array_key_exists('allowed_sites', $t) && $t['allowed_sites'] !== null ? (string) $t['allowed_sites'] : null, 'token:' . $t['public_id']) ?>
+	<div class="navigation-row"><?= $toolSetSwitch((string) $t['tool_set'], 'token:' . $t['public_id']) ?><?= $siteSwitch($tokenAllowedRaw, 'token:' . $t['public_id'], Talea\Core\ClaudeConnection::parseAllowedSites($tokenAllowedRaw)) ?>
 	<button class="navigation danger" type="submit" form="claude-connections" name="delete_token" value="<?= e($t['public_id']) ?>" data-confirm="<?= e(t('Revoke the token? Claude will no longer be able to sign in with it.')) ?>"><?= e(t('Revoke token')) ?></button></div></div>
 <?php endforeach ?>
 <form method="post" action="<?= $action ?>">
