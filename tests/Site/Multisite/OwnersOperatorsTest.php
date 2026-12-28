@@ -76,17 +76,43 @@ final class OwnersOperatorsTest extends SiteTestCase
         return $client;
     }
 
+    /**
+     * Completes the browser-bound operator handoff: owner 1 POST -> client /admin/handoff?start=&operator=1 (sets flow cookie)
+     * -> owner 1 /admin/handoff?finish=&operator=1 (returns auto-POST form with token) -> client POST+GET /admin/handoff.
+     * Returns [token, clientBrowser, claimResponse].
+     *
+     * @return array{0: string, 1: Http, 2: \Talea\Tests\Site\Support\Response}
+     */
+    private function runOperatorHandoff(Http $operatorOnAlpha, string $browserName = 'operator-b', ?array $claimExtraHeaders = null): array
+    {
+        $site = $this->site();
+        $pathOf = static fn (string $url): string => (string) parse_url($url, PHP_URL_PATH) . (($q = parse_url($url, PHP_URL_QUERY)) ? '?' . $q : '');
+        $r = $this->post($operatorOnAlpha, false, '/admin.php?module=owners&action=handoff', ['id' => self::$betaOwner, 'site' => (string) $site->value('SELECT public_id FROM tlb_sites WHERE site_id = 1')], '/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
+        $this->assertSame(303, $r->status, $r->body);
+        $this->assertStringNotContainsString('handoff=', $r->headers['location'], 'token never appears in URLs');
+        $this->assertMatchesRegularExpression('#^http://localhost:' . $site->port . '/admin/handoff\?start=[a-f0-9]{32}&operator=1#', $r->headers['location']);
+
+        $browser = $site->client($browserName);
+        $start = $browser->get($pathOf($r->headers['location']), $this->host(true));
+        $this->assertSame(303, $start->status, 'client site sets flow cookie and bounces to owner 1');
+        $finish = $operatorOnAlpha->get($pathOf($start->headers['location']));
+        $this->assertSame(200, $finish->status, 'owner 1 returns auto-POST handoff form');
+        $this->assertSame(1, preg_match('/name="token"\s+value="([a-f0-9]{64})"/', $finish->body, $m));
+        $token = $m[1];
+        $headers = [...$this->host(true), ...($claimExtraHeaders ?? [])];
+        $post = $browser->post('/admin/handoff', ['token' => $token], $headers);
+        $this->assertSame(303, $post->status);
+        $go = $browser->get('/admin/handoff', $headers);
+
+        return [$token, $browser, $go];
+    }
+
     /** The operator in owner B: a browser that went through the handoff of the Owners area. */
     private function operatorOnBeta(string $name = 'operator-b'): Http
     {
-        $site = $this->site();
-        $r = $this->post($site->admin(), false, '/admin.php?module=owners&action=handoff', ['id' => self::$betaOwner, 'site' => (string) $site->value('SELECT public_id FROM tlb_sites WHERE site_id = 1')], '/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
-        $this->assertSame(303, $r->status, $r->body);
-        $this->assertMatchesRegularExpression('#^http://localhost:' . $site->port . '/admin\?handoff=[a-f0-9]{64}$#', $r->headers['location']);
-        self::$opHandoff = $r->headers['location'];
-        $browser = $site->client($name);
-        $go = $browser->get(substr(self::$opHandoff, strlen('http://localhost:' . $site->port)), $this->host(true));
-        $this->assertSame(302, $go->status, 'the handoff signs in and leaves the address at once');
+        [$token, $browser, $go] = $this->runOperatorHandoff($this->site()->admin(), $name);
+        self::$opHandoff = $token;
+        $this->assertSame(303, $go->status, 'the handoff signs in and leaves the address at once');
 
         return $browser;
     }
@@ -181,40 +207,53 @@ final class OwnersOperatorsTest extends SiteTestCase
         $this->assertGreaterThan(0, (int) $site->value("SELECT COUNT(*) FROM tlb_change_log WHERE action = 'operator_opened' AND user_name LIKE 'Operator: %'"), 'the client\'s change log says an operator came in');
         $this->assertSame(1, (int) $site->value('SELECT COUNT(*) FROM tlb_handoff_tokens WHERE used_at IS NOT NULL'));
 
-        // the token is used up
-        $token = substr((string) strstr(self::$opHandoff, 'handoff='), strlen('handoff='));
+        // the token is used up (cannot be replayed even with a fresh browser)
+        $token = self::$opHandoff;
         $replay = $site->client('replay');
-        $replay->get('/admin?handoff=' . $token, $this->host(true));
-        $this->assertStringContainsString('name="password"', $replay->get('/admin.php?module=pages', $this->host(true))->body, 'single use');
+        $replay->post('/admin/handoff', ['token' => $token], $this->host(true));
+        $replay->get('/admin/handoff', $this->host(true));
+        $this->assertStringContainsString('name="password"', $replay->get('/admin.php?action=local', $this->host(true))->body, 'single use');
 
-        // a fresh token: bound to the owner (the other owner's host does not know it), to the site and to 60 seconds
+        // mint a fresh operator token without claiming it yet, then verify UTC expiry, owner isolation, browser binding, site binding and expiry
         $site->exec('DELETE FROM tlb_handoff_tokens');
-        $fresh = function () use ($site): string {
-            $this->post($site->admin(), false, '/admin.php?module=owners&action=handoff', ['id' => self::$betaOwner, 'site' => (string) $site->value('SELECT public_id FROM tlb_sites WHERE site_id = 1')], '/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
+        $pathOf = static fn (string $url): string => (string) parse_url($url, PHP_URL_PATH) . (($q = parse_url($url, PHP_URL_QUERY)) ? '?' . $q : '');
+        $mintOnly = function (Http $browser) use ($site, $pathOf): string {
+            $r = $this->post($site->admin(), false, '/admin.php?module=owners&action=handoff', ['id' => self::$betaOwner, 'site' => (string) $site->value('SELECT public_id FROM tlb_sites WHERE site_id = 1')], '/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
+            $start = $browser->get($pathOf($r->headers['location']), $this->host(true));
+            $finish = $site->admin()->get($pathOf($start->headers['location']));
+            $this->assertSame(1, preg_match('/name="token"\s+value="([a-f0-9]{64})"/', $finish->body, $m));
 
-            return (string) $site->value('SELECT token_hash FROM tlb_handoff_tokens ORDER BY expires_at DESC LIMIT 1');
+            return $m[1];
         };
-        $hash = $fresh();
+        $holder = $site->client('op-holder');
+        $token = $mintOnly($holder);
+        $hash = hash('sha256', $token);
         $this->assertGreaterThanOrEqual(gmdate('Y-m-d H:i:s', time() + 50), (string) $site->value('SELECT expires_at FROM tlb_handoff_tokens WHERE token_hash = ?', [$hash]));
         $this->assertLessThanOrEqual(gmdate('Y-m-d H:i:s', time() + 61), (string) $site->value('SELECT expires_at FROM tlb_handoff_tokens WHERE token_hash = ?', [$hash]), 'sixty seconds in UTC');
-        $site->exec('UPDATE tlb_handoff_tokens SET expires_at = ?', [gmdate('Y-m-d H:i:s', time() - 5)]);
-        // we only know the hash: build the token claim through the real flow instead
-        $site->exec('DELETE FROM tlb_handoff_tokens');
-        $r = $this->post($site->admin(), false, '/admin.php?module=owners&action=handoff', ['id' => self::$betaOwner, 'site' => (string) $site->value('SELECT public_id FROM tlb_sites WHERE site_id = 1')], '/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
-        $token = substr((string) strstr($r->headers['location'], 'handoff='), strlen('handoff='));
+
+        // another browser on the same network without the flow cookie is refused (defeats login CSRF)
+        $thief = $site->client('op-thief');
+        $thief->post('/admin/handoff', ['token' => $token], $this->host(true));
+        $this->assertSame(400, $thief->get('/admin/handoff', $this->host(true))->status, 'wrong browser without flow cookie is refused');
+        $this->assertNull($site->value('SELECT used_at FROM tlb_handoff_tokens WHERE token_hash = ?', [$hash]));
+
+        // wrong owner host does not know the token
         $onAlpha = $site->client('wrong-owner');
-        $onAlpha->get('/admin?handoff=' . $token);
+        $onAlpha->post('/admin/handoff', ['token' => $token]);
+        $onAlpha->get('/admin/handoff');
         $this->assertStringContainsString('name="password"', $onAlpha->get('/admin.php?module=pages')->body, 'the other owner\'s host does not know the token');
+
+        // bound to its site
         $site->exec("INSERT INTO tlb_sites (site_id, public_id, name, slug, prefix, status, created_at) VALUES (2, '3c2b6a52-0d42-4a43-9a0e-5f5f0c1f7a11', 'Other', 'other', 'tlb2_', 'paused', NOW())");
         $site->exec('UPDATE tlb_handoff_tokens SET site_id = 2');
-        $wrongSite = $site->client('wrong-site');
-        $wrongSite->get('/admin?handoff=' . $token, $this->host(true));
-        $this->assertStringContainsString('name="password"', $wrongSite->get('/admin.php?module=pages', $this->host(true))->body, 'bound to its site');
+        $holder->post('/admin/handoff', ['token' => $token], $this->host(true));
+        $this->assertSame(400, $holder->get('/admin/handoff', $this->host(true))->status, 'bound to its site');
+
+        // expired
         $site->exec('UPDATE tlb_handoff_tokens SET site_id = 1, expires_at = ?', [gmdate('Y-m-d H:i:s', time() - 5)]);
         $site->exec('DELETE FROM tlb_sites WHERE site_id = 2');
-        $late = $site->client('late');
-        $late->get('/admin?handoff=' . $token, $this->host(true));
-        $this->assertStringContainsString('name="password"', $late->get('/admin.php?module=pages', $this->host(true))->body, 'expired');
+        $holder->post('/admin/handoff', ['token' => $token], $this->host(true));
+        $this->assertSame(400, $holder->get('/admin/handoff', $this->host(true))->status, 'expired');
         $this->assertNull($site->value('SELECT used_at FROM tlb_handoff_tokens'), 'a refused claim does not use the token up');
     }
 
@@ -226,13 +265,9 @@ final class OwnersOperatorsTest extends SiteTestCase
         $own->post('/admin.php', ['_csrf' => $csrf, 'username' => 'admin', 'password' => $site->password, 'remember' => '1']);
         $this->assertArrayHasKey('tl_remember', $own->cookies(), 'the operator stays signed in at home');
 
-        $r = $this->post($own, false, '/admin.php?module=owners&action=handoff', ['id' => self::$betaOwner, 'site' => (string) $site->value('SELECT public_id FROM tlb_sites WHERE site_id = 1')], '/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
-        $this->assertSame(303, $r->status, $r->body);
-        $this->assertSame(1, preg_match('/handoff=([a-f0-9]{64})/', $r->headers['location'], $m));
-        $this->assertNull($site->value('SELECT remember FROM tlb_handoff_tokens WHERE token_hash = ?', [hash('sha256', $m[1])]));
-
-        $browser = $site->client('operator-in-client');
-        $browser->get('/admin?handoff=' . $m[1], $this->host(true));
+        [$token, $browser, $go] = $this->runOperatorHandoff($own, 'operator-in-client');
+        $this->assertSame(303, $go->status);
+        $this->assertNull($site->value('SELECT remember FROM tlb_handoff_tokens WHERE token_hash = ?', [hash('sha256', $token)]));
         $this->assertStringContainsString('"csrf"', $browser->get('/admin.php?action=token', $this->host(true))->body, 'signed in');
         $this->assertArrayNotHasKey('tl_remember', $browser->cookies());
         $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM tlb_user_remember_tokens'));
@@ -338,10 +373,8 @@ final class OwnersOperatorsTest extends SiteTestCase
         $site->exec("INSERT INTO tl_users (username, password, name, email, admin, language) SELECT 'op2', password, 'Second operator', 'op2@alpha.example', 2, '' FROM tl_users WHERE username = 'admin'");
         $op2 = $site->client('op2');
         $op2->post('/admin.php', ['_csrf' => $op2->get('/admin.php')->csrf(), 'username' => 'op2', 'password' => $site->password]);
-        $r = $this->post($op2, false, '/admin.php?module=owners&action=handoff', ['id' => self::$betaOwner, 'site' => (string) $site->value('SELECT public_id FROM tlb_sites WHERE site_id = 1')], '/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
-        $this->assertSame(303, $r->status);
-        $browser = $site->client('op2-on-beta');
-        $browser->get(substr($r->headers['location'], strlen('http://localhost:' . $site->port)), $this->host(true));
+        [, $browser, $go] = $this->runOperatorHandoff($op2, 'op2-on-beta');
+        $this->assertSame(303, $go->status);
         $this->assertStringNotContainsString('name="password"', $browser->get('/admin.php?module=pages', $this->host(true))->body);
         $this->assertSame(1, (int) $site->value('SELECT COUNT(*) FROM tlb_users u JOIN tl_users o ON o.user_id = u.operator_user_id WHERE o.username = ?', ['op2']));
 
@@ -362,9 +395,8 @@ final class OwnersOperatorsTest extends SiteTestCase
         $site->exec("INSERT INTO tl_users (username, password, name, email, admin, language) SELECT 'op3', password, 'Third operator', 'op3@alpha.example', 2, '' FROM tl_users WHERE username = 'admin'");
         $op3 = $site->client('op3');
         $op3->post('/admin.php', ['_csrf' => $op3->get('/admin.php')->csrf(), 'username' => 'op3', 'password' => $site->password]);
-        $r = $this->post($op3, false, '/admin.php?module=owners&action=handoff', ['id' => self::$betaOwner, 'site' => (string) $site->value('SELECT public_id FROM tlb_sites WHERE site_id = 1')], '/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
-        $on = $site->client('op3-on-beta');
-        $on->get(substr($r->headers['location'], strlen('http://localhost:' . $site->port)), $this->host(true));
+        [, $on, $go3] = $this->runOperatorHandoff($op3, 'op3-on-beta');
+        $this->assertSame(303, $go3->status);
         $this->assertStringNotContainsString('name="password"', $on->get('/admin.php?module=pages', $this->host(true))->body);
         $site->exec("UPDATE tl_users SET admin = 1 WHERE username = 'op3'");
         $this->assertStringContainsString('name="password"', $on->get('/admin.php?module=pages', $this->host(true))->body, 'no longer an administrator: no longer an operator');
@@ -602,10 +634,8 @@ final class OwnersOperatorsTest extends SiteTestCase
         $site->exec("INSERT INTO tl_users (username, password, name, email, admin, language) SELECT 'op2', password, 'Second operator', 'op2@alpha.example', 2, '' FROM tl_users WHERE username = 'admin'");
         $mine = $site->client('op2-owner1');
         $mine->post('/admin.php', ['_csrf' => $mine->get('/admin.php')->csrf(), 'username' => 'op2', 'password' => $site->password]);
-        $r = $this->post($mine, false, '/admin.php?module=owners&action=handoff', ['id' => self::$betaOwner, 'site' => (string) $site->value('SELECT public_id FROM tlb_sites WHERE site_id = 1')], '/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
-        $this->assertSame(303, $r->status);
-        $inClient = $site->client('op2-client');
-        $inClient->get(substr($r->headers['location'], strlen('http://localhost:' . $site->port)), $this->host(true));
+        [, $inClient, $go] = $this->runOperatorHandoff($mine, 'op2-client');
+        $this->assertSame(303, $go->status);
         $this->assertStringNotContainsString('name="password"', $inClient->get('/admin.php?module=pages', $this->host(true))->body, 'signed in as the operator');
         $site->exec("UPDATE tl_users SET password = ? WHERE username = 'op2'", [password_hash('a-brand-new-password-1', PASSWORD_DEFAULT)]);
         $this->assertStringContainsString('name="password"', $inClient->get('/admin.php?module=pages', $this->host(true))->body, 'the operator changed their password: the session in the client ends');
@@ -615,15 +645,23 @@ final class OwnersOperatorsTest extends SiteTestCase
     {
         $site = $this->site();
         $site->exec('DELETE FROM tlb_handoff_tokens');
+        $pathOf = static fn (string $url): string => (string) parse_url($url, PHP_URL_PATH) . (($q = parse_url($url, PHP_URL_QUERY)) ? '?' . $q : '');
         $r = $this->post($site->admin(), false, '/admin.php?module=owners&action=handoff', ['id' => self::$betaOwner, 'site' => (string) $site->value('SELECT public_id FROM tlb_sites WHERE site_id = 1')], '/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
-        $path = substr($r->headers['location'], strlen('http://localhost:' . $site->port));
-        $elsewhere = $site->client('elsewhere');
-        $elsewhere->get($path, [...$this->host(true), 'X-Forwarded-For: 198.51.100.7']);
-        $this->assertStringContainsString('name="password"', $elsewhere->get('/admin.php?module=pages', $this->host(true))->body, 'another network');
-        $this->assertNull($site->value('SELECT used_at FROM tlb_handoff_tokens'));
         $home = $site->client('same-network');
-        $home->get($path, $this->host(true));
-        $this->assertStringNotContainsString('name="password"', $home->get('/admin.php?module=pages', $this->host(true))->body, 'the network that asked for it');
+        $start = $home->get($pathOf($r->headers['location']), $this->host(true));
+        $finish = $site->admin()->get($pathOf($start->headers['location']));
+        $this->assertSame(1, preg_match('/name="token"\s+value="([a-f0-9]{64})"/', $finish->body, $m));
+        $token = $m[1];
+
+        // claimed from another network (even with the flow cookie): refused and not consumed
+        $home->post('/admin/handoff', ['token' => $token], [...$this->host(true), 'X-Forwarded-For: 198.51.100.7']);
+        $this->assertSame(400, $home->get('/admin/handoff', [...$this->host(true), 'X-Forwarded-For: 198.51.100.7'])->status, 'another network');
+        $this->assertNull($site->value('SELECT used_at FROM tlb_handoff_tokens'));
+
+        // claimed from the same browser and network: succeeds
+        $home->post('/admin/handoff', ['token' => $token], $this->host(true));
+        $this->assertSame(303, $home->get('/admin/handoff', $this->host(true))->status, 'the browser and network that asked for it');
+        $this->assertStringNotContainsString('name="password"', $home->get('/admin.php?module=pages', $this->host(true))->body);
     }
 
 }

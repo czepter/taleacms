@@ -51,7 +51,7 @@ trait AuthRemember
             return null;
         }
         $this->session->regenerate();
-        $this->startSignIn((int) $user['user_id'], (string) $user['password']);
+        $this->startSignIn((int) $user['user_id'], (string) $user['password'], false, 'remember');
         $this->db->update('users', ['last_login_at' => date('Y-m-d H:i:s')], ['user_id' => $user['user_id']]);
 
         return $user;
@@ -91,6 +91,19 @@ trait AuthRemember
         $token = $this->rememberedToken($this->id()); // nobody signed in (0) has no row
 
         return $token === null ? null : gmdate('Y-m-d H:i:s', (int) strtotime($token['expires_at'])) . ' ' . $token['fingerprint'];
+    }
+
+    /**
+     * A "stay signed in" grant for a centralized sign-in on another site, without storing a token or setting a cookie on
+     * the primary website itself: the target site issues its own remember token and cookie on claim.
+     *
+     * @param array<string, mixed> $user row of {users}
+     */
+    private function makeRememberGrant(array $user): string
+    {
+        $fingerprint = self::passwordHash((string) $user['password'], (int) ($user['session_epoch'] ?? 0));
+
+        return gmdate('Y-m-d H:i:s', time() + self::REMEMBER_DAYS * 86400) . ' ' . $fingerprint;
     }
 
     /**

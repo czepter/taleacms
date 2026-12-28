@@ -363,6 +363,12 @@ trait SiteTools
         if ($domain === null) {
             throw new \InvalidArgumentException('This site has no such host name. list_owner_sites shows them.');
         }
+        if ((int) $site['site_id'] === 1 && !empty($domain['is_primary'])) {
+            $next = (string) ($db->value("SELECT host FROM {site_domains} WHERE site_id = 1 AND kind = 'domain' AND domain_id <> ? ORDER BY domain_id LIMIT 1", [(int) $domain['domain_id']]) ?? '');
+            if (($n = \Talea\Core\SiteUrl::passkeyFallbacksForHost($db, (string) $domain['host'], $next)) > 0) {
+                throw new \DomainException('This is the primary sign-in host name for all websites, and ' . $n . ' account(s) have passkeys for it that would stop working. A person removes it in Settings → Address and visibility and confirms it there.');
+            }
+        }
         $error = Sites::removeDomain($db, (int) $site['site_id'], (int) $domain['domain_id'], Sites::requestHost($this->app->request));
         if ($error !== null) {
             throw new \DomainException($error);
@@ -377,6 +383,12 @@ trait SiteTools
         $db = $this->app->db();
         $domain = (array) $db->one('SELECT * FROM {site_domains} WHERE site_id = ? AND host = ?', [(int) $site['site_id'], $host]);
         if (($a['primary'] ?? false) === true) {
+            if ((int) $site['site_id'] === 1 && empty($domain['is_primary'])) {
+                $currentPrimary = Sites::primaryLoginHost($db);
+                if ($currentPrimary !== null && ($n = \Talea\Core\SiteUrl::passkeyFallbacksForHost($db, $currentPrimary, $host)) > 0) {
+                    throw new \DomainException('Changing the primary host name of site 1 affects central sign-in for all websites, and ' . $n . ' account(s) have passkeys for ' . $currentPrimary . ' that would stop working. A person changes it in Settings → Address and visibility and confirms it there.');
+                }
+            }
             Sites::makePrimary($db, (int) $site['site_id'], (int) $domain['domain_id']);
         }
         if (isset($a['redirect_to_primary'])) {

@@ -175,6 +175,9 @@ final class RestoreGuard
             }
         }
         foreach ($snapshot['tables'] as [$site]) {
+            if ($site->tableExists('handoff_tokens') && $site->prefix === $site->ownerPrefix) {
+                $site->run('DELETE FROM {handoff_tokens}'); // pending handoff tokens from a backup file never survive a restore
+            }
             foreach (self::ORPHANS as $child => [$column, $parent, $key]) {
                 if ($site->tableExists($child) && $site->tableExists($parent)) {
                     $site->run('DELETE FROM {' . $child . '} WHERE ' . $column . ' NOT IN (SELECT ' . $key . ' FROM {' . $parent . '})');

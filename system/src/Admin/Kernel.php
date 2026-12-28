@@ -16,13 +16,13 @@ use Talea\Core\Extensions;
 final class Kernel
 {
     /** Actions that belong to no module: /admin/account, /admin/oauth … (no module ident may take these names). */
-    public const array OWN_ACTIONS = ['account', 'oauth', 'token', 'logout', 'password', 'hide_first_steps', 'skip_first_step', 'waiting', 'site_counts'];
+    public const array OWN_ACTIONS = ['account', 'oauth', 'token', 'logout', 'password', 'hide_first_steps', 'skip_first_step', 'waiting', 'site_counts', 'handoff', 'local', 'proof', 'passkey_setup'];
 
     /**
      * The editors' ongoing requests (unsaved state, assistant, build draft, the SEO tab's live check): they do not change the site, so they neither clear the
      * page cache (it would be cold all the time during work) nor publish files waiting for approval (Core\MediaStaging).
      */
-    public const array DRAFT_ACTIONS = ['draft', 'assistant', 'build_save', 'preview', 'build_ai_text', 'build_ask', 'seo_check', 'proof'];
+    public const array DRAFT_ACTIONS = ['draft', 'assistant', 'build_save', 'preview', 'build_ai_text', 'build_ask', 'seo_check', 'proof', 'handoff', 'passkey_setup'];
 
     /** Session key caching that no migrations are pending for the current prefix, version and migrations directory mtime. */
     public const string MIGRATIONS_CLEAN_SESSION_KEY = '_migrations_clean';
@@ -336,50 +336,91 @@ final class Kernel
         \Talea\Core\Language::setAdminRegister((string) ($app->auth()->user()['register'] ?? ''));
         \Talea\Core\Language::setSiteRegister($app->settings()->get('german_register'));
         \Talea\Core\Language::set(\Talea\Core\Language::adminCode($app->auth()->user(), $app->settings()), 'admin-');
+        $action = $request->get('action');
         if (\Talea\Core\Files::bodyTooLarge($request)) {
             return $this->page('Invalid request', $app->view->render('admin/error', ['app' => $app,
                 'text' => t('The upload is larger than the server allows (at most %s), so nothing arrived. Upload a smaller file or raise post_max_size on the server.', \Talea\Core\Files::size(\Talea\Core\Files::iniBytes((string) ini_get('post_max_size')))),
             ]), 413);
         }
-        if ($request->isPost() && !$app->session->csrfValid($request)) {
+        // cross-site POST /admin/handoff (and initial token-only POST to /admin/passkey_setup or /admin/proof) carries only
+        // a one-time handoff token in the POST body (never URLs) and sets a short-lived SameSite=Lax claim cookie without
+        // mutating state; subsequent same-origin GET/POST steps remain fully CSRF-protected and browser-bound via flow_hash
+        $isHandoffPost = $request->isPost() && $request->get('module') === '' && (
+            $action === 'handoff'
+            || (in_array($action, ['passkey_setup', 'proof'], true) && $request->post('token') !== '' && $request->post('step') === '')
+        );
+        if ($request->isPost() && !$isHandoffPost && !$app->session->csrfValid($request)) {
             return $this->page('Invalid request', $app->view->render('admin/error', ['app' => $app,
                 'text' => 'Nothing was saved. Go back and copy what you wrote before you reload the page. Then send it again.',
             ]), 400)->withHeader('X-Talea-Refused', 'form-token'); // nothing was done: a script may send it again with a new token
         }
 
         // every change in the admin invalidates the site page cache, except the editors' ongoing requests (DRAFT_ACTIONS)
-        if ($request->isPost() && !in_array($request->get('action'), self::DRAFT_ACTIONS, true)) {
+        if ($request->isPost() && !in_array($action, self::DRAFT_ACTIONS, true)) {
             \Talea\Front\Cache::clear();
             $this->changes = true;
         }
-        $action = $request->get('action'); $app->auth()->ageRefusal($request); // a refused proof is shown by the next page only
+        $app->auth()->ageRefusal($request); // a refused proof is shown by the next page only
         // site URL: older installs do not have it yet - it is written from the URL the signed-in administrator works on
         if ($app->settings()->get('site_url') === '' && $app->auth()->isAdmin()) {
             $app->settings()->set('site_url', $request->origin());
         }
         $request->setOrigin($app->settings()->get('site_url'));
         $app->applyTimezone();
-        if ($app->site !== null && $request->get('handoff') !== '' && !$request->isPost()) {
-            // multisite: an administrator sent over from another site of the owner (Modules\Sites::actionHandoff). The token is used up
-            // here and the address is left at once, so it is not kept in the browser's history; a failure ends at the sign-in page.
-            $user = \Talea\Core\Sites::claimHandoff($app->db(), $request->get('handoff'), (int) $app->site['site_id'], \Talea\Core\Antispam::visitorKey($request, $app->settings()));
-            if ($user !== null) {
-                $app->auth()->signInFromHandoff($user, \Talea\Core\Sites::handoffRemember($app->db(), $request->get('handoff')));
-            }
-
-            $to = $user !== null ? \Talea\Core\Sites::landing($request->get('to')) : null;
-
-            return Response::redirect($app->url('admin.php' . ($to !== null ? '?' . $to : '')));
+        $central = new CentralAuth($this);
+        if ($action === 'handoff' && $request->get('module') === '') {
+            return $central->handleHandoff();
+        }
+        // primary website: remote passkey proof and primary passkey registration initiated from a non-primary site (browser-bound POST handoff, no primary login required)
+        if ($action === 'proof' && $request->get('module') === '' && (!$request->isPost() || $request->post('central_proof') === '1' || ($request->post('token') !== '' && $request->post('step') === ''))) {
+            return $central->handlePrimaryProof();
+        }
+        if ($action === 'passkey_setup' && $request->get('module') === '') {
+            return $central->handlePrimaryPasskeySetup();
         }
         // a password link opened in a browser that is signed in: the page ends that sign-in when the link is for another account
         $passwordLink = $action === 'password' && ($request->isPost() ? $request->post('token') : $request->get('token')) !== '';
+        // centralized sign-in request arriving on the primary website (target + flow)
+        $centralTarget = $action === '' && $request->get('module') === '' ? $central->centralTarget() : null;
+        if ($centralTarget === 'invalid') {
+            return $central->invalidRequest();
+        }
         if ($app->auth()->user() === null || $passwordLink) {
-            return $action === 'password' ? (new PasswordReset($app))->handle() : $this->login()->withHeader('X-Talea-Refused', 'signed-out');
+            if ($action === 'password') {
+                return (new PasswordReset($app))->handle();
+            }
+            if (\Talea\Core\Sites::enabled() && $app->site !== null && !\Talea\Core\Sites::isPrimaryLoginHost($app)) {
+                $local = $action === 'local' || $request->get('local') === '1' || $request->post('local_login') === '1';
+                if ($local) {
+                    return $this->login(local: true)->withHeader('X-Talea-Refused', 'signed-out');
+                }
+                if ($request->get('signed_out') === '1' && !$request->isPost()) {
+                    return $central->signedOutPage()->withHeader('X-Talea-Refused', 'signed-out');
+                }
+                $dest = strtolower((string) ($request->serverValues()['HTTP_SEC_FETCH_DEST'] ?? ''));
+                $accept = strtolower((string) ($request->serverValues()['HTTP_ACCEPT'] ?? ''));
+                $isBackground = $action === 'token' || $request->isPost()
+                    || ($dest !== '' && !in_array($dest, ['document', 'iframe', 'frame'], true))
+                    || (str_contains($accept, 'application/json') && !str_contains($accept, 'text/html'));
+                if ($isBackground) {
+                    return Response::json(['error' => t('The sign-in has expired, please start again.')], 401)->withHeader('X-Talea-Refused', 'signed-out');
+                }
+
+                return $central->redirectToPrimary();
+            }
+
+            return $this->login(centralTarget: is_array($centralTarget) ? $centralTarget : null)->withHeader('X-Talea-Refused', 'signed-out');
+        }
+        if (is_array($centralTarget)) {
+            return $central->handleSignedInConfirm($centralTarget);
         }
         if ($action === 'logout' && $request->isPost()) {
             $app->auth()->logout();
+            $redirect = \Talea\Core\Sites::enabled() && $app->site !== null && !\Talea\Core\Sites::isPrimaryLoginHost($app)
+                ? 'admin.php?signed_out=1'
+                : 'admin.php';
 
-            return Response::redirect($app->url('admin.php'));
+            return Response::redirect($app->url($redirect));
         }
         // a running Talea import owns the site: until it is done the administration shows only its progress (Core\SiteImport::work)
         if (($import = \Talea\Core\SiteImport::running()) !== null && !($request->get('module') === 'transfer' && $action === 'talea')) {
@@ -812,23 +853,39 @@ final class Kernel
         return $this->app->url(is_array($this->app->session->get('pending_oauth')) ? 'admin.php?action=oauth' : 'admin.php');
     }
 
-    private function login(): Response
+    /**
+     * @param bool $local true when explicitly signing in locally on a non-primary site (/admin/local emergency or legacy passkey)
+     * @param array{site_id: int, public_id: string, name: string, prefix: string, host: string, origin: string, flow: string, to: ?string, local_url: string}|null $centralTarget
+     */
+    private function login(bool $local = false, ?array $centralTarget = null): Response
     {
         $app = $this->app;
         $error = null;
+        $forSiteId = $centralTarget['site_id'] ?? null;
+        $central = new CentralAuth($this);
         // the sign-in limits count the visitor's address behind the configured proxy, an IPv6 address by its /64 (3.3.3, N54)
         $address = \Talea\Core\Antispam::visitorKey($app->request, $app->settings());
+        // passkey origin/rpId: on the primary website in multisite, bind to the confirmed primary host; elsewhere site_url / origin
+        $primaryHost = \Talea\Core\Sites::enabled() ? \Talea\Core\Sites::primaryLoginHost($app->db()) : null;
+        $passkeyUrl = $primaryHost !== null && \Talea\Core\Sites::isPrimaryLoginHost($app)
+            ? \Talea\Core\Sites::confirmedOrigin($app->db(), 1, $primaryHost)
+            : ($app->settings()->get('site_url') ?: $app->request->origin());
         // a passkey (fingerprint, Face ID) on the first step or as the second: the script image/passkeys.js asks for a challenge and sends the device signature
         if ($app->request->isPost() && in_array($app->request->post('step'), ['passkey_options', 'key'], true)) {
-            $url = $app->settings()->get('site_url') ?: $app->request->origin();
             if ($app->request->post('step') === 'passkey_options') {
-                $options = $app->auth()->keyChallenge($url);
+                $options = $app->auth()->keyChallenge($passkeyUrl);
 
                 return Response::json($options ?? ['error' => t('The sign-in has expired, please start again.')], $options === null ? 400 : 200);
             }
-            $error = $app->auth()->verifyKey((array) json_decode((string) ($_POST['answer'] ?? ''), true), $url, $address, $app->request->postBool('remember'));
+            $error = $app->auth()->verifyKey((array) json_decode((string) ($_POST['answer'] ?? ''), true), $passkeyUrl, $address, $app->request->postBool('remember'), $forSiteId);
             if ($error === null) {
+                if ($centralTarget !== null && ($authResult = $app->auth()->takeCentralAuth()) !== null) {
+                    return $central->completeCentralPasskeyJson($centralTarget, $authResult);
+                }
                 ChangeLog::write($app, 'signed_in', 'login', 'passkey');
+                if ($local && $primaryHost !== null && \Talea\Core\Passkey::rpId($passkeyUrl) !== $primaryHost) {
+                    $app->session->flash('info', t('You signed in with a passkey registered only for this website. Register a passkey on the primary website (%s) in My account so it works for all websites.', $primaryHost));
+                }
             }
 
             return Response::json($error === null ? ['ok' => true, 'redirect' => $this->resolveAfterSignIn()] : ['error' => $error], $error === null ? 200 : 401);
@@ -836,9 +893,12 @@ final class Kernel
         if ($app->request->isPost()) {
             $secondStep = $app->request->post('code') !== '' || $app->request->post('step') === 'code';
             $error = $secondStep
-                ? $app->auth()->verifyCode($app->request->post('code'), $address)
+                ? $app->auth()->verifyCode($app->request->post('code'), $address, $forSiteId)
                 // the password as typed, not trimmed – as every place that sets one reads it (3.3.3, N61)
-                : $app->auth()->login($app->request->post('username'), is_string($_POST['password'] ?? null) ? $_POST['password'] : '', $address, $app->request->postBool('remember'));
+                : $app->auth()->login($app->request->post('username'), is_string($_POST['password'] ?? null) ? $_POST['password'] : '', $address, $app->request->postBool('remember'), $forSiteId);
+            if ($error === null && $centralTarget !== null && ($authResult = $app->auth()->takeCentralAuth()) !== null) {
+                return $central->completeCentralLogin($centralTarget, $authResult);
+            }
             if ($error === null && $app->auth()->user() !== null) {
                 // the escape (TALEA_PASSKEY_ONLY_OFF) let an account with two-factor sign-in in with the password alone: the log says so
                 ChangeLog::write($app, 'signed_in', 'login', $secondStep ? 'two-step' : (\Talea\Core\Auth::passkeyOnlyOff() && $app->auth()->hasTwoStep((array) $app->auth()->user()) ? 'TALEA_PASSKEY_ONLY_OFF' : ''));
@@ -853,28 +913,56 @@ final class Kernel
             }
         }
 
-        return Response::html($app->view->render('admin/login', [
+        $rpId = \Talea\Core\Passkey::rpId($passkeyUrl);
+        $hasKeys = $app->auth()->isAwaitingCode()
+            ? $app->auth()->isAwaitingKey($rpId)
+            : ($rpId !== '' && \Talea\Core\Sites::enabled()
+                ? (int) $app->db()->value("SELECT COUNT(*) FROM {user_passkeys} WHERE rp_id = ? OR rp_id = ''", [$rpId]) > 0
+                : (int) $app->db()->value('SELECT COUNT(*) FROM {user_passkeys}') > 0);
+        $legacyTargetKey = $app->auth()->isAwaitingCode()
+            && $centralTarget !== null
+            && !$hasKeys
+            && $app->auth()->awaitingKeysForHost($centralTarget['host']);
+
+        $response = Response::html($app->view->render('admin/login', [
             'app' => $app,
             'error' => $error,
             'login' => $app->request->post('username'),
             'remember' => $app->request->postBool('remember'),
             'code' => $app->auth()->isAwaitingCode(),
             'appCode' => !$app->auth()->isAwaitingCode() || $app->auth()->awaitingApp(),
-            // the passkey button: after the password when the account has keys, on the first step when any account has one
-            'keys' => $app->auth()->isAwaitingCode() ? $app->auth()->isAwaitingKey() : (int) $app->db()->value('SELECT COUNT(*) FROM {user_passkeys}') > 0,
+            // the passkey button: after the password when the account has keys for this host, on the first step when any matching key exists
+            'keys' => $hasKeys,
+            'legacyTargetKey' => $legacyTargetKey,
+            'local' => $local,
+            'primaryHost' => $primaryHost,
+            'centralTarget' => $centralTarget,
         ]), $error === null ? 200 : 401);
+
+        return $centralTarget !== null
+            ? $response->withHeader('X-Talea-Form-Action', $centralTarget['origin'])->withHeader('Referrer-Policy', 'no-referrer')
+            : $response;
     }
 
     /**
-     * "Confirm with your passkey" (image/passkeys.js, button[data-passkey-confirm]): a signed-in person proves it is them with a passkey
-     * instead of typing the password; the proof counts for ten minutes (Auth::requireFresh). step=options asks for a challenge,
-     * step=verify sends the device's signature. Answers JSON.
+     * "Confirm with your passkey" (image/passkeys.js, button[data-passkey-confirm] / [data-passkey-confirm-remote]):
+     * local WebAuthn verification (step=options|verify) or remote primary-website proof (step=remote_start|remote_status).
      */
     private function proof(): Response
     {
         $app = $this->app;
-        $url = $app->settings()->get('site_url') ?: $app->request->origin();
-        if ($app->request->post('step') === 'options') {
+        $step = $app->request->post('step');
+        if ($step === 'remote_start') {
+            return (new CentralAuth($this))->startRemoteProof();
+        }
+        if ($step === 'remote_status') {
+            return Response::json(['fresh' => $app->auth()->ownFreshSeconds() > 0]);
+        }
+        $primaryHost = \Talea\Core\Sites::enabled() ? \Talea\Core\Sites::primaryLoginHost($app->db()) : null;
+        $url = $primaryHost !== null && \Talea\Core\Sites::isPrimaryLoginHost($app)
+            ? \Talea\Core\Sites::confirmedOrigin($app->db(), 1, $primaryHost)
+            : ($app->settings()->get('site_url') ?: $app->request->origin());
+        if ($step === 'options') {
             $options = $app->auth()->proofChallenge($url);
 
             return Response::json($options ?? ['error' => t('This account has no passkey for this site.')], $options === null ? 400 : 200);

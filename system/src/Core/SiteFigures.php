@@ -21,10 +21,15 @@ final class SiteFigures
         $sites = [];
         $totals = array_fill_keys(self::PERIODS, ['visits' => 0, 'views' => 0, 'enquiries' => 0, 'bookings' => 0, 'signups' => 0]);
         $allowed = Sites::limitedTo($db, $user); // roles per site (queried once)
+        $rows = [];
         foreach (Sites::overview($db, false) as $s) {
             if (!$s['ready'] || $s['status'] === 'trashed' || ($allowed !== null && !in_array((int) $s['site_id'], $allowed, true))) {
                 continue;
             }
+            $rows[] = $s;
+        }
+        $effective = Sites::effectiveStatuses($db, $rows);
+        foreach ($rows as $s) {
             $siteDb = $db->forSite((string) $s['prefix']);
             $periods = self::periods($siteDb, self::PERIODS);
             foreach (self::PERIODS as $days) {
@@ -32,7 +37,7 @@ final class SiteFigures
                     $totals[$days][$key] = $sum + (int) $periods[$days][$key];
                 }
             }
-            $sites[] = ['site_id' => (int) $s['site_id'], 'public_id' => (string) $s['public_id'], 'name' => $s['name'] !== '' ? (string) $s['name'] : (string) $s['slug'], 'status' => (string) $s['status'], 'periods' => $periods];
+            $sites[] = ['site_id' => (int) $s['site_id'], 'public_id' => (string) $s['public_id'], 'name' => $s['name'] !== '' ? (string) $s['name'] : (string) $s['slug'], 'status' => $effective[(int) $s['site_id']] ?? (string) $s['status'], 'periods' => $periods];
         }
         foreach ($totals as $days => $t) {
             $totals[$days]['conversion'] = self::rate($t['enquiries'] + $t['signups'], $t['visits']);
