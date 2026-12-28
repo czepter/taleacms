@@ -105,7 +105,7 @@ final class AuthenticationTest extends TestCase
             array_map(fn (string $file): bool => str_contains((string) file_get_contents(TALEA_SYSTEM . '/src/' . $file . '.php'), 'Antispam::visitorKey(') && !str_contains((string) file_get_contents(TALEA_SYSTEM . '/src/' . $file . '.php'), "hash('sha256', 'talea|' . \$this->app->request->ip())"),
                 ['Admin/Kernel', 'Admin/PasswordReset', 'Mcp/Server', 'Core/PageLock'])], '3.3.3 (N54): the sign-in, reset, MCP and page-password limits count the visitor behind Cloudflare, an IPv6 address by its /64');
         $this->assertSame([true, true], [
-            (bool) preg_match('/if \(\$token === null\) \{\s+if \(!\$limited\) \{\s+\$db->insert/', (string) file_get_contents(TALEA_SYSTEM . '/src/Mcp/Server.php')),
+            (bool) preg_match('/if \(\$token === null\) \{[^{}]*\$limited = \(int\) \$db->value\([^\n]+;\s+if \(!\$limited\) \{\s+\$db->insert\(/s', (string) file_get_contents(TALEA_SYSTEM . '/src/Mcp/Server.php')),
             str_contains((string) file_get_contents(TALEA_SYSTEM . '/src/Mcp/Server.php'), 'it never refuses a request')], '3.3.3 (N62): the MCP wrong-token count only caps the rows it writes – it never refuses a request');
         $pageLockSource = (string) file_get_contents(TALEA_SYSTEM . '/src/Core/PageLock.php');
         $reserve = strpos($pageLockSource, "\$tries = Antispam::tally(\$pageKey, 'page-lock-all', self::WINDOW);");

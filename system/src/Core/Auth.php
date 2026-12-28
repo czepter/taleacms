@@ -91,7 +91,7 @@ final class Auth
     {
         // Slowing down password guessing: at most 10 attempts from one address per 15 minutes
         $attempts = (int) $this->db->value(
-            "SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE",
+            "SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND target = 0 AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE",
             [Antispam::hash($address)],
         );
         if ($attempts >= 10) {
@@ -371,7 +371,7 @@ final class Auth
         if (!$this->isAwaitingCode()) {
             return t('The sign-in has expired, please start again.');
         }
-        $attempts = (int) $this->db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [Antispam::hash($ip)]);
+        $attempts = (int) $this->db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND target = 0 AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [Antispam::hash($ip)]);
         if ($attempts >= 10) {
             return t('Too many attempts. Try again in 15 minutes.');
         }
@@ -480,7 +480,7 @@ final class Auth
      */
     public function verifyKey(array $response, string $siteUrl, string $ip, bool $remember = false): ?string
     {
-        $attempts = (int) $this->db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [Antispam::hash($ip)]);
+        $attempts = (int) $this->db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND target = 0 AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [Antispam::hash($ip)]);
         if ($attempts >= 10) {
             return t('Too many attempts. Try again in 15 minutes.');
         }

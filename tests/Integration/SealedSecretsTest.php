@@ -131,6 +131,47 @@ final class SealedSecretsTest extends DatabaseTestCase
         $this->assertStringStartsWith(Vault::PREFIX, $this->raw('backup_password'));
     }
 
+    public function testSteadyStateSealStoredSkipsLockAndRunsOneQuery(): void
+    {
+        putenv('TALEA_SECRET_KEY=' . self::SECRET);
+        $this->settings()->set('smtp_password', 'already-sealed');
+        $seed = 'JBSWY3DPEHPK3PXP';
+        $userId = $this->db()->insert('users', [
+            'username' => 'seed-user',
+            'password' => 'x',
+            'totp_secret' => Vault::sealValue($this->settings(), $seed),
+            'admin' => 0,
+            'blocked' => 0,
+        ]);
+
+        // Hold the lock from another connection to prove the fast path never tries to acquire it
+        $other = \Talea\Core\Db::fromConfig($this->dbConfig());
+        $this->assertTrue($other->lock('vault-seal-' . $this->db()->prefix, 0));
+        try {
+            $freshDb = \Talea\Core\Db::fromConfig($this->dbConfig());
+            $freshSettings = new Settings($freshDb);
+            $freshSettings->get('site_url'); // warm Settings cache as Admin\Kernel::respond() does
+            $freshDb->queryCount = 0;
+
+            $started = microtime(true);
+            $this->assertSame(0, Vault::sealStored($freshDb, $freshSettings, 1), 'steady state returns 0 without waiting on lock');
+            $this->assertLessThan(0.5, microtime(true) - $started, 'must not block on the lock when nothing is plain');
+            $this->assertSame(1, $freshDb->queryCount, 'steady state runs only the lightweight users pre-check');
+            $this->assertNull((new \ReflectionProperty(\Talea\Core\Db::class, 'lockScope'))->getValue($freshDb), 'Db::lock() was never invoked');
+
+            // Writing a plain totp_secret makes the pre-check detect it and acquire the lock
+            $this->db()->update('users', ['totp_secret' => $seed], ['user_id' => $userId]);
+            $started = microtime(true);
+            $this->assertSame(0, Vault::sealStored($freshDb, $freshSettings, 1), 'plain totp_secret enters the locked path and waits');
+            $this->assertGreaterThanOrEqual(0.9, microtime(true) - $started, 'did wait for the lock when a plain seed exists');
+        } finally {
+            $other->unlock('vault-seal-' . $this->db()->prefix);
+        }
+
+        $this->assertSame(1, Vault::sealStored($this->db(), null, 1), 'once unlocked, the plain totp_secret is sealed');
+        $this->assertStringStartsWith(Vault::PREFIX, (string) $this->db()->value('SELECT totp_secret FROM {users} WHERE user_id = ?', [$userId]));
+    }
+
     public function testTheWrongKeyReadsEmptyAndIsFlagged(): void
     {
         putenv('TALEA_SECRET_KEY=' . self::SECRET);

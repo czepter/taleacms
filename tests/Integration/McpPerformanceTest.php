@@ -379,4 +379,130 @@ final class McpPerformanceTest extends DatabaseTestCase
             $this->assertSame($serviceIds[$idx], $converted['children'][$idx * 2 + 1]['content']['service']);
         }
     }
+
+    public function testValidMcpTokenSkipsIpChecksWhileInvalidTokensStillCapAtTwenty(): void
+    {
+        [$app, $server, , $userId] = $this->bootServer();
+        $db = $app->db();
+        $rawToken = 'talea_' . bin2hex(random_bytes(24));
+        $db->insert('api_tokens', [
+            'user_id' => $userId,
+            'name' => 'Perf token',
+            'token_hash' => hash('sha256', $rawToken),
+            'access' => 'full',
+            'tool_set' => 'all',
+            'kind' => 'personal',
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $userMethod = new \ReflectionMethod(Server::class, 'user');
+        $previousHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? null;
+        try {
+            // Valid token: 1 query (token + user join), 0 {ip_checks} queries
+            $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $rawToken;
+            $db->queryCount = 0;
+            $authenticated = $userMethod->invoke($server);
+            $this->assertIsArray($authenticated);
+            $this->assertSame($userId, (int) $authenticated['user_id']);
+            $this->assertSame(1, $db->queryCount, 'valid MCP token must not query {ip_checks}');
+            $this->assertSame(0, (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp'"));
+
+            // Invalid tokens: recorded up to the 20-row cap per 15 minutes
+            $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer talea_' . str_repeat('a', 48);
+            for ($i = 0; $i < 25; $i++) {
+                $this->assertNull($userMethod->invoke($server));
+            }
+            $this->assertSame(20, (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp' AND target = 0"), 'invalid MCP tokens cap {ip_checks} writes at 20');
+
+            // After hitting the cap, another invalid attempt runs token lookup + ip_checks count only (no insert)
+            $db->queryCount = 0;
+            $this->assertNull($userMethod->invoke($server));
+            $this->assertSame(2, $db->queryCount, 'capped invalid token skips {ip_checks} insert');
+
+            // A valid token from the same IP still succeeds in 1 query (never refused, 0 {ip_checks} queries)
+            $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $rawToken;
+            $db->queryCount = 0;
+            $afterCap = $userMethod->invoke($server);
+            $this->assertIsArray($afterCap);
+            $this->assertSame($userId, (int) $afterCap['user_id']);
+            $this->assertSame(1, $db->queryCount, 'valid MCP token still skips {ip_checks} after invalid attempts');
+        } finally {
+            if ($previousHeader === null) {
+                unset($_SERVER['HTTP_AUTHORIZATION']);
+            } else {
+                $_SERVER['HTTP_AUTHORIZATION'] = $previousHeader;
+            }
+        }
+    }
+
+    public function testRejectedRealMcpTokensStillRecordIpChecks(): void
+    {
+        [$app, $server, , $userId] = $this->bootServer();
+        $db = $app->db();
+        $now = date('Y-m-d H:i:s');
+
+        $blockedUserId = $db->insert('users', [
+            'username' => 'mcp_blocked_' . bin2hex(random_bytes(4)),
+            'email' => 'mcp-blocked-' . bin2hex(random_bytes(4)) . '@example.test',
+            'password' => password_hash('secret', PASSWORD_DEFAULT),
+            'admin' => 2,
+            'name' => 'Blocked MCP User',
+            'blocked' => true,
+        ]);
+
+        $expiredToken = 'talea_oa_' . bin2hex(random_bytes(24));
+        $db->insert('api_tokens', [
+            'user_id' => $userId,
+            'name' => 'Expired OAuth token',
+            'token_hash' => hash('sha256', $expiredToken),
+            'access' => 'full',
+            'tool_set' => 'all',
+            'kind' => 'access',
+            'expires_at' => date('Y-m-d H:i:s', time() - 3600),
+            'created_at' => $now,
+        ]);
+
+        // Use a bearer-shaped token so the lookup reaches CONNECTION_SQL and exercises t.kind <> 'refresh'
+        $refreshToken = 'talea_oa_' . bin2hex(random_bytes(24));
+        $db->insert('api_tokens', [
+            'user_id' => $userId,
+            'name' => 'Refresh token',
+            'token_hash' => hash('sha256', $refreshToken),
+            'access' => 'full',
+            'tool_set' => 'all',
+            'kind' => 'refresh',
+            'expires_at' => date('Y-m-d H:i:s', time() + 3600),
+            'created_at' => $now,
+        ]);
+
+        $blockedToken = 'talea_' . bin2hex(random_bytes(24));
+        $db->insert('api_tokens', [
+            'user_id' => $blockedUserId,
+            'name' => 'Blocked user token',
+            'token_hash' => hash('sha256', $blockedToken),
+            'access' => 'full',
+            'tool_set' => 'all',
+            'kind' => 'personal',
+            'created_at' => $now,
+        ]);
+
+        $userMethod = new \ReflectionMethod(Server::class, 'user');
+        $previousHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? null;
+        try {
+            $this->assertSame(0, (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp' AND target = 0"));
+
+            foreach ([$expiredToken => 'expired token', $refreshToken => 'refresh token', $blockedToken => 'blocked user token'] as $raw => $label) {
+                $before = (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp' AND target = 0");
+                $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $raw;
+                $this->assertNull($userMethod->invoke($server), $label . ' must be rejected');
+                $this->assertSame($before + 1, (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp' AND target = 0"), $label . ' must still be recorded in {ip_checks}');
+            }
+        } finally {
+            if ($previousHeader === null) {
+                unset($_SERVER['HTTP_AUTHORIZATION']);
+            } else {
+                $_SERVER['HTTP_AUTHORIZATION'] = $previousHeader;
+            }
+        }
+    }
 }

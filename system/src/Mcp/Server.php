@@ -612,20 +612,20 @@ final class Server
     {
         $header = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
         $db = $this->app->db();
-        // the visitor's address behind the configured proxy, an IPv6 address by its /64 (3.3.3, N54)
-        $ip = \Talea\Core\Antispam::hash(\Talea\Core\Antispam::visitorKey($this->app->request, $this->app->settings()));
         // a personal token from "My account" (talea_…) or the access token of an application connected via OAuth
         // (talea_oa_…, valid for an hour)
         if (!preg_match('/^Bearer\s+(talea_(?:oa_)?[a-f0-9]{48})$/', $header, $m)) {
             return null;
         }
-        // Wrong tokens are recorded per address, but only up to 20 rows per 15 minutes: the cap keeps a flood from filling the
-        // table, it never refuses a request (3.3.3, N62). A request is not refused on purpose: a valid token must always work,
-        // so nobody can lock out the site's Claude connections by sending wrong tokens from a shared address (a proxy in
-        // front of Docker, Claude's own servers – N5), and guessing a 192-bit token gains nothing from more tries anyway.
-        $limited = (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp' AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [$ip]) >= 20;
         $token = $db->one(self::CONNECTION_SQL . ' AND t.token_hash = ?', [date('Y-m-d H:i:s'), hash('sha256', $m[1])]);
         if ($token === null) {
+            // the visitor's address behind the configured proxy, an IPv6 address by its /64 (3.3.3, N54)
+            $ip = \Talea\Core\Antispam::hash(\Talea\Core\Antispam::visitorKey($this->app->request, $this->app->settings()));
+            // Wrong tokens are recorded per address, but only up to 20 rows per 15 minutes: the cap keeps a flood from filling the
+            // table, it never refuses a request (3.3.3, N62). A request is not refused on purpose: a valid token must always work,
+            // so nobody can lock out the site's Claude connections by sending wrong tokens from a shared address (a proxy in
+            // front of Docker, Claude's own servers – N5), and guessing a 192-bit token gains nothing from more tries anyway.
+            $limited = (int) $db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'mcp' AND target = 0 AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [$ip]) >= 20;
             if (!$limited) {
                 $db->insert('ip_checks', ['ip' => $ip, 'type' => 'mcp', 'checked_at' => date('Y-m-d H:i:s')]);
             }
