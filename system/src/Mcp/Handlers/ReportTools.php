@@ -38,20 +38,23 @@ trait ReportTools
         }
         $stored = ReportArchive::get($this->app->db(), $month) ?? throw new \InvalidArgumentException('No report is stored for ' . $month . ' – list_monthly_reports lists the stored months.');
         $report = $stored['data'];
-        $auth = $this->app->auth();
-        $effective = \Talea\Core\ClaudeConnection::effectiveSiteIds($this->app->db(), $auth->user(), $auth->connectionAllowedSites());
-        if ($effective !== null && isset($report['sites']) && is_array($report['sites'])) {
-            $allowed = array_flip($effective);
-            $allowedNames = [];
-            foreach (\Talea\Core\Sites::overview($this->app->db(), false) as $site) {
-                if (isset($allowed[(int) $site['site_id']])) {
-                    $allowedNames[(string) $site['name']] = true;
-                }
+        if (isset($report['sites']) && is_array($report['sites'])) {
+            $auth = $this->app->auth();
+            $effective = \Talea\Core\ClaudeConnection::effectiveSiteIds($this->app->db(), $auth->user(), $auth->connectionAllowedSites());
+            if ($effective !== null) {
+                $allowed = array_flip($effective);
+                $report['sites'] = array_values(array_filter(
+                    $report['sites'],
+                    static fn (mixed $entry): bool => is_array($entry) && is_int($entry['site_id'] ?? null) && isset($allowed[$entry['site_id']]),
+                ));
             }
-            $report['sites'] = array_values(array_filter(
-                $report['sites'],
-                static fn (mixed $entry): bool => is_array($entry) && isset($allowedNames[(string) ($entry['name'] ?? '')]),
-            ));
+            $report['sites'] = array_values(array_map(static function (mixed $entry): mixed {
+                if (is_array($entry)) {
+                    unset($entry['site_id']);
+                }
+
+                return $entry;
+            }, $report['sites']));
         }
 
         return [

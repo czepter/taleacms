@@ -259,18 +259,49 @@ final class McpSiteSelectionTest extends SiteTestCase
         $this->assertStringContainsString('does not exist', $undoS3['text']);
         $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tl3_pages WHERE title = 'Session On S3'"), 'Site 3 row was not undone');
 
-        // 4. Combined monthly report on Site 1 filters out unselected Site 3
-        $reportJson = json_encode([
-            'month' => '2025-01',
-            'sites' => [
-                ['name' => 'Second Renamed', 'visits' => 10],
-                ['name' => 'Third Secret Site', 'visits' => 99],
-            ],
-        ], JSON_THROW_ON_ERROR);
-        $site->exec("DELETE FROM tl_monthly_reports WHERE month = '2025-01'");
-        $site->exec("INSERT INTO tl_monthly_reports (month, data, created_at) VALUES ('2025-01', ?, NOW())", [$reportJson]);
-        $rep = json_decode($this->call('get_monthly_report', ['month' => '2025-01'], $token)['text'], true);
-        $this->assertSame(['Second Renamed'], array_column($rep['report']['sites'] ?? [], 'name'));
+        // 4. Combined monthly report on Site 1 filters by site_id (not name), strips internal site_id, and fails closed on legacy reports without site_id
+        $site->exec("UPDATE tl_sites SET name = 'Second Renamed' WHERE site_id = 3");
+        try {
+            $reportJson = json_encode([
+                'month' => '2025-01',
+                'sites' => [
+                    ['site_id' => 2, 'name' => 'Second Renamed', 'visits' => 10],
+                    ['site_id' => 3, 'name' => 'Second Renamed', 'visits' => 99],
+                ],
+            ], JSON_THROW_ON_ERROR);
+            $site->exec("DELETE FROM tl_monthly_reports WHERE month IN ('2025-01', '2024-12')");
+            $site->exec("INSERT INTO tl_monthly_reports (public_id, month, data, created_at) VALUES ('11111111-1111-4111-8111-111111111111', '2025-01', ?, NOW())", [$reportJson]);
+
+            $rep = json_decode($this->call('get_monthly_report', ['month' => '2025-01'], $token)['text'], true);
+            $this->assertCount(1, $rep['report']['sites'] ?? [], 'unselected same-named site is excluded');
+            $this->assertSame('Second Renamed', $rep['report']['sites'][0]['name'] ?? null);
+            $this->assertSame(10, $rep['report']['sites'][0]['visits'] ?? null);
+            $this->assertArrayNotHasKey('site_id', $rep['report']['sites'][0], 'internal site_id is not exposed in MCP output');
+
+            $unrestrictedRep = $site->mcpResult('get_monthly_report', ['month' => '2025-01']);
+            $this->assertSame([10, 99], array_column($unrestrictedRep['report']['sites'] ?? [], 'visits'));
+            foreach ($unrestrictedRep['report']['sites'] as $entry) {
+                $this->assertArrayNotHasKey('site_id', $entry, 'internal site_id is also stripped for unrestricted connections');
+            }
+
+            // Legacy report without site_id: omitted for restricted token (fail closed), still visible for unrestricted token
+            $legacyJson = json_encode([
+                'month' => '2024-12',
+                'sites' => [
+                    ['name' => 'Second Renamed', 'visits' => 15],
+                    ['name' => 'Third Secret Site', 'visits' => 88],
+                ],
+            ], JSON_THROW_ON_ERROR);
+            $site->exec("INSERT INTO tl_monthly_reports (public_id, month, data, created_at) VALUES ('22222222-2222-4222-8222-222222222222', '2024-12', ?, NOW())", [$legacyJson]);
+
+            $legacyRestricted = json_decode($this->call('get_monthly_report', ['month' => '2024-12'], $token)['text'], true);
+            $this->assertSame([], $legacyRestricted['report']['sites'] ?? null, 'legacy report entries without site_id are omitted for restricted connections');
+
+            $legacyUnrestricted = $site->mcpResult('get_monthly_report', ['month' => '2024-12']);
+            $this->assertSame(['Second Renamed', 'Third Secret Site'], array_column($legacyUnrestricted['report']['sites'] ?? [], 'name'));
+        } finally {
+            $site->exec("UPDATE tl_sites SET name = 'Third Secret Site' WHERE site_id = 3");
+        }
 
         // 5. Upload links & Confirmations: created on Site 2, then Site 2 is removed via My account -> both fail immediately
         $uploadReq = json_decode($this->call('request_upload', ['files' => [['filename' => 'photo.png', 'alt' => 'P']], 'site' => self::$second], $token)['text'], true);

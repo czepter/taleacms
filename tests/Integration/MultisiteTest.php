@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use Talea\Core\AllSitesReport;
 use Talea\Core\Backup;
 use Talea\Core\Db;
 use Talea\Core\MediaStaging;
@@ -17,6 +18,7 @@ use Talea\Tests\Support\DatabaseTestCase;
 
 /** Multisite phase 0 (docs/specs/multisite.md): a second site in the class's database, migrated, isolated and backed up with the first. */
 #[CoversClass(Sites::class)]
+#[CoversClass(AllSitesReport::class)]
 #[CoversClass(Migrator::class)]
 #[CoversClass(Backup::class)]
 #[CoversClass(MediaStaging::class)]
@@ -401,6 +403,44 @@ final class MultisiteTest extends DatabaseTestCase
             $db->delete('site_domains', ['host' => 'route-one.example']);
             $db->delete('site_domains', ['host' => 'route-two.example']);
             $db->update('sites', ['ready_at' => null, 'status' => 'paused'], ['prefix' => 'tl2_']);
+        }
+    }
+
+    public function testAllSitesReportCollectStoresSiteIdForSameNamedSites(): void
+    {
+        $db = $this->db();
+        $db->pdo()->rollBack(); // adding a 3rd site runs DDL
+        $prefix = Sites::add($db, 'Second', 'second-duplicate');
+        Migrator::migrate($this->dbConfig());
+        $site3Id = (int) $db->value('SELECT site_id FROM {sites} WHERE prefix = ?', [$prefix]);
+        $now = date('Y-m-d H:i:s');
+        putenv('TALEA_MULTISITE=1');
+        try {
+            $db->update('sites', ['ready_at' => $now, 'status' => 'live'], ['prefix' => 'tl2_']);
+            $db->update('sites', ['ready_at' => $now, 'status' => 'live'], ['prefix' => $prefix]);
+            $db->upsert('settings', ['name' => 'report_all_sites', 'value' => '1'], ['name']);
+            $db->forSite('tl2_')->upsert('stats_days', ['day' => '2025-01-10', 'visits' => 11, 'views' => 22], ['day']);
+            $db->forSite($prefix)->upsert('stats_days', ['day' => '2025-01-10', 'visits' => 77, 'views' => 88], ['day']);
+
+            $app = new App(['db' => $this->dbConfig()], Request::fromGlobals());
+            (new \ReflectionProperty(App::class, 'db'))->setValue($app, $db);
+
+            $collected = AllSitesReport::collect($app, new \DateTimeImmutable('2025-01-01'));
+            $this->assertCount(2, $collected);
+            $this->assertSame(2, $collected[0]['site_id']);
+            $this->assertSame('Second', $collected[0]['name']);
+            $this->assertSame(11, $collected[0]['visits']);
+            $this->assertSame($site3Id, $collected[1]['site_id']);
+            $this->assertSame('Second', $collected[1]['name']);
+            $this->assertSame(77, $collected[1]['visits']);
+        } finally {
+            putenv('TALEA_MULTISITE');
+            $db->delete('settings', ['name' => 'report_all_sites']);
+            $db->forSite('tl2_')->delete('stats_days', ['day' => '2025-01-10']);
+            $db->update('sites', ['ready_at' => null, 'status' => 'paused'], ['prefix' => 'tl2_']);
+            Sites::dropTables($db, $prefix);
+            $db->delete('sites', ['prefix' => $prefix]);
+            Sites::forgetCurrent();
         }
     }
 }
