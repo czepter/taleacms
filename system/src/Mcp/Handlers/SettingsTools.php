@@ -433,26 +433,31 @@ trait SettingsTools
     /** list_agent_sessions (2.17, Core\AgentJournal) */
     private function toolListAgentSessions(string $name, array $a): mixed
     {
-        if (!$this->app->auth()->isAdmin()) {
+        $auth = $this->app->auth();
+        if (!$auth->isAdmin()) {
             throw new \DomainException('Claude sessions are for administrators.');
         }
+        $db = $this->app->db();
+        $allowedPrefixes = \Talea\Core\ClaudeConnection::allowedJournalPrefixes($db, $auth->user(), $auth->connectionAllowedSites());
 
         return ['sessions' => array_map(fn (array $r): array => ['id' => (int) $r['id'], 'connection' => $r['connection'], 'person' => $r['person'] !== null ? (string) $r['person'] : null, 'started' => substr((string) $r['started_at'], 0, 16),
             'last' => substr((string) $r['last_at'], 0, 16), 'rows_changed' => (int) $r['rows_changed'], 'untracked_writes' => (int) $r['rows_untracked'], 'tools' => (string) ($r['tools'] ?? ''),
-            'undone' => $r['undone_at'] !== null ? substr((string) $r['undone_at'], 0, 16) : null, 'rows_left' => (int) $r['rows_left']], \Talea\Core\AgentJournal::sessions($this->app->db(), max(1, min(100, (int) ($a['limit'] ?? 20)))))];
+            'undone' => $r['undone_at'] !== null ? substr((string) $r['undone_at'], 0, 16) : null, 'rows_left' => (int) $r['rows_left']], \Talea\Core\AgentJournal::sessions($db, max(1, min(100, (int) ($a['limit'] ?? 20))), $allowedPrefixes))];
     }
 
     /** undo_agent_session (2.17) */
     private function toolUndoAgentSession(string $name, array $a): mixed
     {
-        if (!$this->app->auth()->isAdmin()) {
+        $auth = $this->app->auth();
+        if (!$auth->isAdmin()) {
             throw new \DomainException('Only an administrator can undo a Claude session.');
         }
         if (($a['confirm'] ?? false) !== true) {
             throw new \InvalidArgumentException('Undoing needs confirm=true – only when the user asked for it.');
         }
+        $allowedPrefixes = \Talea\Core\ClaudeConnection::allowedJournalPrefixes($this->app->db(), $auth->user(), $auth->connectionAllowedSites());
 
-        return \Talea\Core\AgentJournal::undo($this->app, (int) ($a['id'] ?? 0), ($a['force'] ?? false) === true, keepConsentPeriod: true)
+        return \Talea\Core\AgentJournal::undo($this->app, (int) ($a['id'] ?? 0), ($a['force'] ?? false) === true, keepConsentPeriod: true, allowedPrefixes: $allowedPrefixes)
             + ['note' => 'Tell the user what was put back, and list any rows left as they are (conflicts, each with its reason) and writes undo could not follow (untracked). '
                 . 'A longer cookies_log_months is never shortened here, also with force: it is listed as a conflict, and an administrator puts it back by undoing the session again in the administration (Change log → AI sessions).'];
     }

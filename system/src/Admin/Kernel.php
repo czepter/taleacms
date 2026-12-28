@@ -899,6 +899,13 @@ final class Kernel
             return $this->page('Connect an application', $app->view->render('admin/error', ['app' => $app, 'text' => 'The request to connect the application has expired or does not exist. Start connecting again in the application.']), 400);
         }
         $oauth = new \Talea\Front\OAuth($app);
+        $user = (array) $app->auth()->user();
+        $multisite = \Talea\Core\Sites::enabled();
+        $selectableSites = \Talea\Core\ClaudeConnection::selectableSites($app->db(), $user);
+        $selectedSites = array_values(array_map(static fn (array $s): string => $s['public_id'], array_filter($selectableSites, static fn (array $s): bool => $s['current'])));
+        $selectedAccess = 'drafts';
+        $selectedToolSet = 'essentials';
+        $allowedSiteIds = null;
         $error = null;
         if ($app->request->isPost()) {
             // a page shown for an earlier request (another application authorized in between) is refused; the pending request stays so the current page still works
@@ -911,24 +918,32 @@ final class Kernel
 
                 return Response::redirect($oauth->deny($pending));
             }
+            $selectedAccess = \Talea\Front\OAuth::access($app->request->post('access') ?: 'drafts');
+            $postedToolSet = \Talea\Mcp\Catalog::toolSet($app->request->post('tool_set') ?: 'all');
+            $selectedToolSet = in_array($postedToolSet, \Talea\Mcp\Catalog::offered($app->settings()), true) ? $postedToolSet : 'all';
+            if ($multisite) {
+                $selectedSites = $app->request->postList('sites');
+                [$allowedSiteIds, $error] = \Talea\Core\ClaudeConnection::validateSiteSelection($app->db(), $user, $selectedSites);
+            }
             // a connection keeps working without the person present (refresh tokens): like a personal token, it needs the current password (N56)
             // the pending request stays and the form is shown again; a wrong password counts like a wrong sign-in
-            $error = $app->auth()->confirmOwn($app->request);
+            if ($error === null) {
+                $error = $app->auth()->confirmOwn($app->request);
+            }
         }
         if ($error === null && $app->request->isPost()) {
             $app->session->set('pending_oauth', null);
-            $access = \Talea\Front\OAuth::access($app->request->post('access') ?: 'drafts'); // no choice sent: drafts only, the default of the page
-            $toolSet = \Talea\Mcp\Catalog::toolSet($app->request->post('tool_set')); // none sent: all tools, as before
-            $toolSet = in_array($toolSet, \Talea\Mcp\Catalog::offered($app->settings()), true) ? $toolSet : 'all'; // a set this site does not offer (Fleet) is all
-            ChangeLog::write($app, 'claude', 'connect_app', mb_substr((string) $pending['name'] . ' (' . $access . ($toolSet !== 'all' ? ', ' . $toolSet : '') . ')', 0, 100));
+            $allowedSites = $multisite ? \Talea\Core\ClaudeConnection::encodeAllowedSites($allowedSiteIds) : null;
+            ChangeLog::write($app, 'claude', 'connect_app', mb_substr((string) $pending['name'] . ' (' . $selectedAccess . ($selectedToolSet !== 'all' ? ', ' . $selectedToolSet : '') . ')', 0, 100));
 
-            return Response::redirect($oauth->issueCode($pending, $app->auth()->id(), $access, $toolSet));
+            return Response::redirect($oauth->issueCode($pending, $app->auth()->id(), $selectedAccess, $selectedToolSet, $allowedSites));
         }
 
         // a focused frame without the admin menu and the draft-look bar – a stray Publish has no place here
         $page = Response::html($app->view->render('admin/bare', ['app' => $app, 'heading' => t('Connect an application'), 'content' => $app->view->render('admin/oauth', [
-            'app' => $app, 'csrf' => $app->session->csrfField(), 'pending' => $pending, 'nonce' => (string) ($pending['nonce'] ?? ''), 'error' => $error, 'username' => $app->auth()->user(),
+            'app' => $app, 'csrf' => $app->session->csrfField(), 'pending' => $pending, 'nonce' => (string) ($pending['nonce'] ?? ''), 'error' => $error, 'username' => $user,
             'url' => (string) parse_url((string) $pending['redirect_uri'], PHP_URL_HOST), 'connected' => $oauth->isConnectedClient((string) $pending['client_id']),
+            'selectableSites' => $selectableSites, 'selectedSites' => $selectedSites, 'selectedAccess' => $selectedAccess, 'selectedToolSet' => $selectedToolSet,
         ])]));
         // sending the consent ends with a redirect to the app – CSP form-action must allow it (admin.php)
         $target = parse_url((string) $pending['redirect_uri']);

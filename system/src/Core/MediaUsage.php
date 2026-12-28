@@ -78,13 +78,16 @@ final class MediaUsage
 
     /**
      * Every used file of Media. The files are shared by every site of the owner, so a place on any of them counts.
+     * When $visibleSites is non-null (a site-restricted MCP connection or site-limited user), every site is still scanned
+     * to prevent deleting a file in use, but usages on sites outside $visibleSites are redacted to "another site".
      *
+     * @param list<int>|null $visibleSites
      * @return array<int, list<string>> media_id => the names of the places, one per place; a file that is not a key is used nowhere
      */
-    public static function find(Db $db): array
+    public static function find(Db $db, ?array $visibleSites = null): array
     {
         $used = [];
-        foreach (self::scan($db, self::sources()) as [$id, $place, $label]) {
+        foreach (self::scan($db, self::sources(), visibleSites: $visibleSites) as [$id, $place, $label]) {
             $used[$id][$place] = $label;
         }
 
@@ -155,8 +158,11 @@ final class MediaUsage
         return $m[1];
     }
 
-    /** @return \Generator<array{int, string, string}> a media number, the place that names it and its name, over every site */
-    private static function scan(Db $db, array $sources, int $step = self::STEP): \Generator
+    /**
+     * @param list<int>|null $visibleSites
+     * @return \Generator<array{int, string, string}> a media number, the place that names it and its name, over every site
+     */
+    private static function scan(Db $db, array $sources, int $step = self::STEP, ?array $visibleSites = null): \Generator
     {
         $files = self::files($db);
         $tablesByPrefix = [];
@@ -166,7 +172,9 @@ final class MediaUsage
 
             return isset($tablesByPrefix[$prefix][$site->table($table)]);
         };
+        $visible = $visibleSites === null ? null : array_flip($visibleSites);
         foreach (self::sites($db, $exists) as $turn => [$suffix, $site, $siteId]) {
+            $siteHidden = $visible !== null && $turn > 0 && !isset($visible[$siteId]);
             foreach ($sources as $source) {
                 [$kind, $table, $key, $name, $columns] = $source;
                 $where = $source[5] ?? '1 = 1';
@@ -187,8 +195,11 @@ final class MediaUsage
                     $rows = $key === '' ? $site->all($select) : $site->all($select . ' AND t.' . $key . ' > ? ORDER BY t.' . $key . ' LIMIT ' . $step, [$after]);
                     foreach ($rows as $row) {
                         $after = (int) ($row['row_key'] ?? 0);
+                        $rowHidden = $siteHidden || ($visible !== null && $table === 'sites' && !isset($visible[(int) ($row['row_key'] ?? 0)]));
                         foreach (self::named($row, $columns, $files) as $id) {
-                            yield [$id, $turn . '|' . $kind . '|' . $row['place'], trim($kind . ' ' . $row['used_in']) . $suffix];
+                            yield $rowHidden
+                                ? [$id, 'other_site', t('another site')]
+                                : [$id, $turn . '|' . $kind . '|' . $row['place'], trim($kind . ' ' . $row['used_in']) . $suffix];
                         }
                     }
                 } while ($key !== '' && count($rows) === $step);

@@ -261,4 +261,225 @@ final class ClaudeConnection
 
         return $until === null ? null : (string) $until;
     }
+
+    /* ---------- multisite site selection (TALEA-183) ---------- */
+
+    /**
+     * Decodes api_tokens.allowed_sites / oauth_codes.allowed_sites:
+     *  - null => unrestricted (all sites the user may access; legacy tokens and non-multisite connections)
+     *  - non-null => JSON list of positive integer site_ids; empty, malformed, non-list or non-int fails closed to [] (no site).
+     *
+     * @return list<int>|null
+     */
+    public static function parseAllowedSites(?string $raw): ?array
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $decoded = json_decode($raw, false);
+        if (!is_array($decoded) || !array_is_list($decoded) || $decoded === []) {
+            return [];
+        }
+        $ids = [];
+        foreach ($decoded as $item) {
+            if (!is_int($item) || $item <= 0) {
+                return [];
+            }
+            $ids[$item] = $item;
+        }
+
+        return array_values($ids);
+    }
+
+    /**
+     * Encodes a list of site_ids for storage in allowed_sites, or null for unrestricted.
+     *
+     * @param list<int>|null $siteIds
+     */
+    public static function encodeAllowedSites(?array $siteIds): ?string
+    {
+        if ($siteIds === null) {
+            return null;
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $siteIds), static fn (int $id): bool => $id > 0)));
+        sort($ids);
+
+        return (string) json_encode($ids);
+    }
+
+    /**
+     * Effective site numbers a connection may reach: the intersection of the user's current site rights (Sites::limitedTo)
+     * and the connection's site selection ($connectionSites). null = every site of the owner; [] = none (fail closed).
+     *
+     * @param array<string, mixed>|null $user a row of {users}
+     * @param list<int>|null $connectionSites parsed from allowed_sites (null = unrestricted)
+     * @return list<int>|null
+     */
+    public static function effectiveSiteIds(Db $db, ?array $user, ?array $connectionSites): ?array
+    {
+        $userLimit = Sites::limitedTo($db, $user);
+        if ($userLimit === null) {
+            return $connectionSites;
+        }
+        if ($connectionSites === null) {
+            return $userLimit;
+        }
+
+        return array_values(array_intersect($userLimit, $connectionSites));
+    }
+
+    /**
+     * May this connection + user work on $siteId?
+     *
+     * @param array<string, mixed>|null $user
+     * @param list<int>|null $connectionSites
+     */
+    public static function allowsSite(Db $db, ?array $user, ?array $connectionSites, int $siteId): bool
+    {
+        $effective = self::effectiveSiteIds($db, $user, $connectionSites);
+
+        return $effective === null || in_array($siteId, $effective, true);
+    }
+
+    /**
+     * May this connection + user work on the site $db is connected to?
+     *
+     * @param array<string, mixed>|null $user
+     * @param list<int>|null $connectionSites
+     */
+    public static function allowsHere(Db $db, ?array $user, ?array $connectionSites): bool
+    {
+        $effective = self::effectiveSiteIds($db, $user, $connectionSites);
+
+        return $effective === null || in_array(Sites::currentId($db), $effective, true);
+    }
+
+    /**
+     * The journal site_prefix values ('' for site 1 / owner prefix, prefix for further sites) that this connection may see or undo,
+     * or null when unrestricted. An unknown prefix is never included (fail closed).
+     *
+     * @param array<string, mixed>|null $user
+     * @param list<int>|null $connectionSites
+     * @return list<string>|null
+     */
+    public static function allowedJournalPrefixes(Db $db, ?array $user, ?array $connectionSites): ?array
+    {
+        $effective = self::effectiveSiteIds($db, $user, $connectionSites);
+        if ($effective === null) {
+            return null;
+        }
+        if ($effective === []) {
+            return [];
+        }
+        $allowed = array_flip($effective);
+        $prefixes = [];
+        foreach (Sites::all($db) as $site) {
+            if (isset($allowed[$site['site_id']])) {
+                $prefixes[] = $site['prefix'] === $db->ownerPrefix ? '' : $site['prefix'];
+            }
+        }
+
+        return array_values(array_unique($prefixes));
+    }
+
+    /**
+     * Sites the signed-in user may choose for a connection (multisite only): non-trashed sites of this owner the user may manage.
+     *
+     * @param array<string, mixed> $user a row of {users}
+     * @return list<array{site_id: int, public_id: string, name: string, host: ?string, current: bool}>
+     */
+    public static function selectableSites(Db $db, array $user): array
+    {
+        if (!Sites::enabled()) {
+            return [];
+        }
+        $currentId = Sites::currentId($db);
+        $out = [];
+        foreach (Sites::overview($db, false) as $site) {
+            $siteId = (int) $site['site_id'];
+            if ($site['status'] === 'trashed' || !Sites::allows($db, $user, $siteId)) {
+                continue;
+            }
+            $host = null;
+            foreach ((array) ($site['domains'] ?? []) as $d) {
+                if ($d['verified_at'] !== null) {
+                    $host = (string) $d['host'];
+                    break;
+                }
+            }
+            $host ??= isset($site['domains'][0]['host']) ? (string) $site['domains'][0]['host'] : null;
+            $out[] = [
+                'site_id' => $siteId,
+                'public_id' => (string) $site['public_id'],
+                'name' => $site['name'] !== '' ? (string) $site['name'] : (string) $site['slug'],
+                'host' => $host,
+                'current' => $siteId === $currentId,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Validates a posted list of site public IDs against the sites the user may manage.
+     * Requires at least one site and refuses any unknown, trashed, foreign or disallowed site.
+     *
+     * @param array<string, mixed> $user a row of {users}
+     * @param list<string> $submittedPublicIds
+     * @return array{0: list<int>|null, 1: ?string} [resolved site_ids or null, untranslated error message or null]
+     */
+    public static function validateSiteSelection(Db $db, array $user, array $submittedPublicIds): array
+    {
+        $byPublicId = [];
+        foreach (self::selectableSites($db, $user) as $site) {
+            $byPublicId[$site['public_id']] = $site['site_id'];
+        }
+        $submitted = array_values(array_unique(array_filter(array_map('trim', $submittedPublicIds), static fn (string $v): bool => $v !== '')));
+        if ($submitted === []) {
+            return [null, 'Select at least one site.'];
+        }
+        $resolved = [];
+        foreach ($submitted as $publicId) {
+            if (!isset($byPublicId[$publicId])) {
+                return [null, 'One or more selected sites are not available to your account.'];
+            }
+            $resolved[] = $byPublicId[$publicId];
+        }
+        sort($resolved);
+
+        return [array_values(array_unique($resolved)), null];
+    }
+
+    /**
+     * Summary of a stored allowed_sites value for display in My account, intersected with the user's selectable sites.
+     *
+     * @param list<array{site_id: int, public_id: string, name: string, host: ?string, current: bool}> $selectableSites
+     * @return array{unrestricted: bool, selected_public_ids: list<string>, names: list<string>}
+     */
+    public static function siteSummary(?string $rawAllowedSites, array $selectableSites): array
+    {
+        $parsed = self::parseAllowedSites($rawAllowedSites);
+        if ($parsed === null) {
+            return [
+                'unrestricted' => true,
+                'selected_public_ids' => array_column($selectableSites, 'public_id'),
+                'names' => array_column($selectableSites, 'name'),
+            ];
+        }
+        $allowed = array_flip($parsed);
+        $selectedPublicIds = [];
+        $names = [];
+        foreach ($selectableSites as $site) {
+            if (isset($allowed[$site['site_id']])) {
+                $selectedPublicIds[] = $site['public_id'];
+                $names[] = $site['name'];
+            }
+        }
+
+        return [
+            'unrestricted' => false,
+            'selected_public_ids' => $selectedPublicIds,
+            'names' => $names,
+        ];
+    }
 }

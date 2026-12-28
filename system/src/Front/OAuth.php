@@ -190,13 +190,14 @@ final class OAuth
      *
      * @param array<string, mixed> $pending parameters saved in authorize()
      * @param string $toolSet the tool set chosen on the consent screen (Mcp\Catalog::TOOL_SETS)
+     * @param string|null $allowedSites JSON list of allowed site_ids (multisite) or null = unrestricted
      */
-    public function issueCode(array $pending, int $idu, string $access = 'full', string $toolSet = 'all'): string
+    public function issueCode(array $pending, int $idu, string $access = 'full', string $toolSet = 'all', ?string $allowedSites = null): string
     {
         $code = bin2hex(random_bytes(32));
         $this->app->db()->insert('oauth_codes', ['code_hash' => hash('sha256', $code), 'client_id' => $pending['client_id'], 'user_id' => $idu, 'redirect_uri' => $pending['redirect_uri'],
             'code_challenge' => $pending['challenge'], 'access' => self::access($access),
-            'tool_set' => \Talea\Mcp\Catalog::toolSet($toolSet), 'expires_at' => date('Y-m-d H:i:s', time() + self::CODE_LIFETIME)]);
+            'tool_set' => \Talea\Mcp\Catalog::toolSet($toolSet), 'allowed_sites' => $allowedSites, 'expires_at' => date('Y-m-d H:i:s', time() + self::CODE_LIFETIME)]);
 
         return self::withParams((string) $pending['redirect_uri'], ['code' => $code, 'state' => (string) $pending['state'], 'iss' => $this->issuer()]);
     }
@@ -231,7 +232,9 @@ final class OAuth
                 return $this->error('invalid_grant', 'The code is invalid, expired, already used, or the return address or PKCE does not match.');
             }
 
-            return $this->issueTokens($db, (int) $code['user_id'], $client, (string) $code['access'], (string) $code['tool_set']);
+            $allowedSites = array_key_exists('allowed_sites', $code) && $code['allowed_sites'] !== null ? (string) $code['allowed_sites'] : null;
+
+            return $this->issueTokens($db, (int) $code['user_id'], $client, (string) $code['access'], (string) $code['tool_set'], allowedSites: $allowedSites);
         }
         if ($r->post('grant_type') === 'refresh_token') {
             $refresh = $db->one("SELECT * FROM {api_tokens} WHERE token_hash = ? AND kind = 'refresh'", [hash('sha256', $r->post('refresh_token'))]);
@@ -245,12 +248,13 @@ final class OAuth
             // the new pair keeps the connection's last served call (Core\ClaudeConnection): a refresh is not a call
             $used = \Talea\Core\ClaudeConnection::lastUse($db, (int) $refresh['user_id'], $clientId);
             $routine = \Talea\Core\ClaudeConnection::routineUntil($db, (int) $refresh['user_id'], $clientId); // a scheduled run's window is not shortened by a refresh
+            $allowedSites = array_key_exists('allowed_sites', $refresh) && $refresh['allowed_sites'] !== null ? (string) $refresh['allowed_sites'] : null;
             // rotation: the old refresh token ends, and only the request that removed it gets a new pair
             if ($db->run("DELETE FROM {api_tokens} WHERE token_id = ? AND kind = 'refresh'", [(int) $refresh['token_id']])->rowCount() !== 1) {
                 return $this->error('invalid_grant', 'The refresh token is invalid or expired – connect the application again.');
             }
 
-            return $this->issueTokens($db, (int) $refresh['user_id'], $client, (string) $refresh['access'], (string) $refresh['tool_set'], $used, $routine); // the access and the tool set chosen at consent (or switched in My account) stay
+            return $this->issueTokens($db, (int) $refresh['user_id'], $client, (string) $refresh['access'], (string) $refresh['tool_set'], $used, $routine, $allowedSites); // access, tool set and site selection chosen at consent (or changed in My account) stay
         }
 
         return $this->error('unsupported_grant_type', 'Only authorization_code and refresh_token are supported.');
@@ -260,8 +264,9 @@ final class OAuth
      * @param array<string, mixed> $client
      * @param string|null $used the last call a refresh carries over to the new refresh row, null for a new connection
      * @param string|null $routine the end of the window of a scheduled run, carried over to both new rows
+     * @param string|null $allowedSites JSON list of allowed site_ids (multisite) or null = unrestricted
      */
-    private function issueTokens(Db $db, int $idu, array $client, string $level, string $toolSet, ?string $used = null, ?string $routine = null): Response
+    private function issueTokens(Db $db, int $idu, array $client, string $level, string $toolSet, ?string $used = null, ?string $routine = null, ?string $allowedSites = null): Response
     {
         $user = $db->one('SELECT user_id FROM {users} WHERE user_id = ? AND blocked = FALSE', [$idu]);
         if ($user === null) {
@@ -271,7 +276,7 @@ final class OAuth
         $refresh = 'talea_or_' . bin2hex(random_bytes(24));
         foreach ([[$access, 'access', self::ACCESS_LIFETIME], [$refresh, 'refresh', self::REFRESH_LIFETIME]] as [$token, $kind, $lifetime]) {
             $db->insert('api_tokens', ['user_id' => $idu, 'name' => $client['name'], 'client_id' => $client['client_id'], 'kind' => $kind, 'access' => self::access($level),
-                'tool_set' => \Talea\Mcp\Catalog::toolSet($toolSet), 'expires_at' => date('Y-m-d H:i:s', time() + $lifetime), 'token_hash' => hash('sha256', $token), 'created_at' => date('Y-m-d H:i:s'),
+                'tool_set' => \Talea\Mcp\Catalog::toolSet($toolSet), 'allowed_sites' => $allowedSites, 'expires_at' => date('Y-m-d H:i:s', time() + $lifetime), 'token_hash' => hash('sha256', $token), 'created_at' => date('Y-m-d H:i:s'),
                 'used_at' => $kind === 'refresh' ? $used : null, 'routine_until' => $routine]);
         }
         // cleanup of expired tokens and codes

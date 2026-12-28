@@ -114,6 +114,16 @@ so a migration file is written once, as before. Raw SQL in a migration that touc
   them): `list_owner_sites` (read), `create_site`, `update_site` (name, status, redirect target), `trash_site` (destructive: `claude_destructive = 0` refuses it, and it routes through `run_destructive_tool`), `restore_site`, `add_site_domain`,
   `update_site_domain` (primary, redirect), `remove_site_domain` (destructive). `list_sites` and `get_site` belong to the fleet console.
   Results carry public ids only. The server instructions mention the `site` argument.
+- **Per-connection site selection (`allowed_sites` on `oauth_codes` and `api_tokens`, migration `20261228100000`, TALEA-183):**
+  When multisite is enabled, OAuth consent and personal-token creation require choosing at least one site among those the signed-in person may manage
+  (only the called site is pre-selected); existing OAuth connections and personal tokens can be re-scoped in My account → AI connection with CSRF
+  protection, effective on the next call, and never via MCP. `NULL` keeps legacy/non-multisite connections unrestricted; any non-null empty or malformed
+  value fails closed to no sites. Every MCP path enforces the intersection of the connection's selection and the user's current `Sites::limitedTo()` rights:
+  `Server::user()` (401 on an unselected called site), `Server::onSite()` and `run_*` runners (unselected site answers like an unknown site),
+  `list_owner_sites` (only selected sites), `SiteTools` (restricted connections cannot create or transfer sites and cannot read or manage unselected sites),
+  `UploadLinks::receive` (403 once a site is removed), `MediaUsage` / `list_media_without_alt` (still protects files in use on other sites while redacting
+  unselected site names), `AgentJournal` sessions/undo (hides and refuses sessions touching unselected sites), and `get_monthly_report` (filters unselected
+  sites out of site 1's combined report). Refresh tokens preserve `allowed_sites`.
 
 ## Solopreneur additions (stage S)
 

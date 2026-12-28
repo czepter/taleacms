@@ -50,6 +50,14 @@ final class UploadLinks
         if ($user === null) {
             return self::error(404, 'The connection that asked for the link no longer exists.');
         }
+        $allowedSites = \Talea\Core\ClaudeConnection::parseAllowedSites(
+            array_key_exists('connection_allowed_sites', $user) && $user['connection_allowed_sites'] !== null
+                ? (string) $user['connection_allowed_sites']
+                : null,
+        );
+        if (!\Talea\Core\ClaudeConnection::allowsHere($db, $user, $allowedSites)) {
+            return self::error(403, 'The connection may no longer access this site.');
+        }
         // the same checks as a tool call to /mcp, now: the connection may since have lost the access or the 2FA it needs
         if (($refused = Server::signIn($app, $user)) !== null) {
             $release();
