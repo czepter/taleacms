@@ -381,7 +381,6 @@ Object.assign(window.TALEA_TRANSLATIONS, {
 	"What you get with us": "Was du bei uns bekommst",
 	"What you offer – each service briefly and clearly.": "Was du anbietest – jede Leistung kurz und verständlich.",
 	"What you want switched on": "Was du aktiviert haben möchtest",
-	"When signing in you enter a code from the app in addition to your password. Backup codes left: %d.": "Bei der Anmeldung gibst du zusätzlich zum Passwort einen Code aus der App ein. Verbleibende Backup-Codes: %d.",
 	"When you click Send, the structure and texts of this page and your request are sent to %s. Nothing is sent before, nothing is published, and the change can be undone. Prices, names and opening hours are left for you to fill in.": "Wenn du auf Senden klickst, werden Struktur und Texte dieser Seite sowie deine Anfrage an %s gesendet. Vorher wird nichts gesendet, nichts veröffentlicht, und die Änderung lässt sich rückgängig machen. Preise, Namen und Öffnungszeiten trägst du selbst ein.",
 	"Where do you want to go? Type the name of a section, action, page or news item…": "Wohin möchtest du? Gib den Namen eines Bereichs, einer Aktion, einer Seite oder eines News-Beitrags ein …",
 	"Where to find us": "Wo du uns findest",

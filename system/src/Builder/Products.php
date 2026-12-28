@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Builder;
 
 use Talea\Core\Db;
+use Talea\Core\Members;
 
 /**
  * A product catalogue without a checkout (2.11): products with parameters to compare, variants, a datasheet and an
@@ -200,7 +201,7 @@ final class Products
             $itemSlugs = array_keys($slugMap);
             $inItems = implode(',', array_fill(0, count($itemSlugs), '?'));
             foreach ($db->all(
-                'SELECT slug, name, data FROM {collection_items} WHERE collection_id = ? AND slug IN (' . $inItems . ') AND visible = TRUE AND deleted_at IS NULL ORDER BY item_id ASC',
+                'SELECT slug, name, data FROM {collection_items} WHERE collection_id = ? AND slug IN (' . $inItems . ') AND visible = TRUE AND deleted_at IS NULL AND ' . Members::notGated('item', 'item_id') . ' ORDER BY item_id ASC',
                 [$collectionId, ...$itemSlugs],
             ) as $row) {
                 $key = $collectionId . '|' . strtolower((string) $row['slug']);

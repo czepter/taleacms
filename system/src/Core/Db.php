@@ -47,7 +47,7 @@ final class Db
     private ?Dialect $dialect = null;
     /** What lock names are scoped by (the database; see lockName()), read on first use. */
     private ?string $lockScope = null;
-    /** @var array<string, ?string> memo of identityColumn() ('' = none, SQLite) */
+    /** @var array<string, string> memo of identityColumn() ('' = none) */
     private array $identity = [];
     /** @var array<string, array<string, array{primary: bool, columns: list<string>}>> memo of keyRows(): table => key name => columns */
     private array $keyMemo = [];
@@ -483,10 +483,10 @@ final class Db
             )) ?: null;
         }
 
-        return $this->identity[$table] ??= ($this->value(
+        return ($this->identity[$table] ??= (string) $this->value(
             "SELECT a.attname FROM pg_attribute a WHERE a.attrelid = ?::regclass AND a.attidentity <> '' AND NOT a.attisdropped",
             ['"' . $this->table($table) . '"'],
-        ) ?: null);
+        )) ?: null;
     }
 
     /**

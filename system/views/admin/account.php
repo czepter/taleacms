@@ -99,7 +99,9 @@ foreach (Talea\Core\Language::ADMIN_LANGUAGES as $languageCode => $languageName)
 <?= $csrf ?>
 <fieldset><legend><?= e(t('Two-factor sign-in')) ?></legend>
 <?php if ($username['totp_secret'] !== ''): ?>
-<p><span class="badge badge-published"><?= e(t('on')) ?></span> <?= e(t('When signing in you enter a code from the app in addition to your password. Backup codes left: %d.', $codesLeft)) ?></p>
+<p><span class="badge badge-published"><?= e(t('on')) ?></span> <?= e($keys !== []
+	? t('Your passkeys and authenticator app protect the sign-in.')
+	: t('Your authenticator app protects the sign-in.')) ?></p>
 <input type="hidden" name="op" value="totp_off">
 <?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'off']) ?>
 <p class="buttons"><button class="navigation" type="submit"><?= e(t($keys !== [] ? 'Turn off the code from the app' : 'Turn off two-factor sign-in')) ?></button></p>
@@ -115,7 +117,7 @@ foreach (Talea\Core\Language::ADMIN_LANGUAGES as $languageCode => $languageName)
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Confirm and turn on')) ?>"></p>
 <?php else: ?>
 <?php if ($keys !== []): ?>
-<p><span class="badge badge-published"><?= e(t('on')) ?></span> <?= e(t('Your passkeys protect the sign-in. You can add a code from an authenticator app as well. Backup codes left: %d.', $codesLeft)) ?></p>
+<p><span class="badge badge-published"><?= e(t('on')) ?></span> <?= e(t('Your passkeys protect the sign-in.')) ?></p>
 <?php else: ?>
 <p><?= e(t('Your account is protected by a password only. With two-factor sign-in, nobody can sign in without your phone – even if they guess or steal the password.')) ?></p>
 <?php endif ?>
