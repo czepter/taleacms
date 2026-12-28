@@ -432,4 +432,12 @@ trait SiteHandoff
             'context' => $context,
         ];
     }
+
+    /** Removes every pending (unused) handoff token of $userId (logout, password change/reset, 2FA/device reset, account lock/block). */
+    public static function revokeHandoffTokens(Db $db, int $userId): void
+    {
+        if ($userId > 0 && $db->tableExists('handoff_tokens')) {
+            $db->run('DELETE FROM {handoff_tokens} WHERE user_id = ? AND used_at IS NULL', [$userId]);
+        }
+    }
 }

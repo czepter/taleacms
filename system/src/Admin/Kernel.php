@@ -915,10 +915,14 @@ final class Kernel
 
         $rpId = \Talea\Core\Passkey::rpId($passkeyUrl);
         $hasKeys = $app->auth()->isAwaitingCode()
-            ? $app->auth()->isAwaitingKey()
+            ? $app->auth()->isAwaitingKey($rpId)
             : ($rpId !== '' && \Talea\Core\Sites::enabled()
                 ? (int) $app->db()->value("SELECT COUNT(*) FROM {user_passkeys} WHERE rp_id = ? OR rp_id = ''", [$rpId]) > 0
                 : (int) $app->db()->value('SELECT COUNT(*) FROM {user_passkeys}') > 0);
+        $legacyTargetKey = $app->auth()->isAwaitingCode()
+            && $centralTarget !== null
+            && !$hasKeys
+            && $app->auth()->awaitingKeysForHost($centralTarget['host']);
 
         $response = Response::html($app->view->render('admin/login', [
             'app' => $app,
@@ -927,8 +931,9 @@ final class Kernel
             'remember' => $app->request->postBool('remember'),
             'code' => $app->auth()->isAwaitingCode(),
             'appCode' => !$app->auth()->isAwaitingCode() || $app->auth()->awaitingApp(),
-            // the passkey button: after the password when the account has keys, on the first step when any matching key exists
+            // the passkey button: after the password when the account has keys for this host, on the first step when any matching key exists
             'keys' => $hasKeys,
+            'legacyTargetKey' => $legacyTargetKey,
             'local' => $local,
             'primaryHost' => $primaryHost,
             'centralTarget' => $centralTarget,
