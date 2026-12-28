@@ -1,7 +1,8 @@
 <?php
 /**
- * The confirmation of a sensitive step: the current password, or "Confirm with your passkey" when the signed-in account has a passkey for
- * this site (image/passkeys.js posts to admin.php?action=proof; the proof then counts for ten minutes, Auth::requireFresh / confirmOwn).
+ * The confirmation of a sensitive step: the current password, or "Confirm with your passkey" when the signed-in account
+ * has a passkey for this site or (in multisite) on the primary website (image/passkeys.js posts to admin.php?action=proof;
+ * the proof then counts for ten minutes, Auth::requireFresh / confirmOwn).
  *
  * @var Talea\Core\App $app
  * @var string $id  prefix of the html ids
@@ -12,7 +13,9 @@
  * A passkey-only account (Auth::passkeyOnly) is never asked for the password: a backup code instead.
  */
 $user = $app->auth()->user();
-$keys = $user !== null && $app->auth()->workingKeys((int) $user['user_id']) !== [];
+$localKeys = $user !== null && $app->auth()->localKeys((int) $user['user_id']) !== [];
+$remoteKeys = $user !== null && Talea\Core\Sites::enabled() && !Talea\Core\Sites::isPrimaryLoginHost($app)
+    && $app->auth()->primaryKeys((int) $user['user_id']) !== [];
 $only = $user !== null && $app->auth()->passkeyOnly($user);
 // the row that stands for an operator of the installation in a client's site (Core\Owners::operatorRow) has a password nobody knows and no passkey:
 // only the handoff from the owner console proves it, and that proof counts for ten minutes
@@ -34,8 +37,8 @@ $operator = $user !== null && ($user['operator_user_id'] ?? null) !== null;
 <div class="row"><label for="<?= e($id) ?>-password"><?= e(t('Your current password')) ?></label><div>
 	<input class="textfield" type="password" id="<?= e($id) ?>-password" name="current_password" size="30" autocomplete="current-password" data-reauth-input<?= !empty($passkeyAdd) ? ' data-passkey-password' : '' ?>>
 <?php endif ?>
-<?php if ($keys): ?>
-	<button class="navigation" type="button" data-passkey-confirm="<?= e($app->url('admin.php?action=proof')) ?>"><?= e(t('Confirm with your passkey')) ?></button>
+<?php if ($remoteKeys || $localKeys): ?>
+	<button class="navigation" type="button" <?= $remoteKeys ? 'data-passkey-confirm-remote' : 'data-passkey-confirm' ?>="<?= e($app->url('admin.php?action=proof')) ?>"><?= e(t('Confirm with your passkey')) ?></button>
 	<span class="help" data-passkey-confirmed hidden><?= e(t('Confirmed with your passkey.')) ?></span>
 	<p class="notice notice-error" data-passkey-confirm-error hidden role="alert"></p>
 	<script src="<?= e($app->url('image/passkeys.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>

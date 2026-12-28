@@ -111,7 +111,7 @@ final class App
                 }
                 exit($setUp ? "This site is being set up\n" : "Not found\n");
             }
-            $site = ['site_id' => 1, 'public_id' => '', 'prefix' => $db->ownerPrefix, 'owner_prefix' => $db->ownerPrefix, 'status' => 'live', 'redirect_to_site_id' => null, 'is_primary' => true, 'redirect_to_primary' => false, 'primary_host' => null, 'ready' => true, 'verified' => true, 'kind' => 'domain'];
+            $site = ['site_id' => 1, 'public_id' => '', 'prefix' => $db->ownerPrefix, 'owner_prefix' => $db->ownerPrefix, 'status' => 'live', 'redirect_to_site_id' => null, 'host' => '', 'is_primary' => true, 'redirect_to_primary' => false, 'primary_host' => null, 'ready' => true, 'verified' => true, 'kind' => 'domain'];
         }
         // only the front script and the real address: admin.php?path=/mcp or index.php?path=… must not borrow the exemption
         $claude = $request->script() === 'index.php' && $request->get('path') === ''

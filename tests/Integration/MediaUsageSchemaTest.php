@@ -34,7 +34,7 @@ final class MediaUsageSchemaTest extends DatabaseTestCase
         'queues of messages already composed from content' => 'mail.subject mail.body mail.error newsletter_queue.error subscription_queue.error webhook_deliveries.url webhook_deliveries.body
             webhook_deliveries.error connector_queue.payload connector_queue.last_error',
         'connections, accounts and hosts' => 'api_tokens.allowed_sites connectors.client_id connectors.secret connectors.access_token connectors.refresh_token connectors.scopes connectors.config connectors.last_error connector_log.error
-            oauth_clients.redirect_uris oauth_codes.allowed_sites oauth_codes.redirect_uri user_passkeys.credential_id user_passkeys.public_key user_passkeys.rp_id users.password users.totp_secret users.totp_backup_codes
+            handoff_tokens.context handoff_tokens.target_host handoff_tokens.landing oauth_clients.redirect_uris oauth_codes.allowed_sites oauth_codes.redirect_uri user_passkeys.credential_id user_passkeys.public_key user_passkeys.rp_id users.password users.totp_secret users.totp_backup_codes
             pages.password_hash role.description role.modules site_domains.host',
         'derived from content or counted' => 'news.search_text pages.search_text collection_items.search_text broken_links.url indexnow_urls.address jobs.last_error mcp_uploads.filename monthly_reports.data
             not_found.path not_found.referrer search_stats.key search_stats.page stats_campaigns.campaign stats_conversions.path stats_pages.path web_vitals.path',

@@ -907,6 +907,15 @@ site is set up and how much space it takes.
   leave by themselves. A parent cannot join another family. Claude: `set_look_parent`, and `parent` on `create_site`.
 - **Host names:** each site answers to its own host names; the first one is primary, others can redirect to it. An unknown host gets
   a plain 404.
+- **Central sign-in and passkeys:** when several sites are enabled, signing in to the administration of any site redirects through the
+  primary host name of site 1 and returns with a one-time, browser-bound handoff (without leaving a new session on site 1). A single
+  passkey registered on the primary website therefore signs you in on every site, and also confirms sensitive actions (such as expanding
+  the sites of an AI connection) on non-primary sites. Older passkeys registered for another site's host name keep working locally during
+  transition so nobody is locked out; **My account → Two-factor sign-in** prompts you to register a passkey on the primary website.
+  Changing or removing the primary host name of site 1 warns and asks for fresh confirmation because all passkeys depend on it.
+- **Local emergency sign-in:** if the primary website is temporarily unreachable (for example due to a DNS or certificate issue), open
+  `/admin/local` directly on the target site. It enforces the exact same requirements as the normal sign-in (password, two-factor code or
+  local passkey, passkey-only rules and lockout limits).
 - **States:** paused sites answer visitors with a short "not public yet" page, archived sites either redirect to another site or become
   read-only. A deleted site stays in the trash for 30 days.
 - **Switcher:** the **Site** button under the logo lists your sites with their address and status (live, paused, archived);

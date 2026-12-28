@@ -24,7 +24,7 @@ final class Account
     private const array OP_TABS = [
         'profile' => 'details', 'password' => 'password', 'remember_end' => 'password',
         'token_new' => 'claude', 'token_delete' => 'claude', 'tool_set' => 'claude', 'connection_sites' => 'claude', 'app_disconnect' => 'claude',
-        'totp_start' => 'sign-in', 'totp_confirm' => 'sign-in', 'totp_off' => 'sign-in', 'passkey_delete' => 'sign-in', 'passkey_only' => 'sign-in', 'backup_codes_new' => 'sign-in',
+        'totp_start' => 'sign-in', 'totp_confirm' => 'sign-in', 'totp_off' => 'sign-in', 'passkey_delete' => 'sign-in', 'passkey_only' => 'sign-in', 'passkey_primary_start' => 'sign-in', 'backup_codes_new' => 'sign-in',
     ];
 
     public function __construct(private readonly Kernel $kernel)
@@ -256,6 +256,33 @@ final class Account
                 case 'passkey_options':
                 case 'passkey_save':
                     return $this->key($r->post('op') === 'passkey_save', $user);
+                case 'passkey_primary_start':
+                    $primaryHost = \Talea\Core\Sites::primaryLoginHost($db);
+                    if (!\Talea\Core\Sites::enabled() || \Talea\Core\Sites::isPrimaryLoginHost($app) || $app->site === null || $primaryHost === null) {
+                        break;
+                    }
+                    if (($refusal = $this->refusal($app->auth()->confirmOwn($r), 'Enter your current password to add a passkey.')) !== null) {
+                        $message = ['error', $refusal];
+                        break;
+                    }
+                    $nonce = bin2hex(random_bytes(16));
+                    $app->session->set('passkey_setup_intent', [
+                        'nonce' => $nonce,
+                        'user_id' => (int) $user['user_id'],
+                        'name' => mb_substr(trim($r->post('name')), 0, 80),
+                        'expires' => time() + 120,
+                    ]);
+                    $primaryOrigin = \Talea\Core\Sites::confirmedOrigin($db, 1, $primaryHost);
+                    $query = [
+                        'start' => $nonce,
+                        'from' => (string) $app->site['public_id'],
+                        'from_host' => (string) $app->site['host'],
+                        'purpose' => 'passkey_setup',
+                    ];
+
+                    return Response::redirect($primaryOrigin . $r->basePath() . '/admin/handoff?' . http_build_query($query), 303)
+                        ->withHeader('Cache-Control', 'no-store, private')
+                        ->withHeader('Referrer-Policy', 'no-referrer');
                 case 'passkey_delete':
                     // the last key may be the whole second factor: a stolen session alone must not take it away (as totp_off)
                     if (($refusal = $this->refusal($app->auth()->confirmOwn($r), 'Enter the correct password to remove a passkey.')) !== null) {
@@ -364,7 +391,10 @@ final class Account
     private function key(bool $save, array $user): Response
     {
         $app = $this->kernel->app;
-        $url = $app->settings()->get('site_url') ?: $app->request->origin();
+        $primaryHost = \Talea\Core\Sites::enabled() ? \Talea\Core\Sites::primaryLoginHost($app->db()) : null;
+        $url = $primaryHost !== null && \Talea\Core\Sites::isPrimaryLoginHost($app)
+            ? \Talea\Core\Sites::confirmedOrigin($app->db(), 1, $primaryHost)
+            : ($app->settings()->get('site_url') ?: $app->request->origin());
         if (!$save) {
             if (($refusal = $this->refusal($app->auth()->confirmOwn($app->request), 'Enter your current password to add a passkey.')) !== null) {
                 return Response::json(['error' => t($refusal)], 403);
@@ -478,12 +508,20 @@ final class Account
             unset($appRow);
         }
 
+        $primaryHost = \Talea\Core\Sites::enabled() ? \Talea\Core\Sites::primaryLoginHost($app->db()) : null;
+        $isPrimarySite = \Talea\Core\Sites::isPrimaryLoginHost($app);
+        if (!$isPrimarySite && $primaryHost !== null) {
+            $this->kernel->formOrigins[] = \Talea\Core\Sites::confirmedOrigin($app->db(), 1, $primaryHost);
+        }
+
         return $this->kernel->page(self::TABS[$tab], $app->view->render('admin/account', $data + [
             'app' => $app, 'username' => $user, 'csrf' => $app->session->csrfField(), 'tab' => $tab,
             'uri' => $data['newSecret'] !== '' ? Totp::uri($data['newSecret'], $user['username'], $app->settings()->get('site_name')) : '',
             'codesLeft' => count((array) json_decode((string) $user['totp_backup_codes'], true)),
             'claude' => Extensions::isEnabled($app->settings(), 'claude'),
             'keys' => $app->auth()->accountKeys((int) $user['user_id']),
+            'primaryHost' => $primaryHost,
+            'isPrimarySite' => $isPrimarySite,
             // passkey-only sign-in (#333): chosen by this account, asked by the site, and how many passkeys work on this site's host
             'passkeyOnlyWanted' => !empty($user['passkey_only']), 'siteRequires' => $app->settings()->get('passkey_only') === '1',
             'workingKeys' => count($app->auth()->workingKeys((int) $user['user_id'])),

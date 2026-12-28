@@ -379,7 +379,10 @@ class Settings extends Module
         if (isset($pending['site_url']) && ($fallbacks = \Talea\Core\SiteUrl::passkeyFallbacks($this->db, $urlBefore, $pending['site_url'])) > 0 && !$this->request->postBool('site_url_confirm')) {
             unset($pending['site_url']); // passkeys work only on the host they were registered for: confirm first
             $this->retain($tab, ['site_url'], ['site_url' => $this->request->post('site_url')]);
-            $refused[] = t('The new address has another host name. Passkeys work only on the host they were registered for: %d account(s) would sign in with the password and the second step until they add a passkey again. Tick “Change the host name anyway” and save again.', $fallbacks);
+            $isPrimary = \Talea\Core\Sites::enabled() && (int) ($this->app->site['site_id'] ?? 1) === 1;
+            $refused[] = $isPrimary
+                ? t('The new address has another host name. This is the primary sign-in website for all websites: %d account(s) would sign in with the password and the second step until they add a passkey again. Tick “Change the host name anyway” and save again.', $fallbacks)
+                : t('The new address has another host name. Passkeys work only on the host they were registered for: %d account(s) would sign in with the password and the second step until they add a passkey again. Tick “Change the host name anyway” and save again.', $fallbacks);
         }
         foreach ($pending as $key => $value) {
             $settings->set($key, (string) $value);

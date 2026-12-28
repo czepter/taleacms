@@ -134,12 +134,16 @@ foreach (Talea\Core\Language::ADMIN_LANGUAGES as $languageCode => $languageName)
 </fieldset>
 </form>
 
-<form class="form" method="post" action="<?= $action ?>" data-passkey="<?= $action ?>">
+<?php $primaryHost = $primaryHost ?? null; $isPrimarySite = $isPrimarySite ?? true; ?>
+<form class="form" method="post" action="<?= $action ?>"<?= $isPrimarySite ? ' data-passkey="' . $action . '"' : '' ?>>
 <?= $csrf ?>
 <fieldset><legend><?= e(t('Passkeys')) ?></legend>
 <p><?= e($username['totp_secret'] !== ''
 	? t('Fingerprint, face recognition or a security key instead of a code. The code and the backup codes keep working.')
 	: t('With it you sign in without a password. The first passkey turns on two-factor sign-in, and you get backup codes.')) ?></p>
+<?php if ($primaryHost !== null): ?>
+<p class="help"><?= e(t('A passkey registered on the primary website (%s) works for signing in to all websites.', $primaryHost)) ?></p>
+<?php endif ?>
 <?php if ($keys !== []): ?>
 <div class="tab-wrap">
 <table class="listing">
@@ -151,10 +155,14 @@ foreach (Talea\Core\Language::ADMIN_LANGUAGES as $languageCode => $languageName)
 	<td class="number"><?= e(format_date((string) $k['created_at'])) ?></td>
 	<td class="number"><?= $k['used_at'] !== null ? e(format_date((string) $k['used_at'])) : '–' ?></td>
 	<td class="actions">
-<?php if ($k['rp_id'] !== '' && $k['rp_id'] !== Talea\Core\Passkey::rpId($app->settings()->get('site_url'))): ?>
+<?php if ($primaryHost !== null && $k['rp_id'] === $primaryHost): ?>
+		<span class="badge badge-published"><?= e(t('All websites')) ?></span>
+<?php elseif ($primaryHost !== null && $k['rp_id'] !== ''): ?>
+		<span class="help"><?= e(t('Only for %s – register a new passkey on %s so it works for all websites.', (string) $k['rp_id'], $primaryHost)) ?></span>
+<?php elseif ($k['rp_id'] !== '' && $k['rp_id'] !== Talea\Core\Passkey::rpId($app->settings()->get('site_url'))): ?>
 		<span class="help"><?= e(t('For %s – it works only there.', (string) $k['rp_id'])) ?></span>
 <?php endif ?>
-<?php if ((int) ($k['discoverable'] ?? 0) !== 1): ?>
+<?php if ($isPrimarySite && (int) ($k['discoverable'] ?? 0) !== 1): ?>
 		<button class="navigation" type="button" data-passkey-add data-passkey-replace="<?= e($k['public_id']) ?>"><?= e(t('Register again')) ?></button>
 		<span class="help"><?= e(t('It may work only after the password. Register it again to sign in with it alone.')) ?></span>
 <?php endif ?>
@@ -167,10 +175,14 @@ foreach (Talea\Core\Language::ADMIN_LANGUAGES as $languageCode => $languageName)
 <input type="hidden" name="op" value="passkey_delete">
 <?php endif ?>
 <div class="row"><label for="passkey-name"><?= e(t('Device name')) ?></label><div><input class="textfield" type="text" id="passkey-name" name="name" size="30" maxlength="80" placeholder="<?= e(t('e.g. MacBook, phone')) ?>"></div></div>
-<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'passkey', 'passkeyAdd' => true, 'help' => t('Needed to add or remove a passkey.')]) ?>
+<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'passkey', 'passkeyAdd' => $isPrimarySite, 'help' => t('Needed to add or remove a passkey.')]) ?>
+<?php if (!$isPrimarySite && $primaryHost !== null): ?>
+<p class="buttons"><button class="navigation" type="submit" name="op" value="passkey_primary_start"><?= e(t('Add a passkey on %s', $primaryHost)) ?></button></p>
+<?php else: ?>
 <p class="buttons"><button class="navigation" type="button" data-passkey-add><?= e(t('Add a passkey from this device')) ?></button></p>
 <p class="notice notice-error" data-passkey-error hidden role="alert"></p>
 <p class="help" data-passkey-unsupported hidden><?= e(t('This browser does not support passkeys, or the site is not running on HTTPS.')) ?></p>
+<?php endif ?>
 </fieldset>
 </form>
 
