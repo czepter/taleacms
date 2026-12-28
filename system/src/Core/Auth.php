@@ -91,6 +91,20 @@ final class Auth
         return $this->settings ??= new Settings($this->db);
     }
 
+    /** Settings of $siteId (in multisite), or of the current site when $siteId is null or matches this prefix. */
+    private function settingsFor(?int $siteId = null): Settings
+    {
+        if ($siteId === null || !Sites::enabled()) {
+            return $this->settings();
+        }
+        $prefix = (string) ($this->db->value('SELECT prefix FROM {sites} WHERE site_id = ?', [$siteId]) ?? '');
+        if ($prefix === '' || $prefix === $this->db->prefix) {
+            return $this->settings();
+        }
+
+        return new Settings($this->db->forSite($prefix));
+    }
+
     /**
      * The password step of the sign-in. $address is what the per-address limit counts by – Antispam::visitorKey(): the
      * visitor's address behind the proxy, an IPv6 address by its /64 (3.3.3, N54). $password is taken as typed (N61).
@@ -287,7 +301,7 @@ final class Auth
      * A completed sign-in in the session: the account, the password fingerprint, and since 3.3.3 (N60) when it started and
      * when it was last used – user() ends it after IDLE_LIMIT without a request, or SESSION_LIMIT after it started.
      */
-    private function startSignIn(int $idu, string $passwordHash, bool $remember = false): void
+    private function startSignIn(int $idu, string $passwordHash, bool $remember = false, string $authFactor = 'password'): void
     {
         // the form token stays with its account: a page another account left open in this session is not accepted under this one.
         // token_user outlives the sign-in (sessionUser removes user_id when it ends); the same account keeps the token
@@ -297,6 +311,7 @@ final class Auth
         }
         $this->session->set('token_user', $idu);
         $this->session->set('user_id', $idu);
+        $this->session->set('auth_factor', $authFactor);
         $this->session->remove('proof'); // a sign-in starts without proof; the credential that opened it records its own (recordProof)
         $fingerprint = $this->fingerprint($idu, $passwordHash);
         $this->session->set('fingerprint', $fingerprint);
@@ -407,7 +422,7 @@ final class Auth
             return t('The account is temporarily locked after a series of failed attempts. Try again in 15 minutes.');
         }
         $backupCodes = $user === null ? null : Totp::useBackupCode($user['totp_backup_codes'], $code);
-        $step = $user === null || $this->passkeyOnly($user) ? null : Totp::step(Vault::openValue($this->settings(), (string) $user['totp_secret']) ?? '', $code); // a passkey-only account: backup codes and passkeys only; a seed that cannot be opened never passes
+        $step = $user === null || $this->passkeyOnly($user, $targetSite) ? null : Totp::step(Vault::openValue($this->settings(), (string) $user['totp_secret']) ?? '', $code); // a passkey-only account: backup codes and passkeys only; a seed that cannot be opened never passes
         if ($step !== null && !$this->claimCodeStep((int) $user['user_id'], $step)) {
             $step = null; // a code of a step this account already signed in with never passes again
         }
@@ -442,8 +457,9 @@ final class Auth
             return null;
         }
         $this->session->regenerate();
-        $this->startSignIn((int) $user['user_id'], (string) $user['password'], $remember);
-        $this->recordProof($step === null ? 'backup' : 'code', (int) $user['user_id']);
+        $kind = $step === null ? 'backup' : 'code';
+        $this->startSignIn((int) $user['user_id'], (string) $user['password'], $remember, $kind);
+        $this->recordProof($kind, (int) $user['user_id']);
 
         return null;
     }
@@ -464,11 +480,13 @@ final class Auth
     }
 
     /** Does the account waiting for the second step have an authenticator app (else it has passkeys alone)? */
-    public function awaitingApp(): bool
+    public function awaitingApp(?int $forSiteId = null): bool
     {
-        $user = $this->isAwaitingCode() ? $this->db->one('SELECT * FROM {users} WHERE user_id = ?', [(int) $this->session->get('pending_user')['user_id']]) : null;
+        $pending = $this->isAwaitingCode() ? $this->session->get('pending_user') : null;
+        $targetSite = $forSiteId ?? (isset($pending['for_site']) && is_int($pending['for_site']) ? $pending['for_site'] : null);
+        $user = $pending !== null ? $this->db->one('SELECT * FROM {users} WHERE user_id = ?', [(int) $pending['user_id']]) : null;
 
-        return $user !== null && (string) $user['totp_secret'] !== '' && !$this->passkeyOnly($user);
+        return $user !== null && (string) $user['totp_secret'] !== '' && !$this->passkeyOnly($user, $targetSite);
     }
 
     /** @return list<array<string, mixed>> passkeys of the account */
@@ -503,14 +521,15 @@ final class Auth
     }
 
     /**
-     * The passkeys that work for this account on this site: without multisite only the keys of this site's host; with
-     * multisite the keys of the primary website (valid across all sites) plus any legacy keys still registered locally.
+     * The passkeys that work for this account on this site (or on $forSiteId in multisite): without multisite only the
+     * keys of this site's host; with multisite the keys of the primary website (valid across all sites) plus any legacy
+     * keys still registered on that site's own host.
      *
      * @return list<array<string, mixed>>
      */
-    public function workingKeys(int $idu): array
+    public function workingKeys(int $idu, ?int $forSiteId = null): array
     {
-        $local = Passkey::rpId($this->settings()->get('site_url'));
+        $local = Passkey::rpId($this->settingsFor($forSiteId)->get('site_url'));
         $primary = Sites::enabled() ? Sites::primaryLoginHost($this->db) : null;
         $hosts = array_values(array_unique(array_filter([$local, $primary], static fn (?string $h): bool => $h !== null && $h !== '')));
         if ($hosts === []) {
@@ -603,7 +622,7 @@ final class Auth
             return null;
         }
         $this->session->regenerate();
-        $this->startSignIn((int) $user['user_id'], (string) $user['password'], $rememberFinal);
+        $this->startSignIn((int) $user['user_id'], (string) $user['password'], $rememberFinal, 'passkey');
         $this->recordProof('passkey', (int) $user['user_id']);
 
         return null;
@@ -637,11 +656,12 @@ final class Auth
     /**
      * Completes sign-in from a claimed one-time handoff token (Core\Sites::claimHandoff): centralized login (any role
      * allowed on this site), site switcher or cross-owner operator handoff. Always checks blocked status, per-site
-     * permissions (Sites::allowsHere), and operator validity, and regenerates the session ID against session fixation.
+     * permissions (Sites::allowsHere), target-site passkey-only enforcement, and operator validity, and regenerates the
+     * session ID against session fixation.
      */
-    public function signInFromHandoff(int $userId, ?string $grant = null, ?string $proofKind = null, bool $requireAdmin = false): bool
+    public function signInFromHandoff(int $userId, ?string $grant = null, ?string $proofKind = null, bool $requireAdmin = false, ?string $authFactor = null): bool
     {
-        $user = $this->db->one('SELECT user_id, password, admin, sites_limited, operator_user_id FROM {users} WHERE user_id = ? AND blocked = FALSE', [$userId]);
+        $user = $this->db->one('SELECT user_id, password, admin, sites_limited, passkey_only, operator_user_id FROM {users} WHERE user_id = ? AND blocked = FALSE', [$userId]);
         if ($user === null) {
             return false;
         }
@@ -659,9 +679,13 @@ final class Auth
         if ($isOperator && $fingerprint === null) {
             return false;
         }
+        $effectiveFactor = $proofKind ?? $authFactor;
+        if (!$isOperator && $this->passkeyOnly($user) && !in_array($effectiveFactor, ['passkey', 'backup'], true)) {
+            return false;
+        }
         $this->session->regenerate();
         $this->recordSignIn($userId);
-        $this->startSignIn($userId, (string) $user['password']);
+        $this->startSignIn($userId, (string) $user['password'], false, $isOperator ? 'handoff' : ($effectiveFactor ?? 'handoff'));
         if ($fingerprint !== null) {
             $this->session->set('operator_fp', $fingerprint); // checked on every request (sessionUser)
             // an operator's row has no password or passkey of its own: the handoff is the proof
@@ -676,6 +700,36 @@ final class Auth
         }
 
         return true;
+    }
+
+    /** Authentication factor that opened or was verified in this session ('passkey' | 'backup' | 'code' | 'password' | 'remember' | 'handoff' | null). */
+    public function sessionFactor(): ?string
+    {
+        if ($this->user() === null) {
+            return null;
+        }
+        $factor = $this->session->get('auth_factor');
+
+        return is_string($factor) && $factor !== '' ? $factor : null;
+    }
+
+    /** Whether this session carries a passkey or backup-code factor acceptable for a passkey-only target site. */
+    public function hasPasskeyFactor(): bool
+    {
+        return $this->passkeyFactorKind() !== null;
+    }
+
+    /** Returns 'passkey' or 'backup' when this session carries an acceptable factor for passkey-only sites, else null. */
+    public function passkeyFactorKind(): ?string
+    {
+        if ($this->hasFreshProof(['passkey', 'backup'])) {
+            $kind = $this->session->get('proof')['kind'] ?? null;
+
+            return in_array($kind, ['passkey', 'backup'], true) ? $kind : null;
+        }
+        $factor = $this->sessionFactor();
+
+        return in_array($factor, ['passkey', 'backup'], true) ? $factor : null;
     }
 
     public function logout(): void
@@ -818,13 +872,16 @@ final class Auth
 
     /**
      * The account signs in only with a passkey (or password plus passkey / backup code): the account chose it (users.passkey_only) or the
-     * site asks it of every account (setting passkey_only) – and it has a passkey that works on this site's host, so nobody is locked out.
+     * target site ($forSiteId, or current site when null) asks it of every account (setting passkey_only) – and it has a working passkey,
+     * so nobody is locked out.
      *
      * @param array<string, mixed> $user
      */
-    public function passkeyOnly(array $user): bool
+    public function passkeyOnly(array $user, ?int $forSiteId = null): bool
     {
-        return !self::passkeyOnlyOff() && (!empty($user['passkey_only']) || $this->settings()->get('passkey_only') === '1') && $this->workingKeys((int) $user['user_id']) !== [];
+        return !self::passkeyOnlyOff()
+            && (!empty($user['passkey_only']) || $this->settingsFor($forSiteId)->get('passkey_only') === '1')
+            && $this->workingKeys((int) $user['user_id'], $forSiteId) !== [];
     }
 
     /** While the escape is on: an administrator with no app and no backup codes left is let in with the password alone. @param array<string, mixed> $user */

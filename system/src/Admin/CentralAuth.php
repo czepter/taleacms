@@ -119,25 +119,34 @@ final class CentralAuth
         $app = $this->kernel->app;
         $user = (array) $app->auth()->user();
         $allowed = Sites::allows($app->db(), $user, $target['site_id']);
+        $needsPasskey = $allowed && $app->auth()->passkeyOnly($user, $target['site_id']) && !$app->auth()->hasPasskeyFactor();
+        $error = null;
         if ($app->request->isPost()) {
             if (!$allowed) {
                 return $this->invalidRequest('You have no access to this site.');
             }
             if ($app->request->post('central_confirm') === '1') {
-                $token = Sites::handoffToken(
-                    $app->db(),
-                    (int) $user['user_id'],
-                    $target['site_id'],
-                    $target['host'],
-                    $target['flow'],
-                    Antispam::visitorKey($app->request, $app->settings()),
-                    'login',
-                    $app->auth()->rememberGrant(),
-                    null, // existing primary session: no fresh credential was just entered
-                    $target['to'],
-                );
+                if ($needsPasskey && ($refusal = $app->auth()->confirmPasskeyOrBackup($app->request)) !== null) {
+                    $error = t($refusal);
+                } else {
+                    $factor = $app->auth()->passkeyFactorKind() ?? $app->auth()->sessionFactor();
+                    $freshProof = $app->auth()->ownFreshSeconds() > 0 ? $app->auth()->passkeyFactorKind() : null;
+                    $token = Sites::handoffToken(
+                        $app->db(),
+                        (int) $user['user_id'],
+                        $target['site_id'],
+                        $target['host'],
+                        $target['flow'],
+                        Antispam::visitorKey($app->request, $app->settings()),
+                        'login',
+                        $app->auth()->rememberGrant(),
+                        $freshProof,
+                        $target['to'],
+                        $factor !== null ? ['auth_factor' => $factor] : null,
+                    );
 
-                return $this->handoffPostResponse($target['origin'], $target['name'], $token);
+                    return $this->handoffPostResponse($target['origin'], $target['name'], $token);
+                }
             }
         }
 
@@ -150,8 +159,11 @@ final class CentralAuth
                 'user' => $user,
                 'target' => $target,
                 'allowed' => $allowed,
+                'needsPasskey' => $needsPasskey,
+                'hasLocalKey' => $app->auth()->localKeys((int) $user['user_id']) !== [],
+                'error' => $error,
             ]),
-        ]), $allowed ? 200 : 403)->withHeader('Referrer-Policy', 'no-referrer');
+        ]), !$allowed || $error !== null ? 403 : 200)->withHeader('Referrer-Policy', 'no-referrer');
     }
 
     /**
@@ -305,7 +317,8 @@ final class CentralAuth
             ]))->withHeader('Referrer-Policy', 'no-referrer');
         }
 
-        if (!$app->auth()->signInFromHandoff($claimed['user_id'], $claimed['remember'], $claimed['proof_kind'], $claimed['purpose'] === 'switch')) {
+        $authFactor = is_string($claimed['context']['auth_factor'] ?? null) ? $claimed['context']['auth_factor'] : null;
+        if (!$app->auth()->signInFromHandoff($claimed['user_id'], $claimed['remember'], $claimed['proof_kind'], $claimed['purpose'] === 'switch', $authFactor)) {
             return $this->invalidRequest('You have no access to this site.');
         }
         ChangeLog::write($app, 'signed_in', 'login', $claimed['purpose'] === 'switch' ? 'handoff' : 'central');
@@ -480,6 +493,16 @@ final class CentralAuth
         if (!is_array($intent) || !hash_equals((string) ($intent['nonce'] ?? ''), $nonce) || time() > (int) ($intent['expires'] ?? 0)) {
             return $this->invalidRequest();
         }
+        $origin = Sites::confirmedOrigin($app->db(), (int) $intent['site_id'], (string) $intent['target_host']);
+        if ($app->auth()->passkeyOnly($user, (int) $intent['site_id']) && !$app->auth()->hasPasskeyFactor()) {
+            $toParam = $intent['to'] !== null ? '?' . http_build_query(['to' => (string) $intent['to']]) : '';
+
+            return Response::redirect($origin . $request->basePath() . '/admin' . $toParam, 303)
+                ->withHeader('Cache-Control', 'no-store, private')
+                ->withHeader('Referrer-Policy', 'no-referrer');
+        }
+        $factor = $app->auth()->passkeyFactorKind() ?? $app->auth()->sessionFactor();
+        $freshProof = $app->auth()->ownFreshSeconds() > 0 ? $app->auth()->passkeyFactorKind() : null;
         try {
             $token = Sites::handoffToken(
                 $app->db(),
@@ -490,15 +513,15 @@ final class CentralAuth
                 Antispam::visitorKey($request, $app->settings()),
                 'switch',
                 $app->auth()->rememberGrant(),
-                null,
+                $freshProof,
                 $intent['to'] !== null ? (string) $intent['to'] : null,
+                $factor !== null ? ['auth_factor' => $factor] : null,
             );
         } catch (\DomainException $e) {
             $app->session->flash('error', $e->getMessage());
 
             return Response::redirect($app->url('admin.php?module=sites'), 303);
         }
-        $origin = Sites::confirmedOrigin($app->db(), (int) $intent['site_id'], (string) $intent['target_host']);
 
         return $this->handoffPostResponse($origin, (string) ($intent['site_name'] ?? $intent['target_host']), $token);
     }

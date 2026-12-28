@@ -51,7 +51,7 @@ trait AuthRemember
             return null;
         }
         $this->session->regenerate();
-        $this->startSignIn((int) $user['user_id'], (string) $user['password']);
+        $this->startSignIn((int) $user['user_id'], (string) $user['password'], false, 'remember');
         $this->db->update('users', ['last_login_at' => date('Y-m-d H:i:s')], ['user_id' => $user['user_id']]);
 
         return $user;

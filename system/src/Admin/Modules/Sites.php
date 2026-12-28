@@ -762,8 +762,18 @@ final class Sites extends Module
         if (($moving = SiteRegistry::transferRefusal($this->db, $target['site_id'], true)) !== null) {
             return $this->back($moving, '', [], 'error');
         }
-        $nonce = bin2hex(random_bytes(16));
         $to = SiteRegistry::landing($this->request->post('to'));
+        $targetOrigin = SiteRegistry::confirmedOrigin($this->db, $target['site_id'], $target['host']);
+        // If the target site requires passkey-only and this session does not carry a passkey or backup-code factor,
+        // do not issue a direct switch handoff; send the browser to the target's /admin so it confirms via passkey/backup.
+        if ($this->app->auth()->passkeyOnly((array) $this->app->auth()->user(), $target['site_id']) && !$this->app->auth()->hasPasskeyFactor()) {
+            $toParam = $to !== null ? '?' . http_build_query(['to' => $to]) : '';
+
+            return Response::redirect($targetOrigin . $this->request->basePath() . '/admin' . $toParam, 303)
+                ->withHeader('Cache-Control', 'no-store, private')
+                ->withHeader('Referrer-Policy', 'no-referrer');
+        }
+        $nonce = bin2hex(random_bytes(16));
         $this->app->session->set('switch_intent', [
             'nonce' => $nonce,
             'site_id' => $target['site_id'],
@@ -772,7 +782,6 @@ final class Sites extends Module
             'to' => $to,
             'expires' => time() + 120,
         ]);
-        $targetOrigin = SiteRegistry::confirmedOrigin($this->db, $target['site_id'], $target['host']);
         $query = [
             'start' => $nonce,
             'from' => (string) $this->app->site['public_id'],

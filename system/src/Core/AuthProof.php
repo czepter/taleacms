@@ -69,6 +69,9 @@ trait AuthProof
     private function recordProof(string $kind, int $idu): void
     {
         $this->session->set('proof', ['at' => time(), 'kind' => $kind, 'user' => $idu]);
+        if (in_array($kind, ['passkey', 'backup'], true)) {
+            $this->session->set('auth_factor', $kind);
+        }
     }
 
     /**
@@ -208,6 +211,21 @@ trait AuthProof
         $typed = $request->postRaw('current_password');
 
         return $typed === '' ? 'The current password is not correct.' : $this->confirmPassword($typed);
+    }
+
+    /**
+     * Ensures the signed-in session carries a passkey or backup-code factor for a passkey-only target site: accepts an
+     * existing passkey/backup session factor, a fresh passkey/backup proof, or a valid backup_code submitted now.
+     *
+     * @return string|null null = satisfied, else untranslated error reason
+     */
+    public function confirmPasskeyOrBackup(Request $request): ?string
+    {
+        if ($this->hasPasskeyFactor()) {
+            return null;
+        }
+
+        return $this->confirmBackupOrAsk($request);
     }
 
     /** A passkey-only account without a fresh proof: the backup code it typed, else the request to confirm. @return string|null null = confirmed */

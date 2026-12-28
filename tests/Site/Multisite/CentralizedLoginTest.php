@@ -6,6 +6,7 @@ namespace Talea\Tests\Site\Multisite;
 
 use PHPUnit\Framework\Attributes\Group;
 use Talea\Core\Passkey;
+use Talea\Core\Totp;
 use Talea\Tests\Site\Support\Http;
 use Talea\Tests\Site\Support\Response;
 use Talea\Tests\Site\Support\SiteTestCase;
@@ -654,5 +655,209 @@ final class CentralizedLoginTest extends SiteTestCase
         $consent = $second->get($this->pathOf($claimed->headers['location']), $onLocal2);
         $this->assertSame(200, $consent->status, $consent->body);
         $this->assertStringContainsString('Test MCP', $consent->body, 'pending_oauth survived central login and session regeneration');
+    }
+
+    /** Per-site passkey_only enforcement across central login, central_confirm, site switcher and reverse direction (Primary vs Target). */
+    public function testPerSitePasskeyOnlyEnforcedOnCentralLoginConfirmAndSiteSwitch(): void
+    {
+        $site = $this->site();
+        // Restore site 2 site_url to second.test (modified by previous OAuth test)
+        $site->exec("UPDATE tl2_settings SET value = ? WHERE name = 'site_url'", ['http://' . self::SECOND . ':' . $site->port]);
+        $site->exec('DELETE FROM tl_user_passkeys');
+        $site->exec("DELETE FROM tl_ip_checks WHERE type = 'login'");
+
+        $totpSecret = Totp::newSecret();
+        $totpNow = static fn (): string => Totp::code($totpSecret, intdiv(time(), 30));
+        [$backupCodes, $backupJson] = Totp::backupCodes();
+        $site->exec("UPDATE tl_users SET totp_secret = ?, totp_backup_codes = ?, totp_last_step = NULL, passkey_only = FALSE, failed_logins = 0, locked_until = NULL WHERE username = 'admin'", [$totpSecret, $backupJson]);
+        [$key, $credId] = $this->registerKey('admin', '77777777-1234-4567-89ab-cdef01234567', '127.0.0.1');
+
+        $setPasskeyOnly = function (string $table, string $val) use ($site): void {
+            $site->exec("DELETE FROM {$table} WHERE name = 'passkey_only'");
+            $site->exec("INSERT INTO {$table} (name, value) VALUES ('passkey_only', ?)", [$val]);
+        };
+
+        // === CASE 1: Target (Site 2) requires passkey_only=1, Primary (Site 1) does NOT (passkey_only=0) ===
+        $setPasskeyOnly('tl_settings', '0');
+        $setPasskeyOnly('tl2_settings', '1');
+
+        // 1a. Central login for Site 2 on Primary: password + TOTP app code MUST be refused; backup code & passkey MUST work
+        $s1 = $site->client('pko-1a-second');
+        $p1 = $site->client('pko-1a-primary');
+        $r1 = $s1->get('/admin', $this->onSecond());
+        $this->assertSame(303, $r1->status);
+        $loginPage = $p1->get($this->pathOf($r1->headers['location']));
+        $ctx1 = [
+            '_csrf' => $loginPage->csrf(),
+            'central_target' => $this->extractHidden($loginPage->body, 'central_target'),
+            'central_host' => $this->extractHidden($loginPage->body, 'central_host'),
+            'central_flow' => $this->extractHidden($loginPage->body, 'central_flow'),
+        ];
+        $step2 = $p1->post('/admin.php', $ctx1 + ['username' => 'admin', 'password' => $site->password]);
+        $this->assertSame(200, $step2->status);
+        $this->assertStringContainsString('Backup code', $step2->body, 'step 2 reflects target site passkey_only (backup code, not app code)');
+
+        $appCode = $totpNow();
+        $refusedCode = $p1->post('/admin.php', ['_csrf' => $step2->csrf()] + array_diff_key($ctx1, ['_csrf' => 1]) + ['step' => 'code', 'code' => $appCode]);
+        $this->assertSame(401, $refusedCode->status, 'TOTP app code MUST be rejected when target site requires passkey_only');
+        $this->assertSame('', $this->extractHidden($refusedCode->body, 'token'), 'no handoff token minted for rejected TOTP code');
+
+        // Backup code succeeds and signs in on Site 2
+        $okBackup = $p1->post('/admin.php', ['_csrf' => $refusedCode->csrf()] + array_diff_key($ctx1, ['_csrf' => 1]) + ['step' => 'code', 'code' => $backupCodes[0]]);
+        $this->assertSame(200, $okBackup->status, $okBackup->body);
+        $backupToken = $this->extractHidden($okBackup->body, 'token');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $backupToken);
+        $s1->post('/admin/handoff', ['token' => $backupToken], $this->onSecond());
+        $this->assertSame(303, $s1->get('/admin/handoff', $this->onSecond())->status);
+        $this->assertStringContainsString('"csrf"', $s1->get('/admin.php?action=token', $this->onSecond())->body);
+
+        // 1b. Pre-existing Primary session signed in with password + TOTP app code (allowed on Site 1):
+        // central_confirm MUST NOT allow one-click continuation to Site 2 without passkey or backup code!
+        $site->exec("UPDATE tl_users SET totp_last_step = NULL, failed_logins = 0, locked_until = NULL WHERE username = 'admin'");
+        $site->exec("DELETE FROM tl_ip_checks WHERE type = 'login'");
+        $pTotp = $site->client('pko-1b-primary-totp');
+        $lp = $pTotp->get('/admin.php');
+        $pTotpStep2 = $pTotp->post('/admin.php', ['_csrf' => $lp->csrf(), 'username' => 'admin', 'password' => $site->password]);
+        $pTotpDone = $pTotp->post('/admin.php', ['_csrf' => $pTotpStep2->csrf(), 'step' => 'code', 'code' => $totpNow()]);
+        $this->assertSame(302, $pTotpDone->status, 'password + TOTP app code works directly on Site 1 (passkey_only=0)');
+
+        $sConfirm = $site->client('pko-1b-second');
+        $rConf = $sConfirm->get('/admin', $this->onSecond());
+        $confirmPage = $pTotp->get($this->pathOf($rConf->headers['location']));
+        $this->assertSame(200, $confirmPage->status);
+        $confCtx = [
+            '_csrf' => $confirmPage->csrf(),
+            'central_confirm' => '1',
+            'central_target' => $this->extractHidden($confirmPage->body, 'central_target'),
+            'central_host' => $this->extractHidden($confirmPage->body, 'central_host'),
+            'central_flow' => $this->extractHidden($confirmPage->body, 'central_flow'),
+        ];
+        // Plain POST without passkey or backup code is refused!
+        $plainConf = $pTotp->post('/admin.php', $confCtx);
+        $this->assertSame(403, $plainConf->status, 'central_confirm refuses TOTP-only Primary session without passkey/backup for passkey_only target');
+        $this->assertSame('', $this->extractHidden($plainConf->body, 'token'));
+
+        // Confirming central_confirm with a backup code succeeds and signs in on Site 2!
+        $okConf = $pTotp->post('/admin.php', ['_csrf' => $plainConf->csrf()] + array_diff_key($confCtx, ['_csrf' => 1]) + ['backup_code' => $backupCodes[1]]);
+        $this->assertSame(200, $okConf->status, $okConf->body);
+        $confToken = $this->extractHidden($okConf->body, 'token');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $confToken);
+        $sConfirm->post('/admin/handoff', ['token' => $confToken], $this->onSecond());
+        $this->assertSame(303, $sConfirm->get('/admin/handoff', $this->onSecond())->status);
+        $this->assertStringContainsString('"csrf"', $sConfirm->get('/admin.php?action=token', $this->onSecond())->body);
+
+        // 1c. Site Switcher from Site 1 (signed in with password + TOTP app code) -> Site 2 (passkey_only=1):
+        // MUST NOT mint a switch handoff token that bypasses passkey_only!
+        $site->exec("UPDATE tl_users SET totp_last_step = NULL, failed_logins = 0, locked_until = NULL WHERE username = 'admin'");
+        $site->exec("DELETE FROM tl_ip_checks WHERE type = 'login'");
+        $pSwitchTotp = $site->client('pko-1c-switch-totp');
+        $lp2 = $pSwitchTotp->get('/admin.php');
+        $st2 = $pSwitchTotp->post('/admin.php', ['_csrf' => $lp2->csrf(), 'username' => 'admin', 'password' => $site->password]);
+        $this->assertSame(302, $pSwitchTotp->post('/admin.php', ['_csrf' => $st2->csrf(), 'step' => 'code', 'code' => $totpNow()])->status);
+        $swCsrf = $pSwitchTotp->get('/admin.php?module=sites')->csrf();
+        $swRes = $pSwitchTotp->post('/admin.php?module=sites&action=handoff', ['_csrf' => $swCsrf, 'id' => self::$secondPublicId]);
+        $this->assertSame(303, $swRes->status);
+        $this->assertStringNotContainsString('/admin/handoff?start=', $swRes->headers['location'] ?? '', 'TOTP-only session cannot initiate direct site-switch handoff to passkey_only site');
+
+        // Whereas a Primary session signed in with PASSKEY CAN switch directly to Site 2!
+        $pSwitchPk = $site->client('pko-1c-switch-pk');
+        $this->assertSame(200, $this->signInWithKey($pSwitchPk, $key, $credId)->status);
+        $swPkCsrf = $pSwitchPk->get('/admin.php?module=sites')->csrf();
+        $swPk1 = $pSwitchPk->post('/admin.php?module=sites&action=handoff', ['_csrf' => $swPkCsrf, 'id' => self::$secondPublicId]);
+        $this->assertSame(303, $swPk1->status);
+        $this->assertStringContainsString('/admin/handoff?start=', $swPk1->headers['location'] ?? '');
+        $sSwitchPk = $site->client('pko-1c-second-pk');
+        $swPk2 = $sSwitchPk->get($this->pathOf($swPk1->headers['location']), $this->onSecond());
+        $this->assertSame(303, $swPk2->status);
+        $swPk3 = $pSwitchPk->get($this->pathOf($swPk2->headers['location']));
+        $this->assertSame(200, $swPk3->status);
+        $swToken = $this->extractHidden($swPk3->body, 'token');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $swToken);
+        $sSwitchPk->post('/admin/handoff', ['token' => $swToken], $this->onSecond());
+        $this->assertSame(303, $sSwitchPk->get('/admin/handoff', $this->onSecond())->status);
+        $this->assertStringContainsString('"csrf"', $sSwitchPk->get('/admin.php?action=token', $this->onSecond())->body, 'passkey session switches directly to passkey_only site 2');
+
+        // 1d. Defense-in-depth: signInFromHandoff on Site 2 (passkey_only=1) refuses a handoff token with proof_kind='code'
+        $badTok = bin2hex(random_bytes(32));
+        $badFlow = bin2hex(random_bytes(32));
+        $site->exec(
+            'INSERT INTO tl_handoff_tokens (token_hash, user_id, site_id, target_host, flow_hash, network_hash, purpose, proof_kind, expires_at) VALUES (?, 1, 2, ?, ?, ?, ?, ?, ?)',
+            [hash('sha256', $badTok), self::SECOND, hash('sha256', 'talea-flow|' . $badFlow), hash('sha256', 'talea-handoff|127.0.0.1'), 'login', 'code', gmdate('Y-m-d H:i:s', time() + 60)],
+        );
+        $sBad = $site->client('pko-1d-second');
+        $sBad->post('/admin/handoff', ['token' => $badTok], [...$this->onSecond(), 'Cookie: tl_auth_flow=' . $badFlow]);
+        $badClaim = $sBad->get('/admin/handoff', [...$this->onSecond(), 'Cookie: tl_auth_flow=' . $badFlow . '; tl_handoff_claim=' . $badTok]);
+        $this->assertSame(400, $badClaim->status, 'signInFromHandoff refuses non-passkey handoff token on passkey_only target');
+        $this->assertSame('signed-out', $sBad->get('/admin.php?action=token', $this->onSecond())->headers['x-talea-refused'] ?? '');
+
+        // === CASE 2: Reverse — Primary (Site 1) requires passkey_only=1, Target (Site 2) does NOT (passkey_only=0) ===
+        $setPasskeyOnly('tl_settings', '1');
+        $setPasskeyOnly('tl2_settings', '0');
+        $site->exec("UPDATE tl_users SET totp_last_step = NULL, failed_logins = 0, locked_until = NULL WHERE username = 'admin'");
+        $site->exec("DELETE FROM tl_ip_checks WHERE type = 'login'");
+
+        // Direct login on Primary (Site 1) rejects TOTP app code
+        $pOnly = $site->client('pko-2-primary-direct');
+        $lpDirect = $pOnly->get('/admin.php');
+        $pOnlyStep2 = $pOnly->post('/admin.php', ['_csrf' => $lpDirect->csrf(), 'username' => 'admin', 'password' => $site->password]);
+        $this->assertSame(401, $pOnly->post('/admin.php', ['_csrf' => $pOnlyStep2->csrf(), 'step' => 'code', 'code' => $totpNow()])->status, 'Site 1 itself rejects TOTP app code when Site 1 has passkey_only=1');
+
+        // Central login on Primary FOR Site 2 (passkey_only=0) ALLOWS password + TOTP app code!
+        $s2 = $site->client('pko-2-second');
+        $p2 = $site->client('pko-2-primary');
+        $r2 = $s2->get('/admin', $this->onSecond());
+        $lp2Central = $p2->get($this->pathOf($r2->headers['location']));
+        $ctx2 = [
+            '_csrf' => $lp2Central->csrf(),
+            'central_target' => $this->extractHidden($lp2Central->body, 'central_target'),
+            'central_host' => $this->extractHidden($lp2Central->body, 'central_host'),
+            'central_flow' => $this->extractHidden($lp2Central->body, 'central_flow'),
+        ];
+        $c2Step2 = $p2->post('/admin.php', $ctx2 + ['username' => 'admin', 'password' => $site->password]);
+        $this->assertStringContainsString('authenticator app', $c2Step2->body, 'target site with passkey_only=0 still offers authenticator app on Primary');
+        $c2Ok = $p2->post('/admin.php', ['_csrf' => $c2Step2->csrf()] + array_diff_key($ctx2, ['_csrf' => 1]) + ['step' => 'code', 'code' => $totpNow()]);
+        $this->assertSame(200, $c2Ok->status, $c2Ok->body);
+        $tok2 = $this->extractHidden($c2Ok->body, 'token');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $tok2);
+        $s2->post('/admin/handoff', ['token' => $tok2], $this->onSecond());
+        $this->assertSame(303, $s2->get('/admin/handoff', $this->onSecond())->status);
+        $this->assertStringContainsString('"csrf"', $s2->get('/admin.php?action=token', $this->onSecond())->body, 'TOTP app code signs in on Site 2 when Site 2 has passkey_only=0');
+
+        // Site Switcher from Site 2 (TOTP session) -> Site 1 (passkey_only=1) MUST NOT bypass Site 1's passkey_only!
+        $sw2Csrf = $s2->get('/admin.php?module=sites', $this->onSecond())->csrf();
+        $sw2Res = $s2->post('/admin.php?module=sites&action=handoff', ['_csrf' => $sw2Csrf, 'id' => $site->publicId('sites', 1)], $this->onSecond());
+        $this->assertSame(303, $sw2Res->status);
+        $this->assertStringNotContainsString('/admin/handoff?start=', $sw2Res->headers['location'] ?? '', 'TOTP session on Site 2 cannot switch directly to passkey_only Site 1');
+
+        // === CASE 3: Nobody locked out — account with TOTP and NO passkeys can still sign in to passkey_only=1 Site 2 ===
+        $setPasskeyOnly('tl_settings', '0');
+        $setPasskeyOnly('tl2_settings', '1');
+        $site->exec('DELETE FROM tl_user_passkeys');
+        $site->exec("UPDATE tl_users SET totp_last_step = NULL, failed_logins = 0, locked_until = NULL WHERE username = 'admin'");
+        $site->exec("DELETE FROM tl_ip_checks WHERE type = 'login'");
+
+        $s3 = $site->client('pko-3-second');
+        $p3 = $site->client('pko-3-primary');
+        $r3 = $s3->get('/admin', $this->onSecond());
+        $lp3 = $p3->get($this->pathOf($r3->headers['location']));
+        $ctx3 = [
+            '_csrf' => $lp3->csrf(),
+            'central_target' => $this->extractHidden($lp3->body, 'central_target'),
+            'central_host' => $this->extractHidden($lp3->body, 'central_host'),
+            'central_flow' => $this->extractHidden($lp3->body, 'central_flow'),
+        ];
+        $c3Step2 = $p3->post('/admin.php', $ctx3 + ['username' => 'admin', 'password' => $site->password]);
+        $c3Ok = $p3->post('/admin.php', ['_csrf' => $c3Step2->csrf()] + array_diff_key($ctx3, ['_csrf' => 1]) + ['step' => 'code', 'code' => $totpNow()]);
+        $this->assertSame(200, $c3Ok->status, 'account without any passkey is not locked out of passkey_only site');
+        $tok3 = $this->extractHidden($c3Ok->body, 'token');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $tok3);
+        $s3->post('/admin/handoff', ['token' => $tok3], $this->onSecond());
+        $this->assertSame(303, $s3->get('/admin/handoff', $this->onSecond())->status);
+        $this->assertStringContainsString('"csrf"', $s3->get('/admin.php?action=token', $this->onSecond())->body);
+
+        // Clean up settings/TOTP so state is tidy
+        $setPasskeyOnly('tl_settings', '0');
+        $setPasskeyOnly('tl2_settings', '0');
+        $site->exec("UPDATE tl_users SET totp_secret = '', totp_backup_codes = '', totp_last_step = NULL WHERE username = 'admin'");
     }
 }

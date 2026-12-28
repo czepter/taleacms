@@ -6463,6 +6463,7 @@ return [
     'This version of the page does not exist.' => 'Diese Version der Seite existiert nicht.',
     'This website' => 'Diese Website',
     'This website has no connection with this application yet. An application chooses its name itself, so the name is not verified – allow access only if you started this connection yourself.' => 'Diese Website ist mit dieser Anwendung noch nicht verbunden. Eine Anwendung wählt ihren Namen selbst, der Name ist also nicht verifiziert – erlauben Sie den Zugriff nur, wenn Sie diese Verbindung selbst gestartet haben.',
+    'This website requires signing in with a passkey or a backup code.' => 'Diese Website erfordert die Anmeldung mit einem Passkey oder einem Wiederherstellungscode.',
     'This zip archive is not a Talea export: it has no content.json.' => 'Dieses ZIP-Archiv ist kein Talea-Export: Es enthält keine content.json.',
     'Three big numbers with labels, without a coloured band.' => 'Drei große Zahlen mit Beschriftungen, ohne farbiges Band.',
     'Three cards linking to subpages.' => 'Drei Karten mit Links zu Unterseiten.',
