@@ -843,6 +843,7 @@ final class CentralAuth
             if ($first) {
                 [$backupCodes, $json] = Totp::backupCodes();
                 $db->update('users', ['totp_backup_codes' => $json], ['user_id' => $user['user_id']]);
+                $app->auth()->forgetOtherDevices((int) $user['user_id']); // earlier sessions and remember cookies must not bypass the new second factor
                 ChangeLog::write($app, 'account', 'two_step_on', 'passkey');
             }
             ChangeLog::write($app, 'account', 'passkey_added', $name);

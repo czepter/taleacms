@@ -178,6 +178,7 @@ final class Users extends Module
                     // account may be in the wrong hands, and a token would outlive the old password
                     self::revokeAccess($this->db, $id);
                     $this->db->delete('user_devices', ['user_id' => $id]); // and no browser stays "known" to the old password
+                    \Talea\Core\Sites::revokeHandoffTokens($this->db, $id);
                 }
                 if ($reactivated || $blockedNow) {
                     Auth::endEverySignIn($this->db, $id); // unblocking must not bring an earlier sign-in back

@@ -343,6 +343,7 @@ final class Auth
         }
         $this->db->run('DELETE FROM {user_remember_tokens} WHERE user_id = ? AND token_hash <> ?', [$idu, self::rememberHash()]);
         $this->db->run('DELETE FROM {user_devices} WHERE user_id = ? AND token_hash <> ?', [$idu, self::deviceHash()]);
+        Sites::revokeHandoffTokens($this->db, $idu);
         Owners::revokeOperator($this->db, $idu); // an operator's rows in the clients go too (their sessions in the clients with them); made again at the next handoff
     }
 
@@ -355,6 +356,7 @@ final class Auth
         $db->run('UPDATE {users} SET session_epoch = session_epoch + 1 WHERE user_id = ?', [$idu]);
         $db->delete('user_remember_tokens', ['user_id' => $idu]);
         $db->delete('user_devices', ['user_id' => $idu]);
+        Sites::revokeHandoffTokens($db, $idu);
     }
 
     /** Is a sign-in that started at $loginAt and was last used at $lastSeen still valid at $now? (3.3.3, N60) */
@@ -383,15 +385,20 @@ final class Auth
     /** After changing one's own password: this sign-in stays valid (with its "stay signed in" cookie), the others do not. */
     public function refreshAfterPasswordChange(string $newHash): void
     {
+        $userId = (int) $this->id();
         $this->session->regenerate();
-        $fingerprint = $this->fingerprint((int) $this->id(), $newHash);
+        $fingerprint = $this->fingerprint($userId, $newHash);
         $this->session->set('fingerprint', $fingerprint);
         if (self::rememberHash() !== '') {
-            $this->db->run('UPDATE {user_remember_tokens} SET fingerprint = ? WHERE token_hash = ? AND user_id = ?', [$fingerprint, self::rememberHash(), $this->id()]);
+            $this->db->run('UPDATE {user_remember_tokens} SET fingerprint = ? WHERE token_hash = ? AND user_id = ?', [$fingerprint, self::rememberHash(), $userId]);
         }
         // the known browsers of the account end with the old password; this one gets a new token
-        $this->db->delete('user_devices', ['user_id' => $this->id()]);
-        $this->issueDevice((int) $this->id());
+        $this->db->delete('user_devices', ['user_id' => $userId]);
+        Sites::revokeHandoffTokens($this->db, $userId);
+        foreach (['passkey_setup_intent', 'remote_proof_intent', 'switch_intent', 'operator_switch_intent'] as $intentKey) {
+            $this->session->remove($intentKey);
+        }
+        $this->issueDevice($userId);
         $this->user = false;
     }
 
@@ -473,10 +480,24 @@ final class Auth
         return $this->db->run('UPDATE {users} SET totp_last_step = ? WHERE user_id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)', [$step, $userId, $step])->rowCount() === 1;
     }
 
-    /** Does the account waiting for the second step have registered passkeys? */
-    public function isAwaitingKey(): bool
+    /** Does the account waiting for the second step have registered passkeys (optionally matching $rpId)? */
+    public function isAwaitingKey(?string $rpId = null): bool
     {
-        return $this->isAwaitingCode() && $this->accountKeys((int) $this->session->get('pending_user')['user_id']) !== [];
+        if (!$this->isAwaitingCode()) {
+            return false;
+        }
+        $keys = $this->accountKeys((int) $this->session->get('pending_user')['user_id']);
+        if ($rpId === null || $rpId === '') {
+            return $keys !== [];
+        }
+
+        return array_filter($keys, static fn (array $k): bool => $k['rp_id'] === '' || $k['rp_id'] === $rpId) !== [];
+    }
+
+    /** Does the account waiting for the second step have a passkey registered for $host (e.g. a legacy local passkey on a non-primary site)? */
+    public function awaitingKeysForHost(string $host): bool
+    {
+        return $this->isAwaitingCode() && $this->localKeys((int) $this->session->get('pending_user')['user_id'], $host) !== [];
     }
 
     /** Does the account waiting for the second step have an authenticator app (else it has passkeys alone)? */
@@ -549,12 +570,12 @@ final class Auth
     public function keyChallenge(string $siteUrl): ?array
     {
         $pending = $this->isAwaitingCode();
-        if ($pending && !$this->isAwaitingKey()) {
+        $rpId = Passkey::rpId($siteUrl);
+        if ($pending && !$this->isAwaitingKey($rpId)) {
             return null;
         }
         $challenge = Passkey::challenge();
         $this->session->set('passkey_challenge', $challenge);
-        $rpId = Passkey::rpId($siteUrl);
         $keys = $pending ? array_map(
             static fn (array $k): string => (string) $k['credential_id'],
             array_values(array_filter(
@@ -734,7 +755,9 @@ final class Auth
 
     public function logout(): void
     {
+        $userId = $this->id();
         $this->forget();
+        Sites::revokeHandoffTokens($this->db, $userId);
         $this->session->destroy();
         $this->user = null;
     }

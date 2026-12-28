@@ -8,12 +8,14 @@
  * @var bool $remember  "stay signed in" was ticked (kept when the password was wrong)
  * @var bool $code  second step: the password is already correct, waiting for the code from the authenticator app
  * @var bool $appCode  second step: the account has an authenticator app (else it has passkeys only and the field takes a backup code)
- * @var bool $keys  show the passkey button: the account waiting for the second step has keys, or on the first step any account has one
+ * @var bool $keys  show the passkey button: the account waiting for the second step has keys for this host, or on the first step any account has one
+ * @var bool $legacyTargetKey  second step of central sign-in: the pending account has no passkey on the primary website, only an older local passkey on the target host
  * @var bool $local  true when signing in locally on a non-primary site (emergency access or legacy passkey)
  * @var ?string $primaryHost  confirmed primary host of site 1 in multisite mode
  * @var array{site_id: int, public_id: string, name: string, host: string, flow: string, to: ?string, local_url: string}|null $centralTarget
  */
 $local = !empty($local);
+$legacyTargetKey = !empty($legacyTargetKey);
 $centralTarget = $centralTarget ?? null;
 $formAction = $local ? $app->url('admin.php?action=local') : $app->url('admin.php');
 ?>
@@ -47,6 +49,12 @@ $formAction = $local ? $app->url('admin.php?action=local') : $app->url('admin.ph
 <?php if ($demo !== null && !$code): // the public demo (2.6): the shared account is filled in ?>
 <p class="notice notice-ok"><?= e(t('This is the public demo of Talea. Sign in as %s with the password %s. Everything you change disappears at the next hourly reset.', $demo['username'], $demo['password'])) ?></p>
 <?php endif ?>
+<?php if ($code && $legacyTargetKey && $centralTarget !== null): ?>
+<div class="notice notice-actions">
+	<p><?= e(t('Your passkey is still registered only for %s. Sign in locally there and then register a new passkey on %s in My account so it works for all websites.', $centralTarget['host'], (string) $primaryHost)) ?></p>
+	<p class="login-link"><a class="btn" href="<?= e($centralTarget['local_url']) ?>"><?= e(t('Sign in locally on %s', $centralTarget['host'])) ?></a></p>
+</div>
+<?php endif ?>
 <form method="post" action="<?= e($formAction) ?>">
 <?= $app->session->csrfField() ?>
 <?php if ($local): ?><input type="hidden" name="local_login" value="1"><?php endif ?>
@@ -60,6 +68,8 @@ $formAction = $local ? $app->url('admin.php?action=local') : $app->url('admin.ph
 <input type="hidden" name="step" value="code">
 <?php if ($appCode): ?>
 <p><?= e(t('Enter the six-digit code from your authenticator app. No phone? Use one of your backup codes.')) ?></p>
+<?php elseif ($legacyTargetKey): ?>
+<p><?= e(t('Alternatively, enter one of your backup codes.')) ?></p>
 <?php else: ?>
 <p><?= e(t('Confirm with your passkey. No passkey at hand? Enter one of your backup codes.')) ?></p>
 <?php endif ?>
@@ -90,11 +100,12 @@ $formAction = $local ? $app->url('admin.php?action=local') : $app->url('admin.ph
 <?php endif ?>
 <?php if (!$code): ?>
 <p class="login-link"><a href="<?= e($app->url('admin.php?action=password')) ?>"><?= e(t('Forgotten your password?')) ?></a></p>
-<?php if ($centralTarget !== null): ?>
-<p class="login-link"><a href="<?= e($centralTarget['local_url']) ?>"><?= e(t('Have an older passkey for %s? Sign in locally there', $centralTarget['host'])) ?></a></p>
-<?php elseif ($local && !empty($primaryHost)): ?>
+<?php if ($local && !empty($primaryHost)): ?>
 <p class="login-link"><a href="<?= e($app->url('admin.php')) ?>"><?= e(t('Sign in via %s instead', (string) $primaryHost)) ?></a></p>
 <?php endif ?>
+<?php endif ?>
+<?php if ($centralTarget !== null && !($code && $legacyTargetKey)): ?>
+<p class="login-link"><a href="<?= e($centralTarget['local_url']) ?>"><?= e(t('Have an older passkey for %s? Sign in locally there', $centralTarget['host'])) ?></a></p>
 <?php endif ?>
 <?= $app->view->render('admin/agency', ['app' => $app, 'withLogo' => true]) ?>
 </div>

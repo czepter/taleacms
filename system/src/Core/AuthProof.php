@@ -178,9 +178,14 @@ trait AuthProof
      */
     public function ageRefusal(Request $request): void
     {
-        $refusal = $this->session->get('proof_refusal');
         $destination = strtolower((string) ($request->serverValues()['HTTP_SEC_FETCH_DEST'] ?? ''));
-        if (!is_array($refusal) || $request->isPost() || ($destination !== '' && !in_array($destination, ['document', 'iframe', 'frame'], true))) {
+        // Never start a session on POST (including cross-site handoff POSTs where SameSite=Lax omits the session cookie)
+        // or when no session cookie is present; otherwise PHP would emit Set-Cookie: talea=<new> and overwrite an active login.
+        if ($request->isPost() || !isset($_COOKIE[Session::COOKIE]) || ($destination !== '' && !in_array($destination, ['document', 'iframe', 'frame'], true))) {
+            return;
+        }
+        $refusal = $this->session->get('proof_refusal');
+        if (!is_array($refusal)) {
             return;
         }
         $this->session->set('proof_refusal', ($refusal['armed'] ?? false) === true ? null : $refusal + ['armed' => true]);

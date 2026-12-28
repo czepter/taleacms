@@ -860,4 +860,385 @@ final class CentralizedLoginTest extends SiteTestCase
         $setPasskeyOnly('tl2_settings', '0');
         $site->exec("UPDATE tl_users SET totp_secret = '', totp_backup_codes = '', totp_last_step = NULL WHERE username = 'admin'");
     }
+
+    /**
+     * TALEA-195: Browser SameSite=Lax cross-site POSTs to /admin/handoff and /admin/proof carry no session cookie.
+     * The 303 response must NEVER emit a new Set-Cookie: talea= (which would overwrite the signed-in session and log
+     * the user out on the secondary website). Both successful confirmation and failed/cancelled attempts keep the
+     * target-site session intact.
+     */
+    public function testCrossSiteProofHandoffPreservesSessionWithoutSettingSessionCookie(): void
+    {
+        $site = $this->site();
+        $site->exec('DELETE FROM tl_user_passkeys');
+        $site->exec("UPDATE tl_users SET failed_logins = 0, locked_until = NULL WHERE username = 'admin'");
+        [$key, $credId] = $this->registerKey('admin', '99999999-aaaa-4bbb-8ccc-dddddddddddd', '127.0.0.1');
+
+        // 1. Sign in centrally on second.test (with passkey)
+        $second = $site->client('talea195-second');
+        $primary = $site->client('talea195-primary');
+        $r1 = $second->get('/admin', $this->onSecond());
+        $this->assertSame(303, $r1->status);
+        $lp = $primary->get($this->pathOf($r1->headers['location']));
+        $ctx = [
+            '_csrf' => $lp->csrf(),
+            'central_target' => $this->extractHidden($lp->body, 'central_target'),
+            'central_host' => $this->extractHidden($lp->body, 'central_host'),
+            'central_flow' => $this->extractHidden($lp->body, 'central_flow'),
+        ];
+        $pkOpts = $primary->post('/admin.php', $ctx + ['step' => 'passkey_options'])->json();
+        $pkOk = $primary->post('/admin.php', $ctx + [
+            'step' => 'key',
+            'answer' => $this->keyAnswerForOrigin($key, $credId, (string) $pkOpts['challenge'], 0x05, $site->base),
+        ])->json();
+        $this->assertTrue($pkOk['ok'] ?? false);
+        $second->post('/admin/handoff', ['token' => (string) $pkOk['handoff_token']], $this->onSecond());
+        $this->assertSame(303, $second->get('/admin/handoff', $this->onSecond())->status);
+        $sidBefore = $second->cookies()['talea'] ?? '';
+        $this->assertNotSame('', $sidBefore, 'user has an active session cookie on second.test');
+
+        // 2. Start remote passkey confirmation on second.test
+        $csrf = (string) ($second->get('/admin.php?action=token', $this->onSecond())->json()['csrf'] ?? '');
+        $start = $second->post('/admin/proof', ['_csrf' => $csrf, 'step' => 'remote_start'], $this->onSecond());
+        $this->assertSame(200, $start->status, $start->body);
+        $startUrl = (string) ($start->json()['url'] ?? '');
+
+        // Popup bounces primary /admin/handoff?start=... -> second.test /admin/handoff?finish=...
+        $popupPrimary = $site->client('talea195-popup-primary');
+        $b1 = $popupPrimary->get($this->pathOf($startUrl));
+        $this->assertSame(303, $b1->status);
+        $b2 = $second->get($this->pathOf($b1->headers['location']), $this->onSecond());
+        $this->assertSame(200, $b2->status, $b2->body);
+        $proofStartToken = $this->extractHidden($b2->body, 'token');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $proofStartToken);
+
+        // 3. Simulate browser SameSite=Lax cross-site POST to primary /admin/proof (NO cookies sent!)
+        $crossPrimaryPost = $site->client('talea195-cross-primary-post');
+        $pStart = $crossPrimaryPost->post('/admin/proof', ['token' => $proofStartToken]);
+        $this->assertSame(303, $pStart->status);
+        $this->assertArrayNotHasKey('talea', $crossPrimaryPost->cookies(), 'cross-site POST /admin/proof must never emit Set-Cookie: talea=');
+        $this->assertSame($proofStartToken, $crossPrimaryPost->cookies()['tl_handoff_claim'] ?? '');
+        foreach ($crossPrimaryPost->cookies() as $cName => $cVal) {
+            $popupPrimary->setCookie($cName, $cVal);
+        }
+
+        // Complete WebAuthn verification on primary
+        $proofPage = $popupPrimary->get('/admin/proof');
+        $this->assertSame(200, $proofPage->status, $proofPage->body);
+        $pCsrf = $proofPage->csrf();
+        $pOpts = $popupPrimary->post('/admin/proof', ['_csrf' => $pCsrf, 'central_proof' => '1', 'step' => 'options'])->json();
+        $verify = $popupPrimary->post('/admin/proof', [
+            '_csrf' => $pCsrf,
+            'central_proof' => '1',
+            'step' => 'verify',
+            'answer' => $this->keyAnswerForOrigin($key, $credId, (string) $pOpts['challenge'], 0x05, $site->base),
+        ]);
+        $this->assertSame(200, $verify->status, $verify->body);
+        $returnToken = (string) ($verify->json()['handoff_token'] ?? '');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $returnToken);
+
+        // 4. Simulate browser SameSite=Lax cross-site POST to second.test /admin/handoff (NO cookies sent!)
+        $crossSecondPost = $site->client('talea195-cross-second-post');
+        $pHandoff = $crossSecondPost->post('/admin/handoff', ['token' => $returnToken], $this->onSecond());
+        $this->assertSame(303, $pHandoff->status);
+        $this->assertArrayNotHasKey('talea', $crossSecondPost->cookies(), 'cross-site POST /admin/handoff must never emit Set-Cookie: talea= (would overwrite signed-in session)');
+        $this->assertSame($returnToken, $crossSecondPost->cookies()['tl_handoff_claim'] ?? '');
+
+        // Merge cookies returned by the cross-site POST on top of the signed-in browser's cookies (exact browser behavior)
+        $mergeCookies = static function (array $base, array $overlay): string {
+            $merged = $overlay + $base;
+            $parts = [];
+            foreach ($merged as $k => $v) {
+                $parts[] = $k . '=' . $v;
+            }
+
+            return 'Cookie: ' . implode('; ', $parts);
+        };
+
+        // 5. Same-origin GET /admin/handoff on second.test succeeds AND keeps the exact same session!
+        $done = $site->client('talea195-second-claim')->get('/admin/handoff', [...$this->onSecond(), $mergeCookies($second->cookies(), $crossSecondPost->cookies())]);
+        $this->assertSame(200, $done->status, $done->body);
+        $this->assertStringContainsString('data-proof-done', $done->body);
+        $this->assertSame($sidBefore, $second->cookies()['talea'] ?? '', 'session cookie on second.test stays unchanged after remote proof');
+        $status = $second->post('/admin/proof', ['_csrf' => $csrf, 'step' => 'remote_status'], $this->onSecond())->json();
+        $this->assertTrue($status['fresh'] ?? false, 'remote passkey proof is recorded on second.test');
+        $this->assertStringContainsString('"csrf"', $second->get('/admin.php?action=token', $this->onSecond())->body, 'user stays signed in on second.test');
+
+        // 6. Failure / invalid token on cross-site POST /admin/handoff never logs out second.test either
+        $crossFail = $site->client('talea195-cross-fail');
+        $failPost = $crossFail->post('/admin/handoff', ['token' => bin2hex(random_bytes(32))], $this->onSecond());
+        $this->assertSame(303, $failPost->status);
+        $this->assertArrayNotHasKey('talea', $crossFail->cookies(), 'failed cross-site POST /admin/handoff must not emit Set-Cookie: talea=');
+        $failGet = $site->client('talea195-second-fail')->get('/admin/handoff', [...$this->onSecond(), $mergeCookies($second->cookies(), $crossFail->cookies())]);
+        $this->assertSame(400, $failGet->status);
+        $this->assertSame($sidBefore, $second->cookies()['talea'] ?? '', 'failed handoff preserves session cookie');
+        $this->assertStringContainsString('"csrf"', $second->get('/admin.php?action=token', $this->onSecond())->body, 'failed handoff never signs out the user on second.test');
+
+        $site->exec('DELETE FROM tl_user_passkeys');
+    }
+
+    /**
+     * TALEA-196: A user who only has an older local passkey on the secondary site and starts centralized sign-in with
+     * password must see a clear path on step 2 to local sign-in with a notice to re-register on the primary website,
+     * without a broken primary passkey button and without weakening the second factor.
+     */
+    public function testLegacyLocalPasskeyUserHasPathToLocalSignInFromStepTwo(): void
+    {
+        $site = $this->site();
+        $site->exec('DELETE FROM tl_user_passkeys');
+        [$plainBackup, $hashedBackup] = Totp::backupCodes();
+        $site->exec("UPDATE tl_users SET totp_secret = '', totp_backup_codes = ?, failed_logins = 0, locked_until = NULL WHERE username = 'admin'", [$hashedBackup]);
+        $site->exec("DELETE FROM tl_ip_checks WHERE type = 'login'");
+
+        // Register ONLY a legacy local passkey on second.test (none on primary 127.0.0.1)
+        [$legacyKey, $legacyId] = $this->registerKey('admin', '77777777-aaaa-4bbb-8ccc-eeeeeeeeeeee', self::SECOND);
+
+        // Start centralized sign-in from second.test -> primary
+        $second = $site->client('talea196-second');
+        $primary = $site->client('talea196-primary');
+        $r1 = $second->get('/admin', $this->onSecond());
+        $this->assertSame(303, $r1->status);
+        $lp = $primary->get($this->pathOf($r1->headers['location']));
+        $this->assertSame(200, $lp->status);
+        $ctx = [
+            '_csrf' => $lp->csrf(),
+            'central_target' => $this->extractHidden($lp->body, 'central_target'),
+            'central_host' => $this->extractHidden($lp->body, 'central_host'),
+            'central_flow' => $this->extractHidden($lp->body, 'central_flow'),
+        ];
+
+        // Step 1: submit username + password -> step 2 on primary
+        $step2 = $primary->post('/admin.php', $ctx + ['username' => 'admin', 'password' => $site->password]);
+        $this->assertSame(200, $step2->status, $step2->body);
+        $this->assertStringContainsString('name="step" value="code"', $step2->body, 'password alone advances to second step, never signs in');
+        $this->assertStringNotContainsString('data-passkey-signin', $step2->body, 'broken primary passkey button is hidden when account has no passkey for primary');
+        $this->assertStringContainsString('http://' . self::SECOND . ':' . $site->port . '/admin/local', $step2->body, 'step 2 offers a visible link to local sign-in on target site');
+        $this->assertStringContainsString('register a new passkey on 127.0.0.1', $step2->body, 'step 2 includes notice to re-register a passkey on the primary website');
+
+        // Security: no weaker second factor (wrong code refused, primary passkey_options refused)
+        $wrongCode = $primary->post('/admin.php', ['_csrf' => $step2->csrf()] + array_diff_key($ctx, ['_csrf' => 1]) + ['step' => 'code', 'code' => '000000']);
+        $this->assertSame(401, $wrongCode->status, 'wrong second factor is refused');
+        $this->assertSame('', $this->extractHidden($wrongCode->body, 'token'));
+        $noOpts = $primary->post('/admin.php', ['_csrf' => $wrongCode->csrf()] + array_diff_key($ctx, ['_csrf' => 1]) + ['step' => 'passkey_options']);
+        $this->assertSame(400, $noOpts->status, 'primary passkey_options refuses when pending account has no passkey for primary');
+
+        // Following the local link to second.test/admin/local still enforces full local authentication (password alone still requires 2nd step)
+        $localPage = $second->get('/admin/local', $this->onSecond());
+        $this->assertSame(200, $localPage->status);
+        $localStep2 = $second->post('/admin/local', [
+            '_csrf' => $localPage->csrf(),
+            'local_login' => '1',
+            'username' => 'admin',
+            'password' => $site->password,
+        ], $this->onSecond());
+        $this->assertSame(200, $localStep2->status);
+        $this->assertStringContainsString('name="step" value="code"', $localStep2->body, 'local sign-in still requires second factor');
+        $this->assertStringContainsString('data-passkey-signin', $localStep2->body, 'local step 2 offers the legacy local passkey button on second.test');
+
+        // And the legacy local passkey completes local sign-in on second.test
+        $localOpts = $second->post('/admin/local', ['_csrf' => $localStep2->csrf(), 'local_login' => '1', 'step' => 'passkey_options'], $this->onSecond())->json();
+        $this->assertSame(self::SECOND, $localOpts['rpId']);
+        $localOk = $second->post('/admin/local', [
+            '_csrf' => $localStep2->csrf(),
+            'local_login' => '1',
+            'step' => 'key',
+            'answer' => $this->keyAnswerForOrigin($legacyKey, $legacyId, (string) $localOpts['challenge'], 0x05, 'http://' . self::SECOND . ':' . $site->port),
+        ], $this->onSecond())->json();
+        $this->assertTrue($localOk['ok'] ?? false, 'legacy local passkey completes step 2 on /admin/local');
+
+        // Clean up
+        $site->exec('DELETE FROM tl_user_passkeys');
+        $site->exec("UPDATE tl_users SET totp_secret = '', totp_backup_codes = '', failed_logins = 0, locked_until = NULL WHERE username = 'admin'");
+    }
+
+    /**
+     * Registering the account's first passkey on the primary website (/admin/passkey_setup) must invalidate
+     * pre-existing sessions and "stay signed in" remember tokens on other devices so they cannot bypass 2FA.
+     */
+    public function testFirstPrimaryPasskeyInvalidatesEarlierSessionsAndRememberTokens(): void
+    {
+        $site = $this->site();
+        $site->exec("INSERT INTO tl_users (username, password, name, email, admin, sites_limited, language) SELECT 'm1user', password, 'M1 User', 'm1@example.test', 1, TRUE, '' FROM tl_users WHERE username = 'admin'");
+        $uid = (int) $site->value("SELECT user_id FROM tl_users WHERE username = 'm1user'");
+        $site->exec('INSERT INTO tl_user_sites (user_id, site_id) VALUES (?, 2)', [$uid]);
+        $site->exec("INSERT INTO tl_user_permissions (user_id, module) VALUES (?, 'pages')", [$uid]);
+
+        // Two other devices signed in BEFORE two-factor authentication was enabled (one active session, one remembered)
+        [, $otherActive] = $this->centralSignInWithPassword('m1-other-active', 'm1user', $site->password, true);
+        [, $otherRemember] = $this->centralSignInWithPassword('m1-other-remember', 'm1user', $site->password, true);
+        $this->assertStringContainsString('"csrf"', $otherActive->get('/admin.php?action=token', $this->onSecond())->body);
+        $this->assertArrayHasKey('tl_remember', $otherRemember->cookies(), 'remember cookie issued before 2FA');
+        $otherRemember->dropCookie('talea');
+
+        // Current device signs in on Site 2 and registers the account's FIRST passkey via primary /admin/passkey_setup
+        [, $current] = $this->centralSignInWithPassword('m1-current', 'm1user', $site->password);
+        $acct = $current->get('/admin.php?action=account&tab=sign-in', $this->onSecond());
+        $start = $current->post('/admin.php?action=account&tab=sign-in', [
+            '_csrf' => $acct->csrf(),
+            'op' => 'passkey_primary_start',
+            'current_password' => $site->password,
+            'name' => 'First Primary Key',
+        ], $this->onSecond());
+        $this->assertSame(303, $start->status, $start->body);
+
+        $primarySetup = $site->client('m1-primary-setup');
+        $b1 = $primarySetup->get($this->pathOf($start->headers['location']));
+        $this->assertSame(303, $b1->status);
+        $b2 = $current->get($this->pathOf($b1->headers['location']), $this->onSecond());
+        $this->assertSame(200, $b2->status);
+        $setupToken = $this->extractHidden($b2->body, 'token');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $setupToken);
+
+        $this->assertSame(303, $primarySetup->post('/admin/passkey_setup', ['token' => $setupToken])->status);
+        $setupPage = $primarySetup->get('/admin/passkey_setup');
+        $this->assertSame(200, $setupPage->status);
+        $csrf = $setupPage->csrf();
+        $opts = $primarySetup->post('/admin/passkey_setup', ['_csrf' => $csrf, 'step' => 'options'])->json();
+        $reg = $this->registrationAnswer($opts);
+        $saved = $primarySetup->post('/admin/passkey_setup', [
+            '_csrf' => $csrf,
+            'step' => 'save',
+            'name' => 'First Primary Key',
+            'answer' => $reg['answer'],
+            'discoverable' => '1',
+        ]);
+        $this->assertSame(200, $saved->status, $saved->body);
+        $this->assertNotEmpty($saved->json()['backup_codes'] ?? [], 'first passkey generated backup codes');
+
+        // Pre-existing active session AND pre-existing remember cookie on other devices must no longer be valid
+        $this->assertSame(
+            'signed-out',
+            $otherActive->get('/admin.php?action=token', $this->onSecond())->headers['x-talea-refused'] ?? '',
+            'earlier session on another device must end after first primary passkey is registered',
+        );
+        $this->assertSame(
+            'signed-out',
+            $otherRemember->get('/admin.php?action=token', $this->onSecond())->headers['x-talea-refused'] ?? '',
+            'earlier remember cookie on another device must not restore sign-in after first primary passkey is registered',
+        );
+        $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM tl_user_remember_tokens WHERE user_id = ?', [$uid]));
+
+        $site->exec('DELETE FROM tl_user_passkeys WHERE user_id = ?', [$uid]);
+        $site->exec('DELETE FROM tl_users WHERE user_id = ?', [$uid]);
+    }
+
+    /**
+     * Pending one-time handoff tokens (including open /admin/passkey_setup tabs) must be invalidated immediately on
+     * logout, password change in My account, and password reset.
+     */
+    public function testPendingHandoffTokensAreInvalidatedOnLogoutAndPasswordChange(): void
+    {
+        $site = $this->site();
+        $site->exec("INSERT INTO tl_users (username, password, name, email, admin, sites_limited, language) SELECT 'm2user', password, 'M2 User', 'm2@example.test', 1, TRUE, '' FROM tl_users WHERE username = 'admin'");
+        $uid = (int) $site->value("SELECT user_id FROM tl_users WHERE username = 'm2user'");
+        $site->exec('INSERT INTO tl_user_sites (user_id, site_id) VALUES (?, 2)', [$uid]);
+        $site->exec("INSERT INTO tl_user_permissions (user_id, module) VALUES (?, 'pages')", [$uid]);
+
+        $openSetupTab = function (string $prefix, string $password) use ($site): array {
+            [, $second] = $this->centralSignInWithPassword($prefix . '-sec', 'm2user', $password);
+            $acct = $second->get('/admin.php?action=account&tab=sign-in', $this->onSecond());
+            $start = $second->post('/admin.php?action=account&tab=sign-in', [
+                '_csrf' => $acct->csrf(),
+                'op' => 'passkey_primary_start',
+                'current_password' => $password,
+                'name' => 'Stale Tab Key',
+            ], $this->onSecond());
+            $this->assertSame(303, $start->status, $start->body);
+
+            $primaryTab = $site->client($prefix . '-tab');
+            $b1 = $primaryTab->get($this->pathOf($start->headers['location']));
+            $this->assertSame(303, $b1->status);
+            $b2 = $second->get($this->pathOf($b1->headers['location']), $this->onSecond());
+            $this->assertSame(200, $b2->status);
+            $token = $this->extractHidden($b2->body, 'token');
+            $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $token);
+            $this->assertSame(303, $primaryTab->post('/admin/passkey_setup', ['token' => $token])->status);
+            $page = $primaryTab->get('/admin/passkey_setup');
+            $this->assertSame(200, $page->status);
+            $csrf = $page->csrf();
+            $opts = $primaryTab->post('/admin/passkey_setup', ['_csrf' => $csrf, 'step' => 'options'])->json();
+            $reg = $this->registrationAnswer($opts);
+
+            return [$second, $primaryTab, $csrf, $reg['answer']];
+        };
+
+        // Part A: Logout invalidates open /admin/passkey_setup tab and any pending handoff tokens
+        [$secA, $tabA, $csrfA, $answerA] = $openSetupTab('m2-logout', $site->password);
+        // Also seed a pending login handoff token for this user
+        $pendingLoginTok = bin2hex(random_bytes(32));
+        $pendingFlow = bin2hex(random_bytes(32));
+        $site->exec(
+            'INSERT INTO tl_handoff_tokens (token_hash, user_id, site_id, target_host, flow_hash, network_hash, purpose, expires_at) VALUES (?, ?, 2, ?, ?, ?, ?, ?)',
+            [hash('sha256', $pendingLoginTok), $uid, self::SECOND, hash('sha256', 'talea-flow|' . $pendingFlow), hash('sha256', 'talea-handoff|127.0.0.1'), 'login', gmdate('Y-m-d H:i:s', time() + 60)],
+        );
+
+        $logoutCsrf = (string) ($secA->get('/admin.php?action=token', $this->onSecond())->json()['csrf'] ?? '');
+        $this->assertSame(302, $secA->post('/admin.php?action=logout', ['_csrf' => $logoutCsrf], $this->onSecond())->status);
+        $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM tl_handoff_tokens WHERE user_id = ? AND used_at IS NULL', [$uid]), 'logout removes all pending handoff tokens of the user');
+
+        // Open passkey_setup tab can no longer register a passkey after logout
+        $saveAfterLogout = $tabA->post('/admin/passkey_setup', [
+            '_csrf' => $csrfA,
+            'step' => 'save',
+            'name' => 'After Logout Key',
+            'answer' => $answerA,
+            'discoverable' => '1',
+        ]);
+        $this->assertSame(400, $saveAfterLogout->status, 'open passkey_setup tab must fail after logout');
+        $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM tl_user_passkeys WHERE user_id = ?', [$uid]));
+
+        // Pending login handoff token can no longer be claimed after logout
+        $claimAfterLogout = $site->client('m2-claim-after-logout')->get('/admin/handoff', [
+            ...$this->onSecond(),
+            'Cookie: tl_auth_flow=' . $pendingFlow . '; tl_handoff_claim=' . $pendingLoginTok,
+        ]);
+        $this->assertSame(400, $claimAfterLogout->status, 'pending login handoff token is invalid after logout');
+
+        // Part B: Password change in My account invalidates open /admin/passkey_setup tab and pending handoff tokens
+        [$secB, $tabB, $csrfB, $answerB] = $openSetupTab('m2-pwchange', $site->password);
+        $newPass = 'ChangedPass123!@#';
+        $pwPage = $secB->get('/admin.php?action=account&tab=password', $this->onSecond());
+        $pwRes = $secB->post('/admin.php?action=account&tab=password', [
+            '_csrf' => $pwPage->csrf(),
+            'op' => 'password',
+            'current_password' => $site->password,
+            'new_password' => $newPass,
+            'new_password_again' => $newPass,
+        ], $this->onSecond());
+        $this->assertContains($pwRes->status, [200, 302, 303], $pwRes->body);
+        $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM tl_handoff_tokens WHERE user_id = ? AND used_at IS NULL', [$uid]), 'password change removes all pending handoff tokens of the user');
+
+        // Open passkey_setup tab can no longer register a passkey after password change
+        $saveAfterPw = $tabB->post('/admin/passkey_setup', [
+            '_csrf' => $csrfB,
+            'step' => 'save',
+            'name' => 'After Password Change Key',
+            'answer' => $answerB,
+            'discoverable' => '1',
+        ]);
+        $this->assertSame(400, $saveAfterPw->status, 'open passkey_setup tab must fail after password change');
+        $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM tl_user_passkeys WHERE user_id = ?', [$uid]));
+
+        // Part C: Password reset link also invalidates pending handoff tokens
+        $resetToken = bin2hex(random_bytes(32));
+        $site->exec('UPDATE tl_users SET reset_token_hash = ?, reset_sent_at = ? WHERE user_id = ?', [hash('sha256', $resetToken), date('Y-m-d H:i:s'), $uid]);
+        $site->exec(
+            'INSERT INTO tl_handoff_tokens (token_hash, user_id, site_id, target_host, flow_hash, network_hash, purpose, expires_at) VALUES (?, ?, 2, ?, ?, ?, ?, ?)',
+            [hash('sha256', bin2hex(random_bytes(32))), $uid, self::SECOND, hash('sha256', 'talea-flow|' . bin2hex(random_bytes(32))), hash('sha256', 'talea-handoff|127.0.0.1'), 'passkey_setup', gmdate('Y-m-d H:i:s', time() + 300)],
+        );
+        $resetClient = $site->client('m2-reset');
+        $resetForm = $resetClient->get('/admin.php?action=password&token=' . $resetToken);
+        $this->assertSame(200, $resetForm->status);
+        $resetDone = $resetClient->post('/admin.php?action=password', [
+            '_csrf' => $resetForm->csrf(),
+            'token' => $resetToken,
+            'password' => 'ResetPassword123!@#',
+            'password2' => 'ResetPassword123!@#',
+        ]);
+        $this->assertSame(302, $resetDone->status);
+        $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM tl_handoff_tokens WHERE user_id = ? AND used_at IS NULL', [$uid]), 'password reset removes all pending handoff tokens of the user');
+
+        $site->exec('DELETE FROM tl_user_passkeys WHERE user_id = ?', [$uid]);
+        $site->exec('DELETE FROM tl_users WHERE user_id = ?', [$uid]);
+    }
 }
