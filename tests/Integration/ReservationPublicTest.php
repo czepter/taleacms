@@ -127,7 +127,11 @@ final class ReservationPublicTest extends DatabaseTestCase
 
         $this->assertStringContainsString('class="tl-reservation"', $html);
         $this->assertStringContainsString('data-area="' . $area['public_id'] . '"', $html);
-        $this->assertStringContainsString('name="time" value="18:00"', $html);
+        // 20:30 is the last bookable slot of the day: always free on today until closing, and on tomorrow once today has no slots left
+        $this->assertStringContainsString('name="time" value="20:30"', $html);
+        $today = new \DateTimeImmutable('today');
+        $this->assertSame(1, preg_match('/name="day" value="(\d{4}-\d{2}-\d{2})" checked/', $html, $dayMatch));
+        $this->assertContains($dayMatch[1], [$today->format('Y-m-d'), $today->modify('+1 day')->format('Y-m-d')]);
 
         // choose_area=true reuses the same areas list without querying reservation_areas twice
         $this->db()->queryCount = 0;
