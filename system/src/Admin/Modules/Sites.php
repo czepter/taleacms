@@ -72,23 +72,37 @@ final class Sites extends Module
         }
         $current = (int) $app->site['site_id'];
         $user = $app->auth()->user();
-        $key = $app->db()->ownerPrefix . ':' . $current . ':' . (int) ($user['user_id'] ?? 0);
+        $key = $app->db()->ownerPrefix . ':' . $current . ':' . (int) ($user['user_id'] ?? 0) . ':' . SiteRegistry::statusGeneration();
         if (array_key_exists($key, self::$switchers)) {
             return self::$switchers[$key];
         }
         $name = fn (array $s): string => $s['name'] !== '' ? (string) $s['name'] : (string) $s['slug'];
         $limited = SiteRegistry::limitedTo($app->db(), $user);
-        $out = ['current' => '', 'current_id' => '', 'current_status' => '', 'current_host' => '', 'others' => []];
+        $currentRow = null;
+        $otherRows = [];
         foreach (SiteRegistry::overview($app->db(), false) as $s) {
             if ((int) $s['site_id'] === $current) {
-                $out['current'] = $name($s);
-                $out['current_id'] = (string) $s['public_id'];
-                $out['current_status'] = (string) $s['status'];
-                $out['current_host'] = (string) ($s['domains'][0]['host'] ?? '');
+                $currentRow = $s;
             } elseif ($s['ready'] && $s['status'] !== 'trashed' && $s['domains'] !== [] && ($limited === null || in_array((int) $s['site_id'], $limited, true))) {
-                $out['others'][] = ['public_id' => (string) $s['public_id'], 'name' => $name($s), 'status' => (string) $s['status'],
-                    'host' => self::preferredHost($s['domains'])];
+                $otherRows[] = $s;
             }
+        }
+        $visible = $currentRow !== null ? [$currentRow, ...$otherRows] : $otherRows;
+        $effective = SiteRegistry::effectiveStatuses($app->db(), $visible);
+        $out = ['current' => '', 'current_id' => '', 'current_status' => '', 'current_host' => '', 'others' => []];
+        if ($currentRow !== null) {
+            $out['current'] = $name($currentRow);
+            $out['current_id'] = (string) $currentRow['public_id'];
+            $out['current_status'] = $effective[(int) $currentRow['site_id']] ?? (string) $currentRow['status'];
+            $out['current_host'] = (string) ($currentRow['domains'][0]['host'] ?? '');
+        }
+        foreach ($otherRows as $s) {
+            $out['others'][] = [
+                'public_id' => (string) $s['public_id'],
+                'name' => $name($s),
+                'status' => $effective[(int) $s['site_id']] ?? (string) $s['status'],
+                'host' => self::preferredHost($s['domains']),
+            ];
         }
 
         return self::$switchers[$key] = $out;
@@ -223,10 +237,13 @@ final class Sites extends Module
                 continue;
             }
             $backup = SiteHealth::lastBackup($db);
-            foreach (SiteRegistry::overview($db) as $s) {
+            $overview = SiteRegistry::overview($db);
+            $effective = SiteRegistry::effectiveStatuses($db, $overview);
+            foreach ($overview as $s) {
                 if ($search !== '' && !str_contains(mb_strtolower($s['name'] . ' ' . $s['slug'] . ' ' . implode(' ', array_column($s['domains'], 'host'))), $search)) {
                     continue;
                 }
+                $s['effective_status'] = $effective[(int) $s['site_id']] ?? (string) $s['status'];
                 $s['health'] = $s['ready'] && $s['status'] !== 'trashed' ? SiteHealth::site($db->forSite((string) $s['prefix'])) : null;
                 $s['owner_name'] = $name;
                 $s['own'] = $own;

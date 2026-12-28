@@ -231,6 +231,7 @@ class Settings extends Module
             'screenCollections' => $tab === 'general' ? $this->screenCollections() : [],
             'messageGroups' => $tab === 'messages' ? Messages::groups($this->db, $settings) : [],
             'address' => $tab === 'address' && \Talea\Core\Sites::enabled() ? \Talea\Admin\AddressHosts::of($this->app, $this->db, $this->request) : null,
+            'canManageSites' => $tab === 'address' && isset($this->kernel->modules()['sites']),
             'screenUrl' => $tab === 'general' ? \Talea\Front\Screen::url($this->app) : '',
             'backups' => $tab === 'backups' && \Talea\Core\Owners::isFirst($this->db) ? Backup::listAll() : [], // the files of the whole install: the first owner's
             'siteUrl' => $this->app->request->origin() . $this->app->url(''),

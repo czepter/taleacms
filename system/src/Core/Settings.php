@@ -331,5 +331,8 @@ final class Settings
         if ($this->values !== null) {
             $this->values[$key] = $stored;
         }
+        if ($key === 'maintenance') {
+            Sites::touchStatus();
+        }
     }
 }
