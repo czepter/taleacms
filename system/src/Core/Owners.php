@@ -356,16 +356,13 @@ final class Owners
     }
 
     /**
-     * The one-time token that signs an operator into a site of another owner: written in the TARGET owner's {handoff_tokens}, for that
-     * site and the operator's row there, valid for Sites::HANDOFF_SECONDS (UTC) and used up by the first claim. Only an unblocked
-     * administrator of owner 1 gets one, and only for a live owner that is set up. The token is bound to the operator's network ($network,
-     * Antispam::visitorKey). It lands on the site's preview host when TALEA_PREVIEW_DOMAIN is set (the install controls that DNS), otherwise
-     * on a VERIFIED host of the site: a client's own, unverified name could be pointed anywhere. Returns [token, host] or an error text.
+     * Validates an operator handoff before redirecting to the target site to establish its browser-binding flow cookie.
+     * Returns ['owner' => array, 'site' => array, 'host' => string, 'origin' => string] or an error string.
      *
      * @param array<string, mixed> $operator the signed-in user of owner 1
-     * @return array{0: string, 1: string}|string
+     * @return array{owner: array<string, mixed>, site: array<string, mixed>, host: string, origin: string}|string
      */
-    public static function handoff(Db $db, array $operator, string $ownerPublicId, string $sitePublicId, string $network): array|string
+    public static function prepareHandoff(Db $db, array $operator, string $ownerPublicId, string $sitePublicId): array|string
     {
         if (!self::enabled() || !self::isFirst($db) || (int) ($operator['admin'] ?? -1) !== Auth::ADMIN || !self::operatorValid($db, (int) $operator['user_id'])) {
             return 'Only the operators of the installation can open another owner\'s site.';
@@ -383,6 +380,37 @@ final class Owners
         if ($host === null) {
             return 'Add a verified host name to this site first.';
         }
+        // prefer target owner's stored site_url, falling back to owner 1's scheme/port (e.g. local dev/test), never raw Host headers
+        $origin = Sites::confirmedOrigin($target, (int) $site['site_id'], $host);
+        $siteUrl = (string) ($target->forSite((string) $site['prefix'])->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? '');
+        $ownerSite1Url = (string) ($target->forSite($target->ownerPrefix)->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? '');
+        if ($siteUrl === '' && $ownerSite1Url === '') {
+            $origin = Sites::confirmedOrigin($db, 1, $host);
+        }
+
+        return ['owner' => $owner, 'site' => $site, 'host' => $host, 'origin' => $origin];
+    }
+
+    /**
+     * The one-time token that signs an operator into a site of another owner: written in the TARGET owner's {handoff_tokens}, for that
+     * site and the operator's row there, valid for Sites::HANDOFF_SECONDS (UTC) and used up by the first claim. Only an unblocked
+     * administrator of owner 1 gets one, and only for a live owner that is set up. Bound to the confirmed target host, to the
+     * initiating browser's flow cookie ($flowHash) and to the operator's network ($network, Antispam::visitorKey).
+     * Returns [token, host, origin, site_name] or an error text.
+     *
+     * @param array<string, mixed> $operator the signed-in user of owner 1
+     * @return array{0: string, 1: string, 2: string, 3: string}|string
+     */
+    public static function handoff(Db $db, array $operator, string $ownerPublicId, string $sitePublicId, string $network, string $flowHash): array|string
+    {
+        $prepared = self::prepareHandoff($db, $operator, $ownerPublicId, $sitePublicId);
+        if (is_string($prepared)) {
+            return $prepared;
+        }
+        $owner = $prepared['owner'];
+        $site = $prepared['site'];
+        $host = $prepared['host'];
+        $target = $db->forOwner((string) $owner['prefix']);
 
         $row = self::operatorRow($target, $operator);
         try {
@@ -392,7 +420,12 @@ final class Owners
             // the log must not stop the sign-in
         }
 
-        return [Sites::handoffToken($target, $row, (int) $site['site_id'], $network), $host];
+        return [
+            Sites::handoffToken($target, $row, (int) $site['site_id'], $host, $flowHash, $network, 'switch'),
+            $host,
+            $prepared['origin'],
+            (string) ($site['name'] !== '' ? $site['name'] : $site['slug']),
+        ];
     }
 
     /** Where an operator lands in a client's site: its preview host (the install's own DNS) when there is one, else a verified host, the primary first; null = none. */

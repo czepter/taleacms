@@ -144,8 +144,18 @@ final class Sites extends Module
     public static function formOrigins(\Talea\Core\App $app): array
     {
         $switcher = self::switcher($app);
+        if ($switcher === null) {
+            return [];
+        }
+        $origins = [];
+        foreach ($switcher['others'] as $other) {
+            $resolved = SiteRegistry::resolveTargetSite($app->db(), $other['public_id'], $other['host']);
+            if ($resolved !== null) {
+                $origins[] = SiteRegistry::confirmedOrigin($app->db(), $resolved['site_id'], $resolved['host']);
+            }
+        }
 
-        return $switcher === null ? [] : array_values(array_unique(array_map(fn (array $s): string => SiteRegistry::originOn($app->request, $s['host']), $switcher['others'])));
+        return array_values(array_unique($origins));
     }
 
     /**
@@ -680,6 +690,11 @@ final class Sites extends Module
         if (!$this->request->isPost() || $site === null || $domain === null) {
             return $this->back();
         }
+        if ((int) $site['site_id'] === 1 && !empty($domain['is_primary'])) {
+            if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+                return $this->domainBack(t('Nothing was removed: %s', t($refusal)), (string) $site['public_id'], 'error');
+            }
+        }
         $error = SiteRegistry::removeDomain($this->db, (int) $site['site_id'], (int) $domain['domain_id'], SiteRegistry::requestHost($this->request));
 
         return $error === null ? $this->domainBack('The host name is removed.', $site['public_id']) : $this->domainBack($error, $site['public_id'], 'error');
@@ -690,6 +705,11 @@ final class Sites extends Module
         $site = $this->site();
         $domain = $site === null ? null : $this->domain((int) $site['site_id']);
         if ($this->request->isPost() && $site !== null && $domain !== null) {
+            if ((int) $site['site_id'] === 1 && empty($domain['is_primary'])) {
+                if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+                    return $this->domainBack(t('The primary host name was not changed: %s', t($refusal)), (string) $site['public_id'], 'error');
+                }
+            }
             SiteRegistry::makePrimary($this->db, (int) $site['site_id'], (int) $domain['domain_id']);
         }
 
@@ -718,26 +738,50 @@ final class Sites extends Module
         return Response::redirect($this->app->url('admin.php?module=settings&tab=address'));
     }
 
-    /** Opens a site: a one-time token, then the browser goes to the primary host of that site, where Admin\Kernel signs the administrator in. */
+    /**
+     * Opens another site of this owner via the browser-bound handoff flow: stores a short-lived switch intent in this
+     * site's session and sends the browser to the target site first so it sets its own flow cookie before returning here
+     * to receive the one-time POST handoff token.
+     */
     protected function actionHandoff(): Response
     {
         $site = $this->site();
-        if (!$this->request->isPost() || $site === null) {
+        if (!$this->request->isPost() || $site === null || $this->app->site === null) {
             return $this->back();
         }
-        $host = SiteRegistry::primaryHost($this->db, (int) $site['site_id']);
+        $target = SiteRegistry::resolveTargetSite($this->db, (string) $site['public_id']);
         if ($site['status'] === 'trashed' || $site['ready_at'] === null || (int) $site['site_id'] === $this->currentId()) {
             return $this->back('This site cannot be opened now.', '', [], 'error');
         }
-        if ($host === null) {
+        if ($target === null) {
             return $this->back('Add a host name to this site first.', 'edit', ['id' => $site['public_id']], 'error');
         }
-        $token = SiteRegistry::handoffToken($this->db, $this->app->auth()->id(), (int) $site['site_id'], Antispam::visitorKey($this->request, $this->app->settings()), $this->app->auth()->rememberGrant());
-
-        // `to`: an administration address on that site to land on (an inbox row of another site), see SiteRegistry::landing()
+        if (!SiteRegistry::allows($this->db, $this->app->auth()->user(), $target['site_id'])) {
+            return $this->back('You have no access to this site.', '', [], 'error');
+        }
+        if (($moving = SiteRegistry::transferRefusal($this->db, $target['site_id'], true)) !== null) {
+            return $this->back($moving, '', [], 'error');
+        }
+        $nonce = bin2hex(random_bytes(16));
         $to = SiteRegistry::landing($this->request->post('to'));
+        $this->app->session->set('switch_intent', [
+            'nonce' => $nonce,
+            'site_id' => $target['site_id'],
+            'site_name' => $target['name'],
+            'target_host' => $target['host'],
+            'to' => $to,
+            'expires' => time() + 120,
+        ]);
+        $targetOrigin = SiteRegistry::confirmedOrigin($this->db, $target['site_id'], $target['host']);
+        $query = [
+            'start' => $nonce,
+            'from' => (string) $this->app->site['public_id'],
+            'from_host' => (string) $this->app->site['host'],
+        ];
 
-        return Response::redirect(SiteRegistry::originOn($this->request, $host) . $this->request->basePath() . '/' . Kernel::path('handoff=' . $token . ($to !== null ? '&to=' . rawurlencode($to) : '')), 303);
+        return Response::redirect($targetOrigin . $this->request->basePath() . '/admin/handoff?' . http_build_query($query), 303)
+            ->withHeader('Cache-Control', 'no-store, private')
+            ->withHeader('Referrer-Policy', 'no-referrer');
     }
 
     /** @return array<string, mixed>|null the site the id parameter names */

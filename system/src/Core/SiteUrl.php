@@ -42,12 +42,22 @@ final class SiteUrl
      */
     public static function passkeyFallbacks(Db $db, string $old, string $new): int
     {
-        $host = Passkey::rpId($old);
-        if ($host === '' || $host === Passkey::rpId($new)) {
+        return self::passkeyFallbacksForHost($db, Passkey::rpId($old), Passkey::rpId($new));
+    }
+
+    /** How many accounts would lose their working passkeys if the host changes from $oldHost to $newHost ('' = removed). */
+    public static function passkeyFallbacksForHost(Db $db, string $oldHost, string $newHost): int
+    {
+        $oldHost = strtolower(trim($oldHost));
+        $newHost = strtolower(trim($newHost));
+        if ($oldHost === '' || $oldHost === $newHost) {
             return 0;
         }
+        if ($newHost === '') {
+            return (int) $db->value('SELECT COUNT(DISTINCT k.user_id) FROM {user_passkeys} k WHERE k.rp_id = ?', [$oldHost]);
+        }
 
-        return (int) $db->value('SELECT COUNT(DISTINCT k.user_id) FROM {user_passkeys} k WHERE k.rp_id = ? AND NOT EXISTS (SELECT 1 FROM {user_passkeys} n WHERE n.user_id = k.user_id AND n.rp_id = ?)', [$host, Passkey::rpId($new)]);
+        return (int) $db->value('SELECT COUNT(DISTINCT k.user_id) FROM {user_passkeys} k WHERE k.rp_id = ? AND NOT EXISTS (SELECT 1 FROM {user_passkeys} n WHERE n.user_id = k.user_id AND n.rp_id = ?)', [$oldHost, $newHost]);
     }
 
     /**

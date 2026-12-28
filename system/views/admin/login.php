@@ -9,7 +9,13 @@
  * @var bool $code  second step: the password is already correct, waiting for the code from the authenticator app
  * @var bool $appCode  second step: the account has an authenticator app (else it has passkeys only and the field takes a backup code)
  * @var bool $keys  show the passkey button: the account waiting for the second step has keys, or on the first step any account has one
+ * @var bool $local  true when signing in locally on a non-primary site (emergency access or legacy passkey)
+ * @var ?string $primaryHost  confirmed primary host of site 1 in multisite mode
+ * @var array{site_id: int, public_id: string, name: string, host: string, flow: string, to: ?string, local_url: string}|null $centralTarget
  */
+$local = !empty($local);
+$centralTarget = $centralTarget ?? null;
+$formAction = $local ? $app->url('admin.php?action=local') : $app->url('admin.php');
 ?>
 <!doctype html>
 <html lang="<?= e(Talea\Core\Language::code()) ?>">
@@ -26,7 +32,12 @@
 <body class="login">
 <div class="login-card">
 <?= $app->view->render('admin/logo', ['height' => 36]) ?>
-<h1><?= e(t('Sign in to the administration')) ?></h1>
+<h1><?= e($centralTarget !== null ? t('Sign in to %s', $centralTarget['name']) : ($local ? t('Local sign-in') : t('Sign in to the administration'))) ?></h1>
+<?php if ($centralTarget !== null): ?>
+<p class="help"><?= e(t('Signing in via the primary website for %s.', $centralTarget['host'])) ?></p>
+<?php elseif ($local && !empty($primaryHost)): ?>
+<p class="help"><?= e(t('Local sign-in for this website (emergency access or an older passkey of this address). Normally you sign in via %s.', (string) $primaryHost)) ?></p>
+<?php endif ?>
 <?php if ($error !== null): ?>
 <p class="notice notice-error" role="alert"><?= e($error) ?></p>
 <?php elseif ($app->request->get('password') === 'changed'): ?>
@@ -36,8 +47,15 @@
 <?php if ($demo !== null && !$code): // the public demo (2.6): the shared account is filled in ?>
 <p class="notice notice-ok"><?= e(t('This is the public demo of Talea. Sign in as %s with the password %s. Everything you change disappears at the next hourly reset.', $demo['username'], $demo['password'])) ?></p>
 <?php endif ?>
-<form method="post" action="<?= e($app->url('admin.php')) ?>">
+<form method="post" action="<?= e($formAction) ?>">
 <?= $app->session->csrfField() ?>
+<?php if ($local): ?><input type="hidden" name="local_login" value="1"><?php endif ?>
+<?php if ($centralTarget !== null): ?>
+<input type="hidden" name="central_target" value="<?= e($centralTarget['public_id']) ?>">
+<input type="hidden" name="central_host" value="<?= e($centralTarget['host']) ?>">
+<input type="hidden" name="central_flow" value="<?= e($centralTarget['flow']) ?>">
+<?php if ($centralTarget['to'] !== null): ?><input type="hidden" name="central_to" value="<?= e($centralTarget['to']) ?>"><?php endif ?>
+<?php endif ?>
 <?php if ($code): ?>
 <input type="hidden" name="step" value="code">
 <?php if ($appCode): ?>
@@ -54,8 +72,15 @@
 <p><input class="btn" type="submit" value="<?= e(t($code ? 'Verify code' : 'Sign in')) ?>"></p>
 </form>
 <?php if (!empty($keys)): // the first step: any passkey kept on the device; after the password: the account's keys ?>
-<form method="post" action="<?= e($app->url('admin.php')) ?>" data-passkey="<?= e($app->url('admin.php')) ?>"<?= $code ? '' : ' data-passkey-optional' ?>>
+<form method="post" action="<?= e($formAction) ?>" data-passkey="<?= e($formAction) ?>"<?= $code ? '' : ' data-passkey-optional' ?>>
 <?= $app->session->csrfField() ?>
+<?php if ($local): ?><input type="hidden" name="local_login" value="1"><?php endif ?>
+<?php if ($centralTarget !== null): ?>
+<input type="hidden" name="central_target" value="<?= e($centralTarget['public_id']) ?>">
+<input type="hidden" name="central_host" value="<?= e($centralTarget['host']) ?>">
+<input type="hidden" name="central_flow" value="<?= e($centralTarget['flow']) ?>">
+<?php if ($centralTarget['to'] !== null): ?><input type="hidden" name="central_to" value="<?= e($centralTarget['to']) ?>"><?php endif ?>
+<?php endif ?>
 <p class="login-or"><?= e(t('or')) ?></p>
 <p><button class="btn" type="button" data-passkey-signin><?= e(t('Sign in with fingerprint or passkey')) ?></button></p>
 <p class="notice notice-error" data-passkey-error hidden role="alert"></p>
@@ -65,6 +90,11 @@
 <?php endif ?>
 <?php if (!$code): ?>
 <p class="login-link"><a href="<?= e($app->url('admin.php?action=password')) ?>"><?= e(t('Forgotten your password?')) ?></a></p>
+<?php if ($centralTarget !== null): ?>
+<p class="login-link"><a href="<?= e($centralTarget['local_url']) ?>"><?= e(t('Have an older passkey for %s? Sign in locally there', $centralTarget['host'])) ?></a></p>
+<?php elseif ($local && !empty($primaryHost)): ?>
+<p class="login-link"><a href="<?= e($app->url('admin.php')) ?>"><?= e(t('Sign in via %s instead', (string) $primaryHost)) ?></a></p>
+<?php endif ?>
 <?php endif ?>
 <?= $app->view->render('admin/agency', ['app' => $app, 'withLogo' => true]) ?>
 </div>

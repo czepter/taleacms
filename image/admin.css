@@ -1228,7 +1228,7 @@ input[name="selected[]"]:checked { counter-increment: selected; }
 	table.listing-cards td.cell-select { position: absolute; top: 12px; inset-inline-end: 12px; width: auto; padding: 0; }
 	table.listing-cards td.cell-main { min-width: 0; max-width: none; height: auto; padding-left: 14px; padding-inline-end: 48px; }
 	table.listing-cards td.cell-main::before { display: none; }
-	table.listing-cards td.cell-actions { width: auto; padding-left: 14px; }
+	table.listing-cards td.cell-actions { width: auto; padding-left: 14px; white-space: normal; display: flex; flex-wrap: wrap; gap: 6px; }
 	table.listing-cards td.cell-actions::before { display: none; }
 	table.listing-cards .row-actions { justify-content: flex-start; }
 }
@@ -1553,6 +1553,8 @@ body.login {
 	width: 100%;
 	margin-top: 6px;
 	padding: 10px;
+	text-align: center;
+	box-sizing: border-box;
 }
 
 /* mobile and tablet */

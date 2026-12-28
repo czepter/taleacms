@@ -69,6 +69,18 @@ final class Auth
     /** @var list<string>|null */
     private ?array $modules = null;
 
+    /** @var array{user_id: int, remember: ?string, proof_kind: string}|null completed centralized sign-in awaiting handoff (no primary session created) */
+    private ?array $centralAuth = null;
+
+    /** Returns and clears the completed centralized sign-in result, or null if sign-in is not yet complete. @return array{user_id: int, remember: ?string, proof_kind: string}|null */
+    public function takeCentralAuth(): ?array
+    {
+        $result = $this->centralAuth;
+        $this->centralAuth = null;
+
+        return $result;
+    }
+
     public function __construct(private readonly Db $db, private readonly Session $session, private ?Settings $settings = null)
     {
     }
@@ -87,7 +99,7 @@ final class Auth
      *
      * @return string|null error text, null = signed in (or waiting for the second step)
      */
-    public function login(string $login, string $password, string $address, bool $remember = false): ?string
+    public function login(string $login, string $password, string $address, bool $remember = false, ?int $forSiteId = null): ?string
     {
         // Slowing down password guessing: at most 10 attempts from one address per 15 minutes
         $attempts = (int) $this->db->value(
@@ -117,22 +129,33 @@ final class Auth
         }
 
         if (password_needs_rehash($user['password'], PASSWORD_DEFAULT)) {
-            $this->db->update('users', ['password' => password_hash($typed, PASSWORD_DEFAULT)], ['user_id' => $user['user_id']]);
+            $newHash = password_hash($typed, PASSWORD_DEFAULT);
+            $this->db->update('users', ['password' => $newHash], ['user_id' => $user['user_id']]);
+            $user['password'] = $newHash;
         }
         // the failure counter is reset only by a completed sign-in (recordSignIn): with two-factor sign-in a correct password
         // must not wipe the wrong codes counted so far, or the per-account lock would never be reached (3.3.2, N7)
 
-        if (($noAccess = self::noAccessHere($this->db, $user)) !== null) {
+        $noAccess = $forSiteId !== null
+            ? (Sites::allows($this->db, $user, $forSiteId) ? null : t('You have no access to this site.'))
+            : self::noAccessHere($this->db, $user);
+        if ($noAccess !== null) {
             return $noAccess; // asked after the password: it is not a way to find out which accounts exist
         }
         $this->session->regenerate();
         if ($this->hasTwoStep($user) && !$this->escapeSignIn($user)) {
             // the password matches, but the account has two-factor sign-in: only the code from the app, a backup code or a passkey completes it
-            $this->session->set('pending_user', ['user_id' => (int) $user['user_id'], 'time' => time(), 'remember' => $remember]);
+            $this->session->set('pending_user', ['user_id' => (int) $user['user_id'], 'time' => time(), 'remember' => $remember, 'for_site' => $forSiteId]);
 
             return null;
         }
         $this->recordSignIn((int) $user['user_id']);
+        if ($forSiteId !== null) {
+            // centralized sign-in for another site: leave no session and no remember cookie on the primary website
+            $this->centralAuth = ['user_id' => (int) $user['user_id'], 'remember' => $remember ? $this->makeRememberGrant($user) : null, 'proof_kind' => 'password'];
+
+            return null;
+        }
         $this->startSignIn((int) $user['user_id'], (string) $this->db->value('SELECT password FROM {users} WHERE user_id = ?', [$user['user_id']]), $remember);
         $this->recordProof('password', (int) $user['user_id']);
 
@@ -366,7 +389,7 @@ final class Auth
     }
 
     /** Second step of the sign-in: a code from the app, or a one-time backup code (the only code of an account with passkeys alone). @return string|null error text */
-    public function verifyCode(string $code, string $ip): ?string
+    public function verifyCode(string $code, string $ip, ?int $forSiteId = null): ?string
     {
         if (!$this->isAwaitingCode()) {
             return t('The sign-in has expired, please start again.');
@@ -375,7 +398,9 @@ final class Auth
         if ($attempts >= 10) {
             return t('Too many attempts. Try again in 15 minutes.');
         }
-        $user = $this->db->one('SELECT * FROM {users} WHERE user_id = ? AND blocked = FALSE', [(int) $this->session->get('pending_user')['user_id']]);
+        $pending = $this->session->get('pending_user');
+        $targetSite = $forSiteId ?? (isset($pending['for_site']) && is_int($pending['for_site']) ? $pending['for_site'] : null);
+        $user = $this->db->one('SELECT * FROM {users} WHERE user_id = ? AND blocked = FALSE', [(int) $pending['user_id']]);
         if ($user !== null && $this->lockedFor($user)) {
             $this->session->remove('pending_user');
 
@@ -396,12 +421,26 @@ final class Auth
 
             return t('The code is not correct.');
         }
+        $noAccess = $targetSite !== null
+            ? (Sites::allows($this->db, $user, $targetSite) ? null : t('You have no access to this site.'))
+            : self::noAccessHere($this->db, $user);
+        if ($noAccess !== null) {
+            $this->session->remove('pending_user');
+
+            return $noAccess;
+        }
         $this->recordSignIn((int) $user['user_id']);
         if ($backupCodes !== null) {
             $this->db->update('users', ['totp_backup_codes' => $backupCodes], ['user_id' => $user['user_id']]);
         }
-        $remember = !empty($this->session->get('pending_user')['remember']);
+        $remember = !empty($pending['remember']);
         $this->session->remove('pending_user');
+        if ($targetSite !== null) {
+            // centralized sign-in for another site: leave no session and no remember cookie on the primary website
+            $this->centralAuth = ['user_id' => (int) $user['user_id'], 'remember' => $remember ? $this->makeRememberGrant($user) : null, 'proof_kind' => $step === null ? 'backup' : 'code'];
+
+            return null;
+        }
         $this->session->regenerate();
         $this->startSignIn((int) $user['user_id'], (string) $user['password'], $remember);
         $this->recordProof($step === null ? 'backup' : 'code', (int) $user['user_id']);
@@ -439,16 +478,47 @@ final class Auth
     }
 
     /**
-     * The passkeys that work on this site: the ones registered for its host (user_passkeys.rp_id). A passkey of another host (a site
-     * of the same owner, an address the site has left) cannot sign in here, so it does not count for passkey-only sign-in.
+     * The passkeys registered for THIS site's host ($host or site_url). Used for local WebAuthn assertions on this origin.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function localKeys(int $idu, ?string $host = null): array
+    {
+        $rpId = $host !== null && $host !== '' ? strtolower($host) : Passkey::rpId($this->settings()->get('site_url'));
+
+        return $rpId === '' ? [] : $this->db->all('SELECT * FROM {user_passkeys} WHERE user_id = ? AND rp_id = ? ORDER BY passkey_id', [$idu, $rpId]);
+    }
+
+    /**
+     * Multisite: the passkeys registered on the primary website (site 1's primary host), which work across all sites of
+     * the owner via centralized sign-in and remote proof.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function primaryKeys(int $idu): array
+    {
+        $primary = Sites::primaryLoginHost($this->db);
+
+        return $primary === null ? [] : $this->db->all('SELECT * FROM {user_passkeys} WHERE user_id = ? AND rp_id = ? ORDER BY passkey_id', [$idu, $primary]);
+    }
+
+    /**
+     * The passkeys that work for this account on this site: without multisite only the keys of this site's host; with
+     * multisite the keys of the primary website (valid across all sites) plus any legacy keys still registered locally.
      *
      * @return list<array<string, mixed>>
      */
     public function workingKeys(int $idu): array
     {
-        $host = Passkey::rpId($this->settings()->get('site_url'));
+        $local = Passkey::rpId($this->settings()->get('site_url'));
+        $primary = Sites::enabled() ? Sites::primaryLoginHost($this->db) : null;
+        $hosts = array_values(array_unique(array_filter([$local, $primary], static fn (?string $h): bool => $h !== null && $h !== '')));
+        if ($hosts === []) {
+            return [];
+        }
+        $placeholders = implode(', ', array_fill(0, count($hosts), '?'));
 
-        return $host === '' ? [] : $this->db->all('SELECT * FROM {user_passkeys} WHERE user_id = ? AND rp_id = ? ORDER BY passkey_id', [$idu, $host]);
+        return $this->db->all('SELECT * FROM {user_passkeys} WHERE user_id = ? AND rp_id IN (' . $placeholders . ') ORDER BY passkey_id', [$idu, ...$hosts]);
     }
 
     /**
@@ -465,9 +535,16 @@ final class Auth
         }
         $challenge = Passkey::challenge();
         $this->session->set('passkey_challenge', $challenge);
-        $keys = $pending ? array_map(static fn (array $k): string => (string) $k['credential_id'], $this->accountKeys((int) $this->session->get('pending_user')['user_id'])) : [];
+        $rpId = Passkey::rpId($siteUrl);
+        $keys = $pending ? array_map(
+            static fn (array $k): string => (string) $k['credential_id'],
+            array_values(array_filter(
+                $this->accountKeys((int) $this->session->get('pending_user')['user_id']),
+                static fn (array $k): bool => $k['rp_id'] === '' || $k['rp_id'] === $rpId,
+            )),
+        ) : [];
 
-        return Passkey::signInOptions($challenge, Passkey::rpId($siteUrl), $keys, $pending ? 'preferred' : 'required');
+        return Passkey::signInOptions($challenge, $rpId, $keys, $pending ? 'preferred' : 'required');
     }
 
     /**
@@ -478,7 +555,7 @@ final class Auth
      * @param array<string, mixed> $response
      * @return string|null error text, null = signed in
      */
-    public function verifyKey(array $response, string $siteUrl, string $ip, bool $remember = false): ?string
+    public function verifyKey(array $response, string $siteUrl, string $ip, bool $remember = false, ?int $forSiteId = null): ?string
     {
         $attempts = (int) $this->db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND target = 0 AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [Antispam::hash($ip)]);
         if ($attempts >= 10) {
@@ -487,6 +564,7 @@ final class Auth
         $challenge = (string) $this->session->get('passkey_challenge', '');
         $this->session->remove('passkey_challenge'); // the challenge is valid for one attempt
         $pending = $this->isAwaitingCode() ? $this->session->get('pending_user') : null;
+        $targetSite = $forSiteId ?? (isset($pending['for_site']) && is_int($pending['for_site']) ? $pending['for_site'] : null);
         $key = $this->db->one('SELECT * FROM {user_passkeys} WHERE credential_hash = ?' . ($pending !== null ? ' AND user_id = ?' : ''),
             array_merge([hash('sha256', Passkey::fromB64((string) ($response['id'] ?? '')))], $pending !== null ? [(int) $pending['user_id']] : []));
         $userId = $pending !== null ? (int) $pending['user_id'] : (int) ($key['user_id'] ?? 0);
@@ -507,10 +585,25 @@ final class Auth
 
             return t($e->getMessage());
         }
+        $noAccess = $targetSite !== null
+            ? (Sites::allows($this->db, $user, $targetSite) ? null : t('You have no access to this site.'))
+            : self::noAccessHere($this->db, $user);
+        if ($noAccess !== null) {
+            $this->session->remove('pending_user');
+
+            return $noAccess;
+        }
         $this->recordSignIn((int) $user['user_id']);
+        $rememberFinal = $pending !== null ? !empty($pending['remember']) : $remember;
         $this->session->remove('pending_user');
+        if ($targetSite !== null) {
+            // centralized sign-in for another site: leave no session and no remember cookie on the primary website
+            $this->centralAuth = ['user_id' => (int) $user['user_id'], 'remember' => $rememberFinal ? $this->makeRememberGrant($user) : null, 'proof_kind' => 'passkey'];
+
+            return null;
+        }
         $this->session->regenerate();
-        $this->startSignIn((int) $user['user_id'], (string) $user['password'], $pending !== null ? !empty($pending['remember']) : $remember);
+        $this->startSignIn((int) $user['user_id'], (string) $user['password'], $rememberFinal);
         $this->recordProof('passkey', (int) $user['user_id']);
 
         return null;
@@ -542,16 +635,28 @@ final class Auth
     }
 
     /**
-     * The sign-in of an administrator who came from another site of the owner with a handoff token (Core\Sites::claimHandoff): the
-     * second site trusts the first one's sign-in, so no password and no second step is asked. A blocked account or one that is not an
-     * administrator is refused. A new session id, as for every sign-in. $grant: the "stay signed in" the browser has on the first site
-     * (rememberGrant there), which this host then gets too; an operator's row never does.
+     * Completes sign-in from a claimed one-time handoff token (Core\Sites::claimHandoff): centralized login (any role
+     * allowed on this site), site switcher or cross-owner operator handoff. Always checks blocked status, per-site
+     * permissions (Sites::allowsHere), and operator validity, and regenerates the session ID against session fixation.
      */
-    public function signInFromHandoff(int $userId, ?string $grant = null): bool
+    public function signInFromHandoff(int $userId, ?string $grant = null, ?string $proofKind = null, bool $requireAdmin = false): bool
     {
-        $user = $this->db->one('SELECT user_id, password, operator_user_id FROM {users} WHERE user_id = ? AND blocked = FALSE AND admin = ?', [$userId, self::ADMIN]);
-        $fingerprint = ($user['operator_user_id'] ?? null) === null ? null : Owners::operatorFingerprint($this->db, (int) $user['operator_user_id']);
-        if ($user === null || (($user['operator_user_id'] ?? null) !== null && $fingerprint === null)) {
+        $user = $this->db->one('SELECT user_id, password, admin, sites_limited, operator_user_id FROM {users} WHERE user_id = ? AND blocked = FALSE', [$userId]);
+        if ($user === null) {
+            return false;
+        }
+        if ($requireAdmin && (int) $user['admin'] !== self::ADMIN) {
+            return false;
+        }
+        if (!Sites::allowsHere($this->db, $user)) {
+            return false;
+        }
+        $isOperator = ($user['operator_user_id'] ?? null) !== null;
+        if ($isOperator && (int) $user['admin'] !== self::ADMIN) {
+            return false;
+        }
+        $fingerprint = $isOperator ? Owners::operatorFingerprint($this->db, (int) $user['operator_user_id']) : null;
+        if ($isOperator && $fingerprint === null) {
             return false;
         }
         $this->session->regenerate();
@@ -559,10 +664,15 @@ final class Auth
         $this->startSignIn($userId, (string) $user['password']);
         if ($fingerprint !== null) {
             $this->session->set('operator_fp', $fingerprint); // checked on every request (sessionUser)
-            // an operator's row has no password or passkey of its own: the handoff is the proof (a normal handoff records none)
+            // an operator's row has no password or passkey of its own: the handoff is the proof
             $this->recordProof('handoff', $userId);
-        } elseif ($grant !== null) {
-            $this->takeRemember($userId, $grant);
+        } else {
+            if ($grant !== null) {
+                $this->takeRemember($userId, $grant);
+            }
+            if ($proofKind !== null && in_array($proofKind, Sites::HANDOFF_PROOF_KINDS, true)) {
+                $this->recordProof($proofKind, $userId);
+            }
         }
 
         return true;

@@ -192,21 +192,27 @@ final class SiteProvisioningTest extends DatabaseTestCase
 
     public function testAHandoffTokenWorksOnceOnItsSiteOnly(): void
     {
-        $user = $this->db()->insert('users', ['username' => 'owner', 'password' => 'x', 'email' => 'owner@example.test']);
-        $token = Sites::handoffToken($this->db(), $user, 2, '198.51.100.9');
+        $db = $this->db();
+        $db->insert('site_domains', ['site_id' => 2, 'host' => 'second.example', 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s')]);
+        $user = $db->insert('users', ['username' => 'owner', 'password' => 'x', 'email' => 'owner@example.test', 'admin' => 2]);
+        $flow = bin2hex(random_bytes(32));
+        $token = Sites::handoffToken($db, $user, 2, 'second.example', Sites::flowHash($flow), '198.51.100.9');
 
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $token);
-        $this->assertSame(0, (int) $this->db()->value('SELECT COUNT(*) FROM {handoff_tokens} WHERE token_hash = ?', [$token]), 'only the sha256 is stored');
-        $this->assertNull(Sites::claimHandoff($this->db(), $token, 1, '198.51.100.9'), 'bound to its target site');
-        $this->assertSame($user, Sites::claimHandoff($this->db(), $token, 2, '198.51.100.9'));
-        $this->assertNull(Sites::claimHandoff($this->db(), $token, 2, '198.51.100.9'), 'single use');
-        $other = Sites::handoffToken($this->db(), $user, 2, '198.51.100.9');
-        $this->assertNull(Sites::claimHandoff($this->db(), $other, 2, '203.0.113.200'), 'claimed from another network: refused');
-        $this->assertSame($user, Sites::claimHandoff($this->db(), $other, 2, '198.51.100.9'), 'and the refused claim did not use it up');
-        $this->assertNull(Sites::claimHandoff($this->db(), 'not-a-token', 2, '198.51.100.9'));
+        $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {handoff_tokens} WHERE token_hash = ?', [$token]), 'only the sha256 is stored');
+        $this->assertNull(Sites::claimHandoff($db, $token, 1, 'second.example', $flow, '198.51.100.9'), 'bound to its target site');
+        $this->assertNull(Sites::claimHandoff($db, $token, 2, 'other.example', $flow, '198.51.100.9'), 'bound to its target host');
+        $this->assertNull(Sites::claimHandoff($db, $token, 2, 'second.example', bin2hex(random_bytes(32)), '198.51.100.9'), 'bound to its browser flow');
+        $claimed = Sites::claimHandoff($db, $token, 2, 'second.example', $flow, '198.51.100.9');
+        $this->assertSame($user, $claimed['user_id'] ?? null);
+        $this->assertNull(Sites::claimHandoff($db, $token, 2, 'second.example', $flow, '198.51.100.9'), 'single use');
+        $other = Sites::handoffToken($db, $user, 2, 'second.example', Sites::flowHash($flow), '198.51.100.9');
+        $this->assertNull(Sites::claimHandoff($db, $other, 2, 'second.example', $flow, '203.0.113.200'), 'claimed from another network: refused');
+        $this->assertSame($user, Sites::claimHandoff($db, $other, 2, 'second.example', $flow, '198.51.100.9')['user_id'] ?? null, 'and the refused claim did not use it up');
+        $this->assertNull(Sites::claimHandoff($db, 'not-a-token', 2, 'second.example', $flow, '198.51.100.9'));
 
-        $late = Sites::handoffToken($this->db(), $user, 2, '198.51.100.9');
-        $this->db()->run('UPDATE {handoff_tokens} SET expires_at = ? WHERE token_hash = ?', [gmdate('Y-m-d H:i:s', time() - 5), hash('sha256', $late)]);
-        $this->assertNull(Sites::claimHandoff($this->db(), $late, 2, '198.51.100.9'), 'expired after 60 seconds');
+        $late = Sites::handoffToken($db, $user, 2, 'second.example', Sites::flowHash($flow), '198.51.100.9');
+        $db->run('UPDATE {handoff_tokens} SET expires_at = ? WHERE token_hash = ?', [gmdate('Y-m-d H:i:s', time() - 5), hash('sha256', $late)]);
+        $this->assertNull(Sites::claimHandoff($db, $late, 2, 'second.example', $flow, '198.51.100.9'), 'expired after 60 seconds');
     }
 }

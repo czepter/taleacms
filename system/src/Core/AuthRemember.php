@@ -94,6 +94,19 @@ trait AuthRemember
     }
 
     /**
+     * A "stay signed in" grant for a centralized sign-in on another site, without storing a token or setting a cookie on
+     * the primary website itself: the target site issues its own remember token and cookie on claim.
+     *
+     * @param array<string, mixed> $user row of {users}
+     */
+    private function makeRememberGrant(array $user): string
+    {
+        $fingerprint = self::passwordHash((string) $user['password'], (int) ($user['session_epoch'] ?? 0));
+
+        return gmdate('Y-m-d H:i:s', time() + self::REMEMBER_DAYS * 86400) . ' ' . $fingerprint;
+    }
+
+    /**
      * The "stay signed in" of another site of the owner ($grant, rememberGrant there) on this host: a token of its own with the same
      * expiry, never a later one. Nothing when the grant has run out or the password or second factor changed since it was made; a token
      * this browser already has that lasts at least as long stays.
