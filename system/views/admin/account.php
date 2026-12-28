@@ -46,7 +46,7 @@ $adminLanguage = isset(Talea\Core\Language::ADMIN_LANGUAGES[$adminLanguage]) ? $
 foreach (Talea\Core\Language::ADMIN_LANGUAGES as $languageCode => $languageName): ?>
 	<option value="<?= e($languageCode) ?>"<?= $adminLanguage === $languageCode ? ' selected' : '' ?>><?= e($languageName) ?></option>
 <?php endforeach ?>
-</select><span class="help">Language · Jazyk</span></div></div>
+</select><span class="help">Language</span></div></div>
 <?php if ($adminLanguage === 'de'): ?>
 <div class="row"><label for="register"><?= e(t('Form of address in German')) ?></label><div><select id="register" name="register">
 	<option value="formal"<?= ($username['register'] ?? '') === 'formal' ? ' selected' : '' ?>><?= e(t('Formal (Sie)')) ?></option>
