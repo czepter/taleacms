@@ -1274,6 +1274,8 @@ form.center.small-text .btn {
 /* forms */
 
 .tab-wrap + .form { margin-top: 24px; }
+/* a table inside a form separates cleanly from the fields below it */
+.form .tab-wrap:has(~ .row) { margin-bottom: 20px; }
 .form {
 	max-width: 860px;
 	padding: 24px;
