@@ -209,6 +209,9 @@ final class CollectionsTest extends SiteTestCase
         $this->assertSame('1', (string) $site->value("SELECT e.build_draft = COALESCE(c.build_draft, c.build) FROM tl_site_parts e JOIN tl_site_parts c ON c.type = e.type AND c.language = '' AND c.variant = '' WHERE e.type = 'footer' AND e.language = 'de' AND e.variant = ''"), 'the footer of a new language starts as a copy of the default footer');
 
         $site->setting('tasks_token', 'testtoken123');
+        $site->setting('data_cleanup', '0');
+        $site->setting('data_cleanup_started', '0');
+        $site->exec("DELETE FROM tl_jobs WHERE name = 'cleanup'");
         $site->exec("INSERT INTO tl_consents (visitor_token, created_at, categories) VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', NOW() - INTERVAL 40 MONTH, 'none'), ('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', NOW(), 'nic')");
         $site->runTasks();
         $this->assertSame('b', (string) $site->value("SELECT GROUP_CONCAT(LEFT(visitor_token, 1) ORDER BY visitor_token) FROM tl_consents WHERE visitor_token IN ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')"), 'the clean-up deletes old cookie consent records');

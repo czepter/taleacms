@@ -46,31 +46,30 @@ final class Notifications
     private const int CLEANUP_RETRY_AFTER = 3000;
 
     /**
-     * Once a day: enquiries past the configured retention period and unconfirmed subscription sign-ups older than 30 days
-     * (GDPR – without consent the address is not kept). Runs regardless of whether the extension is enabled: data from the
-     * time when it was enabled is deleted too.
+     * Once a day: retention prunes (events, search statistics, webhook and connector queues, IP checks), enquiries past the configured
+     * retention period and unconfirmed subscription sign-ups older than 30 days (GDPR – without consent the address is not kept). Runs
+     * regardless of whether an extension is enabled: data from the time when it was enabled is deleted too.
      *
      * Every step runs, also when one before it fails. The day counts as done (data_cleanup) only when all steps worked, so a run that failed is
-     * tried again – after about an hour (CLEANUP_RETRY_AFTER), on a visit as well. data_cleanup_started is written before the work: a run the
-     * server cut off is not started again by every visit either, it waits for the same hour (cleanupWaiting(), the job then leaves its record alone).
+     * tried again – after about an hour (CLEANUP_RETRY_AFTER), on a visit too when cron is not active. data_cleanup_started is written before the
+     * work: a run the server cut off is not started again by every pass either, it waits for the same hour (cleanupWaiting(), the job then leaves its record alone).
      *
      * @return list<string> the steps that failed, named without what they held (empty: nothing failed or nothing was due)
      */
-    public static function purgePersonalData(App $app, bool $immediately = false): array
+    public static function purgePersonalData(App $app): array
     {
         $s = $app->settings();
-        $now = time();
-        $done = $s->int('data_cleanup');
-        $started = $s->int('data_cleanup_started');
-        if (self::cleanupWaiting($s)) {
+        if (!self::cleanupDue($s)) {
             return [];
         }
-        if (!$immediately && $now - $done < 86400) {
-            return [];
-        }
-        $s->set('data_cleanup_started', (string) $now);
+        $s->set('data_cleanup_started', (string) time());
         $db = $app->db();
         $failed = self::runEach([
+            'events' => fn () => Events::prune($db),
+            'search statistics' => fn () => SearchStats::prune($db), // what visitors searched for, 400 days
+            'webhooks' => fn () => Webhook::prune($db), // delivery payloads may carry enquiry data, 30 days
+            'connectors' => fn () => Connectors::prune($db), // queued payloads may carry personal data, 30 days
+            'rate limits' => fn () => Antispam::prune($db), // IP check records, 1 day
             'applications' => fn () => Jobs::purgeApplications($app), // applications to job openings first: they usually have a shorter retention (2.11)
             'enquiries' => fn () => \Talea\Admin\Modules\Enquiries::deleteExpired($app),
             'bookings' => fn () => Booking::purge($app), // bookings follow the same retention (3.0)
@@ -85,6 +84,12 @@ final class Notifications
         }
 
         return $failed;
+    }
+
+    /** Whether the daily retention and personal-data clean-up is due (not run in the last 24 hours and not waiting for a retry). */
+    public static function cleanupDue(Settings $s): bool
+    {
+        return !self::cleanupWaiting($s) && time() - $s->int('data_cleanup') >= 86400;
     }
 
     /** The last run started and has not completed (it failed, or the server cut it off) and is not due again yet: a pass of the job leaves it be. */

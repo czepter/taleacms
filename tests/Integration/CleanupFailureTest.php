@@ -47,8 +47,10 @@ final class CleanupFailureTest extends DatabaseTestCase
         $this->settings->set('extensions', 'bookings');
         $this->settings->set('data_cleanup', '0');
         $this->settings->set('data_cleanup_started', '0');
+        $this->settings->set('tasks_last_run', '0');
         $this->db()->run('DELETE FROM {subscribers}');
         $this->db()->run('DELETE FROM {bookings}');
+        $this->db()->run("DELETE FROM {events} WHERE type IN ('task.failed', 'task.recovered')");
         $this->db()->run("DELETE FROM {jobs} WHERE name = 'cleanup'");
     }
 
@@ -163,6 +165,50 @@ final class CleanupFailureTest extends DatabaseTestCase
         $this->assertSame(0, (int) $this->job()['failures']);
         $this->assertSame('', $this->job()['last_error']);
         $this->assertGreaterThan(time() - 60, $this->settings->int('data_cleanup'));
+    }
+
+    public function testAFailingRetentionPruneIsNotMaskedAtFifteenMinutesAndAlertsAfterThreeFailures(): void
+    {
+        $this->oldSubscriber();
+        $this->broken('stats_searches');
+
+        // Failure 1: search statistics prune fails, personal-data steps still run, data_cleanup stays unstamped.
+        $this->pass('cron');
+        $this->assertSame(1, (int) $this->job()['failures']);
+        $this->assertStringContainsString('search statistics', (string) $this->job()['last_error']);
+        $this->assertSame(0, $this->settings->int('data_cleanup'), 'data_cleanup is not stamped when a retention prune fails');
+        $this->assertSame(0, (int) $this->db()->value('SELECT COUNT(*) FROM {subscribers}'), 'personal-data steps still run after an earlier prune fails');
+
+        // 15 minutes later (900s cleanup interval elapsed, but still inside CLEANUP_RETRY_AFTER): must stay WAITING, not mask failure as ok.
+        $this->age(900);
+        $this->pass('cron');
+        $this->assertSame(1, (int) $this->job()['failures'], 'a 15-minute cleanup tick during retry backoff must not clear failures');
+        $this->assertStringContainsString('search statistics', (string) $this->job()['last_error']);
+
+        // Failure 2 after retry backoff.
+        $this->age(3600);
+        $this->pass('cron');
+        $this->assertSame(2, (int) $this->job()['failures']);
+        $this->assertSame(0, (int) $this->db()->value("SELECT COUNT(*) FROM {events} WHERE type = 'task.failed'"));
+
+        // Failure 3 reaches FAILURES_TO_ALERT and records task.failed for cleanup.
+        $this->age(3600);
+        $this->pass('cron');
+        $this->assertSame(Scheduler::FAILURES_TO_ALERT, (int) $this->job()['failures']);
+        $failedEvents = $this->db()->all("SELECT data FROM {events} WHERE type = 'task.failed'");
+        $this->assertCount(1, $failedEvents, 'third consecutive retention prune failure records task.failed');
+        $this->assertSame(['job' => 'cleanup'], json_decode((string) $failedEvents[0]['data'], true));
+
+        // Once repaired, the next retry clears failures, stamps data_cleanup, and records task.recovered.
+        $this->repaired('stats_searches');
+        $this->age(3600);
+        $this->pass('cron');
+        $this->assertSame(0, (int) $this->job()['failures']);
+        $this->assertSame('', $this->job()['last_error']);
+        $this->assertGreaterThan(time() - 60, $this->settings->int('data_cleanup'));
+        $recoveredEvents = $this->db()->all("SELECT data FROM {events} WHERE type = 'task.recovered'");
+        $this->assertCount(1, $recoveredEvents);
+        $this->assertSame(['job' => 'cleanup'], json_decode((string) $recoveredEvents[0]['data'], true));
     }
 
     public function testARunTheServerCutOffIsNotStartedByEveryVisit(): void

@@ -38,6 +38,7 @@ final class JobsTest extends SiteTestCase
 
     public function testCronEndpointRunsTheSchedulersJobs(): void
     {
+        $this->site()->exec("DELETE FROM tl_jobs WHERE name = 'cleanup'");
         $output = $this->site()->runTasks();
 
         $this->assertStringContainsString('mail: sent', $output, '/tasks runs the mail job');

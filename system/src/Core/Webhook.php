@@ -122,11 +122,13 @@ final class Webhook
                 }
             }
         }
-        if (random_int(1, 20) === 1) {
-            $db->run('DELETE FROM {webhook_deliveries} WHERE created < NOW() - INTERVAL 30 DAY'); // enquiry data must not stay forever
-        }
-
         return $delivered;
+    }
+
+    /** Deletes deliveries older than 30 days (payloads may carry enquiry data); returns the number of rows removed. */
+    public static function prune(Db $db): int
+    {
+        return $db->run('DELETE FROM {webhook_deliveries} WHERE created < NOW() - INTERVAL 30 DAY')->rowCount();
     }
 
     /** A failed call (given up, the body still kept) goes out once more with the next processing. */
