@@ -112,6 +112,63 @@ final class Sites
     /** @var array<string, int> memo of currentId(): table prefix => site_id */
     private static array $current = [];
 
+    /** Bumped whenever sites.status or a site's maintenance setting is written so in-process memos (e.g. site switcher) see the change immediately. */
+    private static int $statusGeneration = 0;
+
+    /** Monotonic counter incremented when any site's effective status may have changed in this process. */
+    public static function statusGeneration(): int
+    {
+        return self::$statusGeneration;
+    }
+
+    /** Marks in-process effective-status memos stale (called on sites.status and maintenance writes). */
+    public static function touchStatus(): void
+    {
+        self::$statusGeneration++;
+    }
+
+    /**
+     * Effective visibility status of a site: live only when neither sites.status pauses/archives/trashes it
+     * nor the site's own maintenance setting is active.
+     */
+    public static function effectiveStatus(string $siteStatus, bool $maintenance): string
+    {
+        return $siteStatus === 'live' && $maintenance ? 'paused' : $siteStatus;
+    }
+
+    /**
+     * Effective visibility status (site_id => status) for a list of rows from {sites}, reading the maintenance
+     * setting of every ready live site in one portable UNION ALL query (chunked for SQLite's compound-select limit).
+     *
+     * @param list<array<string, mixed>> $sites
+     * @return array<int, string>
+     */
+    public static function effectiveStatuses(Db $db, array $sites): array
+    {
+        $selects = [];
+        foreach ($sites as $s) {
+            $ready = array_key_exists('ready', $s) ? (bool) $s['ready'] : ($s['ready_at'] ?? null) !== null;
+            if (!$ready || (string) $s['status'] !== 'live') {
+                continue;
+            }
+            $table = $db->dialect()->quote($db->forSite((string) $s['prefix'])->table('settings'));
+            $selects[] = 'SELECT ' . (int) $s['site_id'] . " AS site_id, value FROM {$table} WHERE name = 'maintenance'";
+        }
+        $maintenance = [];
+        foreach (array_chunk($selects, 100) as $chunk) {
+            foreach ($db->all(implode(' UNION ALL ', $chunk)) as $row) {
+                $maintenance[(int) $row['site_id']] = (string) $row['value'] === '1';
+            }
+        }
+        $out = [];
+        foreach ($sites as $s) {
+            $id = (int) $s['site_id'];
+            $out[$id] = self::effectiveStatus((string) $s['status'], $maintenance[$id] ?? false);
+        }
+
+        return $out;
+    }
+
     /** The number of the site a connection works on (its prefix in {sites}); 1 for the owner's prefix and while the registry does not exist; an unregistered further prefix throws. */
     public static function currentId(Db $db): int
     {
@@ -134,6 +191,7 @@ final class Sites
     public static function forgetCurrent(): void
     {
         self::$current = [];
+        self::touchStatus();
     }
 
     /**
@@ -698,6 +756,7 @@ final class Sites
             return 'Choose another site that is set up as the target.';
         }
         $db->update('sites', ['name' => $name, 'status' => $status, 'redirect_to_site_id' => $status === 'archived' ? $redirectTo : null], ['site_id' => $siteId]);
+        self::touchStatus();
         if ($status === 'archived') {
             LookFamily::detachChildren($db, $siteId, 'The parent site was archived.');
         }

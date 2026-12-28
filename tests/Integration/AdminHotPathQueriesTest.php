@@ -39,12 +39,33 @@ final class AdminHotPathQueriesTest extends DatabaseTestCase
 {
     /** @var string|false */
     private string|false $prevMultisite = false;
+    private static bool $switcherTablesCreated = false;
 
     protected function setUp(): void
     {
+        if (!self::$switcherTablesCreated) {
+            try {
+                $db = $this->db();
+            } catch (\LogicException) {
+                $db = null;
+            }
+            if ($db !== null) {
+                for ($i = 2; $i <= 10; $i++) {
+                    $table = $db->dialect()->quote("tl{$i}_settings");
+                    $db->run("CREATE TABLE IF NOT EXISTS {$table} (name VARCHAR(100) PRIMARY KEY, value TEXT NOT NULL)");
+                }
+                self::$switcherTablesCreated = true;
+            }
+        }
         parent::setUp();
         $this->prevMultisite = getenv('TALEA_MULTISITE');
         $this->resetStaticCaches();
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        self::$switcherTablesCreated = false;
+        parent::tearDownAfterClass();
     }
 
     protected function tearDown(): void
@@ -178,7 +199,7 @@ final class AdminHotPathQueriesTest extends DatabaseTestCase
         $site1 = ['site_id' => 1, 'prefix' => 'tl_', 'status' => 'live'];
         $authProp = new ReflectionProperty(Auth::class, 'user');
 
-        // Admin switcher: 2 queries total (sites + site_domains), no per-site primaryHost() queries
+        // Admin switcher: 3 queries total (sites + site_domains + UNION ALL maintenance), no per-site queries
         $adminApp = new App(['db' => $this->dbConfig()], new Request([], [], ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/admin.php', 'HTTP_HOST' => 'main.example.test', 'SCRIPT_NAME' => '/admin.php']), $site1, $db);
         $authProp->setValue($adminApp->auth(), $db->one('SELECT * FROM {users} WHERE user_id = ?', [$adminId]));
 
@@ -193,9 +214,9 @@ final class AdminHotPathQueriesTest extends DatabaseTestCase
         $this->assertSame(Sites::primaryHost($db, $site2Id), $byName['Alpha']);
         $this->assertSame('beta.example.test', $byName['Beta'], 'verified primary host must beat verified preview host');
         $this->assertSame(Sites::primaryHost($db, $site3Id), $byName['Beta']);
-        $this->assertSame(2, $adminQueries, 'Sites::switcher() for admin must run exactly 2 queries regardless of site count');
+        $this->assertSame(3, $adminQueries, 'Sites::switcher() for admin must run exactly 3 queries regardless of site count');
 
-        // Limited user switcher: 3 queries total (user_sites + sites + site_domains), no per-site allows() queries
+        // Limited user switcher: 4 queries total (user_sites + sites + site_domains + UNION ALL maintenance), no per-site queries
         $limitedApp = new App(['db' => $this->dbConfig()], new Request([], [], ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/admin.php', 'HTTP_HOST' => 'main.example.test', 'SCRIPT_NAME' => '/admin.php']), $site1, $db);
         $authProp->setValue($limitedApp->auth(), $db->one('SELECT * FROM {users} WHERE user_id = ?', [$limitedId]));
 
@@ -206,7 +227,7 @@ final class AdminHotPathQueriesTest extends DatabaseTestCase
         $this->assertNotNull($limitedSwitcher);
         $this->assertCount(3, $limitedSwitcher['others'], 'limited user sees only their 3 other allowed sites');
         $this->assertSame(['Alpha', 'Beta', 'Site 4'], array_column($limitedSwitcher['others'], 'name'));
-        $this->assertSame(3, $limitedQueries, 'Sites::switcher() for limited user must run exactly 3 queries regardless of site count');
+        $this->assertSame(4, $limitedQueries, 'Sites::switcher() for limited user must run exactly 4 queries regardless of site count');
     }
 
     public function testMessagesHasAnyShortCircuitsAndNeverReadsBuildBlobs(): void

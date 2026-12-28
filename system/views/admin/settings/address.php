@@ -1,11 +1,42 @@
-<?php /** The "Address and visibility" tab: who can see the site. For the variables and the $field function see list.php. */ ?>
+<?php /** The "Address and visibility" tab: who can see the site. For the variables and the $field function see list.php. */
+$siteRow = is_array($address['site'] ?? null) ? $address['site'] : null;
+$siteStatus = $siteRow !== null ? (string) $siteRow['status'] : 'live';
+$maintenance = ($values['maintenance'] ?? '0') === '1';
+$effectiveStatus = Talea\Core\Sites::effectiveStatus($siteStatus, $maintenance);
+$canManageSites = (bool) ($canManageSites ?? false);
+$siteEditUrl = $canManageSites && $siteRow !== null && (string) ($siteRow['public_id'] ?? '') !== ''
+    ? $app->url('admin.php?' . http_build_query(['module' => 'sites', 'action' => 'edit', 'id' => (string) $siteRow['public_id']]))
+    : '';
+?>
 <fieldset>
 <legend><?= e(t('Status')) ?></legend>
+<?php if ($siteStatus === 'paused'): ?>
+<div class="notice notice-warning">
+<p><span class="badge badge-draft"><?= e(t('Paused')) ?></span> <?= e($siteEditUrl !== ''
+    ? t('This site is paused in Sites. Visitors see a notice instead of the site until you set it live there.')
+    : t('This site is paused in Sites. Visitors see a notice instead of the site until an administrator sets it live there.')) ?><?= $maintenance ? ' ' . e(t('Maintenance mode is also switched on.')) : '' ?></p>
+<?php if ($siteEditUrl !== ''): ?>
+<p class="navigation-row"><a class="navigation" href="<?= e($siteEditUrl) ?>"><?= e(t('Change site status')) ?></a></p>
+<?php endif ?>
+</div>
+<input type="hidden" name="maintenance" value="<?= $maintenance ? '1' : '0' ?>">
+<?php elseif ($siteStatus === 'archived'): ?>
+<div class="notice notice-warning">
+<p><span class="badge"><?= e(t('Archived')) ?></span> <?= e($siteEditUrl !== ''
+    ? t('This site is archived in Sites. You can change its status there.')
+    : t('This site is archived in Sites. Only an administrator can change its status there.')) ?><?= $maintenance ? ' ' . e(t('Maintenance mode is also switched on.')) : '' ?></p>
+<?php if ($siteEditUrl !== ''): ?>
+<p class="navigation-row"><a class="navigation" href="<?= e($siteEditUrl) ?>"><?= e(t('Change site status')) ?></a></p>
+<?php endif ?>
+</div>
+<input type="hidden" name="maintenance" value="<?= $maintenance ? '1' : '0' ?>">
+<?php else: ?>
 <div class="cards-options cards-options-text">
 <?php foreach (['0' => ['Live', 'Visitors see the site.'], '1' => ['Paused', 'Visitors see the notice below; signed-in users still see the site.']] as $value => [$label, $help]): ?>
-	<label class="card-option"><input type="radio" name="maintenance" value="<?= $value ?>"<?= ($values['maintenance'] === '1' ? '1' : '0') === (string) $value ? ' checked' : '' ?>><strong><?= e(t($label)) ?></strong><span><?= e(t($help)) ?></span></label>
+	<label class="card-option"><input type="radio" name="maintenance" value="<?= $value ?>"<?= ($effectiveStatus === 'paused' ? '1' : '0') === (string) $value ? ' checked' : '' ?>><strong><?= e(t($label)) ?></strong><span><?= e(t($help)) ?></span></label>
 <?php endforeach ?>
 </div>
+<?php endif ?>
 <?php $field('maintenance_text', 'Notice text', 'text', '', 'maxlength="300"'); ?>
 </fieldset>
 <fieldset>

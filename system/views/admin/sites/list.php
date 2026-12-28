@@ -30,7 +30,9 @@ $state = function (array $s): string {
         return '<span class="badge badge-pending">' . e(t('Setting up…')) . '</span>';
     }
 
-    return '<span class="badge' . ($s['status'] === 'live' ? ' badge-published' : ($s['status'] === 'paused' ? ' badge-draft' : '')) . '">' . e(t(['live' => 'Live', 'paused' => 'Paused', 'archived' => 'Archived'][$s['status']] ?? $s['status'])) . '</span>';
+    $status = (string) ($s['effective_status'] ?? $s['status']);
+
+    return '<span class="badge' . ($status === 'live' ? ' badge-published' : ($status === 'paused' ? ' badge-draft' : '')) . '">' . e(t(['live' => 'Live', 'paused' => 'Paused', 'archived' => 'Archived'][$status] ?? $status)) . '</span>';
 };
 $title = fn (array $s): string => $s['name'] !== '' ? (string) $s['name'] : (string) $s['slug'];
 ?>
