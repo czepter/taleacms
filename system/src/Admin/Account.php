@@ -23,7 +23,7 @@ final class Account
     /** The screen a form belongs to: a POST answers (and redirects) there, whatever the address said. */
     private const array OP_TABS = [
         'profile' => 'details', 'password' => 'password', 'remember_end' => 'password',
-        'token_new' => 'claude', 'token_delete' => 'claude', 'tool_set' => 'claude', 'app_disconnect' => 'claude',
+        'token_new' => 'claude', 'token_delete' => 'claude', 'tool_set' => 'claude', 'connection_sites' => 'claude', 'app_disconnect' => 'claude',
         'totp_start' => 'sign-in', 'totp_confirm' => 'sign-in', 'totp_off' => 'sign-in', 'passkey_delete' => 'sign-in', 'passkey_only' => 'sign-in', 'backup_codes_new' => 'sign-in',
     ];
 
@@ -112,6 +112,15 @@ final class Account
                         $message = ['error', 'The website requires two-step sign-in – you can create a token once you turn it on.'];
                         break;
                     }
+                    $allowedSites = null;
+                    if (\Talea\Core\Sites::enabled()) {
+                        [$allowedSiteIds, $siteError] = \Talea\Core\ClaudeConnection::validateSiteSelection($db, $user, $r->postList('sites'));
+                        if ($siteError !== null) {
+                            $message = ['error', $siteError];
+                            break;
+                        }
+                        $allowedSites = \Talea\Core\ClaudeConnection::encodeAllowedSites($allowedSiteIds);
+                    }
                     // a token works without the person present, possibly for good: like a new password, it needs the current one (N56)
                     if (($refusal = $app->auth()->confirmOwn($r)) !== null) {
                         $message = ['error', $refusal];
@@ -124,11 +133,44 @@ final class Account
                     $toolSet = in_array($toolSet, \Talea\Mcp\Catalog::offered($app->settings()), true) ? $toolSet : 'all';
                     // a token with an expiry ends by itself (2.8); one without works until it is revoked and System status reports it
                     $days = in_array($r->postInt('lifetime', 365), self::TOKEN_LIFETIMES, true) ? $r->postInt('lifetime', 365) : 365;
-                    $db->insert('api_tokens', ['user_id' => $user['user_id'], 'name' => mb_substr($r->post('name') ?: 'Claude', 0, 100), 'access' => $access, 'tool_set' => $toolSet, 'token_hash' => hash('sha256', $token), 'created_at' => date('Y-m-d H:i:s'),
+                    $db->insert('api_tokens', ['user_id' => $user['user_id'], 'name' => mb_substr($r->post('name') ?: 'Claude', 0, 100), 'access' => $access, 'tool_set' => $toolSet, 'allowed_sites' => $allowedSites, 'token_hash' => hash('sha256', $token), 'created_at' => date('Y-m-d H:i:s'),
                         'expires_at' => $days > 0 ? date('Y-m-d H:i:s', time() + $days * 86400) : null]);
                     ChangeLog::write($app, 'account', 'claude_token', $access . ($toolSet !== 'all' ? ', ' . $toolSet : '') . ($days > 0 ? ', ' . $days . ' days' : ', no expiry'));
                     // the token is shown only now - hence no redirect
                     return $this->page($tab, ['newToken' => $token] + $data);
+                case 'connection_sites':
+                    if (!Extensions::isEnabled($app->settings(), 'claude') || !\Talea\Core\Sites::enabled()) {
+                        break;
+                    }
+                    $parts = explode(':', $r->post('target'), 2);
+                    $kind = $parts[0];
+                    $targetId = (string) ($parts[1] ?? '');
+                    $ownsTarget = false;
+                    $tokenId = 0;
+                    if ($kind === 'token') {
+                        $tokenId = $db->internalId('api_tokens', $targetId);
+                        $ownsTarget = $tokenId > 0 && $db->value("SELECT 1 FROM {api_tokens} WHERE token_id = ? AND user_id = ? AND kind = 'token'", [$tokenId, $user['user_id']]) !== null;
+                    } elseif ($kind === 'app' && $targetId !== '') {
+                        $ownsTarget = $db->value("SELECT 1 FROM {api_tokens} WHERE client_id = ? AND user_id = ? AND kind <> 'token' AND expires_at > ? LIMIT 1", [$targetId, $user['user_id'], date('Y-m-d H:i:s')]) !== null;
+                    }
+                    if (!$ownsTarget) {
+                        $message = ['error', 'Connection not found.'];
+                        break;
+                    }
+                    [$allowedSiteIds, $siteError] = \Talea\Core\ClaudeConnection::validateSiteSelection($db, $user, $r->postList('sites'));
+                    if ($siteError !== null) {
+                        $message = ['error', $siteError];
+                        break;
+                    }
+                    $encoded = \Talea\Core\ClaudeConnection::encodeAllowedSites($allowedSiteIds);
+                    if ($kind === 'token') {
+                        $db->run("UPDATE {api_tokens} SET allowed_sites = ? WHERE token_id = ? AND user_id = ? AND kind = 'token'", [$encoded, $tokenId, $user['user_id']]);
+                    } else {
+                        $db->run("UPDATE {api_tokens} SET allowed_sites = ? WHERE client_id = ? AND user_id = ? AND kind <> 'token'", [$encoded, $targetId, $user['user_id']]);
+                    }
+                    ChangeLog::write($app, 'account', 'claude_sites', count((array) $allowedSiteIds) . ' site(s)');
+                    $message = ['ok', 'Site selection saved. It applies from the next call.'];
+                    break;
                 case 'token_delete':
                     $db->delete('api_tokens', ['token_id' => $db->internalId('api_tokens', $r->post('delete_token')), 'user_id' => $user['user_id']]);
                     $message = ['ok', 'Token revoked.'];
@@ -391,8 +433,9 @@ final class Account
             'remembered' => $app->auth()->rememberedElsewhere((int) $user['user_id']),
             'tokens' => $app->db()->all("SELECT * FROM {api_tokens} WHERE user_id = ? AND kind = 'token' ORDER BY token_id DESC", [$user['user_id']]),
             // apps connected via OAuth (the Claude connector): one item per client, valid while it has a refresh token
-            'apps' => $app->db()->all("SELECT client_id, MAX(name) AS name, " . \Talea\Front\OAuth::strongestAccessSql() . " AS access, (SELECT n.tool_set FROM {api_tokens} n WHERE n.client_id = t.client_id AND n.user_id = ? ORDER BY n.token_id DESC LIMIT 1) AS tool_set, MIN(created_at) AS created_at, MAX(used_at) AS used_at FROM {api_tokens} t WHERE user_id = ? AND client_id IS NOT NULL AND expires_at > ? GROUP BY client_id ORDER BY MIN(created_at) DESC",
-                [$user['user_id'], $user['user_id'], date('Y-m-d H:i:s')]),
+            'apps' => $app->db()->all("SELECT client_id, MAX(name) AS name, " . \Talea\Front\OAuth::strongestAccessSql() . " AS access, (SELECT n.tool_set FROM {api_tokens} n WHERE n.client_id = t.client_id AND n.user_id = ? ORDER BY n.token_id DESC LIMIT 1) AS tool_set, (SELECT n.allowed_sites FROM {api_tokens} n WHERE n.client_id = t.client_id AND n.user_id = ? ORDER BY n.token_id DESC LIMIT 1) AS allowed_sites, MIN(created_at) AS created_at, MAX(used_at) AS used_at FROM {api_tokens} t WHERE user_id = ? AND client_id IS NOT NULL AND expires_at > ? GROUP BY client_id ORDER BY MIN(created_at) DESC",
+                [$user['user_id'], $user['user_id'], $user['user_id'], date('Y-m-d H:i:s')]),
+            'selectableSites' => \Talea\Core\ClaudeConnection::selectableSites($app->db(), (array) $user),
             'mcpUrl' => $app->request->origin() . $app->url('mcp'),
         ]));
     }

@@ -33,7 +33,7 @@ final class AllSitesReport
     /**
      * The figures of the month for each of the other set-up sites; [] unless site 1 reports for all.
      *
-     * @return list<array{name: string, visits: int, views: int, previous_visits: int, previous_views: int, enquiries: int, signups: int, bookings: int}>
+     * @return list<array{site_id: int, name: string, visits: int, views: int, previous_visits: int, previous_views: int, enquiries: int, signups: int, bookings: int}>
      */
     public static function collect(App $app, \DateTimeImmutable $monthStart): array
     {
@@ -44,11 +44,11 @@ final class AllSitesReport
         $previous = $monthStart->modify('first day of last month');
         [$from, $to] = [$monthStart->format('Y-m-d H:i:s'), $monthEnd->format('Y-m-d H:i:s')];
         $out = [];
-        foreach (Sites::otherReady($app->db()) as ['name' => $name, 'db' => $db]) {
+        foreach (Sites::otherReady($app->db()) as ['site_id' => $siteId, 'name' => $name, 'db' => $db]) {
             $days = fn (string $a, string $b): array => $db->one('SELECT COALESCE(SUM(visits), 0) AS visits, COALESCE(SUM(views), 0) AS views FROM {stats_days} WHERE day >= ? AND day < ?', [$a, $b]) ?? ['visits' => 0, 'views' => 0];
             $now = $days($monthStart->format('Y-m-d'), $monthEnd->format('Y-m-d'));
             $before = $days($previous->format('Y-m-d'), $monthStart->format('Y-m-d'));
-            $out[] = ['name' => (string) $name, 'visits' => (int) $now['visits'], 'views' => (int) $now['views'], 'previous_visits' => (int) $before['visits'], 'previous_views' => (int) $before['views'],
+            $out[] = ['site_id' => $siteId, 'name' => (string) $name, 'visits' => (int) $now['visits'], 'views' => (int) $now['views'], 'previous_visits' => (int) $before['visits'], 'previous_views' => (int) $before['views'],
                 'enquiries' => (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE deleted_at IS NULL AND category <> \'spam\' AND created_at >= ? AND created_at < ?', [$from, $to]),
                 'signups' => (int) $db->value('SELECT COUNT(*) FROM {subscribers} WHERE status = 1 AND created_at >= ? AND created_at < ?', [$from, $to]),
                 'bookings' => (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ? AND created_at < ?', [$from, $to])];

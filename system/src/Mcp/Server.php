@@ -28,7 +28,7 @@ final class Server
      * A usable connection with its user (the first parameter is now): not blocked, not a refresh token, not expired. Narrowed by
      * the token (user()) or by the connection an upload link belongs to (UploadLinks).
      */
-    public const string CONNECTION_SQL = "SELECT t.token_id, t.client_id AS connection_client, t.name AS connection_name, t.access AS connection_access, t.tool_set AS connection_tool_set, u.* FROM {api_tokens} t JOIN {users} u ON u.user_id = t.user_id WHERE u.blocked = FALSE AND u.operator_user_id IS NULL AND t.kind <> 'refresh' AND (t.expires_at IS NULL OR t.expires_at > ?)";
+    public const string CONNECTION_SQL = "SELECT t.token_id, t.client_id AS connection_client, t.name AS connection_name, t.access AS connection_access, t.tool_set AS connection_tool_set, t.allowed_sites AS connection_allowed_sites, u.* FROM {api_tokens} t JOIN {users} u ON u.user_id = t.user_id WHERE u.blocked = FALSE AND u.operator_user_id IS NULL AND t.kind <> 'refresh' AND (t.expires_at IS NULL OR t.expires_at > ?)";
 
     /** Protocol versions the server speaks, newest first (2.2: the client's version is answered when it is one of them). */
     public const array PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -78,8 +78,13 @@ final class Server
      */
     public static function signIn(App $app, array $user): ?Response
     {
+        $allowedSites = \Talea\Core\ClaudeConnection::parseAllowedSites(
+            array_key_exists('connection_allowed_sites', $user) && $user['connection_allowed_sites'] !== null
+                ? (string) $user['connection_allowed_sites']
+                : null,
+        );
         $app->auth()->signInAs($user);
-        $app->auth()->useConnection((string) $user['connection_name'], (string) $user['connection_access'], (string) $user['connection_tool_set']);
+        $app->auth()->useConnection((string) $user['connection_name'], (string) $user['connection_access'], (string) $user['connection_tool_set'], $allowedSites);
         if (($gate = self::siteGate($app, true)) !== null) {
             return Response::json(['error' => $gate[1]], $gate[0]);
         }
@@ -360,8 +365,9 @@ final class Server
         if ($row === null) {
             throw new \InvalidArgumentException('Unknown site. list_owner_sites gives the ids of the sites of this installation.');
         }
-        if (!\Talea\Core\Sites::allows($db, (array) $this->user, (int) $row['site_id'])) {
-            throw new \InvalidArgumentException('Unknown site. list_owner_sites gives the ids of the sites of this installation.'); // roles per site: the same answer as for an id that does not exist
+        $allowedSites = $this->app->auth()->connectionAllowedSites();
+        if (!\Talea\Core\ClaudeConnection::allowsSite($db, (array) $this->user, $allowedSites, (int) $row['site_id'])) {
+            throw new \InvalidArgumentException('Unknown site. list_owner_sites gives the ids of the sites of this installation.'); // roles per site and connection site selection: the same answer as for an id that does not exist
         }
         if ($row['status'] === 'trashed') {
             throw new \InvalidArgumentException('This site is in the trash. Restore it first (restore_site).');
@@ -385,7 +391,7 @@ final class Server
             'redirect_to_site_id' => null, 'is_primary' => true, 'redirect_to_primary' => false, 'primary_host' => null, 'ready' => true]);
         $app->auth()->signInAs((array) $this->user);
         $conn = (array) $this->app->auth()->connection();
-        $app->auth()->useConnection((string) ($conn['name'] ?? ''), (string) ($conn['access'] ?? 'read'), (string) ($conn['tool_set'] ?? 'all'));
+        $app->auth()->useConnection((string) ($conn['name'] ?? ''), (string) ($conn['access'] ?? 'read'), (string) ($conn['tool_set'] ?? 'all'), $allowedSites);
         foreach ([false, true] as $signedIn) {
             if (($gate = self::siteGate($app, $signedIn)) !== null) {
                 throw new \DomainException('The site ' . $row['public_id'] . ' refuses this connection: ' . $gate[1]);
@@ -448,7 +454,7 @@ final class Server
         if (!isset($inner[Confirmation::PARAMETER]) && is_string($arguments[Confirmation::PARAMETER] ?? null)) {
             $inner[Confirmation::PARAMETER] = $arguments[Confirmation::PARAMETER]; // the code may come with the runner itself
         }
-        if (!isset($inner['site']) && is_string($arguments['site'] ?? null) && \Talea\Core\Sites::enabled()) {
+        if (!array_key_exists('site', $inner) && array_key_exists('site', $arguments) && $arguments['site'] !== null && $arguments['site'] !== '' && \Talea\Core\Sites::enabled()) {
             $inner['site'] = $arguments['site']; // the site may come with the runner itself; the inner call applies it
         }
         if (!Catalog::exists($name)) {
@@ -480,7 +486,13 @@ final class Server
      */
     private function available(Tools $tools): array
     {
-        return array_values(array_filter(array_map(self::listed(...), $tools->listAll()), fn (array $t): bool => Catalog::allows($this->access(), $t['name'])));
+        $restricted = $this->app->auth()->isSiteRestricted();
+
+        return array_values(array_filter(
+            array_map(self::listed(...), $tools->listAll()),
+            fn (array $t): bool => Catalog::allows($this->access(), $t['name'])
+                && (!$restricted || !in_array($t['name'], ['create_site', 'transfer_site'], true)),
+        ));
     }
 
     /**
@@ -632,8 +644,13 @@ final class Server
 
             return null;
         }
-        if (!\Talea\Core\Sites::allowsHere($db, $token)) {
-            return null; // roles per site: a person who may not work on the site this connection calls has no connection to it
+        $allowedSites = \Talea\Core\ClaudeConnection::parseAllowedSites(
+            array_key_exists('connection_allowed_sites', $token) && $token['connection_allowed_sites'] !== null
+                ? (string) $token['connection_allowed_sites']
+                : null,
+        );
+        if (!\Talea\Core\ClaudeConnection::allowsHere($db, $token, $allowedSites)) {
+            return null; // roles per site or connection site selection: no connection to this site
         }
         \Talea\Core\ErrorReport::user((string) ($token['public_id'] ?? '')); // the local error log names the connection's person
 

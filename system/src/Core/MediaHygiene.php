@@ -78,12 +78,13 @@ final class MediaHygiene
     /**
      * The whole clean-up over the media table. Where a file is used comes from MediaUsage::find.
      *
+     * @param list<int>|null $visibleSites optional multisite visibility filter passed to MediaUsage::find()
      * @return array{unused: list<array<string, mixed>>, oversized: list<array<string, mixed>>, duplicates: list<list<array<string, mixed>>>, without_alt: list<array<string, mixed>>, total: int}
      */
-    public static function report(Db $db): array
+    public static function report(Db $db, ?array $visibleSites = null): array
     {
         $rows = $db->all('SELECT * FROM {media} ORDER BY media_id');
-        $used = MediaUsage::find($db);
+        $used = MediaUsage::find($db, $visibleSites);
         foreach ($rows as &$o) {
             $o['used_in'] = $used[(int) $o['media_id']] ?? [];
             $o['used_at'] = count($o['used_in']);

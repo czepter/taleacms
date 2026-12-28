@@ -385,7 +385,7 @@ final class Sites
      * prefix because it is unique and a site name is not: two sites named alike must both be counted. For what lives once per owner but
      * is used per site (the media clean-up reads more sites than these: Core\MediaUsage).
      *
-     * @return array<string, array{name: string, db: Db}>
+     * @return array<string, array{site_id: int, name: string, db: Db}>
      */
     public static function otherReady(Db $db): array
     {
@@ -393,8 +393,8 @@ final class Sites
             return [];
         }
         $others = [];
-        foreach ($db->all("SELECT name, prefix FROM {sites} WHERE ready_at IS NOT NULL AND status <> 'trashed' AND prefix <> ? ORDER BY site_id", [$db->prefix]) as $r) {
-            $others[(string) $r['prefix']] = ['name' => (string) $r['name'], 'db' => $db->forSite((string) $r['prefix'])];
+        foreach ($db->all("SELECT site_id, name, prefix FROM {sites} WHERE ready_at IS NOT NULL AND status <> 'trashed' AND prefix <> ? ORDER BY site_id", [$db->prefix]) as $r) {
+            $others[(string) $r['prefix']] = ['site_id' => (int) $r['site_id'], 'name' => (string) $r['name'], 'db' => $db->forSite((string) $r['prefix'])];
         }
 
         return $others;

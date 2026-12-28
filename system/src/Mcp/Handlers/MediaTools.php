@@ -363,7 +363,8 @@ trait MediaTools
 
             return ['id' => $id, 'path' => $file['image_path'], 'changed' => array_keys($changes)];
         }
-        $usedAt = \Talea\Core\MediaUsage::find($db)[$id] ?? [];
+        $visibleSites = \Talea\Core\ClaudeConnection::effectiveSiteIds($db, $auth->user(), $auth->connectionAllowedSites());
+        $usedAt = \Talea\Core\MediaUsage::find($db, $visibleSites)[$id] ?? [];
         if ($usedAt !== []) {
             throw new \DomainException('The file is still used on the site: ' . implode(', ', array_slice($usedAt, 0, 5)) . ' – remove it from there first.');
         }
@@ -387,7 +388,9 @@ trait MediaTools
     private function toolListMediaWithoutAlt(string $name, array $a): mixed
     {
         $limit = max(1, min(200, (int) ($a['limit'] ?? 50)));
-        $report = Language::runWith('en', fn (): array => \Talea\Core\MediaHygiene::report($this->app->db()), 'admin-');
+        $auth = $this->app->auth();
+        $visibleSites = \Talea\Core\ClaudeConnection::effectiveSiteIds($this->app->db(), $auth->user(), $auth->connectionAllowedSites());
+        $report = Language::runWith('en', fn (): array => \Talea\Core\MediaHygiene::report($this->app->db(), $visibleSites), 'admin-');
         $base = $this->app->request->origin();
 
         return [
