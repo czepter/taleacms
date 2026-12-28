@@ -482,4 +482,98 @@ final class ClaudeConnection
             'names' => $names,
         ];
     }
+
+    /**
+     * Combined site reach (union) across all active token rows of one OAuth application:
+     * null when any active row is unrestricted, else the JSON-encoded union of all parsed site IDs ('[]' if empty).
+     *
+     * @param list<string|null> $rawValues raw allowed_sites values of active rows
+     */
+    public static function combineAllowedSites(array $rawValues): ?string
+    {
+        if ($rawValues === []) {
+            return '[]';
+        }
+        $union = [];
+        foreach ($rawValues as $raw) {
+            $parsed = self::parseAllowedSites($raw);
+            if ($parsed === null) {
+                return null;
+            }
+            foreach ($parsed as $id) {
+                $union[$id] = true;
+            }
+        }
+        $ids = array_keys($union);
+        sort($ids);
+
+        return self::encodeAllowedSites($ids);
+    }
+
+    /**
+     * Site IDs already allowed by every active row (intersection): null when every row is unrestricted, else sorted list<int>.
+     * Empty input fails closed to [].
+     *
+     * @param list<string|null> $rawValues raw allowed_sites values of active rows
+     * @return list<int>|null
+     */
+    public static function commonAllowedSiteIds(array $rawValues): ?array
+    {
+        if ($rawValues === []) {
+            return [];
+        }
+        $common = null;
+        foreach ($rawValues as $raw) {
+            $parsed = self::parseAllowedSites($raw);
+            if ($parsed === null) {
+                continue;
+            }
+            $common = $common === null ? $parsed : array_values(array_intersect($common, $parsed));
+        }
+        if ($common === null) {
+            return null;
+        }
+        sort($common);
+
+        return array_values(array_unique($common));
+    }
+
+    /**
+     * Whether setting $newSiteIds on a connection whose active rows currently hold $currentRawValues adds at least one
+     * site to at least one row (fail closed: empty input returns true).
+     *
+     * @param list<string|null> $currentRawValues
+     * @param list<int> $newSiteIds
+     */
+    public static function expandsSites(array $currentRawValues, array $newSiteIds): bool
+    {
+        if ($currentRawValues === []) {
+            return true;
+        }
+        $common = self::commonAllowedSiteIds($currentRawValues);
+
+        return $common !== null && array_diff($newSiteIds, $common) !== [];
+    }
+
+    /**
+     * Runs $fn under a per-(owner, user, OAuth client) advisory lock so token refreshes, code exchanges and My account
+     * site-selection updates never overwrite each other. Calls $onBusy when the lock cannot be acquired (fail closed).
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @param callable(): T $onBusy
+     * @return T
+     */
+    public static function withConnectionLock(Db $db, int $userId, string $clientId, callable $fn, callable $onBusy, int $timeout = 5): mixed
+    {
+        $lockName = $db->ownerPrefix . 'oauth-conn-' . $userId . '-' . $clientId;
+        if (!$db->lock($lockName, $timeout)) {
+            return $onBusy();
+        }
+        try {
+            return $fn();
+        } finally {
+            $db->unlock($lockName);
+        }
+    }
 }

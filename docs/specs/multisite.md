@@ -117,7 +117,10 @@ so a migration file is written once, as before. Raw SQL in a migration that touc
 - **Per-connection site selection (`allowed_sites` on `oauth_codes` and `api_tokens`, migration `20261228100000`, TALEA-183):**
   When multisite is enabled, OAuth consent and personal-token creation require choosing at least one site among those the signed-in person may manage
   (only the called site is pre-selected); existing OAuth connections and personal tokens can be re-scoped in My account → AI connection with CSRF
-  protection, effective on the next call, and never via MCP. `NULL` keeps legacy/non-multisite connections unrestricted; any non-null empty or malformed
+  protection, effective on the next call, and never via MCP. Narrowing works directly; expanding the selection requires fresh password or passkey
+  confirmation (`Auth::confirmOwn`). Connected OAuth apps show the union across all active logins of that client and apply updates to all of them
+  (and pending codes) under a per-connection advisory lock (`ClaudeConnection::withConnectionLock`) shared with OAuth token refresh and code exchange.
+  `NULL` keeps legacy/non-multisite connections unrestricted; any non-null empty or malformed
   value fails closed to no sites. Every MCP path enforces the intersection of the connection's selection and the user's current `Sites::limitedTo()` rights:
   `Server::user()` (401 on an unselected called site), `Server::onSite()` and `run_*` runners (unselected site answers like an unknown site),
   `list_owner_sites` (only selected sites), `SiteTools` (restricted connections cannot create or transfer sites and cannot read or manage unselected sites),
