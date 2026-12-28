@@ -181,4 +181,44 @@ final class AntispamTest extends TestCase
         $this->assertSame(Antispam::MAX_SECONDS / 4, Antispam::CACHED_AT_MOST, 'a quarter of the signature\'s life');
         $this->assertGreaterThanOrEqual(3600, Antispam::MAX_SECONDS - Antispam::CACHED_AT_MOST, 'the oldest copy leaves an hour or more to fill the form in');
     }
+
+    /** 10-second view-* counters expire after 120 seconds, while other counter prefixes keep their 2-hour retention. */
+    public function testCleanUpCountersExpiresOldViewFilesSoonerThanOtherCounters(): void
+    {
+        $root = TALEA_ROOT . '/storage/cache/limits';
+        $ownerDir = $root . '/7a2d0c9e-0b0e-4a53-9a58-3c1f6f0f2b0b';
+        @mkdir($ownerDir, 0775, true);
+        $tag = bin2hex(random_bytes(6));
+        $now = time();
+
+        $files = [
+            'viewOld' => [$root . '/view-1-' . $tag, $now - 180],
+            'viewFresh' => [$root . '/view-2-' . $tag, $now - 60],
+            'searchRecent' => [$root . '/search-term-1-' . $tag, $now - 180],
+            'searchExpired' => [$root . '/search-term-2-' . $tag, $now - 7300],
+            'ownerViewOld' => [$ownerDir . '/view-3-' . $tag, $now - 180],
+            'ownerSearchRecent' => [$ownerDir . '/search-term-3-' . $tag, $now - 180],
+        ];
+
+        try {
+            foreach ($files as [$path, $mtime]) {
+                file_put_contents($path, '.');
+                touch($path, $mtime);
+            }
+
+            Antispam::cleanUpCounters();
+
+            $this->assertFileDoesNotExist($files['viewOld'][0], '180s-old view-* file is removed');
+            $this->assertFileExists($files['viewFresh'][0], '60s-old view-* file is kept');
+            $this->assertFileExists($files['searchRecent'][0], '180s-old search-term-* file is kept');
+            $this->assertFileDoesNotExist($files['searchExpired'][0], '2h+-old search-term-* file is removed');
+            $this->assertFileDoesNotExist($files['ownerViewOld'][0], '180s-old owner view-* file is removed');
+            $this->assertFileExists($files['ownerSearchRecent'][0], '180s-old owner search-term-* file is kept');
+        } finally {
+            foreach ($files as [$path]) {
+                @unlink($path);
+            }
+            @rmdir($ownerDir);
+        }
+    }
 }

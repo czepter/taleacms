@@ -2661,7 +2661,6 @@ window.TALEA_TRANSLATIONS = {
 	"When any of these holds": "Wenn eine davon zutrifft",
 	"When it shows": "Wann es erscheint",
 	"When several pop-ups would show, the lower number goes first. No pop-up opens over an open one.": "Wenn mehrere Pop-ups erscheinen würden, hat die niedrigere Zahl Vorrang. Über einem geöffneten Pop-up öffnet sich kein weiteres.",
-	"When signing in you enter a code from the app in addition to your password. Backup codes left: %d.": "Bei der Anmeldung geben Sie zusätzlich zum Passwort einen Code aus der App ein. Verbleibende Backup-Codes: %d.",
 	"When the pop-up shows": "Wann das Pop-up erscheint",
 	"When the visitor is about to leave": "Wenn der Besucher die Seite verlassen will",
 	"When you click Send, the structure and texts of this page and your request are sent to %s. Nothing is sent before, nothing is published, and the change can be undone. Prices, names and opening hours are left for you to fill in.": "Wenn Sie auf Senden klicken, werden Struktur und Texte dieser Seite sowie Ihre Anfrage an %s gesendet. Vorher wird nichts gesendet, nichts veröffentlicht, und die Änderung lässt sich rückgängig machen. Preise, Namen und Öffnungszeiten tragen Sie selbst ein.",

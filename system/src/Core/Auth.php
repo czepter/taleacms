@@ -91,7 +91,7 @@ final class Auth
     {
         // Slowing down password guessing: at most 10 attempts from one address per 15 minutes
         $attempts = (int) $this->db->value(
-            "SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE",
+            "SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND target = 0 AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE",
             [Antispam::hash($address)],
         );
         if ($attempts >= 10) {
@@ -371,7 +371,7 @@ final class Auth
         if (!$this->isAwaitingCode()) {
             return t('The sign-in has expired, please start again.');
         }
-        $attempts = (int) $this->db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [Antispam::hash($ip)]);
+        $attempts = (int) $this->db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND target = 0 AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [Antispam::hash($ip)]);
         if ($attempts >= 10) {
             return t('Too many attempts. Try again in 15 minutes.');
         }
@@ -480,7 +480,7 @@ final class Auth
      */
     public function verifyKey(array $response, string $siteUrl, string $ip, bool $remember = false): ?string
     {
-        $attempts = (int) $this->db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [Antispam::hash($ip)]);
+        $attempts = (int) $this->db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND target = 0 AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [Antispam::hash($ip)]);
         if ($attempts >= 10) {
             return t('Too many attempts. Try again in 15 minutes.');
         }
@@ -644,22 +644,42 @@ final class Auth
         $this->modules = null;
     }
 
-    /** @var array{name: string, access: string, tool_set: string}|null the Claude connection of this request (MCP, 2.2) */
+    /** @var array{name: string, access: string, tool_set: string, allowed_sites: list<int>|null}|null the Claude connection of this request (MCP, 2.2) */
     private ?array $connection = null;
 
     /**
      * The request comes through a Claude connection: its name goes to the change log, and a connection limited to drafts
-     * or to reading never publishes, whatever the user's role (canPublish).
+     * or to reading never publishes, whatever the user's role (canPublish). $allowedSites restricts which sites the
+     * connection may reach in multisite mode (null = all sites the user may use, [] = none).
+     *
+     * @param list<int>|null $allowedSites
      */
-    public function useConnection(string $name, string $access, string $toolSet = 'all'): void
+    public function useConnection(string $name, string $access, string $toolSet = 'all', ?array $allowedSites = null): void
     {
-        $this->connection = ['name' => $name, 'access' => isset(\Talea\Mcp\Catalog::CONNECTION_ACCESS[$access]) ? $access : 'read', 'tool_set' => \Talea\Mcp\Catalog::toolSet($toolSet)];
+        $this->connection = [
+            'name' => $name,
+            'access' => isset(\Talea\Mcp\Catalog::CONNECTION_ACCESS[$access]) ? $access : 'read',
+            'tool_set' => \Talea\Mcp\Catalog::toolSet($toolSet),
+            'allowed_sites' => $allowedSites,
+        ];
     }
 
-    /** @return array{name: string, access: string, tool_set: string}|null */
+    /** @return array{name: string, access: string, tool_set: string, allowed_sites: list<int>|null}|null */
     public function connection(): ?array
     {
         return $this->connection;
+    }
+
+    /** @return list<int>|null the site_ids this connection is restricted to (null = unrestricted) */
+    public function connectionAllowedSites(): ?array
+    {
+        return $this->connection['allowed_sites'] ?? null;
+    }
+
+    /** Whether the active Claude connection is restricted to a chosen subset of sites. */
+    public function isSiteRestricted(): bool
+    {
+        return $this->connection !== null && $this->connection['allowed_sites'] !== null;
     }
 
     public function id(): int

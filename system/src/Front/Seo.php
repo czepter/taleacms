@@ -130,22 +130,31 @@ final class Seo
      * indexable page without a password and not for members only, of a published language, whose canonical address is
      * its own. Search engines → Performance counts the same pages.
      *
+     * @param list<string>|null $languages preloaded published language columns (['', ...Language::published()]); null = load here
      * @return array<string, array{changed: ?string, priority: string}>
      */
-    public function sitemapPages(): array
+    public function sitemapPages(?array $languages = null): array
     {
         $db = $this->app->db();
         // only enabled and published language versions; content of a disabled or unfinished language is not in the sitemap
-        $languages = ['', ...\Talea\Core\Language::published($this->app->settings(), $db)];
+        $languages ??= ['', ...\Talea\Core\Language::published($this->app->settings(), $db)];
         $home = $this->app->settings()->int('home_page');
         // the home pages carry the change date of their page too: without it a changed home page would go unnoticed (Core\IndexNow)
-        $homeChanged = ['' => $db->value('SELECT updated_at FROM {pages} WHERE page_id = ? AND deleted_at IS NULL', [$home])];
-        foreach (array_slice($languages, 1) as $language) {
-            $homeChanged[$language] = $db->value('SELECT updated_at FROM {pages} WHERE translation_of = ? AND language = ? AND deleted_at IS NULL ORDER BY page_id LIMIT 1', [$home, $language]);
+        $homeChanged = [];
+        if ($home > 0) {
+            foreach ($db->all('SELECT page_id, language, updated_at FROM {pages} WHERE (page_id = ? OR translation_of = ?) AND deleted_at IS NULL ORDER BY page_id', [$home, $home]) as $row) {
+                $col = (int) $row['page_id'] === $home ? '' : (string) $row['language'];
+                if ($col === '' && (int) $row['page_id'] !== $home) {
+                    continue;
+                }
+                if (!array_key_exists($col, $homeChanged)) {
+                    $homeChanged[$col] = $row['updated_at'];
+                }
+            }
         }
-        $pages = ['' => ['changed' => $homeChanged[''] ?: null, 'priority' => '1.0']];
+        $pages = ['' => ['changed' => ($homeChanged[''] ?? null) ?: null, 'priority' => '1.0']];
         foreach (array_slice($languages, 1) as $language) {
-            $pages[$this->address('', $language)] = ['changed' => $homeChanged[$language] ?: null, 'priority' => '0.9'];
+            $pages[$this->address('', $language)] = ['changed' => ($homeChanged[$language] ?? null) ?: null, 'priority' => '0.9'];
         }
         foreach ($db->all('SELECT slug, updated_at, language, canonical_url FROM {pages} WHERE visible = TRUE AND noindex = FALSE AND password_hash IS NULL AND deleted_at IS NULL AND ' . \Talea\Core\Members::notGated('page', 'page_id') . ' AND page_id <> ? AND (translation_of IS NULL OR translation_of <> ?) AND language IN (' . implode(',', array_fill(0, count($languages), '?')) . ')', [$home, $home, ...$languages]) as $r) {
             $address = $this->address($r['slug'], $r['language']);
@@ -179,7 +188,7 @@ final class Seo
 
         $languages = ['', ...\Talea\Core\Language::published($this->app->settings(), $db)];
         $inLanguages = ' AND language IN (' . implode(',', array_fill(0, count($languages), '?')) . ')';
-        foreach ($this->sitemapPages() as $address => $page) {
+        foreach ($this->sitemapPages($languages) as $address => $page) {
             $entries[] = [$this->root . $address, $page['changed'], $page['priority']];
         }
         foreach ($db->all('SELECT k.slug AS collection, p.slug, p.language, COALESCE(p.updated_at, p.created_at) AS changed, p.canonical_url FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.detail = TRUE AND p.visible = TRUE AND p.noindex = FALSE AND p.deleted_at IS NULL AND ' . \Talea\Core\Members::notGated('item', 'p.item_id') . ' AND p.language IN (' . implode(',', array_fill(0, count($languages), '?')) . ') ORDER BY p.item_id LIMIT 5000', $languages) as $r) {
@@ -388,7 +397,7 @@ final class Seo
         $generated = null;
         if (($meta['image'] ?? '') === '' && $s->get('share_image') !== '') {
             $h[] = '<meta property="og:image" content="' . e($this->absoluteUrl($s->get('share_image'))) . '">';
-        } elseif (($meta['image'] ?? '') === '' && ($generated = ShareImage::url($this->app, $title)) !== null) {
+        } elseif (($meta['image'] ?? '') === '' && empty($meta['noindex']) && !$private && ($generated = ShareImage::url($this->app, $title)) !== null) {
             // nothing to share at all: a picture with the title in the site's colours, drawn by the site (2.12)
             $h[] = '<meta property="og:image" content="' . e($generated) . '">';
             $h[] = '<meta property="og:image:width" content="' . ShareImage::WIDTH . '">';

@@ -44,11 +44,13 @@ trait CollectionTools
     private function toolListCollections(string $name, array $a): mixed
     {
         $db = $this->app->db();
+        $collections = Collections::meta($db);
+        $counts = $collections === [] ? [] : array_map('intval', $db->pairs('SELECT collection_id, COUNT(*) AS n FROM {collection_items} WHERE deleted_at IS NULL GROUP BY collection_id'));
 
         return array_map(fn (array $k): array => ['collection' => $k['slug'], 'id' => (string) ($k['public_id'] ?? ''), 'name' => $k['name'], 'item_pages' => (bool) $k['detail'], 'admin_menu' => (bool) $k['admin_menu'], 'redirect_hidden_to' => (string) ($k['hidden_redirect'] ?? ''), 'fields' => self::fieldTypes($k['fields'], false),
             'preset' => (string) ($k['preset'] ?? ''),
-            'items' => (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE collection_id = ? AND deleted_at IS NULL', [$k['collection_id']])]
-            + (($sd = \Talea\Builder\CollectionSchema::of($k)) !== null ? ['structured_data' => ['type' => $sd['type'], 'fields' => $sd['fields'], 'currency' => $sd['currency']]] : []), Collections::all($db));
+            'items' => $counts[(int) $k['collection_id']] ?? 0]
+            + (($sd = \Talea\Builder\CollectionSchema::of($k)) !== null ? ['structured_data' => ['type' => $sd['type'], 'fields' => $sd['fields'], 'currency' => $sd['currency']]] : []), $collections);
     }
 
     /** list_collection_presets (2.11) */
@@ -208,29 +210,58 @@ trait CollectionTools
             $pattern = '%' . addcslashes(mb_substr(trim($a['search']), 0, 100), '%_\\') . '%';
             array_push($args, $pattern, $pattern);
         }
-        $rows = $db->all('SELECT * FROM {collection_items} WHERE ' . implode(' AND ', $whereParts) . ' ORDER BY sort_order, name LIMIT 5000', $args);
-        if (is_string($a['field'] ?? null) && $a['field'] !== '') {
-            // exact match of a field value (JSON in the database – filtered here, without depending on the MySQL version)
-            $rows = array_values(array_filter($rows, fn (array $r): bool => (string) ((json_decode((string) $r['data'], true) ?: [])[$a['field']] ?? '') === (string) ($a['value'] ?? '')));
-        }
+        $where = implode(' AND ', $whereParts);
+        $columns = 'item_id, name, slug, data, seo_title, description, image, noindex, sort_order, visible, publish_at, valid_until, review_by, language, submitted_via, '
+            . implode(', ', \Talea\Core\SeoFields::COLUMNS);
+        $field = is_string($a['field'] ?? null) ? $a['field'] : '';
         $pageNumber = max(1, (int) ($a['page'] ?? 1));
+        if ($field === '') {
+            $total = (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE ' . $where, $args);
+            $pageRows = $db->all('SELECT ' . $columns . ' FROM {collection_items} WHERE ' . $where . ' ORDER BY sort_order, name, item_id LIMIT 50 OFFSET ?', [...$args, ($pageNumber - 1) * 50]);
+        } else {
+            // exact match of a field value (JSON in the database – filtered in PHP to preserve exact string semantics across engines)
+            $rows = $db->all('SELECT ' . $columns . ' FROM {collection_items} WHERE ' . $where . ' ORDER BY sort_order, name, item_id LIMIT 5000', $args);
+            $value = (string) ($a['value'] ?? '');
+            $rows = array_values(array_filter($rows, fn (array $r): bool => (string) ((json_decode((string) $r['data'], true) ?: [])[$field] ?? '') === $value));
+            $total = count($rows);
+            $pageRows = array_slice($rows, ($pageNumber - 1) * 50, 50);
+        }
+
         // an events calendar (2.11): how many registered for the next occurrence and whether registration is open – counts only
-        $calendar = \Talea\Core\Calendar::fields($collection) !== null && $auth->hasModule('enquiries');
-        $registration = function (array $r) use ($calendar, $collection, $db): array {
-            if (!$calendar) {
+        $calendarFields = $auth->hasModule('enquiries') ? \Talea\Core\Calendar::fields($collection) : null;
+        $decodedData = [];
+        $courses = [];
+        $courseSlugs = [];
+        foreach ($pageRows as $i => $r) {
+            $decodedData[$i] = json_decode((string) $r['data'], true) ?: [];
+            if ($calendarFields !== null) {
+                $r['data'] = $decodedData[$i];
+                if (($course = \Talea\Core\Registrations::course($collection, $r)) !== null) {
+                    $courses[$i] = $course;
+                    if (($r['slug'] ?? '') !== '') {
+                        $courseSlugs[] = (string) $r['slug'];
+                    }
+                }
+            }
+        }
+        $courseCounts = $courseSlugs !== [] ? \Talea\Core\Registrations::countsMany($db, (int) $collection['collection_id'], $courseSlugs) : [];
+        $now = date('Y-m-d H:i');
+        $registration = function (int $i, array $r) use ($calendarFields, $collection, $db, $decodedData, $courses, $courseCounts, $now): array {
+            if ($calendarFields === null) {
                 return [];
             }
-            $r['data'] = json_decode((string) $r['data'], true) ?: [];
-            $v = \Talea\Core\Calendar::values($db, $collection, $r, fn (string $p): string => $p, date('Y-m-d H:i'));
+            $r['data'] = $decodedData[$i];
+            $course = $courses[$i] ?? null;
+            $counts = $course !== null ? ($courseCounts[(string) $r['slug']] ?? null) : null;
+            $v = \Talea\Core\Calendar::values($db, $collection, $r, fn (string $p): string => $p, $now, $counts);
+            $registered = $counts !== null
+                ? $counts['taken']
+                : \Talea\Core\Calendar::registered($db, $collection, $r, $calendarFields);
 
-            $course = \Talea\Core\Registrations::course($collection, $r);
-            $counts = $course !== null ? \Talea\Core\Registrations::counts($db, (int) $r['item_id']) : null;
-
-            return ['registration' => ['state' => $v['_registration'][0], 'registered' => \Talea\Core\Calendar::registered($db, $collection, $r, (array) \Talea\Core\Calendar::fields($collection)),
+            return ['registration' => ['state' => $v['_registration'][0], 'registered' => $registered,
                 'places_left' => $v['places_left'][0] !== '' ? (int) $v['places_left'][0] : null]
                 + ($course !== null ? ['mode' => $course['mode'], 'waiting_list' => $course['waiting_list'], 'max_seats' => $course['max_seats'],
-                    'taken' => $counts['taken'], 'waiting' => $counts['requested'], 'waitlisted' => (int) $db->value("SELECT COALESCE(SUM(seats), 0) FROM {enquiries} WHERE deleted_at IS NULL AND category <> 'spam' AND seat_state = 'waitlisted' AND item_id IN ("
-                        . implode(',', array_fill(0, count($ids = \Talea\Core\Registrations::group($db, (int) $r['item_id'])), '?')) . ')', $ids)] : [])];
+                    'taken' => $counts['taken'] ?? 0, 'waiting' => $counts['requested'] ?? 0, 'waitlisted' => $counts['waitlisted_seats'] ?? 0] : [])];
         };
 
         // a document library (2.11): how often each document was downloaded, and the stable address of its file
@@ -238,10 +269,15 @@ trait CollectionTools
         $documentOutput = fn (array $r): array => $downloads === null ? [] : ['downloads' => ['last_30_days' => $downloads[(int) $r['item_id']][0] ?? 0, 'total' => $downloads[(int) $r['item_id']][1] ?? 0]]
             + ($collection['detail'] ? ['latest_url' => $this->app->request->origin() . $this->app->url(($r['language'] !== '' ? $r['language'] . '/' : '') . $collection['slug'] . '/' . $r['slug'] . '/latest')] : []);
 
-        return ['total' => count($rows), 'page' => $pageNumber, 'pages' => max(1, (int) ceil(count($rows) / 50)), 'items' => array_map(fn (array $r): array => ['id' => (int) $r['item_id'], 'name' => $r['name'], 'slug' => $r['slug'], 'order' => (int) $r['sort_order'], 'visible' => (bool) $r['visible'],
-            'language' => $r['language'], 'values' => json_decode((string) $r['data'], true) ?: new \stdClass()]
-            + array_filter(['seo_title' => $r['seo_title'], 'description' => $r['description'], 'image' => $r['image'], 'noindex' => (bool) $r['noindex'], 'publish_at' => $r['publish_at']]) + \Talea\Core\SeoFields::output($r) + self::validityOutput($r) + $registration($r) + $documentOutput($r)
-            + ($r['submitted_via'] !== null ? \Talea\Mcp\Untrusted::mark(['name', 'values']) : []), array_slice($rows, ($pageNumber - 1) * 50, 50))];
+        $items = [];
+        foreach ($pageRows as $i => $r) {
+            $items[] = ['id' => (int) $r['item_id'], 'name' => $r['name'], 'slug' => $r['slug'], 'order' => (int) $r['sort_order'], 'visible' => (bool) $r['visible'],
+                'language' => $r['language'], 'values' => $decodedData[$i] !== [] ? $decodedData[$i] : new \stdClass()]
+                + array_filter(['seo_title' => $r['seo_title'], 'description' => $r['description'], 'image' => $r['image'], 'noindex' => (bool) $r['noindex'], 'publish_at' => $r['publish_at']]) + \Talea\Core\SeoFields::output($r) + self::validityOutput($r) + $registration($i, $r) + $documentOutput($r)
+                + ($r['submitted_via'] !== null ? \Talea\Mcp\Untrusted::mark(['name', 'values']) : []);
+        }
+
+        return ['total' => $total, 'page' => $pageNumber, 'pages' => max(1, (int) ceil($total / 50)), 'items' => $items];
     }
 
     /** save_collection_item */

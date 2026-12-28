@@ -24,6 +24,18 @@ final class Kernel
      */
     public const array DRAFT_ACTIONS = ['draft', 'assistant', 'build_save', 'preview', 'build_ai_text', 'build_ask', 'seo_check', 'proof'];
 
+    /** Session key caching that no migrations are pending for the current prefix, version and migrations directory mtime. */
+    public const string MIGRATIONS_CLEAN_SESSION_KEY = '_migrations_clean';
+
+    /** Non-HTML GET/AJAX actions that do not render the admin layout or flash banner. */
+    private const array MIGRATION_CHECK_SKIP_ACTIONS = ['token', 'waiting', 'site_counts', ...self::DRAFT_ACTIONS];
+
+    /** Clears the cached "no pending migrations" mark from the session (e.g. after restoring a backup). */
+    public static function forgetMigrationsCheck(\Talea\Core\Session $session): void
+    {
+        $session->remove(self::MIGRATIONS_CLEAN_SESSION_KEY);
+    }
+
     /** A path segment that may stand for a module, an action or an id (anything else stays in the query). */
     private const string SEGMENT = '[A-Za-z0-9_.-]+';
 
@@ -298,6 +310,9 @@ final class Kernel
     /** The request changes things: the page cache is cleared a second time once it is done. */
     private bool $changes = false;
 
+    /** @var array<string, int>|null memo of waiting() for this request, shared between desktop() and page() */
+    private ?array $waiting = null;
+
     public function handle(): Response
     {
         try {
@@ -373,9 +388,17 @@ final class Kernel
                 : $this->page('Import in progress', $app->view->render('admin/error', ['app' => $app, 'text' => 'The site is being imported. The administration is locked until the import is done – try again in a few minutes.']), 503);
         }
 
-        // migrations never run on a page request (bin/migrate does, e.g. in the Docker entrypoint); the administrator is told when some wait
-        if ($app->auth()->isAdmin() && Migrator::pending($app->db()) !== []) {
-            $app->session->flash('error', t('The database is behind the code: run "php bin/migrate" on the server.'));
+        // migrations never run on a page request (bin/migrate does, e.g. in the Docker entrypoint); the administrator is told when some wait.
+        // Skipped on POST and non-HTML/AJAX actions; on HTML GETs, only an empty pending list is cached in the session so running bin/migrate clears the warning on the very next refresh.
+        if ($app->auth()->isAdmin() && !$request->isPost() && !in_array($action, self::MIGRATION_CHECK_SKIP_ACTIONS, true)) {
+            $migrationsStamp = [$app->db()->prefix, TALEA_VERSION, (int) @filemtime(Migrator::FOLDER)];
+            if ($app->session->get(self::MIGRATIONS_CLEAN_SESSION_KEY) !== $migrationsStamp) {
+                if (Migrator::pending($app->db()) !== []) {
+                    $app->session->flash('error', t('The database is behind the code: run "php bin/migrate" on the server.'));
+                } else {
+                    $app->session->set(self::MIGRATIONS_CLEAN_SESSION_KEY, $migrationsStamp);
+                }
+            }
         }
 
         if ($app->auth()->isAdmin() && !\Talea\Core\Demo::active() && !$request->isPost()) {
@@ -517,6 +540,7 @@ final class Kernel
             'username' => $app->auth()->user(),
             'flashes' => $app->session->takeFlashes(),
             'sidebar' => $this->sidebar,
+            'waiting' => $app->auth()->user() !== null ? ($this->waiting ??= self::waiting($app, $modules)) : [],
         ]), $status, $headers);
     }
 
@@ -591,11 +615,11 @@ final class Kernel
      */
     private function desktop(): array
     {
-        $data = ['app' => $this->app, 'modules' => $this->modules()];
+        $modules = $this->modules();
+        $data = ['app' => $this->app, 'modules' => $modules];
         $db = $this->app->db();
         $aliasedScope = ' AND c.deleted_at IS NULL' . $this->app->auth()->articleScope('c.');  // for queries with the alias c
 
-        $modules = $this->modules();
         $warnings = [];
         if (isset($modules['missing_pages'])) {
             // only addresses that still end in 404 and nobody ignored (Core\NotFound cleans the rest up)
@@ -633,6 +657,8 @@ final class Kernel
 
         // Home shows the box only once Claude is connected; until then it stays above the requests with the note how to connect
         $ask = $this->askClaude();
+        $waiting = $this->waiting ??= self::waiting($this->app, $modules);
+        $glance = $this->glance($modules, $waiting);
 
         return $data + [
             'ask' => $ask !== null && $ask['connected'] ? $ask : null,
@@ -649,11 +675,11 @@ final class Kernel
             'site' => [
                 'name' => $this->app->settings()->get('site_name'),
                 'url' => rtrim($this->app->settings()->get('site_url') ?: $this->app->request->origin(), '/') . rtrim($this->app->url(''), '/'),
-                'drafts' => isset($modules['pages']) ? (int) $db->value('SELECT COUNT(*) FROM {pages} WHERE build_draft IS NOT NULL AND deleted_at IS NULL') : 0,
+                'drafts' => isset($modules['pages']) && $glance !== null ? (int) ($glance['pages']['drafts'] ?? 0) : 0,
                 'look' => $this->app->auth()->isAdmin() && \Talea\Core\Look::hasDraft($this->app->settings()),
             ],
             'edited' => array_slice($edited, 0, 6),
-            'glance' => $this->glance($modules),
+            'glance' => $glance,
         ];
     }
 
@@ -662,9 +688,10 @@ final class Kernel
      * may open its section; null when there is none of them.
      *
      * @param array<string, class-string<Module>> $modules
+     * @param array<string, int>|null $waiting sidebar counts already queried for this request
      * @return array<string, mixed>|null
      */
-    private function glance(array $modules): ?array
+    private function glance(array $modules, ?array $waiting = null): ?array
     {
         $parts = array_intersect_key($modules, array_flip(['stats', 'enquiries', 'bookings', 'pages']));
         if ($parts === []) {
@@ -672,20 +699,33 @@ final class Kernel
         }
         $db = $this->app->db();
         $days = in_array($this->app->request->getInt('days'), self::GLANCE_PERIODS, true) ? $this->app->request->getInt('days') : 30;
-        $report = \Talea\Core\Report::glance($db, $days);
+        $report = \Talea\Core\Report::glance($db, $days, $this->app->settings());
         $since = date('Y-m-d 00:00:00', strtotime('-' . ($days - 1) . ' days'));
         $before = date('Y-m-d 00:00:00', strtotime('-' . (2 * $days - 1) . ' days'));
 
+        $bookings = [];
+        if (isset($parts['bookings'])) {
+            $b = $db->one(
+                'SELECT COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS current_n,'
+                . ' COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS prev_n,'
+                . " COALESCE(SUM(CASE WHEN status IN ('pending', 'confirmed') AND starts_at >= NOW() THEN 1 ELSE 0 END), 0) AS upcoming_n,"
+                . " MIN(CASE WHEN status IN ('pending', 'confirmed') AND starts_at >= NOW() THEN starts_at END) AS next_at"
+                . " FROM {bookings} WHERE created_at >= ? OR (status IN ('pending', 'confirmed') AND starts_at >= NOW())",
+                [$since, $before, $since, $before],
+            ) ?? [];
+            $bookings = ['bookings' => [
+                'count' => (int) ($b['current_n'] ?? 0),
+                'previous' => (int) ($b['prev_n'] ?? 0),
+                'upcoming' => (int) ($b['upcoming_n'] ?? 0),
+                'next' => (string) ($b['next_at'] ?? ''),
+            ]];
+        }
+
         return ['days' => $days, 'parts' => array_keys($parts), 'report' => $report]
-            + (isset($parts['enquiries']) ? ['unread' => (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE status = 0 AND category <> \'spam\' AND deleted_at IS NULL')] : [])
-            + (isset($parts['bookings']) ? ['bookings' => [
-                'count' => (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ?', [$since]),
-                'previous' => (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ? AND created_at < ?', [$before, $since]),
-                'upcoming' => (int) $db->value("SELECT COUNT(*) FROM {bookings} WHERE status IN ('pending', 'confirmed') AND starts_at >= NOW()"),
-                'next' => (string) $db->value("SELECT MIN(starts_at) FROM {bookings} WHERE status IN ('pending', 'confirmed') AND starts_at >= NOW()"),
-            ]] : [])
-            + (isset($parts['pages']) ? ['pages' => array_map(intval(...), $db->one('SELECT SUM(CASE WHEN visible = TRUE THEN 1 ELSE 0 END) AS published, SUM(CASE WHEN visible = FALSE THEN 1 ELSE 0 END) AS hidden,
-                SUM(CASE WHEN build_draft IS NOT NULL THEN 1 ELSE 0 END) AS drafts FROM {pages} WHERE deleted_at IS NULL') ?? [])] : []);
+            + (isset($parts['enquiries']) ? ['unread' => $waiting !== null ? (int) ($waiting['enquiries'] ?? 0) : (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE status = 0 AND category <> \'spam\' AND deleted_at IS NULL')] : [])
+            + $bookings
+            + (isset($parts['pages']) ? ['pages' => array_map(intval(...), $db->one('SELECT COALESCE(SUM(CASE WHEN visible = TRUE THEN 1 ELSE 0 END), 0) AS published, COALESCE(SUM(CASE WHEN visible = FALSE THEN 1 ELSE 0 END), 0) AS hidden,
+                COALESCE(SUM(CASE WHEN build_draft IS NOT NULL THEN 1 ELSE 0 END), 0) AS drafts FROM {pages} WHERE deleted_at IS NULL') ?? [])] : []);
     }
 
     /**
@@ -859,6 +899,13 @@ final class Kernel
             return $this->page('Connect an application', $app->view->render('admin/error', ['app' => $app, 'text' => 'The request to connect the application has expired or does not exist. Start connecting again in the application.']), 400);
         }
         $oauth = new \Talea\Front\OAuth($app);
+        $user = (array) $app->auth()->user();
+        $multisite = \Talea\Core\Sites::enabled();
+        $selectableSites = \Talea\Core\ClaudeConnection::selectableSites($app->db(), $user);
+        $selectedSites = array_values(array_map(static fn (array $s): string => $s['public_id'], array_filter($selectableSites, static fn (array $s): bool => $s['current'])));
+        $selectedAccess = 'drafts';
+        $selectedToolSet = 'essentials';
+        $allowedSiteIds = null;
         $error = null;
         if ($app->request->isPost()) {
             // a page shown for an earlier request (another application authorized in between) is refused; the pending request stays so the current page still works
@@ -871,24 +918,32 @@ final class Kernel
 
                 return Response::redirect($oauth->deny($pending));
             }
+            $selectedAccess = \Talea\Front\OAuth::access($app->request->post('access') ?: 'drafts');
+            $postedToolSet = \Talea\Mcp\Catalog::toolSet($app->request->post('tool_set') ?: 'all');
+            $selectedToolSet = in_array($postedToolSet, \Talea\Mcp\Catalog::offered($app->settings()), true) ? $postedToolSet : 'all';
+            if ($multisite) {
+                $selectedSites = $app->request->postList('sites');
+                [$allowedSiteIds, $error] = \Talea\Core\ClaudeConnection::validateSiteSelection($app->db(), $user, $selectedSites);
+            }
             // a connection keeps working without the person present (refresh tokens): like a personal token, it needs the current password (N56)
             // the pending request stays and the form is shown again; a wrong password counts like a wrong sign-in
-            $error = $app->auth()->confirmOwn($app->request);
+            if ($error === null) {
+                $error = $app->auth()->confirmOwn($app->request);
+            }
         }
         if ($error === null && $app->request->isPost()) {
             $app->session->set('pending_oauth', null);
-            $access = \Talea\Front\OAuth::access($app->request->post('access') ?: 'drafts'); // no choice sent: drafts only, the default of the page
-            $toolSet = \Talea\Mcp\Catalog::toolSet($app->request->post('tool_set')); // none sent: all tools, as before
-            $toolSet = in_array($toolSet, \Talea\Mcp\Catalog::offered($app->settings()), true) ? $toolSet : 'all'; // a set this site does not offer (Fleet) is all
-            ChangeLog::write($app, 'claude', 'connect_app', mb_substr((string) $pending['name'] . ' (' . $access . ($toolSet !== 'all' ? ', ' . $toolSet : '') . ')', 0, 100));
+            $allowedSites = $multisite ? \Talea\Core\ClaudeConnection::encodeAllowedSites($allowedSiteIds) : null;
+            ChangeLog::write($app, 'claude', 'connect_app', mb_substr((string) $pending['name'] . ' (' . $selectedAccess . ($selectedToolSet !== 'all' ? ', ' . $selectedToolSet : '') . ')', 0, 100));
 
-            return Response::redirect($oauth->issueCode($pending, $app->auth()->id(), $access, $toolSet));
+            return Response::redirect($oauth->issueCode($pending, $app->auth()->id(), $selectedAccess, $selectedToolSet, $allowedSites));
         }
 
         // a focused frame without the admin menu and the draft-look bar – a stray Publish has no place here
         $page = Response::html($app->view->render('admin/bare', ['app' => $app, 'heading' => t('Connect an application'), 'content' => $app->view->render('admin/oauth', [
-            'app' => $app, 'csrf' => $app->session->csrfField(), 'pending' => $pending, 'nonce' => (string) ($pending['nonce'] ?? ''), 'error' => $error, 'username' => $app->auth()->user(),
+            'app' => $app, 'csrf' => $app->session->csrfField(), 'pending' => $pending, 'nonce' => (string) ($pending['nonce'] ?? ''), 'error' => $error, 'username' => $user,
             'url' => (string) parse_url((string) $pending['redirect_uri'], PHP_URL_HOST), 'connected' => $oauth->isConnectedClient((string) $pending['client_id']),
+            'selectableSites' => $selectableSites, 'selectedSites' => $selectedSites, 'selectedAccess' => $selectedAccess, 'selectedToolSet' => $selectedToolSet,
         ])]));
         // sending the consent ends with a redirect to the app – CSP form-action must allow it (admin.php)
         $target = parse_url((string) $pending['redirect_uri']);

@@ -77,21 +77,40 @@ final class Sites extends Module
             return self::$switchers[$key];
         }
         $name = fn (array $s): string => $s['name'] !== '' ? (string) $s['name'] : (string) $s['slug'];
+        $limited = SiteRegistry::limitedTo($app->db(), $user);
         $out = ['current' => '', 'current_id' => '', 'current_status' => '', 'current_host' => '', 'others' => []];
         foreach (SiteRegistry::overview($app->db(), false) as $s) {
-            $host = (string) ($s['domains'][0]['host'] ?? '');
             if ((int) $s['site_id'] === $current) {
                 $out['current'] = $name($s);
                 $out['current_id'] = (string) $s['public_id'];
                 $out['current_status'] = (string) $s['status'];
-                $out['current_host'] = $host;
-            } elseif ($s['ready'] && $s['status'] !== 'trashed' && $s['domains'] !== [] && SiteRegistry::allows($app->db(), $user, (int) $s['site_id'])) {
+                $out['current_host'] = (string) ($s['domains'][0]['host'] ?? '');
+            } elseif ($s['ready'] && $s['status'] !== 'trashed' && $s['domains'] !== [] && ($limited === null || in_array((int) $s['site_id'], $limited, true))) {
                 $out['others'][] = ['public_id' => (string) $s['public_id'], 'name' => $name($s), 'status' => (string) $s['status'],
-                    'host' => (string) (SiteRegistry::primaryHost($app->db(), (int) $s['site_id']) ?? $host)];
+                    'host' => self::preferredHost($s['domains'])];
             }
         }
 
         return self::$switchers[$key] = $out;
+    }
+
+    /**
+     * Preferred host from a site's domains, matching Core\Sites::primaryHost() order:
+     * verified hosts first, then primary, then lowest domain_id.
+     *
+     * @param list<array<string, mixed>> $domains
+     */
+    private static function preferredHost(array $domains): string
+    {
+        $best = null;
+        foreach ($domains as $d) {
+            if ($best === null || [$d['verified_at'] === null, !(bool) $d['is_primary'], (int) $d['domain_id']]
+                < [$best['verified_at'] === null, !(bool) $best['is_primary'], (int) $best['domain_id']]) {
+                $best = $d;
+            }
+        }
+
+        return (string) ($best['host'] ?? '');
     }
 
     /**
@@ -436,10 +455,12 @@ final class Sites extends Module
                 }
             }
             \Talea\Front\Cache::clearAll();
+            Kernel::forgetMigrationsCheck($this->app->session);
 
             return $this->back(t('Restore failed: %s', t($e->getMessage())) . ' ' . ($reverted ? t('The database is back in its state before the restore.') : (isset($safety) ? t('The state before the restore is in backup %s – please restore it.', $safety) : '')), 'files', [], 'error');
         }
         \Talea\Front\Cache::clearAll();
+        Kernel::forgetMigrationsCheck($this->app->session);
         ChangeLog::backup($this->app, 'sites', 'backup_restore', $file);
 
         return $this->back(t('The sites have been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $report['statements'], $safety) . \Talea\Core\RestoreGuard::summary($report), 'files');

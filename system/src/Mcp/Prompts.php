@@ -732,8 +732,11 @@ final class Prompts
                 . '{"settings":{"extensions":[the extensions from site_info and the new key]}}, and its tools appear in the next conversation.';
         }
         if (\Talea\Core\Sites::enabled()) {
-            $text .= ' SEVERAL SITES: this installation hosts more than one site. A tool works on the site this connection calls; pass the optional site argument (a site id from list_owner_sites) to run it on another site, '
-                . 'and name that site when you tell the user what you did. Administrators create and manage the sites with create_site, update_site and add_site_domain.';
+            $text .= $app->auth()->isSiteRestricted()
+                ? ' SEVERAL SITES: this connection is limited to the sites chosen for it (list_owner_sites lists them). A tool works on the site this connection calls; pass the optional site argument to run it on another allowed site, '
+                    . 'and name that site when you tell the user what you did. This connection cannot create new sites or manage sites outside its selection.'
+                : ' SEVERAL SITES: this installation hosts more than one site. A tool works on the site this connection calls; pass the optional site argument (a site id from list_owner_sites) to run it on another site, '
+                    . 'and name that site when you tell the user what you did. Administrators create and manage the sites with create_site, update_site and add_site_domain.';
         }
         $address = \Talea\Core\Language::visitorAddress($app->settings());
         if ($address !== null) {

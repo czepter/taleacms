@@ -146,6 +146,22 @@ final class OwnersTest extends DatabaseTestCase
         $this->assertNull(Sites::addDomain($b, 1, 'www.beta.example'));
     }
 
+    public function testResolveQueriesOwnersTableOnce(): void
+    {
+        $db = $this->db();
+        $b = $db->forOwner('tlb_');
+        $b->insert('site_domains', ['site_id' => 2, 'host' => 'shop.beta.example', 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s')]);
+        $db->queryCount = 0;
+
+        $resolved = Sites::resolve($db, 'shop.beta.example');
+
+        $this->assertNotNull($resolved);
+        $this->assertSame(['tlb2_', 'tlb_', 'live'], [$resolved['prefix'], $resolved['owner_prefix'], $resolved['owner_status']]);
+        $this->assertNotSame('', $resolved['owner_public_id']);
+        // 1 tableExists('owners') + 1 SELECT * FROM {owners} + 1 UNION ALL domain query
+        $this->assertSame(3, $db->queryCount, 'Owners::all() runs once per resolve, not three times');
+    }
+
     public function testWithoutTheFlagOnlyTheFirstOwnerIsRouted(): void
     {
         $this->db()->forOwner('tlb_')->insert('site_domains', ['site_id' => 1, 'host' => 'beta.example', 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s')]);

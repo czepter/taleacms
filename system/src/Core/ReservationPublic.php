@@ -19,13 +19,13 @@ final class ReservationPublic
     private const int SEATS_UNLIMITED = 1000000;
 
     /**
-     * The area a form shows: the one named (a public id), else the first active one. Null when there is none.
+     * Picks the named area from an already-loaded active list, else the first one. Null when empty.
      *
+     * @param list<array<string, mixed>> $areas
      * @return array<string, mixed>|null
      */
-    public static function area(Db $db, string $publicId = ''): ?array
+    public static function pickArea(array $areas, string $publicId = ''): ?array
     {
-        $areas = Reservations::areas($db, true);
         if ($publicId !== '') {
             foreach ($areas as $a) {
                 if ($a['public_id'] === $publicId) {
@@ -35,6 +35,99 @@ final class ReservationPublic
         }
 
         return $areas[0] ?? null;
+    }
+
+    /**
+     * The area a form shows: the one named (a public id), else the first active one. Null when there is none.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function area(Db $db, string $publicId = ''): ?array
+    {
+        return self::pickArea(Reservations::areas($db, true), $publicId);
+    }
+
+    /**
+     * Everything Builder\Elements\Reservation::form() needs from one chip-window calendar load: the resolved day,
+     * the states of the DAY_CHOICES chip days, the classified times for the resolved day, and (when that day has no
+     * free time) the next open day within the horizon. Additional range loads happen only when all chip days are
+     * unavailable or when the guest explicitly chose a day past the chip window.
+     *
+     * @param array<string, mixed> $area
+     * @return array{day: string, days: array<string, string>, times: list<array{time: string, state: string}>, next_day: ?string}
+     */
+    public static function formState(App $app, array $area, int $party, string $requestedDay = '', ?\DateTimeImmutable $now = null): array
+    {
+        $now ??= new \DateTimeImmutable();
+        $tz = $now->getTimezone();
+        $horizon = max(0, min(366, (int) $area['horizon_days']));
+        $first = $now->format('Y-m-d');
+        $last = $now->modify('+' . $horizon . ' days')->format('Y-m-d');
+        $chipsEnd = $now->modify('+' . min(self::DAY_CHOICES - 1, $horizon) . ' days')->format('Y-m-d');
+
+        $chipCal = Reservations::calendar($app, $area, $first, $chipsEnd);
+        $days = [];
+        $classified = [];
+        for ($d = new \DateTimeImmutable($first, $tz); $d->format('Y-m-d') <= $chipsEnd; $d = $d->modify('+1 day')) {
+            $dayStr = $d->format('Y-m-d');
+            $classified[$dayStr] = self::classify($chipCal, $area, $dayStr, $party, $now);
+            $days[$dayStr] = self::dayState($classified[$dayStr]);
+        }
+
+        $validRequest = preg_match('/^\d{4}-\d{2}-\d{2}$/', $requestedDay) === 1 && $requestedDay >= $first && $requestedDay <= $last;
+        if (!$validRequest) {
+            $open = array_search('open', $days, true);
+            if ($open !== false) {
+                return ['day' => $open, 'days' => $days, 'times' => $classified[$open], 'next_day' => null];
+            }
+            if ($chipsEnd < $last) {
+                $afterChips = (new \DateTimeImmutable($chipsEnd, $tz))->modify('+1 day')->format('Y-m-d');
+                $restCal = Reservations::calendarRange($app->db(), $chipCal, $area, $afterChips, $last);
+                $open = self::findOpenDayIn($restCal, $area, $afterChips, $last, $party, $now);
+                if ($open !== null) {
+                    return ['day' => $open, 'days' => $days, 'times' => self::classify($restCal, $area, $open, $party, $now), 'next_day' => null];
+                }
+            }
+
+            return ['day' => $first, 'days' => $days, 'times' => $classified[$first], 'next_day' => null];
+        }
+
+        $day = $requestedDay;
+        if (isset($classified[$day])) {
+            $times = $classified[$day];
+            if ($days[$day] === 'open') {
+                return ['day' => $day, 'days' => $days, 'times' => $times, 'next_day' => null];
+            }
+            $next = null;
+            foreach ($days as $d => $state) {
+                if ($d > $day && $state === 'open') {
+                    $next = $d;
+                    break;
+                }
+            }
+            if ($next === null && $chipsEnd < $last) {
+                $afterChips = (new \DateTimeImmutable($chipsEnd, $tz))->modify('+1 day')->format('Y-m-d');
+                $next = self::findOpenDay($app, $area, $afterChips, $last, $party, $now, $chipCal);
+            }
+
+            return ['day' => $day, 'days' => $days, 'times' => $times, 'next_day' => $next];
+        }
+
+        $dayEnd = min($last, (new \DateTimeImmutable($day, $tz))->modify('+' . (self::DAY_CHOICES - 1) . ' days')->format('Y-m-d'));
+        $dayCal = Reservations::calendarRange($app->db(), $chipCal, $area, $day, $dayEnd);
+        $times = self::classify($dayCal, $area, $day, $party, $now);
+        $next = null;
+        if (self::dayState($times) !== 'open' && $day < $last) {
+            $afterDay = (new \DateTimeImmutable($day, $tz))->modify('+1 day')->format('Y-m-d');
+            $next = self::findOpenDayIn($dayCal, $area, $afterDay, $dayEnd, $party, $now);
+            if ($next === null && $dayEnd < $last) {
+                $afterWindow = (new \DateTimeImmutable($dayEnd, $tz))->modify('+1 day')->format('Y-m-d');
+                $restCal = Reservations::calendarRange($app->db(), $chipCal, $area, $afterWindow, $last);
+                $next = self::findOpenDayIn($restCal, $area, $afterWindow, $last, $party, $now);
+            }
+        }
+
+        return ['day' => $day, 'days' => $days, 'times' => $times, 'next_day' => $next];
     }
 
     /**
@@ -77,16 +170,8 @@ final class ReservationPublic
         $now ??= new \DateTimeImmutable();
         $from = (new \DateTimeImmutable($day, $now->getTimezone()))->modify('+1 day')->format('Y-m-d');
         $to = $now->modify('+' . max(0, min(366, (int) $area['horizon_days'])) . ' days')->format('Y-m-d');
-        if ($from > $to) {
-            return null;
-        }
-        foreach (self::days($app, $area, $from, $to, $party, $now) as $d => $state) {
-            if ($state === 'open') {
-                return $d;
-            }
-        }
 
-        return null;
+        return self::findOpenDay($app, $area, $from, $to, $party, $now);
     }
 
     /** The day a form starts on: today when it still has a free time, else the next open one (null when nothing is free within the horizon). @param array<string, mixed> $area */
@@ -94,13 +179,8 @@ final class ReservationPublic
     {
         $now ??= new \DateTimeImmutable();
         $to = $now->modify('+' . max(0, min(366, (int) $area['horizon_days'])) . ' days')->format('Y-m-d');
-        foreach (self::days($app, $area, $now->format('Y-m-d'), $to, $party, $now) as $d => $state) {
-            if ($state === 'open') {
-                return $d;
-            }
-        }
 
-        return null;
+        return self::findOpenDay($app, $area, $now->format('Y-m-d'), $to, $party, $now);
     }
 
     /** Which part of the day a time belongs to: morning (before 11:00), lunch (before 16:00) or evening. */
@@ -110,17 +190,75 @@ final class ReservationPublic
     }
 
     /**
+     * Finds the first day in [$from, $to] with at least one free slot, loading an initial DAY_CHOICES window first
+     * and expanding to the remainder of the horizon only if no open day is found in that window.
+     *
+     * @param array<string, mixed> $area
+     * @param array<string, mixed>|null $baseCal
+     */
+    private static function findOpenDay(App $app, array $area, string $from, string $to, int $party, \DateTimeImmutable $now, ?array $baseCal = null): ?string
+    {
+        if ($from > $to) {
+            return null;
+        }
+        $tz = $now->getTimezone();
+        $firstEnd = min($to, (new \DateTimeImmutable($from, $tz))->modify('+' . (self::DAY_CHOICES - 1) . ' days')->format('Y-m-d'));
+        $cal = $baseCal === null
+            ? Reservations::calendar($app, $area, $from, $firstEnd)
+            : Reservations::calendarRange($app->db(), $baseCal, $area, $from, $firstEnd);
+        $found = self::findOpenDayIn($cal, $area, $from, $firstEnd, $party, $now);
+        if ($found !== null || $firstEnd >= $to) {
+            return $found;
+        }
+        $nextFrom = (new \DateTimeImmutable($firstEnd, $tz))->modify('+1 day')->format('Y-m-d');
+        $restCal = Reservations::calendarRange($app->db(), $cal, $area, $nextFrom, $to);
+
+        return self::findOpenDayIn($restCal, $area, $nextFrom, $to, $party, $now);
+    }
+
+    /**
+     * @param array<string, mixed> $cal
+     * @param array<string, mixed> $area
+     */
+    private static function findOpenDayIn(array $cal, array $area, string $from, string $to, int $party, \DateTimeImmutable $now): ?string
+    {
+        $tz = $now->getTimezone();
+        for ($d = new \DateTimeImmutable($from, $tz); $d->format('Y-m-d') <= $to; $d = $d->modify('+1 day')) {
+            $day = $d->format('Y-m-d');
+            if (Reservations::slotsFor($cal, $area, $day, $party, $now, false) !== []) {
+                return $day;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $cal
      * @param array<string, mixed> $area
      * @return list<array{time: string, state: string}>
      */
     private static function classify(array $cal, array $area, string $day, int $party, \DateTimeImmutable $now): array
     {
+        $noSeats = ['existing' => []] + $cal;
+        $unlimited = ['capacity' => self::SEATS_UNLIMITED, 'max_per_slot' => null] + $area;
+        $all = Reservations::slotsFor($noSeats, ['lead_min' => 0] + $unlimited, $day, $party, $now, false);
+        if ($all === []) {
+            return [];
+        }
         $free = Reservations::slotsFor($cal, $area, $day, $party, $now, false);
-        $withinLead = Reservations::slotsFor($cal, ['capacity' => self::SEATS_UNLIMITED, 'max_per_slot' => null] + $area, $day, $party, $now, false);
-        $all = Reservations::slotsFor($cal, ['capacity' => self::SEATS_UNLIMITED, 'max_per_slot' => null, 'lead_min' => 0] + $area, $day, $party, $now, false);
+        if ($free === $all) {
+            return array_map(static fn (string $time): array => ['time' => $time, 'state' => 'free'], $all);
+        }
+        $leadMin = max(0, (int) $area['lead_min']);
+        $withinLead = $leadMin === 0 || $day > $now->modify('+' . $leadMin . ' minutes')->format('Y-m-d')
+            ? $all
+            : Reservations::slotsFor($noSeats, $unlimited, $day, $party, $now, false);
+        $freeSet = array_flip($free);
+        $leadSet = array_flip($withinLead);
         $out = [];
         foreach ($all as $time) {
-            $out[] = ['time' => $time, 'state' => in_array($time, $free, true) ? 'free' : (in_array($time, $withinLead, true) ? 'full' : 'soon')];
+            $out[] = ['time' => $time, 'state' => isset($freeSet[$time]) ? 'free' : (isset($leadSet[$time]) ? 'full' : 'soon')];
         }
 
         return $out;

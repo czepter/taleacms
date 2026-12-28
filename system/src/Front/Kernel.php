@@ -59,14 +59,15 @@ final class Kernel
         Language::setSite($app->settings(), $language);
         // system URLs in the version's language (/news ↔ /news): the internal form is used from here on, a foreign form
         // redirects
+        \Talea\Core\Routes::setNewsSlug($app->settings()->get('news_slug'));
         [$internal, $canonicalUrl] = \Talea\Core\Routes::internalPath($app->request->path(), $app->db());
         if ($canonicalUrl !== $app->request->path() && !$app->request->isPost()) {
             $query = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_QUERY);
             $this->redirect = Response::redirect($app->url(ltrim($internal, '/')) . ($query !== '' ? '?' . $query : ''), 301);
         }
         // an old address with a stored redirect (import, slug change) goes to its target in one step, not through the slash form first;
-        // only the indexed exact lookup runs on every request, the other match types wait for the 404 (notFound())
-        if ($this->redirect === null && $this->redirectRule($internal, true) === null && ($slash = $this->slashRedirect($internal)) !== null) {
+        // check the slash form first so canonical addresses never query {redirects} here, while the other match types wait for the 404 (notFound())
+        if ($this->redirect === null && ($slash = $this->slashRedirect($internal)) !== null && $this->redirectRule($internal, true) === null) {
             $this->redirect = Response::redirect($slash, 301);
         }
         // /page.html is the same page as /page (url_slash = html)
@@ -587,11 +588,12 @@ final class Kernel
             if ($draft && $this->app->request->get('editor') === '1' && $this->app->request->get('component') !== '' && $this->app->auth()->isAdmin()) {
                 $k->focus = [$this->app->db()->internalId('components', $this->app->request->get('component')), $this->app->request->get('use')];
             }
+            $pagePublicId = (string) $page['public_id'];
             // comment mode (2.15, Core\DraftComments): a shared link whose key allows comments marks the elements and adds the widget
             $previewKey = $this->app->request->get('preview_key');
             $k->markIds = $draft && !$k->editor && $previewKey !== '' && \Talea\Core\Preview::allowsComments($this->app->db(), $this->app->settings(), 'page:' . (int) $page['page_id'], $previewKey);
             if ($k->markIds) {
-                $meta['comments'] = (new DraftComments($this->app))->widget('page:' . $this->app->db()->publicId('pages', (int) $page['page_id']), $previewKey, $path);
+                $meta['comments'] = (new DraftComments($this->app))->widget('page:' . $pagePublicId, $previewKey, $path);
             }
             // "SEO on the page" (Website mode, ?seo_marks=1): what the SEO check finds, marked on the elements of the draft preview
             // for whoever edits pages, in the language of their administration; a visitor's request ignores it (and a signed-in
@@ -601,12 +603,11 @@ final class Kernel
                     'admin-', Language::normalizeRegister((string) ($auth->user()['register'] ?? '')));
                 $meta['seo_marks'] = true;
             }
-            $k->source = 'page:' . $this->app->db()->publicId('pages', (int) $page['page_id']);
+            $k->source = 'page:' . $pagePublicId;
             // A/B tests (Builder\Experiments): the published page carries both versions, the head picks one in the browser
             if (!$draft) {
                 $db = $this->app->db();
-                $running = \Talea\Builder\Experiments::forPage($db, (int) $page['page_id']);
-                $reaching = \Talea\Builder\Experiments::goalsOnPage($db, (int) $page['page_id']);
+                [$running, $reaching] = \Talea\Builder\Experiments::onPage($db, (int) $page['page_id']);
                 if ($running !== []) {
                     $build = \Talea\Builder\Experiments::expand($build, $running, $db, $k);
                 }
@@ -619,7 +620,7 @@ final class Kernel
             $k->seoMarks = [];
             $k->focus = null;
             if (!$draft && $this->app->auth()->hasModule('pages')) {
-                $this->frame->editHereUrl = $this->app->url('admin.php?module=pages&action=builder&id=' . $this->app->db()->publicId('pages', (int) $page['page_id']));
+                $this->frame->editHereUrl = $this->app->url('admin.php?module=pages&action=builder&id=' . $pagePublicId);
             }
 
             if ($meta['description'] === '') {
@@ -693,7 +694,9 @@ final class Kernel
         }
         if ($path !== '' && $this->app->request->get('part') === '' && !\Talea\Core\NotFound::isBot($path) && !\Talea\Core\NotFound::isPrivate($path) && mb_check_encoding($path, 'UTF-8')) {
             try {
-                if ((int) $this->app->db()->value('SELECT COUNT(*) FROM {not_found}') < 2000 || $this->app->db()->value('SELECT 1 FROM {not_found} WHERE path = ?', [$path]) !== null) {
+                $db = $this->app->db();
+                $existing = $db->value('SELECT count FROM {not_found} WHERE path = ?', [$path]);
+                if ($existing !== null || (int) $db->value('SELECT COUNT(*) FROM {not_found}') < 2000) {
                     $request = $this->app->request;
                     $now = date('Y-m-d H:i:s');
                     $own = parse_url($this->app->settings()->get('site_url') ?: $request->origin());
@@ -701,10 +704,11 @@ final class Kernel
                     $ownHost = (string) ($own['host'] ?? '') . ($ownPort > 0 && $ownPort !== (($own['scheme'] ?? '') === 'https' ? 443 : 80) ? ':' . $ownPort : '');
                     $referrer = \Talea\Core\NotFound::referrer($request->referer(), $ownHost);
                     // the last known referrer stays when this visit has none; first_seen_at is written on insert only
-                    $this->app->db()->upsert('not_found', ['path' => $path, 'count' => 1, 'last_seen_at' => $now, 'referrer' => $referrer, 'first_seen_at' => $now], ['path'],
+                    $db->upsert('not_found', ['path' => $path, 'count' => 1, 'last_seen_at' => $now, 'referrer' => $referrer, 'first_seen_at' => $now], ['path'],
                         ['count' => '{old.count} + 1', 'last_seen_at', 'referrer' => "CASE WHEN {new.referrer} <> '' THEN {new.referrer} ELSE {old.referrer} END"]);
-                    if ((int) $this->app->db()->value('SELECT count FROM {not_found} WHERE path = ?', [$path]) === \Talea\Core\NotFound::SPIKE) {
-                        \Talea\Core\Events::record($this->app->db(), 'notfound.spike', 'warning', t('/%s was requested %d times and there is no page or redirect.', mb_substr($path, 0, 150), \Talea\Core\NotFound::SPIKE), ['path' => $path]);
+                    $count = $existing !== null ? (int) $existing + 1 : 1;
+                    if ($count === \Talea\Core\NotFound::SPIKE) {
+                        \Talea\Core\Events::record($db, 'notfound.spike', 'warning', t('/%s was requested %d times and there is no page or redirect.', mb_substr($path, 0, 150), \Talea\Core\NotFound::SPIKE), ['path' => $path]);
                     }
                 }
             } catch (\Throwable) {

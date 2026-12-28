@@ -58,14 +58,18 @@ trait SiteTools
     /** @return array<string, mixed> */
     private function siteOutput(array $site, bool $withDomains = true): array
     {
+        $db = $this->app->db();
+        $allows = fn (?int $siteId): bool => $siteId !== null && \Talea\Core\ClaudeConnection::allowsSite($db, $this->app->auth()->user(), $this->app->auth()->connectionAllowedSites(), $siteId);
+        $redirectId = $site['redirect_to_site_id'] === null ? null : (int) $site['redirect_to_site_id'];
+        $parentId = $site['look_parent_id'] === null ? null : (int) $site['look_parent_id'];
         $out = ['id' => (string) $site['public_id'], 'name' => (string) $site['name'], 'slug' => (string) $site['slug'], 'status' => (string) $site['status'],
-            'ready' => $site['ready_at'] !== null, 'clone' => (bool) $site['clone'], 'current' => (int) $site['site_id'] === \Talea\Core\Sites::currentId($this->app->db()),
-            'redirect_to' => $site['redirect_to_site_id'] === null ? null : (string) $this->app->db()->publicId('sites', (int) $site['redirect_to_site_id']),
-            'look_parent' => $site['look_parent_id'] === null ? null : (string) $this->app->db()->publicId('sites', (int) $site['look_parent_id']),
+            'ready' => $site['ready_at'] !== null, 'clone' => (bool) $site['clone'], 'current' => (int) $site['site_id'] === \Talea\Core\Sites::currentId($db),
+            'redirect_to' => $allows($redirectId) ? (string) $db->publicId('sites', (int) $redirectId) : null,
+            'look_parent' => $allows($parentId) ? (string) $db->publicId('sites', (int) $parentId) : null,
             'card' => ['summary' => (string) $site['card_summary'], 'image' => (string) $site['card_image'], 'show_in_hub' => (bool) $site['show_in_hub']]];
         if ($withDomains) {
             $out['domains'] = array_map(fn (array $d): array => ['host' => (string) $d['host'], 'primary' => (bool) $d['is_primary'], 'redirect_to_primary' => (bool) $d['redirect_to_primary'], 'kind' => (string) $d['kind'], 'verified' => $d['verified_at'] !== null]
-                + ($d['verified_at'] === null ? ['verify_with' => (\Talea\Core\Domains::dnsOnly($this->app->db()) ? [] : ['http' => 'http://' . $d['host'] . '/.well-known/talea-domain/' . $d['token']]) + ['dns_txt' => ['name' => '_talea.' . $d['host'], 'value' => \Talea\Core\Domains::txtValue((string) $d['token'])]]] : []), (array) ($site['domains'] ?? []));
+                + ($d['verified_at'] === null ? ['verify_with' => (\Talea\Core\Domains::dnsOnly($db) ? [] : ['http' => 'http://' . $d['host'] . '/.well-known/talea-domain/' . $d['token']]) + ['dns_txt' => ['name' => '_talea.' . $d['host'], 'value' => \Talea\Core\Domains::txtValue((string) $d['token'])]]] : []), (array) ($site['domains'] ?? []));
         }
 
         return $out;
@@ -84,7 +88,11 @@ trait SiteTools
     /** @return array<string, mixed> the row of a site by its public id; not a trashed one unless $trashed */
     private function siteByPublicId(mixed $id, bool $trashed = false): array
     {
-        $site = is_string($id) && $id !== '' ? $this->app->db()->byPublicId('sites', $id) : null;
+        $db = $this->app->db();
+        $site = is_string($id) && $id !== '' ? $db->byPublicId('sites', $id) : null;
+        if ($site !== null && !\Talea\Core\ClaudeConnection::allowsSite($db, $this->app->auth()->user(), $this->app->auth()->connectionAllowedSites(), (int) $site['site_id'])) {
+            $site = null; // unselected site answers like an unknown site
+        }
         if ($site === null || $site['transfer_by'] !== null || ($site['status'] === 'trashed') !== $trashed) {
             throw new \InvalidArgumentException($site === null ? 'No such site. list_owner_sites gives the ids.' : ($trashed ? 'This site is not in the trash.' : 'This site is in the trash – restore it first (restore_site).'));
         }
@@ -108,7 +116,16 @@ trait SiteTools
     {
         $this->siteAdmin();
         $db = $this->app->db();
-        $sites = array_map(fn (array $s): array => $this->siteOutput($s) + ($s['ready'] && $s['status'] !== 'trashed' ? ['health' => \Talea\Core\SiteHealth::site($db->forSite((string) $s['prefix']))] : []), Sites::overview($db, false));
+        $user = $this->app->auth()->user();
+        $allowedSites = $this->app->auth()->connectionAllowedSites();
+        $overview = array_values(array_filter(
+            Sites::overview($db, false),
+            static fn (array $s): bool => \Talea\Core\ClaudeConnection::allowsSite($db, $user, $allowedSites, (int) $s['site_id']),
+        ));
+        foreach ($overview as $s) {
+            $db->rememberPublicId('sites', (int) $s['site_id'], (string) $s['public_id']);
+        }
+        $sites = array_map(fn (array $s): array => $this->siteOutput($s) + ($s['ready'] && $s['status'] !== 'trashed' ? ['health' => \Talea\Core\SiteHealth::site($db->forSite((string) $s['prefix']))] : []), $overview);
 
         return ['sites' => $sites, 'next' => 'Pass a site\'s id as the site argument of any other tool to work on that site. create_site, update_site and add_site_domain manage the sites.'];
     }
@@ -117,6 +134,9 @@ trait SiteTools
     private function toolCreateSite(string $name, array $a): mixed
     {
         $this->siteAdmin();
+        if ($this->app->auth()->isSiteRestricted()) {
+            throw new \DomainException('This connection is limited to selected sites and cannot create new sites.');
+        }
         $own = $this->app->db();
         $operator = \Talea\Core\Owners::isOperator($own, $this->app->auth()->user()); // owner 1's administration only: a client's connection is never one
         $db = $own;
@@ -173,6 +193,9 @@ trait SiteTools
     private function toolTransferSite(string $name, array $a): mixed
     {
         $this->siteAdmin();
+        if ($this->app->auth()->isSiteRestricted()) {
+            throw new \DomainException('This connection is limited to selected sites and cannot move sites to another owner.');
+        }
         $db = $this->app->db();
         if (!\Talea\Core\Owners::isOperator($db, $this->app->auth()->user())) {
             throw new \DomainException('Moving a site to another owner is for the operators of the installation (several owners, the first owner\'s administration).');
@@ -213,6 +236,7 @@ trait SiteTools
         $site = $this->siteByPublicId($a['id'] ?? null);
         $parent = null;
         if (isset($a['parent']) && $a['parent'] !== '') {
+            $this->siteByPublicId($a['parent']); // an unselected parent site answers like an unknown site
             [$parent, $error] = \Talea\Core\LookFamily::checkParent($db, (string) $a['parent'], (int) $site['site_id']);
             if ($error !== null) {
                 throw new \InvalidArgumentException($error);

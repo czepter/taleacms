@@ -237,6 +237,35 @@ final class FormRecords
     }
 
     /**
+     * Placements of every form in one pass over the stored builds, grouped by the form's public id (the same shape per form as
+     * placements()).
+     *
+     * @return array<string, list<array{where: string, source: string, element: string, state: string, edit: string, widths: array<string, int>}>>
+     */
+    public static function allPlacements(App $app): array
+    {
+        $byForm = [];
+        $needle = '"type":"' . FormEmbed::TYPE . '"';
+        foreach (self::stored($app->db(), '%' . $needle . '%') as $place) {
+            foreach (['live' => $place['build'], 'draft' => $place['build_draft']] as $state => $json) {
+                if ($json === null || !str_contains($json, $needle)) {
+                    continue;
+                }
+                foreach (\Talea\Front\Forms::elements($app->db(), Build::fromJson($json), FormEmbed::TYPE, false) as $p) {
+                    $formId = (string) ($p['content']['form'] ?? '');
+                    if ($formId === '') {
+                        continue;
+                    }
+                    $key = $place['source'] . '|' . $p['id'];
+                    $byForm[$formId][$key] ??= ['where' => $place['where'], 'source' => $place['source'], 'element' => (string) $p['id'], 'state' => $state, 'edit' => $place['edit'], 'widths' => self::widths($p['content']['widths'] ?? [])];
+                }
+            }
+        }
+
+        return array_map(array_values(...), $byForm);
+    }
+
+    /**
      * Turns the Form elements written inside a build into records and puts placements in their place (published builds only:
      * Publisher calls it with the build it is about to publish). The same element adopted before updates its record. Returns
      * the build as JSON (unchanged when it had no Form element).
@@ -347,23 +376,40 @@ final class FormRecords
         return $out;
     }
 
-    /** Adopts the Form elements of every stored published build (the Forms list calls it). Returns how many builds changed. */
-    public static function adoptAll(App $app): int
+    /**
+     * Adopts the Form elements of every stored published build (the Forms list calls it). Returns how many builds changed;
+     * $drafts receives the stored places whose draft still contains an un-adopted Form element after adoption.
+     *
+     * @param list<array{table: string, key: array<string, mixed>, origin: string, source: string, where: string, edit: string, build: ?string, build_draft: ?string, shared?: bool}> $drafts
+     * @param-out list<array{table: string, key: array<string, mixed>, origin: string, source: string, where: string, edit: string, build: ?string, build_draft: ?string, shared?: bool}> $drafts
+     */
+    public static function adoptAll(App $app, array &$drafts = []): int
     {
         $changed = 0;
-        foreach (self::stored($app->db(), '%"type":"' . Form::TYPE . '"%') as $place) {
+        $remaining = [];
+        $needle = '"type":"' . Form::TYPE . '"';
+        foreach (self::stored($app->db(), '%' . $needle . '%') as $place) {
             if (!empty($place['shared'])) {
+                if ($place['build_draft'] !== null && str_contains($place['build_draft'], $needle)) {
+                    $remaining[] = $place;
+                }
                 continue; // a shared component belongs to every site, while the forms are this site's: it may hold no form at all
             }
             [$published, $draft] = self::adoptStored($app, $place['origin'], $place['source'], $place['build'], $place['build_draft']);
             if ($published !== $place['build'] || $draft !== $place['build_draft']) {
                 $app->db()->update($place['table'], ['build' => $published, 'build_draft' => $draft], $place['key']);
                 $changed++;
+                $place['build'] = $published;
+                $place['build_draft'] = $draft;
+            }
+            if ($place['build_draft'] !== null && str_contains($place['build_draft'], $needle)) {
+                $remaining[] = $place;
             }
         }
         if ($changed > 0) {
             \Talea\Front\Cache::clear();
         }
+        $drafts = $remaining;
 
         return $changed;
     }

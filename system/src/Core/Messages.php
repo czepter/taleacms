@@ -212,15 +212,18 @@ final class Messages
         return $out;
     }
 
+    /** Whether at least one message group is active (short-circuits before querying collections when bookings or reservations is enabled). */
+    public static function hasAny(Db $db, Settings $s): bool
+    {
+        return Extensions::isEnabled($s, 'bookings') || Extensions::isEnabled($s, 'reservations') || self::hasCourseCollection($db);
+    }
+
     /** The groups the Messages screen offers: courses once a collection is a calendar, bookings while the feature is on. @return list<string> */
     public static function groups(Db $db, Settings $s): array
     {
         $groups = [];
-        foreach (\Talea\Builder\Collections::all($db) as $collection) {
-            if (Calendar::fields($collection) !== null) {
-                $groups[] = 'courses';
-                break;
-            }
+        if (self::hasCourseCollection($db)) {
+            $groups[] = 'courses';
         }
         if (Extensions::isEnabled($s, 'bookings')) {
             $groups[] = 'bookings';
@@ -230,6 +233,19 @@ final class Messages
         }
 
         return $groups;
+    }
+
+    /** Whether any collection is a calendar (reads only preset and fields, never the template build blobs). */
+    private static function hasCourseCollection(Db $db): bool
+    {
+        foreach ($db->all("SELECT preset, fields FROM {collections} WHERE preset <> ''") as $row) {
+            $row['fields'] = json_decode((string) $row['fields'], true) ?: [];
+            if (Calendar::fields($row) !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Example values for a test mail: in brackets, never a realistic person or figure. @return array<string, string> */

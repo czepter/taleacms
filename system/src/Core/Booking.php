@@ -70,7 +70,7 @@ final class Booking
     /* ---------- set-up: services and people ---------- */
 
     /**
-     * @return list<array{id: int, name: string, duration_min: int, buffer_min: int, price_text: string, description: string, active: bool, requires_confirmation: bool, sort_order: int, staff: list<int>}>
+     * @return list<array{id: int, public_id: string, name: string, duration_min: int, buffer_min: int, price_text: string, description: string, active: bool, requires_confirmation: bool, sort_order: int, staff: list<int>}>
      */
     public static function services(Db $db, bool $activeOnly = true): array
     {
@@ -87,7 +87,7 @@ final class Booking
         return $out;
     }
 
-    /** @return array{id: int, name: string, duration_min: int, buffer_min: int, price_text: string, description: string, active: bool, requires_confirmation: bool, sort_order: int, staff: list<int>}|null */
+    /** @return array{id: int, public_id: string, name: string, duration_min: int, buffer_min: int, price_text: string, description: string, active: bool, requires_confirmation: bool, sort_order: int, staff: list<int>}|null */
     public static function service(Db $db, int $id, bool $activeOnly = false): ?array
     {
         foreach (self::services($db, $activeOnly) as $s) {
@@ -100,7 +100,7 @@ final class Booking
     }
 
     /**
-     * @return list<array{id: int, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}>
+     * @return list<array{id: int, public_id: string, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}>
      */
     public static function staff(Db $db, bool $activeOnly = true): array
     {
@@ -116,7 +116,7 @@ final class Booking
         return $out;
     }
 
-    /** @return array{id: int, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}|null */
+    /** @return array{id: int, public_id: string, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}|null */
     public static function member(Db $db, int $id, bool $activeOnly = false): ?array
     {
         foreach (self::staff($db, $activeOnly) as $m) {
@@ -131,7 +131,7 @@ final class Booking
     /**
      * The people who offer a service (active ones).
      *
-     * @return list<array{id: int, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}>
+     * @return list<array{id: int, public_id: string, name: string, email: string, active: bool, user_id: ?int, sort_order: int, services: list<int>}>
      */
     public static function staffFor(Db $db, int $serviceId): array
     {
@@ -597,6 +597,57 @@ final class Booking
     }
 
     /**
+     * Weekly hours of several people for one service, loaded in one query: for each person, their service-specific hours if any,
+     * otherwise their general hours, otherwise [].
+     *
+     * @param list<int> $ids
+     * @return array<int, array<int, list<array{0: string, 1: string}>>>
+     */
+    private static function weekHours(Db $db, array $ids, int $serviceId): array
+    {
+        $specific = [];
+        $general = [];
+        foreach ($db->all('SELECT staff_id, service_id, weekday, time_from, time_to FROM {booking_hours} WHERE staff_id IN (' . implode(',', $ids) . ') AND (service_id = ? OR service_id IS NULL) ORDER BY weekday, time_from', [$serviceId]) as $r) {
+            $staffId = (int) $r['staff_id'];
+            $range = [(string) $r['time_from'], (string) $r['time_to']];
+            if ($r['service_id'] !== null) {
+                $specific[$staffId][(int) $r['weekday']][] = $range;
+            } else {
+                $general[$staffId][(int) $r['weekday']][] = $range;
+            }
+        }
+        $week = [];
+        foreach ($ids as $id) {
+            $week[$id] = $specific[$id] ?? $general[$id] ?? [];
+        }
+
+        return $week;
+    }
+
+    /**
+     * Fills a calendar's bookings and days off for one date span [fromDay, toDay].
+     *
+     * @param array{week: array<int, array<int, list<array{0: string, 1: string}>>>, site: array<string, list<array{0: string, 1: string}>>, exceptions: list<array<string, mixed>>, busy: array<int, list<array{0: string, 1: string, 2: int}>>, off: array<int, list<array{0: string, 1: string}>>} $cal
+     * @param list<int> $ids
+     * @return array{week: array<int, array<int, list<array{0: string, 1: string}>>>, site: array<string, list<array{0: string, 1: string}>>, exceptions: list<array<string, mixed>>, busy: array<int, list<array{0: string, 1: string, 2: int}>>, off: array<int, list<array{0: string, 1: string}>>}
+     */
+    private static function calendarSpan(Db $db, array $cal, array $ids, string $fromDay, string $toDay, int $exclude = 0): array
+    {
+        $in = implode(',', $ids);
+        $from = $fromDay . ' 00:00:00';
+        $to = date('Y-m-d 00:00:00', strtotime($toDay . ' +2 days'));
+        $cal['busy'] = BookingRules::booked($db, $ids, $from, date('Y-m-d 00:00:00', strtotime($toDay . ' +1 day')), $exclude);
+        $cal['off'] = array_fill_keys($ids, []);
+        foreach ($db->all('SELECT staff_id, off_from, off_to FROM {booking_off} WHERE (staff_id IS NULL OR staff_id IN (' . $in . ')) AND off_to > ? AND off_from < ?', [$from, $to]) as $o) {
+            foreach ($o['staff_id'] === null ? $ids : [(int) $o['staff_id']] as $id) {
+                $cal['off'][$id][] = [(string) $o['off_from'], (string) $o['off_to']];
+            }
+        }
+
+        return $cal;
+    }
+
+    /**
      * What the free-time calculation needs for some people over a span of days, loaded once: their weekly hours for the service
      * (or the site's), their bookings of every service and days off, the site's hours exceptions.
      *
@@ -608,23 +659,12 @@ final class Booking
         $db = $app->db();
         $ids = array_map(fn (array $m): int => (int) $m['id'], $members);
         $cal = ['week' => [], 'site' => Hours::week($app->settings()), 'exceptions' => Hours::exceptions($db, false, true), 'busy' => array_fill_keys($ids, []), 'off' => array_fill_keys($ids, [])];
-        foreach ($ids as $id) {
-            $cal['week'][$id] = self::hoursFor($db, $id, $serviceId);
-        }
         if ($ids === []) {
             return $cal;
         }
-        $in = implode(',', $ids);
-        $from = $fromDay . ' 00:00:00';
-        $to = date('Y-m-d 00:00:00', strtotime($toDay . ' +2 days'));
-        $cal['busy'] = BookingRules::booked($db, $ids, $from, date('Y-m-d 00:00:00', strtotime($toDay . ' +1 day')), $exclude);
-        foreach ($db->all('SELECT staff_id, off_from, off_to FROM {booking_off} WHERE (staff_id IS NULL OR staff_id IN (' . $in . ')) AND off_to > ? AND off_from < ?', [$from, $to]) as $o) {
-            foreach ($o['staff_id'] === null ? $ids : [(int) $o['staff_id']] as $id) {
-                $cal['off'][$id][] = [(string) $o['off_from'], (string) $o['off_to']];
-            }
-        }
+        $cal['week'] = self::weekHours($db, $ids, $serviceId);
 
-        return $cal;
+        return self::calendarSpan($db, $cal, $ids, $fromDay, $toDay, $exclude);
     }
 
     /**
@@ -714,10 +754,60 @@ final class Booking
         return $out;
     }
 
-    /** @return list<array<string, mixed>> the people a booking may go to: the one asked for (when they offer the service), or everyone who does */
-    private static function candidates(Db $db, int $serviceId, int $staffId): array
+    /**
+     * The next free times of a service from today up to the horizon, stopping once $limit slots are found. Loads weekly hours
+     * and site exceptions once and walks the horizon in 14-day spans.
+     *
+     * @param array<string, mixed> $service
+     * @param list<array<string, mixed>>|null $staff already loaded active staff (avoids reloading them)
+     * @return list<string> "YYYY-MM-DD HH:MM"
+     */
+    public static function nextSlots(App $app, array $service, int $staffId, int $limit, ?\DateTimeImmutable $now = null, ?array $staff = null): array
     {
-        $all = self::staffFor($db, $serviceId);
+        if ($limit <= 0) {
+            return [];
+        }
+        $now ??= new \DateTimeImmutable();
+        $db = $app->db();
+        $members = self::candidates($db, (int) $service['id'], $staffId, $staff);
+        if ($members === []) {
+            return [];
+        }
+        $horizon = $app->settings()->int('booking_horizon_days');
+        if ($horizon < 0) {
+            return [];
+        }
+        $ids = array_map(fn (array $m): int => (int) $m['id'], $members);
+        $base = ['week' => self::weekHours($db, $ids, (int) $service['id']), 'site' => Hours::week($app->settings()), 'exceptions' => Hours::exceptions($db, false, true), 'busy' => [], 'off' => []];
+        $out = [];
+        for ($start = 0; $start <= $horizon && count($out) < $limit; $start += 14) {
+            $end = min($horizon, $start + 13);
+            $cal = self::calendarSpan($db, $base, $ids, $now->modify('+' . $start . ' days')->format('Y-m-d'), $now->modify('+' . $end . ' days')->format('Y-m-d'));
+            for ($i = $start; $i <= $end && count($out) < $limit; $i++) {
+                $day = $now->modify('+' . $i . ' days')->format('Y-m-d');
+                foreach (array_keys(self::freeFrom($app, $cal, $members, $service, $day, $now, false)) as $time) {
+                    $out[] = $day . ' ' . $time;
+                    if (count($out) >= $limit) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The people a booking may go to: the one asked for (when they offer the service), or everyone who does.
+     *
+     * @param list<array<string, mixed>>|null $staff already loaded active staff
+     * @return list<array<string, mixed>>
+     */
+    private static function candidates(Db $db, int $serviceId, int $staffId, ?array $staff = null): array
+    {
+        $all = $staff === null
+            ? self::staffFor($db, $serviceId)
+            : array_values(array_filter($staff, fn (array $m): bool => ($m['active'] ?? true) && in_array($serviceId, $m['services'], true)));
 
         return $staffId > 0 ? array_values(array_filter($all, fn (array $m): bool => $m['id'] === $staffId)) : $all;
     }
@@ -1135,13 +1225,14 @@ final class Booking
     {
         $db = $app->db();
         $sent = 0;
-        $rows = $db->all("SELECT id FROM {bookings} WHERE status = 'pending' AND hold_reminded_at IS NULL AND hold_until < NOW() AND ends_at > NOW() ORDER BY starts_at LIMIT 50");
-        foreach ($rows as $r) {
-            if ($db->run('UPDATE {bookings} SET hold_reminded_at = NOW() WHERE id = ? AND hold_reminded_at IS NULL', [(int) $r['id']])->rowCount() === 0) {
+        $rows = $db->all("SELECT b.*, s.name AS service, p.name AS staff, p.email AS staff_email FROM {bookings} b LEFT JOIN {booking_services} s ON s.id = b.service_id LEFT JOIN {booking_staff} p ON p.id = b.staff_id WHERE b.status = 'pending' AND b.hold_reminded_at IS NULL AND b.hold_until < NOW() AND b.ends_at > NOW() ORDER BY b.starts_at LIMIT 50");
+        foreach ($rows as $booking) {
+            $id = (int) $booking['id'];
+            if ($db->run('UPDATE {bookings} SET hold_reminded_at = NOW() WHERE id = ? AND hold_reminded_at IS NULL', [$id])->rowCount() === 0) {
                 continue;
             }
-            $booking = self::find($db, (int) $r['id']);
-            if ($booking !== null && BookingMails::notifyStaff($app, $booking, 'hold_expired')) {
+            $db->rememberPublicId('bookings', $id, (string) ($booking['public_id'] ?? ''));
+            if (BookingMails::notifyStaff($app, $booking, 'hold_expired')) {
                 $sent++;
             }
         }
@@ -1168,14 +1259,15 @@ final class Booking
         }
         $db = $app->db();
         $sent = 0;
-        $rows = $db->all("SELECT id FROM {bookings} WHERE status = 'confirmed' AND reminded_at IS NULL AND email <> '' AND starts_at > NOW() AND starts_at <= NOW() + INTERVAL ? HOUR AND created_at <= starts_at - INTERVAL ? HOUR ORDER BY starts_at LIMIT 50", [$hours, $hours]);
-        foreach ($rows as $r) {
+        $rows = $db->all("SELECT b.*, s.name AS service, p.name AS staff, p.email AS staff_email FROM {bookings} b LEFT JOIN {booking_services} s ON s.id = b.service_id LEFT JOIN {booking_staff} p ON p.id = b.staff_id WHERE b.status = 'confirmed' AND b.reminded_at IS NULL AND b.email <> '' AND b.starts_at > NOW() AND b.starts_at <= NOW() + INTERVAL ? HOUR AND b.created_at <= b.starts_at - INTERVAL ? HOUR ORDER BY b.starts_at LIMIT 50", [$hours, $hours]);
+        foreach ($rows as $booking) {
+            $id = (int) $booking['id'];
             // mark first: a failing mail server must not send the reminder again and again
-            if ($db->run('UPDATE {bookings} SET reminded_at = NOW() WHERE id = ? AND reminded_at IS NULL', [(int) $r['id']])->rowCount() === 0) {
+            if ($db->run('UPDATE {bookings} SET reminded_at = NOW() WHERE id = ? AND reminded_at IS NULL', [$id])->rowCount() === 0) {
                 continue;
             }
-            $booking = self::find($db, (int) $r['id']);
-            if ($booking !== null && BookingMails::sendReminder($app, $booking)) {
+            $db->rememberPublicId('bookings', $id, (string) ($booking['public_id'] ?? ''));
+            if (BookingMails::sendReminder($app, $booking)) {
                 $sent++;
             }
         }

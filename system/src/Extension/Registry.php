@@ -99,8 +99,12 @@ final class Registry
         if (\Talea\Core\Demo::active() || ($app->config['addons'] ?? true) === false) {
             return $registry;
         }
+        $enabled = self::enabled($app->settings());
+        if ($enabled === []) {
+            return $registry;
+        }
         $manifests = self::discover();
-        foreach (self::enabled($app->settings()) as $slug) {
+        foreach ($enabled as $slug) {
             $manifest = $manifests[$slug] ?? null;
             if ($manifest === null || $manifest['problem'] !== '') {
                 continue;

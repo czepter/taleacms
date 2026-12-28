@@ -1274,6 +1274,8 @@ form.center.small-text .btn {
 /* forms */
 
 .tab-wrap + .form { margin-top: 24px; }
+/* a table inside a form separates cleanly from the fields below it */
+.form .tab-wrap:has(~ .row) { margin-bottom: 20px; }
 .form {
 	max-width: 860px;
 	padding: 24px;
@@ -2670,6 +2672,20 @@ table.media-table td.cell-input { width: 50%; min-width: 220px; }
 .card-option svg { display: block; width: 100%; height: auto; margin-bottom: 10px; border-radius: var(--ed-radius-small); background: #FFFFFF; }
 .card-option strong { display: block; margin-bottom: 2px; font-size: 14px; color: var(--ed-text); }
 .card-option:has(input:checked) strong::after { content: "  ✓"; color: var(--ed-accent); }
+/* multi-select card (multisite site selection on OAuth consent and My account): visible checkbox next to the site name */
+.card-option.card-check { display: flex; align-items: flex-start; gap: 10px; }
+.card-option.card-check input { position: static; opacity: 1; margin: 3px 0 0; flex-shrink: 0; accent-color: var(--ed-accent); }
+.card-option.card-check > span { min-width: 0; overflow-wrap: anywhere; }
+.card-option.card-check:has(input:checked) strong::after { content: none; }
+/* per-connection site editor in My account */
+.connection-sites[open] { flex-basis: 100%; }
+.connection-sites-form { margin-top: 8px; padding: 12px; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--surface); }
+.connection-sites-list { display: grid; gap: 8px; margin-bottom: 10px; }
+.connection-site-option { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; cursor: pointer; }
+.connection-site-option input { margin: 3px 0 0; flex-shrink: 0; accent-color: var(--accent); }
+.connection-site-option > span { min-width: 0; overflow-wrap: anywhere; }
+.connection-site-option .help { display: inline; margin-top: 0; }
+.connection-sites-form .navigation-row { margin: 10px 0 0; }
 
 /* consent to connecting an app (OAuth) */
 .oauth-consent { display: grid; gap: 14px; max-width: 36rem; padding: 24px; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--surface); }

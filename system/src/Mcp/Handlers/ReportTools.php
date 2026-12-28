@@ -37,11 +37,30 @@ trait ReportTools
             throw new \InvalidArgumentException('month must be YYYY-MM (list_monthly_reports lists the stored months).');
         }
         $stored = ReportArchive::get($this->app->db(), $month) ?? throw new \InvalidArgumentException('No report is stored for ' . $month . ' – list_monthly_reports lists the stored months.');
+        $report = $stored['data'];
+        if (isset($report['sites']) && is_array($report['sites'])) {
+            $auth = $this->app->auth();
+            $effective = \Talea\Core\ClaudeConnection::effectiveSiteIds($this->app->db(), $auth->user(), $auth->connectionAllowedSites());
+            if ($effective !== null) {
+                $allowed = array_flip($effective);
+                $report['sites'] = array_values(array_filter(
+                    $report['sites'],
+                    static fn (mixed $entry): bool => is_array($entry) && is_int($entry['site_id'] ?? null) && isset($allowed[$entry['site_id']]),
+                ));
+            }
+            $report['sites'] = array_values(array_map(static function (mixed $entry): mixed {
+                if (is_array($entry)) {
+                    unset($entry['site_id']);
+                }
+
+                return $entry;
+            }, $report['sites']));
+        }
 
         return [
             'id' => $stored['id'], 'month' => $stored['month'], 'created_at' => $stored['created_at'],
             'print_url' => $this->app->request->origin() . $this->app->url('admin.php?module=settings&action=report_view&month=' . $stored['month']),
-            'report' => $stored['data'],
+            'report' => $report,
         ] + \Talea\Mcp\Untrusted::mark(['report']); // the same referrers, landing pages, campaigns and search terms as get_stats
     }
 

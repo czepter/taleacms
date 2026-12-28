@@ -27,11 +27,15 @@ final class Menu extends Module
         [$location, $language] = $this->selection();
         [$inDraft, $saved] = \Talea\Core\Look::menuForEditing($this->db, $this->app->settings(), $location, $language); // the draft look, when there is one
         $pages = $this->db->all('SELECT page_id, public_id, title, visible, in_menu FROM {pages} WHERE language = ? AND deleted_at IS NULL ORDER BY sort_order, title', [$language]);
+        foreach ($pages as $page) {
+            $this->db->rememberPublicId('pages', (int) $page['page_id'], (string) $page['public_id']);
+        }
         // the automatic main menu is shown in the editor as the visitor sees it – saving turns it into a custom one
         $items = $saved ?? ($location === 'main'
             ? [...array_map(fn (array $s): array => ['type' => 'page', 'page_id' => (int) $s['page_id'], 'text' => ''], array_values(array_filter($pages, fn (array $s): bool => $s['visible'] && $s['in_menu']))), ...(\Talea\Core\Extensions::isEnabled($this->app->settings(), 'news') ? [['type' => 'news', 'text' => '']] : [])]
             : []);
         // the editor works with public ids of the pages; the saved menu keeps the numbers
+        $this->db->preloadPublicIds('pages', array_map(static fn (mixed $id): int => is_int($id) || is_string($id) ? (int) $id : 0, $this->collectPageIds($items)));
         $items = $this->mapPages($items, fn (mixed $id): string => $this->publicId((int) $id, 'pages'));
         $siteSettings = $this->app->settings();
         $languages = array_merge([''], Language::additional($siteSettings));
@@ -56,6 +60,7 @@ final class Menu extends Module
             if (!is_array($items)) {
                 return $this->back('The menu could not be saved – please try again.', '', ['location' => $location, 'language' => $language], 'error');
             }
+            $this->db->preloadInternalIds('pages', $this->collectPageIds($items));
             $items = $this->mapPages($items, fn (mixed $id): int => $this->db->internalId('pages', $id));
             \Talea\Core\Look::setMenu($this->app->settings(), $location, $language, $items);
         }
@@ -72,6 +77,30 @@ final class Menu extends Module
         }
 
         return $this->back($location === 'main' ? 'In the draft look the menu is again built automatically from pages in the navigation.' : 'In the draft look the footer menu is empty.', '', ['location' => $location, 'language' => $language]);
+    }
+
+    /**
+     * Collects every page_id value from menu items and their nested children.
+     *
+     * @param array<mixed> $items
+     * @return list<mixed>
+     */
+    private function collectPageIds(array $items): array
+    {
+        $ids = [];
+        foreach ($items as $i) {
+            if (!is_array($i)) {
+                continue;
+            }
+            if (array_key_exists('page_id', $i)) {
+                $ids[] = $i['page_id'];
+            }
+            if (is_array($i['children'] ?? null)) {
+                array_push($ids, ...$this->collectPageIds($i['children']));
+            }
+        }
+
+        return $ids;
     }
 
     /** Menu items (with their children) with every page reference converted by $convert. */

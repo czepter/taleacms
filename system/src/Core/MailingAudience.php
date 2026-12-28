@@ -63,11 +63,41 @@ final class MailingAudience
     public static function kept(Db $db): array
     {
         $kept = [];
-        foreach (Suppression::REASONS as $reason) {
-            $kept += array_fill_keys(array_keys(Suppression::listed($db, $reason)), true);
+        foreach ($db->all('SELECT DISTINCT fingerprint FROM {suppressions}') as $r) {
+            $kept[(string) $r['fingerprint']] = true;
         }
 
         return $kept;
+    }
+
+    /**
+     * Mailable subscriber counts for every allowed audience in one pass over the suppression list and active subscribers.
+     *
+     * @return array<string, int>
+     */
+    public static function countsByAudience(Db $db, Settings $s): array
+    {
+        $counts = array_fill_keys(self::allowed($s), 0);
+        $default = Language::defaults($s);
+        $hasDefault = isset($counts[$default]);
+        $kept = self::kept($db);
+        $print = $kept === [] ? null : Suppression::fingerprinter($db);
+        foreach ($db->all('SELECT email, language FROM {subscribers} WHERE status = 1') as $r) {
+            if ($print !== null && isset($kept[(string) $print((string) $r['email'])])) {
+                continue;
+            }
+            $counts[self::ALL]++;
+            $lang = (string) ($r['language'] ?? '');
+            if ($lang === '') {
+                if ($hasDefault) {
+                    $counts[$default]++;
+                }
+            } elseif ($lang !== self::ALL && $lang !== $default && isset($counts[$lang])) {
+                $counts[$lang]++;
+            }
+        }
+
+        return $counts;
     }
 
     /**
@@ -78,11 +108,11 @@ final class MailingAudience
     public static function count(Db $db, Settings $s, string $audience): array
     {
         $kept = self::kept($db);
-        $print = Suppression::fingerprinter($db);
+        $print = $kept === [] ? null : Suppression::fingerprinter($db);
         $ids = [];
         $all = self::subscribers($db, $s, $audience);
         foreach ($all as $o) {
-            if (!isset($kept[(string) $print($o['email'])])) {
+            if ($print === null || !isset($kept[(string) $print($o['email'])])) {
                 $ids[] = $o['subscriber_id'];
             }
         }

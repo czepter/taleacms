@@ -56,9 +56,11 @@ final class Sites
      */
     public static function resolve(Db $db, string $host): ?array
     {
-        $owners = Owners::enabled() ? Owners::readyPrefixes($db) : [$db->ownerPrefix];
-        $statuses = Owners::enabled() ? array_column(Owners::all($db), 'status', 'prefix') : [];
-        $publicIds = Owners::enabled() ? array_column(Owners::all($db), 'public_id', 'prefix') : [];
+        $multiOwner = Owners::enabled();
+        $allOwners = $multiOwner ? Owners::all($db) : [];
+        $owners = $multiOwner ? array_map('strval', array_column(array_filter($allOwners, fn (array $o): bool => $o['ready_at'] !== null), 'prefix')) : [$db->ownerPrefix];
+        $statuses = array_column($allOwners, 'status', 'prefix');
+        $publicIds = array_column($allOwners, 'public_id', 'prefix');
         $selects = [];
         foreach ($owners as $i => $owner) {
             $o = $db->forOwner($owner);
@@ -187,7 +189,9 @@ final class Sites
     /** May this person work on the site $db is the connection of? A signed-in person who may not is treated as signed out (Auth::user, Mcp\Server). @param array<string, mixed>|null $user */
     public static function allowsHere(Db $db, ?array $user): bool
     {
-        return self::limitedTo($db, $user) === null || self::allows($db, $user, self::currentId($db));
+        $limit = self::limitedTo($db, $user);
+
+        return $limit === null || in_array(self::currentId($db), $limit, true);
     }
 
     /**
@@ -381,7 +385,7 @@ final class Sites
      * prefix because it is unique and a site name is not: two sites named alike must both be counted. For what lives once per owner but
      * is used per site (the media clean-up reads more sites than these: Core\MediaUsage).
      *
-     * @return array<string, array{name: string, db: Db}>
+     * @return array<string, array{site_id: int, name: string, db: Db}>
      */
     public static function otherReady(Db $db): array
     {
@@ -389,8 +393,8 @@ final class Sites
             return [];
         }
         $others = [];
-        foreach ($db->all("SELECT name, prefix FROM {sites} WHERE ready_at IS NOT NULL AND status <> 'trashed' AND prefix <> ? ORDER BY site_id", [$db->prefix]) as $r) {
-            $others[(string) $r['prefix']] = ['name' => (string) $r['name'], 'db' => $db->forSite((string) $r['prefix'])];
+        foreach ($db->all("SELECT site_id, name, prefix FROM {sites} WHERE ready_at IS NOT NULL AND status <> 'trashed' AND prefix <> ? ORDER BY site_id", [$db->prefix]) as $r) {
+            $others[(string) $r['prefix']] = ['site_id' => (int) $r['site_id'], 'name' => (string) $r['name'], 'db' => $db->forSite((string) $r['prefix'])];
         }
 
         return $others;
@@ -732,10 +736,24 @@ final class Sites
      */
     public static function hubCards(Db $db, int $exceptSiteId): array
     {
+        $rows = $db->all("SELECT site_id, name, slug, card_summary, card_image FROM {sites} WHERE ready_at IS NOT NULL AND status = 'live' AND show_in_hub = TRUE AND site_id <> ? ORDER BY site_id", [$exceptSiteId]);
+        if ($rows === []) {
+            return [];
+        }
+        $ids = array_map(static fn (array $r): int => (int) $r['site_id'], $rows);
+        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+        $hosts = [];
+        foreach ($db->all('SELECT site_id, host FROM {site_domains} WHERE site_id IN (' . $placeholders . ') ORDER BY CASE WHEN verified_at IS NULL THEN 1 ELSE 0 END, is_primary DESC, domain_id', $ids) as $d) {
+            $siteId = (int) $d['site_id'];
+            if (!isset($hosts[$siteId])) {
+                $hosts[$siteId] = (string) $d['host'];
+            }
+        }
         $cards = [];
-        foreach ($db->all("SELECT site_id, name, slug, card_summary, card_image FROM {sites} WHERE ready_at IS NOT NULL AND status = 'live' AND show_in_hub = TRUE AND site_id <> ? ORDER BY site_id", [$exceptSiteId]) as $r) {
-            if (($host = self::primaryHost($db, (int) $r['site_id'])) !== null) {
-                $cards[] = ['name' => $r['name'] !== '' ? (string) $r['name'] : (string) $r['slug'], 'summary' => (string) $r['card_summary'], 'image' => (string) $r['card_image'], 'host' => $host];
+        foreach ($rows as $r) {
+            $siteId = (int) $r['site_id'];
+            if (isset($hosts[$siteId])) {
+                $cards[] = ['name' => $r['name'] !== '' ? (string) $r['name'] : (string) $r['slug'], 'summary' => (string) $r['card_summary'], 'image' => (string) $r['card_image'], 'host' => $hosts[$siteId]];
             }
         }
 

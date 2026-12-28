@@ -103,12 +103,17 @@ final class Popups
             || ($whereParts['news'] && $rules['news']);
     }
 
+    /** Columns read on public page renders: omits the build_draft blob and admin-only counters/dates. */
+    private const string PUBLIC_COLUMNS = 'popup_id, public_id, name, slug, type, trigger_type, value, rules, frequency, days, active, sort_order, build';
+
     /** A database row with the rules decoded. */
     public static function prepare(array $r): array
     {
         $r['rules'] = self::sanitizeRules(json_decode((string) $r['rules'], true) ?: []);
         foreach (['popup_id', 'value', 'days', 'active', 'sort_order', 'impressions', 'closes', 'conversions'] as $number) {
-            $r[$number] = (int) $r[$number];
+            if (array_key_exists($number, $r)) {
+                $r[$number] = (int) $r[$number];
+            }
         }
 
         return $r;
@@ -136,7 +141,7 @@ final class Popups
     public static function forPage(Db $db, array $whereParts): array
     {
         return array_values(array_filter(
-            array_map(self::prepare(...), $db->all('SELECT * FROM {popups} WHERE active = TRUE AND build IS NOT NULL ORDER BY sort_order, name')),
+            array_map(self::prepare(...), $db->all('SELECT ' . self::PUBLIC_COLUMNS . ' FROM {popups} WHERE active = TRUE AND build IS NOT NULL ORDER BY sort_order, name')),
             fn (array $p): bool => self::matches($p['rules'], $whereParts),
         ));
     }

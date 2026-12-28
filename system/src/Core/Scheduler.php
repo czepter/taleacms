@@ -19,7 +19,7 @@ final class Scheduler
 {
     /**
      * name => [interval in seconds, 'any' (also on visits) | 'cron' (only from cron), label]. Interval 0 = on every trigger:
-     * the queues decide themselves what is due, and backups, links and the clean-up keep their own pace.
+     * the queues and cache maintenance decide themselves what is due.
      */
     public const array JOBS = [
         'notifications' => [0, 'any', 'Scheduled publishing and announcements'],
@@ -29,13 +29,13 @@ final class Scheduler
         'newsletter_sync' => [0, 'any', 'Subscribers to the mailing service'],
         'newsletter_mailing' => [0, 'cron', 'Sending newsletters'],
         'media_sync' => [0, 'any', 'Off-site copy of the media'],
-        'backup' => [0, 'any', 'Automatic backups'],
-        'links' => [0, 'any', 'Checking links'],
+        'backup' => [3600, 'any', 'Automatic backups'],
+        'links' => [300, 'any', 'Checking links'],
         'redirects' => [86400, 'any', 'Redirects for addresses visitors could not find'],
         // #161: the previous month's report is stored once the month has turned – before the clean-up deletes its oldest sources,
         // and before the monthly e-mail, which is written from it
         'report_archive' => [3600, 'any', 'Monthly report archive: the previous month stored, 24 months kept'],
-        'cleanup' => [0, 'any', 'Deleting old personal data and events'],
+        'cleanup' => [900, 'any', 'Deleting old personal data and events'],
         'trash' => [86400, 'any', 'Emptying the trash: what was deleted more than 30 days ago'],
         'alerts' => [300, 'any', 'Alert e-mails'],
         'security' => [86400, 'any', 'Suspending unused accounts and connections, encrypting stored secrets'],
@@ -110,7 +110,7 @@ final class Scheduler
             },
             'backup' => function (App $app, string $source): string {
                 if (!self::backupMayRun($source)) {
-                    return 'waits for cron'; // a visitor never waits for a dump
+                    return self::WAITING; // a visitor never waits for a dump; leave it due for cron
                 }
                 Backup::createAutomatic($app->db(), $app->settings());
 
@@ -123,21 +123,24 @@ final class Scheduler
             },
             'redirects' => fn (App $app): string => RedirectMatcher::run($app),
             'cleanup' => function (App $app, string $source): string {
-                // a step that fails does not keep the others from running; from cron the personal data are looked at on every run, on visits once a day
+                // a step that fails does not keep the others from running; counters run every 15 minutes, personal data and retention prunes once a day
                 $failed = Notifications::runEach([
-                    'events' => fn () => Events::prune($app->db()),
-                    'search statistics' => fn () => SearchStats::prune($app->db()), // what visitors searched for, 400 days
                     'counters' => fn () => Antispam::cleanUpCounters(),
                 ]);
-                $waiting = Notifications::cleanupWaiting($app->settings());
-                if (!$waiting) {
-                    $failed = [...Notifications::purgePersonalData($app, $source === 'cron'), ...$failed];
+                $s = $app->settings();
+                $waiting = Notifications::cleanupWaiting($s);
+                $deferToCron = $source !== 'cron' && self::cronActive($s) && Notifications::cleanupDue($s);
+                if (!$waiting && !$deferToCron) {
+                    $failed = [
+                        ...Notifications::purgePersonalData($app),
+                        ...$failed,
+                    ];
                 }
                 if ($failed !== []) {
                     throw new \RuntimeException('Clean-up failed: ' . implode(', ', $failed)); // recorded as a failure of the job; the personal data are tried again after about an hour
                 }
 
-                return $waiting ? self::WAITING : 'ok';
+                return $waiting || $deferToCron ? self::WAITING : 'ok';
             },
             'trash' => fn (App $app): string => 'news ' . \Talea\Admin\Modules\News::emptyTrash($app->db()) . ', pages ' . \Talea\Admin\Modules\Pages::emptyTrash($app->db())
                 . ', items ' . \Talea\Admin\Modules\Collections::emptyTrash($app->db()) . ', enquiries ' . \Talea\Admin\Modules\Enquiries::emptyTrash($app->db()),
@@ -248,12 +251,31 @@ final class Scheduler
         return $source !== 'visit' || Notifications::detached();
     }
 
-    /** Jobs of a role the site may not have: the heartbeat only on a site paired with a console, the uptime checks only on a console (2.9). */
+    /** Whether cron has called /tasks recently enough to take over heavy daily clean-up from visitor requests. */
+    public static function cronActive(Settings $s): bool
+    {
+        $last = $s->int('tasks_last_run');
+
+        return $last > 0 && time() - $last <= Mailing::CRON_MINUTES * 60;
+    }
+
+    /** Jobs of a role or feature the site does not have: disabled features stay off the schedule and out of System status. */
     public static function applies(string $name, Settings $s): bool
     {
         return match ($name) {
             'heartbeat' => \Talea\Fleet\Link::isPaired($s),
             'fleet_uptime', 'fleet_expiry' => Extensions::isEnabled($s, 'fleet'),
+            'media_sync' => RemoteBackup::isOn($s) && $s->bool('backup_media'),
+            'links' => $s->bool('link_check') && function_exists('curl_init'),
+            'alerts' => $s->bool('alerts_enabled') && !Demo::active(),
+            'triage' => Extensions::isEnabled($s, 'enquiries') && Extensions::isEnabled($s, 'assistant') && $s->bool('triage_assistant') && $s->get('ai_key') !== '',
+            'monthly_report' => $s->bool('report_monthly') && !Demo::active(),
+            'booking_reminders' => Booking::isOn($s),
+            'agent_runs' => Extensions::isEnabled($s, 'claude'),
+            'sites_cleanup' => Sites::enabled(),
+            'page_cache' => $s->bool('page_cache'),
+            'newsletter_sync' => Newsletter::isEnabled($s) || $s->get('newsletter_previous') !== '',
+            'import_recheck' => ($state = ImportRecheck::state($s)) !== null && !$state['done'],
             default => true,
         };
     }

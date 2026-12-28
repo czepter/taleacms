@@ -209,9 +209,10 @@ final class Calendar
      * element reads (a key outside the placeholder pattern, so no text can use it).
      *
      * @param callable(string): string $url
+     * @param array<string, int>|null $precomputedCounts preloaded seat counts for this course (Registrations::countsMany); ignored for repeating events
      * @return array<string, array{0: string, 1: string}|array{0: string, 1: string, 2: int, 3: bool, 4: bool}> [value, type]; _registration is [state, 'text', seats per registration, is a course, has a waiting list]
      */
-    public static function values(Db $db, array $collection, array $item, callable $url, string $now): array
+    public static function values(Db $db, array $collection, array $item, callable $url, string $now, ?array $precomputedCounts = null): array
     {
         $fields = self::fields($collection);
         if ($fields === null) {
@@ -222,16 +223,21 @@ final class Calendar
         $start = $get('start');
         $endsAt = $start !== '' ? self::endsAt($start, $get('end')) : '9999-12-31 23:59';
         $capacity = (int) $get('capacity');
-        $registered = $capacity > 0 && isset($item['item_id']) ? self::registered($db, $collection, $item, $fields) : 0;
+        // a course (not repeating): how many people one registration may bring, the waiting list and where the course stands
+        $course = isset($item['item_id']) ? Registrations::course($collection, $item) : null;
+        $registered = match (true) {
+            $capacity <= 0 || !isset($item['item_id']) => 0,
+            $course !== null && $precomputedCounts !== null => (int) ($precomputedCounts['taken'] ?? 0),
+            $course !== null => Registrations::taken($db, (int) $item['item_id']),
+            default => self::registered($db, $collection, $item, $fields),
+        };
         $state = self::registrationState($capacity, $registered, $get('registration_until'), $endsAt, $now);
 
         $place = implode(', ', array_filter([$get('place'), $get('address')]));
-        // a course (not repeating): how many people one registration may bring, the waiting list and where the course stands
-        $course = isset($item['item_id']) ? Registrations::course($collection, $item) : null;
         $maxSeats = $course === null ? 1 : ($course['capacity'] > 0 ? min($course['max_seats'], $course['capacity']) : $course['max_seats']);
         $standing = $course !== null ? self::courseStatus($start, $get('end'), $now) : '';
-        // full with the waiting list open: the next registration would be waitlisted
-        $waiting = $course !== null && isset($item['item_id']) && Registrations::decide($course, Registrations::taken($db, (int) $item['item_id']), 1, $now) === 'waitlisted'
+        // full with the waiting list open: the next registration would be waitlisted (unlimited capacity never waitlists)
+        $waiting = $course !== null && $course['capacity'] > 0 && Registrations::decide($course, $registered, 1, $now) === 'waitlisted'
             ? t('Full · waiting list open') : '';
 
         return [
@@ -314,7 +320,7 @@ final class Calendar
         $db = $app->db();
         $now = date('Y-m-d H:i');
         $moved = 0;
-        foreach (Collections::all($db) as $collection) {
+        foreach (Collections::meta($db) as $collection) {
             $fields = self::fields($collection);
             if ($fields === null || $fields['repeat'] === '') {
                 continue;

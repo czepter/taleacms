@@ -73,11 +73,12 @@ final class Conversions
             return new Response('', 204);
         }
         $antispam->write($visitor, 'conversion', 0);
+        $today = date('Y-m-d');
+        $yesterday = date('Y-m-d', strtotime('-1 day'));
         // only pages the statistics have seen (the page view is counted before anyone can click) – no rows for made-up addresses
-        if ((int) $db->value('SELECT COUNT(*) FROM {stats_pages} WHERE path = ? AND day >= CURRENT_DATE - INTERVAL 1 DAY', [$path]) === 0) {
+        if ($db->value('SELECT 1 FROM {stats_pages} WHERE day IN (?, ?) AND path = ? LIMIT 1', [$today, $yesterday, $path]) === null) {
             return new Response('', 204);
         }
-        $today = date('Y-m-d');
         // once per visitor, page and type a day: the statistics' daily fingerprint with the page and the type mixed in; the mark
         // is a different hash than the visitor's, so it never makes a visit "new" for Front\Stats
         $salt = $antispam->key() . $today;

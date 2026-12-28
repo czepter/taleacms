@@ -290,4 +290,42 @@ final class FleetTest extends TestCase
         $csv = \Talea\Fleet\Inventory::csv($rows);
         $this->assertSame(["\xEF\xBB\xBF", true, true], [substr($csv, 0, 3), str_contains($csv, ';'), str_contains($csv, "'=cmd;")]);
     }
+
+    /** Heartbeat backoff and permanent pause after 3 consecutive 404/410 responses, plus exponential backoff on transient errors. */
+    public function testHeartbeatBackoff(): void
+    {
+        $now = 1_800_000_000;
+        $empty = ['failures' => 0, 'unknown' => 0, 'wait' => 0, 'paused' => false];
+        $this->assertSame($empty, \Talea\Fleet\Link::backoff(\Talea\Tests\Support\FakeSettings::site(['fleet_backoff' => ''])));
+        $this->assertSame($empty, \Talea\Fleet\Link::backoff(\Talea\Tests\Support\FakeSettings::site(['fleet_backoff' => 'broken'])));
+        $this->assertSame(['failures' => 2, 'unknown' => 2, 'wait' => $now + 21600, 'paused' => false],
+            \Talea\Fleet\Link::backoff(\Talea\Tests\Support\FakeSettings::site(['fleet_backoff' => json_encode(['failures' => 2, 'unknown' => 2, 'wait' => $now + 21600])])));
+
+        // Consecutive 404 / 410: attempt 1 -> normal 1h schedule, attempt 2 -> 6h cooldown, attempt 3 -> paused
+        $s1 = \Talea\Fleet\Link::nextBackoff($empty, 404, $now);
+        $this->assertSame(['failures' => 1, 'unknown' => 1, 'wait' => 0, 'paused' => false], $s1);
+        $this->assertFalse(\Talea\Fleet\Link::shouldWait($s1, $now));
+
+        $s2 = \Talea\Fleet\Link::nextBackoff($s1, 410, $now + 3600);
+        $this->assertSame(['failures' => 2, 'unknown' => 2, 'wait' => $now + 3600 + 21600, 'paused' => false], $s2);
+        $this->assertTrue(\Talea\Fleet\Link::shouldWait($s2, $now + 3600 + 21599));
+        $this->assertFalse(\Talea\Fleet\Link::shouldWait($s2, $now + 3600 + 21600));
+
+        $s3 = \Talea\Fleet\Link::nextBackoff($s2, 404, $now + 3600 + 21600);
+        $this->assertSame(['failures' => 3, 'unknown' => 3, 'wait' => 0, 'paused' => true], $s3);
+        $this->assertTrue(\Talea\Fleet\Link::shouldWait($s3, $now + 86400 * 365));
+
+        // A transient error resets consecutive unknown count so a single 404 + 503 does not pause prematurely
+        $mixed = \Talea\Fleet\Link::nextBackoff($s2, 503, $now + 30000);
+        $this->assertSame(['failures' => 3, 'unknown' => 0, 'wait' => $now + 30000 + 7200, 'paused' => false], $mixed);
+
+        // Consecutive transient errors (5xx / timeout / bad signature): normal 1h for 1-2, then 2h, 4h, 6h, 12h, capped at 24h, never paused
+        $expectedWaits = [0, 0, 7200, 14400, 21600, 43200, 86400, 86400];
+        $state = $empty;
+        foreach ($expectedWaits as $i => $wait) {
+            $t = $now + $i * 100000;
+            $state = \Talea\Fleet\Link::nextBackoff($state, $i % 2 === 0 ? 503 : 0, $t);
+            $this->assertSame(['failures' => $i + 1, 'unknown' => 0, 'wait' => $wait > 0 ? $t + $wait : 0, 'paused' => false], $state, 'transient failure #' . ($i + 1));
+        }
+    }
 }

@@ -31,6 +31,12 @@ final class InternalLinks
         return \Talea\Front\Cache::folder() . '/orphan-links.html';
     }
 
+    /** In the site's page cache folder (.html so Front\Cache::clear() deletes it with the pages). */
+    private static function pageCountsCacheFile(): string
+    {
+        return \Talea\Front\Cache::folder() . '/page-link-counts.html';
+    }
+
     /**
      * @return list<array{kind: string, id: int, title: string, path: string, edit: string, target: array<string, int|string>}>
      */
@@ -56,10 +62,25 @@ final class InternalLinks
      */
     public static function pageCounts(App $app): array
     {
+        $file = self::pageCountsCacheFile();
+        if (is_file($file) && filemtime($file) >= time() - self::CACHE_SECONDS && ($json = file_get_contents($file)) !== false && is_array($cached = json_decode($json, true))) {
+            return $cached;
+        }
+        $counts = self::computePageCounts($app);
+        if (!is_dir(dirname($file))) {
+            @mkdir(dirname($file), 0775, true);
+        }
+        @file_put_contents($file, json_encode($counts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+
+        return $counts;
+    }
+
+    /** @return array<int, array{in: int, out: int}> */
+    private static function computePageCounts(App $app): array
+    {
         $s = $app->settings();
         $home = (int) $s->get('home_page');
         $additional = Language::additional($s);
-        // ponytail: every page's content is read on each list view; a cache like orphans() once sites have thousands of pages
         $pages = $app->db()->all('SELECT page_id, public_id, title, slug, language, visible, translation_of, text, build, build_draft FROM {pages} WHERE deleted_at IS NULL');
         $byPath = [];
         $counts = [];
@@ -89,6 +110,7 @@ final class InternalLinks
     public static function forget(): void
     {
         @unlink(self::cacheFile());
+        @unlink(self::pageCountsCacheFile());
     }
 
     /** @return list<array{kind: string, id: int, title: string, path: string, edit: string, target: array<string, int|string>}> */
@@ -155,25 +177,25 @@ final class InternalLinks
 
         $out = [];
         // the home page and its counterparts in the language versions (/de/) are reached through the logo and the language switcher
-        foreach ($db->all('SELECT page_id, title, slug, language, build IS NOT NULL AS build FROM {pages} WHERE visible = TRUE AND deleted_at IS NULL AND page_id <> ? AND (translation_of IS NULL OR translation_of <> ?) ORDER BY sort_order, title', [$home, $home]) as $p) {
+        foreach ($db->all('SELECT page_id, public_id, title, slug, language, build IS NOT NULL AS build FROM {pages} WHERE visible = TRUE AND deleted_at IS NULL AND page_id <> ? AND (translation_of IS NULL OR translation_of <> ?) ORDER BY sort_order, title', [$home, $home]) as $p) {
             $path = $prefix((string) $p['language']) . $p['slug'];
             if (!isset($linked[$path])) {
-                $out[] = ['kind' => 'page', 'id' => (int) $p['page_id'], 'title' => (string) $p['title'], 'path' => $path, 'edit' => 'admin.php?module=pages&action=' . ($p['build'] ? 'builder' : 'edit') . '&id=' . $db->publicId('pages', (int) $p['page_id']), 'target' => ['page' => (int) $p['page_id']]];
+                $out[] = ['kind' => 'page', 'id' => (int) $p['page_id'], 'title' => (string) $p['title'], 'path' => $path, 'edit' => 'admin.php?module=pages&action=' . ($p['build'] ? 'builder' : 'edit') . '&id=' . $p['public_id'], 'target' => ['page' => (int) $p['page_id']]];
             }
         }
         if (!$newsListed && Extensions::isEnabled($s, 'news')) {
             $base = strlen($app->request->basePath());
-            foreach ($db->all('SELECT news_id, title, slug, language FROM {news} WHERE visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL ORDER BY published_at DESC LIMIT 1000') as $c) {
+            foreach ($db->all('SELECT news_id, public_id, title, slug, language FROM {news} WHERE visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL ORDER BY published_at DESC LIMIT 1000') as $c) {
                 $path = ltrim(substr($app->newsItemUrl((string) $c['slug'], (string) $c['language']), $base), '/');
                 if (!isset($linked[$path])) {
-                    $out[] = ['kind' => 'news', 'id' => (int) $c['news_id'], 'title' => (string) $c['title'], 'path' => $path, 'edit' => 'admin.php?module=news&action=edit&id=' . $db->publicId('news', (int) $c['news_id']), 'target' => ['news' => (int) $c['news_id']]];
+                    $out[] = ['kind' => 'news', 'id' => (int) $c['news_id'], 'title' => (string) $c['title'], 'path' => $path, 'edit' => 'admin.php?module=news&action=edit&id=' . $c['public_id'], 'target' => ['news' => (int) $c['news_id']]];
                 }
             }
         }
-        foreach ($db->all('SELECT p.item_id, p.collection_id, p.name, p.slug, p.language, k.slug AS collection FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.detail = TRUE AND p.visible = TRUE AND p.deleted_at IS NULL ORDER BY p.collection_id, p.sort_order LIMIT 3000') as $p) {
+        foreach ($db->all('SELECT p.item_id, p.public_id, p.collection_id, p.name, p.slug, p.language, k.public_id AS collection_public_id, k.slug AS collection FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.detail = TRUE AND p.visible = TRUE AND p.deleted_at IS NULL ORDER BY p.collection_id, p.sort_order LIMIT 3000') as $p) {
             $path = $prefix((string) $p['language']) . $p['collection'] . '/' . $p['slug'];
             if (!isset($listedCollections[(string) $p['collection']]) && !isset($linked[$path])) {
-                $out[] = ['kind' => 'item', 'id' => (int) $p['item_id'], 'title' => (string) $p['name'], 'path' => $path, 'edit' => 'admin.php?module=collections&action=item&id=' . $db->publicId('collections', (int) $p['collection_id']) . '&item=' . $db->publicId('collection_items', (int) $p['item_id']), 'target' => ['collection' => (string) $p['collection'], 'item' => (int) $p['item_id']]];
+                $out[] = ['kind' => 'item', 'id' => (int) $p['item_id'], 'title' => (string) $p['name'], 'path' => $path, 'edit' => 'admin.php?module=collections&action=item&id=' . $p['collection_public_id'] . '&item=' . $p['public_id'], 'target' => ['collection' => (string) $p['collection'], 'item' => (int) $p['item_id']]];
             }
         }
 

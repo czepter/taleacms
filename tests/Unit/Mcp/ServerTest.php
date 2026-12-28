@@ -32,4 +32,22 @@ final class ServerTest extends TestCase
         $this->assertSame(['items' => [['type' => 'page']]], \Talea\Mcp\Server::extractJson([['name' => 'save_menu', 'inputSchema' => ['properties' => ['items' => ['type' => ['array', 'null']]]]]], 'save_menu', ['items' => '[{"type":"page"}]']), 'MCP: JSON text for a parameter of type [array, null] is unpacked');
         $this->assertSame(['classes'], \Talea\Mcp\Server::unknownParams($mcpList, 'save_collection_item', ['data' => '{}', 'classes' => [], 'name' => 'x']), 'MCP: unknown parameters are listed');
     }
+
+    public function testWithReasonDoesNotMutateCachedDefinitions(): void
+    {
+        $first = \Talea\Mcp\Tools::definitions();
+        $byName = array_column($first, null, 'name');
+        $this->assertInstanceOf(\stdClass::class, $byName['site_info']['inputSchema']['properties']);
+
+        foreach ($first as $tool) {
+            \Talea\Mcp\Server::withReason($tool);
+        }
+
+        $second = \Talea\Mcp\Tools::definitions();
+        $byNameAfter = array_column($second, null, 'name');
+        $this->assertInstanceOf(\stdClass::class, $byNameAfter['site_info']['inputSchema']['properties']);
+        $this->assertSame([], (array) $byNameAfter['site_info']['inputSchema']['properties']);
+        $this->assertArrayNotHasKey('reason', (array) $byNameAfter['create_page']['inputSchema']['properties']);
+        $this->assertArrayNotHasKey('site', (array) $byNameAfter['create_page']['inputSchema']['properties']);
+    }
 }

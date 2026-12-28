@@ -93,15 +93,20 @@ trait PageTools
     private function toolGetPage(string $name, array $a): mixed
     {
         $auth = $this->app->auth();
+        $db = $this->app->db();
 
-        $page = $this->page((int) ($a['id'] ?? 0));
-        if (!$page['visible'] && !$auth->hasModule('pages')) {
+        $row = $db->one('SELECT * FROM {pages} WHERE page_id = ? AND deleted_at IS NULL', [(int) ($a['id'] ?? 0)]);
+        if ($row === null || (!$row['visible'] && !$auth->hasModule('pages'))) {
             throw new \InvalidArgumentException('The page does not exist. Use list_pages.');
         }
+        $page = [];
+        foreach (['page_id', 'title', 'slug', 'description', 'seo_title', 'image', 'noindex', 'focus_keywords', 'key_page', 'robots', 'canonical_url', 'breadcrumb_title', 'share_title', 'share_description', 'text', 'visible', 'publish_at', 'in_menu', 'sort_order', 'language', 'translation_of', 'parent_id', 'valid_until', 'review_by'] as $column) {
+            $page[$column] = $row[$column];
+        }
         // whether visitors need a password (2.14, Core\PageLock) – never the password or its hash; it is set in the admin
-        $page['password_protected'] = $this->app->db()->value('SELECT password_hash IS NOT NULL FROM {pages} WHERE page_id = ?', [(int) $page['page_id']]) == 1;
+        $page['password_protected'] = $row['password_hash'] !== null;
         // the member groups that may read it (Core\Members), by name; [] = public
-        $page['member_groups'] = array_column($this->app->db()->all('SELECT g.name FROM {content_groups} c JOIN {member_groups} g ON g.group_id = c.group_id WHERE c.content_type = \'page\' AND c.content_id = ? ORDER BY g.name', [(int) $page['page_id']]), 'name');
+        $page['member_groups'] = array_column($db->all('SELECT g.name FROM {content_groups} c JOIN {member_groups} g ON g.group_id = c.group_id WHERE c.content_type = \'page\' AND c.content_id = ? ORDER BY g.name', [(int) $page['page_id']]), 'name');
         if ($page['image'] === '' && $this->app->settings()->get('share_image') === '') {
             // the picture the site draws for sharing (2.12) – the same title as on the page (the home page has none)
             $title = $page['seo_title'] !== '' ? $page['seo_title'] : ((int) $page['page_id'] === $this->app->settings()->int('home_page') ? '' : $page['title']);
@@ -111,15 +116,14 @@ trait PageTools
             }
         }
         // content check of the saved version (2.14, Core\ContentCheck), read-only – the same list the editor shows
-        $builds = $this->app->db()->one('SELECT public_id, build, build_draft FROM {pages} WHERE page_id = ?', [(int) $page['page_id']]) ?? [];
-        $page['content_check'] = Language::runWith('en', fn (): array => \Talea\Core\ContentCheck::forPage($page + $builds), 'admin-');
+        $page['content_check'] = Language::runWith('en', fn (): array => \Talea\Core\ContentCheck::forPage($row), 'admin-');
 
-        $page['seo_analysis'] = Language::runWith('en', fn (): array => \Talea\Core\ContentCheck::analyse(\Talea\Core\SeoScore::input($this->app, 'page', $this->app->db()->one('SELECT * FROM {pages} WHERE page_id = ?', [(int) $page['page_id']]))), 'admin-');
+        $page['seo_analysis'] = Language::runWith('en', fn (): array => \Talea\Core\ContentCheck::analyse(\Talea\Core\SeoScore::input($this->app, 'page', $row)), 'admin-');
 
         // Google's numbers and the searches that led to the page (get_search_performance), for whoever may see search data
         $root = \Talea\Core\SearchInsights::root($this->app);
-        $page['search'] = ($auth->isAdmin() || $auth->hasModule('stats')) && \Talea\Core\SearchInsights::snapshots($this->app->db(), \Talea\Connectors\Google::KEY) !== []
-            ? \Talea\Core\SearchInsights::forPath($this->app->db(), \Talea\Core\SearchInsights::pageKeys($this->app, [$page], $root)[(int) $page['page_id']], $root) : null;
+        $page['search'] = ($auth->isAdmin() || $auth->hasModule('stats')) && \Talea\Core\SearchInsights::snapshots($db, \Talea\Connectors\Google::KEY) !== []
+            ? \Talea\Core\SearchInsights::forPath($db, \Talea\Core\SearchInsights::pageKeys($this->app, [$page], $root)[(int) $page['page_id']], $root) : null;
 
         $page = \Talea\Core\SeoFields::output($page) + $page;
 

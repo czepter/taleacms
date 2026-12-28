@@ -314,14 +314,16 @@ trait BuilderTools
     private function toolListForms(string $name, array $a): mixed
     {
         $db = $this->app->db();
-        $answers = array_column($db->all("SELECT form_id, COUNT(*) AS n FROM {enquiries} WHERE form_id IS NOT NULL AND category <> 'spam' AND deleted_at IS NULL GROUP BY form_id"), 'n', 'form_id');
+        $records = \Talea\Builder\FormRecords::all($db);
+        $answers = $records !== [] ? array_column($db->all("SELECT form_id, COUNT(*) AS n FROM {enquiries} WHERE form_id IS NOT NULL AND category <> 'spam' AND deleted_at IS NULL GROUP BY form_id"), 'n', 'form_id') : [];
+        $placements = $records !== [] ? \Talea\Builder\FormRecords::allPlacements($this->app) : [];
 
         return array_map(fn (array $f): array => ['id' => (int) $f['form_id'], 'name' => (string) $f['name'], 'published' => $f['build'] !== null,
             'unpublished_changes' => $f['build_draft'] !== null && $f['build_draft'] !== $f['build'],
             'fields' => array_values(array_map(fn (array $field): array => ['key' => (string) ($field['key'] ?? ''), 'label' => (string) ($field['label'] ?? ''), 'type' => (string) ($field['type'] ?? '')],
                 array_filter((array) (\Talea\Builder\FormRecords::definition(Build::fromJson($f['build_draft'] ?? $f['build']))['content']['fields'] ?? []), 'is_array'))),
-            'placed_on' => array_values(array_unique(array_column(\Talea\Builder\FormRecords::placements($this->app, (string) $f['public_id']), 'where'))),
-            'answers' => (int) ($answers[$f['form_id']] ?? 0)], \Talea\Builder\FormRecords::all($db));
+            'placed_on' => array_values(array_unique(array_column($placements[(string) $f['public_id']] ?? [], 'where'))),
+            'answers' => (int) ($answers[$f['form_id']] ?? 0)], $records);
     }
 
     /** create_form */
@@ -440,8 +442,16 @@ trait BuilderTools
         if ($variantName === '') {
             throw new \InvalidArgumentException('The variant needs a name.');
         }
-        $pages = array_values(array_filter(array_map('intval', is_array($a['pages'] ?? null) ? $a['pages'] : []),
-            fn (int $pageId): bool => $db->value('SELECT page_id FROM {pages} WHERE page_id = ? AND language = ? AND deleted_at IS NULL', [$pageId, $language]) !== null));
+        $rawPages = array_map('intval', is_array($a['pages'] ?? null) ? $a['pages'] : []);
+        $uniquePages = array_values(array_unique(array_filter($rawPages, static fn (int $pageId): bool => $pageId > 0)));
+        $validPages = [];
+        foreach (array_chunk($uniquePages, 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            foreach ($db->all('SELECT page_id FROM {pages} WHERE page_id IN (' . $placeholders . ') AND language = ? AND deleted_at IS NULL', [...$chunk, $language]) as $row) {
+                $validPages[(int) $row['page_id']] = true;
+            }
+        }
+        $pages = array_values(array_filter($rawPages, static fn (int $pageId): bool => isset($validPages[$pageId])));
         $variant = SiteParts::saveVariant($db, $type, $language, $variant, $variantName, $pages, Language::ofContent($siteSettings, $language));
         \Talea\Front\Cache::clear();
 

@@ -81,9 +81,9 @@ final class Postgres extends Dialect
         return sprintf('INSERT INTO {%s} (%s) %s ON CONFLICT DO NOTHING', $this->identifier($table), $this->quoteAll($columns), $select);
     }
 
-    public function insertIgnore(string $table, array $columns): string
+    public function insertIgnore(string $table, array $columns, int $rows = 1): string
     {
-        return sprintf('INSERT INTO {%s} (%s) VALUES (%s) ON CONFLICT DO NOTHING', $this->identifier($table), $this->quoteAll($columns), implode(', ', array_fill(0, count($columns), '?')));
+        return sprintf('INSERT INTO {%s} (%s) VALUES %s ON CONFLICT DO NOTHING', $this->identifier($table), $this->quoteAll($columns), $this->valuePlaceholders(count($columns), $rows));
     }
 
     public function jsonExtract(string $column, string $path): string
@@ -166,6 +166,11 @@ final class Postgres extends Dialect
     public function tableExistsSql(): string
     {
         return 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?';
+    }
+
+    public function listTablesSql(): string
+    {
+        return 'SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name LIKE ?';
     }
 
     public function autoKeyColumn(): string

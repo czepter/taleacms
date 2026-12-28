@@ -134,6 +134,7 @@ final class Settings
         'indexnow' => '0',            // report new, changed and removed addresses to the search engines that take IndexNow (Core\IndexNow, job indexnow)
         'indexnow_key' => '',
         'indexnow_state' => '',       // JSON written by Core\IndexNow: the last report, the last error, the failures in a row, the wait
+        'google_hours_hash' => '',    // sha256 of the last hours payload delivered to Google Business Profile (Core\GoogleBusiness)
         // analytics
         'ga4_id' => '',
         'gtm_id' => '',                // Google Tag Manager container GTM-… (2.6): consent mode and conversion events in the data layer
@@ -189,6 +190,7 @@ final class Settings
         'fleet_site_id' => '',         // this site's public id on the console
         'fleet_last_sent' => '',
         'fleet_last_error' => '',
+        'fleet_backoff' => '',         // JSON written by Fleet\Link: consecutive failures, cooldown timestamp and 404/410 pause state
         'fleet_kit' => '0',            // receive the console's shared design kit as drafts (2.16, Fleet\Kit) – off by default
         'fleet_kit_version' => '0',    // the kit version applied here
         'fleet_kit_applied_at' => '',

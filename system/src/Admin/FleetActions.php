@@ -32,7 +32,7 @@ trait FleetActions
             return $this->back('', '', ['tab' => 'console']);
         }
         try {
-            \Talea\Fleet\Link::send($this->app);
+            \Talea\Fleet\Link::send($this->app, force: true);
         } catch (\RuntimeException $e) {
             return $this->back($e->getMessage(), '', ['tab' => 'console'], 'error');
         }

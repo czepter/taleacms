@@ -83,6 +83,12 @@ trait AuthProof
         return $this->hasFreshProof($kinds) ? max(0, self::FRESH_SECONDS - (time() - (int) $this->session->get('proof')['at'])) : 0;
     }
 
+    /** Seconds left on a passkey or backup-code proof for confirmOwn() (0 = none; a password sign-in never counts). */
+    public function ownFreshSeconds(): int
+    {
+        return $this->hasFreshProof(['passkey', 'backup']) ? max(0, self::FRESH_SECONDS - (time() - (int) $this->session->get('proof')['at'])) : 0;
+    }
+
     /** The signed-in person has a proof of one of $kinds younger than FRESH_SECONDS. @param list<string> $kinds */
     private function hasFreshProof(array $kinds): bool
     {

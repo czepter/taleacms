@@ -86,9 +86,13 @@ final class ReportArchive
         $db = $app->db();
         $now = new \DateTimeImmutable();
         $month = MonthlyReport::previousMonth($now);
-        $pruned = self::prune($db, $now);
-        $result = self::get($db, $month->format('Y-m')) !== null ? 'stored already' : (self::store($app, $month) ? 'stored ' . $month->format('Y-m') : 'stored already');
+        $key = $month->format('Y-m');
+        if ($db->value('SELECT 1 FROM {monthly_reports} WHERE month = ? LIMIT 1', [$key]) !== null) {
+            return 'stored already';
+        }
+        $stored = self::store($app, $month);
+        $pruned = $stored ? self::prune($db, $now) : 0;
 
-        return $result . ($pruned > 0 ? ', removed ' . $pruned : '');
+        return ($stored ? 'stored ' . $key : 'stored already') . ($pruned > 0 ? ', removed ' . $pruned : '');
     }
 }

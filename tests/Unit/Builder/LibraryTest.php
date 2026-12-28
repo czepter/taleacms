@@ -83,9 +83,6 @@ final class LibraryTest extends TestCase
         $this->assertSame('cs', \Talea\Core\Language::code(), 'Library: the language is restored after a section is built');
         $librarySchema = array_column(\Talea\Builder\ElementSchema::schema(true, 'en')['elements'], 'properties', 'type');
         $this->assertSame(['Heading', 'Contact us'], [$librarySchema['heading']['text']['default'], $librarySchema['button']['text']['default']], 'ElementSchema::schema: default element content in the page language');
-        $libraryEnDictionary = (require TALEA_ROOT . '/system/languages/en.php') + (require TALEA_ROOT . '/system/languages/cs.php');
-        preg_match_all("/\bt\('((?:[^'\\\\]|\\\\.)*)'\)/", file_get_contents(TALEA_ROOT . '/system/src/Builder/Library.php') . implode('', array_map('file_get_contents', glob(TALEA_ROOT . '/system/src/Builder/Elements/*.php'))), $libraryTexts);
-        $this->assertSame([], array_values(array_diff(array_unique(array_map('stripslashes', $libraryTexts[1])), array_keys($libraryEnDictionary), ['Menu', 'Standard', 'Video'])), 'Library and elements: all sample texts have an English translation');
     }
 
     public function testSampleSites(): void

@@ -20,16 +20,16 @@ final class SiteFigures
     {
         $sites = [];
         $totals = array_fill_keys(self::PERIODS, ['visits' => 0, 'views' => 0, 'enquiries' => 0, 'bookings' => 0, 'signups' => 0]);
+        $allowed = Sites::limitedTo($db, $user); // roles per site (queried once)
         foreach (Sites::overview($db, false) as $s) {
-            if (!$s['ready'] || $s['status'] === 'trashed' || !Sites::allows($db, $user, (int) $s['site_id'])) { // roles per site
+            if (!$s['ready'] || $s['status'] === 'trashed' || ($allowed !== null && !in_array((int) $s['site_id'], $allowed, true))) {
                 continue;
             }
             $siteDb = $db->forSite((string) $s['prefix']);
-            $periods = [];
+            $periods = self::periods($siteDb, self::PERIODS);
             foreach (self::PERIODS as $days) {
-                $periods[$days] = self::figures($siteDb, $days);
                 foreach ($totals[$days] as $key => $sum) {
-                    $totals[$days][$key] = $sum + $periods[$days][$key];
+                    $totals[$days][$key] = $sum + (int) $periods[$days][$key];
                 }
             }
             $sites[] = ['site_id' => (int) $s['site_id'], 'public_id' => (string) $s['public_id'], 'name' => $s['name'] !== '' ? (string) $s['name'] : (string) $s['slug'], 'status' => (string) $s['status'], 'periods' => $periods];
@@ -44,12 +44,65 @@ final class SiteFigures
     /** @return array<string, int|float|null> visits, views, enquiries, bookings, signups of the last $days days (today included) of one site and the conversion rate in percent */
     public static function figures(Db $db, int $days): array
     {
-        $glance = Report::glance($db, $days)['totals'];
-        $since = date('Y-m-d 00:00:00', strtotime('-' . ($days - 1) . ' days'));
-        $bookings = (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ?', [$since]);
+        $days = in_array($days, Report::PERIODS, true) ? $days : 30;
 
-        return ['visits' => $glance['visits'], 'views' => $glance['views'], 'enquiries' => $glance['enquiries'], 'bookings' => $bookings, 'signups' => $glance['signups'],
-            'conversion' => self::rate($glance['enquiries'] + $glance['signups'], $glance['visits'])];
+        return self::periods($db, [$days])[$days];
+    }
+
+    /**
+     * Computes figures for all requested periods of one site in 4 conditional-sum queries (one per table).
+     *
+     * @param non-empty-list<int> $periodDays
+     * @return array<int, array<string, int|float|null>>
+     */
+    private static function periods(Db $db, array $periodDays): array
+    {
+        $tomorrow = date('Y-m-d', strtotime('+1 day'));
+        $tomorrowTime = $tomorrow . ' 00:00:00';
+        $sinceDays = [];
+        $sinceTimes = [];
+        foreach ($periodDays as $i => $days) {
+            $day = date('Y-m-d', strtotime('-' . ($days - 1) . ' days'));
+            $sinceDays[$i] = $day;
+            $sinceTimes[$i] = $day . ' 00:00:00';
+        }
+        $oldestDay = min($sinceDays);
+        $oldestTime = $oldestDay . ' 00:00:00';
+
+        $statsSelects = [];
+        $statsParams = [];
+        $countSelects = [];
+        foreach ($sinceDays as $i => $day) {
+            $statsSelects[] = "COALESCE(SUM(CASE WHEN day >= ? THEN visits ELSE 0 END), 0) AS visits_{$i}, COALESCE(SUM(CASE WHEN day >= ? THEN views ELSE 0 END), 0) AS views_{$i}";
+            $statsParams[] = $day;
+            $statsParams[] = $day;
+            $countSelects[] = "COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS p_{$i}";
+        }
+        $countCols = implode(', ', $countSelects);
+
+        $stats = $db->one('SELECT ' . implode(', ', $statsSelects) . ' FROM {stats_days} WHERE day >= ? AND day < ?', [...$statsParams, $oldestDay, $tomorrow]) ?? [];
+        $enquiries = $db->one("SELECT {$countCols} FROM {enquiries} WHERE deleted_at IS NULL AND category <> 'spam' AND created_at >= ? AND created_at < ?", [...$sinceTimes, $oldestTime, $tomorrowTime]) ?? [];
+        $signups = $db->one("SELECT {$countCols} FROM {subscribers} WHERE status = 1 AND created_at >= ? AND created_at < ?", [...$sinceTimes, $oldestTime, $tomorrowTime]) ?? [];
+        $bookings = $db->one("SELECT {$countCols} FROM {bookings} WHERE created_at >= ?", [...$sinceTimes, $oldestTime]) ?? [];
+
+        $out = [];
+        foreach ($periodDays as $i => $days) {
+            $visits = (int) ($stats['visits_' . $i] ?? 0);
+            $views = (int) ($stats['views_' . $i] ?? 0);
+            $enq = (int) ($enquiries['p_' . $i] ?? 0);
+            $book = (int) ($bookings['p_' . $i] ?? 0);
+            $sign = (int) ($signups['p_' . $i] ?? 0);
+            $out[$days] = [
+                'visits' => $visits,
+                'views' => $views,
+                'enquiries' => $enq,
+                'bookings' => $book,
+                'signups' => $sign,
+                'conversion' => self::rate($enq + $sign, $visits),
+            ];
+        }
+
+        return $out;
     }
 
     private static function rate(int $leads, int $visits): ?float

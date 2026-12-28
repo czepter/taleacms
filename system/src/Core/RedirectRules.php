@@ -47,12 +47,28 @@ final class RedirectRules
         // a language version's redirects carry its prefix (en/old: /old may be another page's – with slugs per language, or from a
         // Polylang or WPML import), so in a language version the prefixed form comes first; the form without it still answers
         $sources = $language !== '' ? [$language . '/' . $path, $path] : [$path];
-        foreach ($sources as $source) {
-            $plain = (string) preg_replace('#\.html$#', '', $source);
-            $rule = $db->one('SELECT * FROM {redirects} WHERE from_path IN (?, ?, ?) AND active = TRUE AND match_type = \'exact\' ORDER BY from_path = ? DESC LIMIT 1', [$source, $plain, $plain . '.html', $source]);
-            if ($rule !== null) {
-                return $rule + ['target' => $rule['to_path']];
-            }
+        $pathPlain = (string) preg_replace('#\.html$#', '', $path);
+        if ($language !== '') {
+            $prefixed = $language . '/' . $path;
+            $prefixedPlain = (string) preg_replace('#\.html$#', '', $prefixed);
+            $candidates = array_values(array_unique([$prefixed, $prefixedPlain, $prefixedPlain . '.html', $path, $pathPlain, $pathPlain . '.html']));
+            $in = implode(', ', array_fill(0, count($candidates), '?'));
+            $rule = $db->one(
+                "SELECT * FROM {redirects} WHERE from_path IN ({$in}) AND active = TRUE AND match_type = 'exact'"
+                . ' ORDER BY CASE WHEN from_path = ? THEN 0 WHEN from_path IN (?, ?) THEN 1 WHEN from_path = ? THEN 2 ELSE 3 END ASC LIMIT 1',
+                [...$candidates, $prefixed, $prefixedPlain, $prefixedPlain . '.html', $path],
+            );
+        } else {
+            $candidates = array_values(array_unique([$path, $pathPlain, $pathPlain . '.html']));
+            $in = implode(', ', array_fill(0, count($candidates), '?'));
+            $rule = $db->one(
+                "SELECT * FROM {redirects} WHERE from_path IN ({$in}) AND active = TRUE AND match_type = 'exact'"
+                . ' ORDER BY CASE WHEN from_path = ? THEN 0 ELSE 1 END ASC LIMIT 1',
+                [...$candidates, $path],
+            );
+        }
+        if ($rule !== null) {
+            return $rule + ['target' => $rule['to_path']];
         }
         if ($exactOnly) {
             return null;

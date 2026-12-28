@@ -82,14 +82,14 @@ final class CollectionPages
         $this->frame->collectionItem = $item !== null ? [(int) $collection['collection_id'], (string) $collection['slug'], (string) $item['slug']] : null;
         $k = $this->frame->context();
         if (\Talea\Core\Notices::isBoard($collection)) {
-            $k->withoutCache = true; // {{notice_status}} changes with the day, not with an edit (2.11)
+            Cache::limitUntilTomorrow(); // {{notice_status}} changes with the day, not with an edit (2.11)
         }
         $k->item = $item !== null ? \Talea\Builder\Collections::values($collection, $item, $this->app->url(...), $this->app->db()) + \Talea\Core\Documents::values($this->app, $collection, $item) : \Talea\Builder\Collections::sample($collection);
         if (isset($k->item['_registration'])) {
             $k->withoutCache = true; // an event's page says whether it is full or over – that changes without an edit (2.11)
         }
         $k->editor = $draft && $r->get('editor') === '1';
-        $k->source = 'collection:' . $this->app->db()->publicId('collections', (int) $collection['collection_id']);
+        $k->source = 'collection:' . (string) $collection['public_id'];
         $this->frame->pageCollection = (string) $collection['slug'];
         $html = \Talea\Builder\Renderer::html($build, $k);
         [$k->item, $k->editor] = [null, false];
@@ -142,12 +142,19 @@ final class CollectionPages
         if ($collection === null || $fields === null || $slugs === []) {
             return $this->kernel->notFound();
         }
+        $in = implode(',', array_fill(0, count($slugs), '?'));
+        $bySlug = [];
+        foreach ($db->all(
+            'SELECT * FROM {collection_items} WHERE collection_id = ? AND slug IN (' . $in . ') AND language = ? AND visible = TRUE AND deleted_at IS NULL AND ' . \Talea\Core\Members::notGated('item', 'item_id'),
+            [$collection['collection_id'], ...$slugs, Language::siteColumn()],
+        ) as $row) {
+            $row['data'] = json_decode((string) $row['data'], true) ?: [];
+            $bySlug[strtolower((string) $row['slug'])] = $row;
+        }
         $items = [];
         foreach ($slugs as $slug) {
-            $item = $db->one('SELECT * FROM {collection_items} WHERE collection_id = ? AND slug = ? AND language = ? AND visible = TRUE AND deleted_at IS NULL AND ' . \Talea\Core\Members::notGated('item', 'item_id'), [$collection['collection_id'], $slug, Language::siteColumn()]);
-            if ($item !== null) {
-                $item['data'] = json_decode((string) $item['data'], true) ?: [];
-                $items[] = $item;
+            if (isset($bySlug[$slug])) {
+                $items[] = $bySlug[$slug];
             }
         }
         if ($items === []) {

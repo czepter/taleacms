@@ -105,7 +105,7 @@ final class AuthenticationTest extends TestCase
             array_map(fn (string $file): bool => str_contains((string) file_get_contents(TALEA_SYSTEM . '/src/' . $file . '.php'), 'Antispam::visitorKey(') && !str_contains((string) file_get_contents(TALEA_SYSTEM . '/src/' . $file . '.php'), "hash('sha256', 'talea|' . \$this->app->request->ip())"),
                 ['Admin/Kernel', 'Admin/PasswordReset', 'Mcp/Server', 'Core/PageLock'])], '3.3.3 (N54): the sign-in, reset, MCP and page-password limits count the visitor behind Cloudflare, an IPv6 address by its /64');
         $this->assertSame([true, true], [
-            (bool) preg_match('/if \(\$token === null\) \{\s+if \(!\$limited\) \{\s+\$db->insert/', (string) file_get_contents(TALEA_SYSTEM . '/src/Mcp/Server.php')),
+            (bool) preg_match('/if \(\$token === null\) \{[^{}]*\$limited = \(int\) \$db->value\([^\n]+;\s+if \(!\$limited\) \{\s+\$db->insert\(/s', (string) file_get_contents(TALEA_SYSTEM . '/src/Mcp/Server.php')),
             str_contains((string) file_get_contents(TALEA_SYSTEM . '/src/Mcp/Server.php'), 'it never refuses a request')], '3.3.3 (N62): the MCP wrong-token count only caps the rows it writes – it never refuses a request');
         $pageLockSource = (string) file_get_contents(TALEA_SYSTEM . '/src/Core/PageLock.php');
         $reserve = strpos($pageLockSource, "\$tries = Antispam::tally(\$pageKey, 'page-lock-all', self::WINDOW);");
@@ -118,7 +118,7 @@ final class AuthenticationTest extends TestCase
             str_contains((string) file_get_contents(TALEA_SYSTEM . '/src/Admin/PasswordReset.php'), 'Mail::later('), str_contains((string) file_get_contents(TALEA_ROOT . '/admin.php'), 'Talea\Core\Mail::afterResponse($app);'),
             str_contains($mailSource, 'WHERE mail_id = ? AND attempts = ? AND sent_at IS NULL')], '3.3.3 (N59): the reset link is queued and sent after the response; the queue claims a message before sending it');
         $accountSource = (string) file_get_contents(TALEA_SYSTEM . '/src/Admin/Account.php');
-        $this->assertSame([9, true, true, []], [
+        $this->assertSame([10, true, true, []], [
             substr_count($accountSource, '->confirmOwn('), str_contains($accountSource, 'noticeOfNewEmail($user, $email)'),
             str_contains((string) file_get_contents(TALEA_ROOT . '/image/passkeys.js'), "current_password: password ? password.value : ''"),
             array_values(array_filter(['Enter your current password to change the e-mail address. Nothing was saved.', 'Enter your current password to add a passkey.', 'The e-mail address of your account was changed'],

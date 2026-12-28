@@ -72,10 +72,22 @@ final class BuildTest extends TestCase
             \Talea\Builder\Renderer::meetsConditions(['url_parameter' => ['name' => 'missing']], $conditionContext),
             \Talea\Builder\Renderer::meetsConditions(['url_parameter' => ['name' => 'utm_campaign'], 'languages' => ['de'], 'from' => '2000-01-01'], $conditionContext), // all must hold
         ], '2.7: meetsConditions – URL parameter present, with and without an exact value');
-        $this->assertSame([false, true, true, true], [
-            \Talea\Builder\Build::conditionsBypassCache(['languages' => ['de']]), \Talea\Builder\Build::conditionsBypassCache(['url_parameter' => ['name' => 'utm_campaign']]),
-            \Talea\Builder\Build::conditionsBypassCache(['languages' => [''], 'from' => '2026-01-01']), \Talea\Builder\Build::conditionsBypassCache(['signed_in' => 'no']),
-        ], '2.7: only a language condition keeps the page in the cache (language versions have their own addresses)');
+        $this->assertSame([false, false, false, true, true, true], [
+            \Talea\Builder\Build::conditionsBypassCache(['languages' => ['de']]),
+            \Talea\Builder\Build::conditionsBypassCache(['languages' => [''], 'from' => '2026-01-01']),
+            \Talea\Builder\Build::conditionsBypassCache(['to' => '2026-12-31']),
+            \Talea\Builder\Build::conditionsBypassCache(['url_parameter' => ['name' => 'utm_campaign']]),
+            \Talea\Builder\Build::conditionsBypassCache(['signed_in' => 'no']),
+            \Talea\Builder\Build::conditionsBypassCache(['from' => '2026-01-01', 'signed_in' => 'no']),
+        ], '2.7: only per-request conditions (signed_in, url_parameter) bypass the page cache');
+        $this->assertSame([true, true, true, false, false, false], [
+            \Talea\Builder\Build::conditionsDayBound(['from' => '2026-01-01']),
+            \Talea\Builder\Build::conditionsDayBound(['to' => '2026-12-31']),
+            \Talea\Builder\Build::conditionsDayBound(['languages' => [''], 'from' => '2026-01-01']),
+            \Talea\Builder\Build::conditionsDayBound(['languages' => ['de']]),
+            \Talea\Builder\Build::conditionsDayBound(['signed_in' => 'no']),
+            \Talea\Builder\Build::conditionsDayBound(['url_parameter' => ['name' => 'utm_campaign']]),
+        ], '2.7: date-only conditions (from, to) bound the page cache to midnight');
     }
 
     public function testFromText(): void

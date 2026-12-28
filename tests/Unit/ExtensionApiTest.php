@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Talea\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
 final class ExtensionApiTest extends TestCase
@@ -95,5 +96,74 @@ final class ExtensionApiTest extends TestCase
             'add-on routes are asked after the last core route and right before pages and collections');
         $this->assertSame([], array_diff(['news', 'search', 'mcp', 'api', 'admin', 'install', 'media', 'image', 'layout', 'system', 'storage', 'tools', 'docs', 'dist', 'rss', 'sitemap', 'robots', 'llms', 'feed', 'status', 'health', 'tasks', 'consent', 'form', 'form-step', 'popup', 'vitals', 'conversion', 'subscribe', 'download', 'screen', 'og', 'member', 'fleet', 'experiment', 'oauth', 's'],
             \Talea\Front\Kernel::reservedSlugs()), 'the reserved slugs come from the route table and keep the addresses outside it');
+    }
+
+    #[RunInSeparateProcess]
+    public function testBootSkipsDiscoveryWhenNoAddonsAreEnabled(): void
+    {
+        $app = new \Talea\Core\App(['db' => []], new \Talea\Core\Request([], [], []));
+        (new \ReflectionProperty(\Talea\Core\App::class, 'settings'))->setValue($app, \Talea\Tests\Support\FakeSettings::site(['addons_enabled' => '']));
+
+        // Preload classes so only filesystem touches inside Registry::boot() are observed
+        class_exists(\Talea\Extension\Registry::class);
+        class_exists(\Talea\Core\Demo::class);
+
+        $touched = 0;
+        $wrapper = new class {
+            public static int $hits = 0;
+            /** @var resource */
+            public $context;
+            /** @var resource|null */
+            private $handle = null;
+
+            private static function real(callable $fn): mixed
+            {
+                stream_wrapper_restore('file');
+                try {
+                    return $fn();
+                } finally {
+                    stream_wrapper_unregister('file');
+                    stream_wrapper_register('file', self::class);
+                }
+            }
+
+            public function stream_open(string $path, string $mode): bool
+            {
+                if (str_contains($path, '/extensions/')) {
+                    self::$hits++;
+                }
+                $h = self::real(static fn () => @fopen($path, $mode));
+                $this->handle = $h ?: null;
+
+                return $h !== false;
+            }
+
+            public function stream_read(int $length): string|false { return fread($this->handle, $length); }
+            public function stream_eof(): bool { return feof($this->handle); }
+            public function stream_stat(): array|false { return fstat($this->handle); }
+            public function stream_set_option(): bool { return false; }
+            public function stream_close(): void { fclose($this->handle); }
+            public function url_stat(string $path): array|false
+            {
+                if (str_contains($path, '/extensions/')) {
+                    self::$hits++;
+                }
+
+                return self::real(static fn () => @stat($path));
+            }
+        };
+
+        stream_wrapper_unregister('file');
+        stream_wrapper_register('file', $wrapper::class);
+        try {
+            $first = \Talea\Extension\Registry::boot($app);
+            $second = \Talea\Extension\Registry::boot($app);
+            $touched = $wrapper::$hits;
+        } finally {
+            stream_wrapper_restore('file');
+        }
+
+        $this->assertSame(0, $touched, 'no extension manifests are opened or stat-checked when zero add-ons are enabled');
+        $this->assertSame($first, $second);
     }
 }
