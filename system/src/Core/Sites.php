@@ -189,7 +189,9 @@ final class Sites
     /** May this person work on the site $db is the connection of? A signed-in person who may not is treated as signed out (Auth::user, Mcp\Server). @param array<string, mixed>|null $user */
     public static function allowsHere(Db $db, ?array $user): bool
     {
-        return self::limitedTo($db, $user) === null || self::allows($db, $user, self::currentId($db));
+        $limit = self::limitedTo($db, $user);
+
+        return $limit === null || in_array(self::currentId($db), $limit, true);
     }
 
     /**
