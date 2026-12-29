@@ -240,21 +240,23 @@ final class Privacy
      * Asks the site's own pages what cookies they set: the home page and a few published pages over the site's own address –
      * never any other. Needs curl; a server that cannot reach itself records that and the table still has the other two sources.
      *
+     * @param \Closure|null $fetch fn(string $url): ?list<string> – null = no answer; a test passes its own
      * @return array{time: int, pages: int, cookies: list<string>, error: string}
      */
-    public static function scan(App $app): array
+    public static function scan(App $app, ?\Closure $fetch = null): array
     {
         $s = $app->settings();
         $result = ['time' => time(), 'pages' => 0, 'cookies' => [], 'error' => ''];
-        if (!function_exists('curl_init')) {
-            $result['error'] = t('curl is not available');
+        if ($fetch === null && !function_exists('curl_init')) {
+            $result['error'] = 'curl is not available';
         } else {
+            $fetch ??= self::setCookies(...);
             $base = $app->request->origin() . $app->url('');
             $paths = array_merge([''], array_map('strval', array_column($app->db()->all("SELECT slug FROM {pages} WHERE visible = TRUE AND deleted_at IS NULL AND language = '' AND parent_id IS NULL ORDER BY sort_order LIMIT ?", [self::SCAN_PAGES - 1]), 'slug')));
             foreach ($paths as $path) {
-                $names = self::setCookies($base . $path);
+                $names = $fetch($base . $path);
                 if ($names === null) {
-                    $result['error'] = t('the site did not answer at %s', $base . $path);
+                    $result['error'] = 'the site did not answer at ' . $base . $path;
                     break; // the server cannot reach itself (a firewall, a single-worker server) – the other pages would wait for nothing
                 }
                 $result['pages']++;

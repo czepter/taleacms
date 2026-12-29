@@ -789,7 +789,7 @@ class Settings extends Module
         }
         $scan = \Talea\Core\Privacy::scan($this->app);
 
-        return $this->back($scan['error'] !== '' ? t('The scan could not reach the site from the server (%s). The table shows what Talea and the known embeds set.', $scan['error'])
+        return $this->back($scan['error'] !== '' ? t('The scan could not reach the site from the server (%s). The table shows what Talea and the known embeds set.', \Talea\Core\Privacy::scanErrorText($scan['error']))
             : t('Scanned %d pages: %d cookies set by the server.', $scan['pages'], count($scan['cookies'])), '', ['tab' => 'cookies'], $scan['error'] !== '' ? 'error' : 'ok');
     }
 

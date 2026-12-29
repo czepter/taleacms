@@ -52,7 +52,7 @@ final class Exposure
             foreach ($paths as $path => $kind) {
                 $answer = $fetch($base . '/' . $path);
                 if ($answer === null) {
-                    $error = t('the site did not answer at %s', $base . '/' . $path);
+                    $error = 'the site did not answer at ' . $base . '/' . $path;
                     break; // the server cannot reach itself: nothing else would be answered either
                 }
                 if (self::leaks($kind, $answer, $token)) {

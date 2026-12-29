@@ -49,30 +49,95 @@ final class ExposurePrivacyAndRegisterTest extends TestCase
         );
     }
 
-    public function testExposureRunUsesTranslatedError(): void
+    public function testExposureRunStoresNeutralAndTranslatesOnDisplayInBothDirections(): void
     {
+        $makeApp = static function (): App {
+            $db = new \Talea\Core\Db('sqlite::memory:', '', '', 'tl_');
+            $db->run('CREATE TABLE tl_settings (name TEXT PRIMARY KEY, value TEXT)');
+            $db->insert('settings', ['name' => 'site_url', 'value' => 'https://example.test']);
+
+            return new App(
+                ['db' => ['driver' => 'sqlite', 'name' => ':memory:', 'prefix' => 'tl_']],
+                new Request([], [], [
+                    'REQUEST_METHOD' => 'GET',
+                    'REQUEST_URI' => '/',
+                    'HTTP_HOST' => 'example.test',
+                    'SCRIPT_NAME' => '/index.php',
+                ]),
+                null,
+                $db,
+            );
+        };
+
+        // Run under German -> stored value stays English/neutral -> displays in English and German
         Language::setAdminRegister('formal');
         Language::set('de', 'admin-');
+        $deRun = Exposure::run($makeApp(), static fn (string $url): ?array => null);
+        $this->assertSame('unreachable', $deRun['state']);
+        $this->assertStringStartsWith('the site did not answer at https://example.test/', $deRun['error'], 'Exposure::run must store language-neutral English error');
 
-        $db = new \Talea\Core\Db('sqlite::memory:', '', '', 'tl_');
-        $db->run('CREATE TABLE tl_settings (name TEXT PRIMARY KEY, value TEXT)');
-        $db->insert('settings', ['name' => 'site_url', 'value' => 'https://example.test']);
-        $app = new App(
-            ['db' => ['driver' => 'sqlite', 'name' => ':memory:', 'prefix' => 'tl_']],
-            new Request([], [], [
-                'REQUEST_METHOD' => 'GET',
-                'REQUEST_URI' => '/',
-                'HTTP_HOST' => 'example.test',
-                'SCRIPT_NAME' => '/index.php',
-            ]),
-            null,
-            $db,
-        );
+        Language::set('en', 'admin-');
+        $this->assertStringStartsWith('the site did not answer at https://example.test/', Exposure::errorText($deRun['error']));
+        Language::set('de', 'admin-');
+        $this->assertStringStartsWith('die Website hat unter https://example.test/', Exposure::errorText($deRun['error']));
 
-        $result = Exposure::run($app, static fn (string $url): ?array => null);
-        $this->assertSame('unreachable', $result['state']);
-        $this->assertStringContainsString('die Website hat unter', $result['error']);
-        $this->assertStringNotContainsString('the site did not answer at', $result['error']);
+        // Run under English -> displays in German and English
+        Language::set('en', 'admin-');
+        $enRun = Exposure::run($makeApp(), static fn (string $url): ?array => null);
+        $this->assertStringStartsWith('the site did not answer at https://example.test/', $enRun['error']);
+        Language::set('de', 'admin-');
+        $this->assertStringStartsWith('die Website hat unter https://example.test/', Exposure::errorText($enRun['error']));
+        Language::set('en', 'admin-');
+        $this->assertStringStartsWith('the site did not answer at https://example.test/', Exposure::errorText($enRun['error']));
+    }
+
+    public function testPrivacyScanStoresNeutralAndTranslatesOnDisplayAndSettingsFlash(): void
+    {
+        $makeApp = static function (): App {
+            $db = new \Talea\Core\Db('sqlite::memory:', '', '', 'tl_');
+            $db->run('CREATE TABLE tl_settings (name TEXT PRIMARY KEY, value TEXT)');
+            $db->run('CREATE TABLE tl_pages (page_id INTEGER PRIMARY KEY, slug TEXT, visible INTEGER, deleted_at TEXT, language TEXT, parent_id INTEGER, sort_order INTEGER)');
+            $db->insert('settings', ['name' => 'site_url', 'value' => 'https://example.test']);
+
+            return new App(
+                ['db' => ['driver' => 'sqlite', 'name' => ':memory:', 'prefix' => 'tl_']],
+                new Request([], [], [
+                    'REQUEST_METHOD' => 'GET',
+                    'REQUEST_URI' => '/',
+                    'HTTP_HOST' => 'example.test',
+                    'SCRIPT_NAME' => '/index.php',
+                ]),
+                null,
+                $db,
+            );
+        };
+
+        // Run under German -> stored value stays English/neutral -> displays in English and German
+        Language::setAdminRegister('formal');
+        Language::set('de', 'admin-');
+        $deScan = Privacy::scan($makeApp(), static fn (string $url): ?array => null);
+        $this->assertSame('the site did not answer at http://example.test/', $deScan['error'], 'Privacy::scan must store language-neutral English error');
+
+        Language::set('en', 'admin-');
+        $this->assertSame('the site did not answer at http://example.test/', Privacy::scanErrorText($deScan['error']));
+        $this->assertSame('curl is not available', Privacy::scanErrorText('curl is not available'));
+
+        Language::set('de', 'admin-');
+        $this->assertSame('die Website hat unter http://example.test/ nicht geantwortet', Privacy::scanErrorText($deScan['error']));
+        $this->assertSame('curl ist nicht verfügbar', Privacy::scanErrorText('curl is not available'));
+
+        // Run under English -> displays in German and English
+        Language::set('en', 'admin-');
+        $enScan = Privacy::scan($makeApp(), static fn (string $url): ?array => null);
+        $this->assertSame('the site did not answer at http://example.test/', $enScan['error']);
+        Language::set('de', 'admin-');
+        $this->assertSame('die Website hat unter http://example.test/ nicht geantwortet', Privacy::scanErrorText($enScan['error']));
+        Language::set('en', 'admin-');
+        $this->assertSame('the site did not answer at http://example.test/', Privacy::scanErrorText($enScan['error']));
+
+        // Settings::actionCookieScan() translates $scan['error'] via Privacy::scanErrorText() before flashing
+        $settingsSrc = (string) file_get_contents(TALEA_SYSTEM . '/src/Admin/Modules/Settings.php');
+        $this->assertStringContainsString('Privacy::scanErrorText($scan[\'error\'])', $settingsSrc);
     }
 
     public function testLoggedOutAdminRegisterFollowsSiteRegister(): void
