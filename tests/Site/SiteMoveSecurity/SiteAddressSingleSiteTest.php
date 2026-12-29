@@ -130,6 +130,85 @@ final class SiteAddressSingleSiteTest extends SiteTestCase
         $site->exec("UPDATE tl_users SET totp_backup_codes = '' WHERE username = 'admin'");
     }
 
+    public function testSingleSitePrimaryHostChangeWithPasskeyAndExpiredProofUsingPassword(): void
+    {
+        $site = $this->site();
+        $originalUrl = $site->settingValue('site_url');
+        $port = $site->port;
+
+        // Sign in with remember-me and drop session cookie -> restored session WITHOUT fresh proof; then register passkey for 127.0.0.1
+        $site->exec('DELETE FROM tl_user_passkeys');
+        $stale = $site->client('single-stale-pw');
+        $loginPage = $stale->get('/admin.php');
+        $loginRes = $stale->post('/admin.php', [
+            '_csrf' => $loginPage->csrf(),
+            'username' => 'admin',
+            'password' => $site->password,
+            'remember' => '1',
+        ]);
+        $this->assertSame(302, $loginRes->status);
+        $stale->dropCookie('talea');
+        $this->registerKey('admin', '22800000-1111-4222-8333-444444444444', '127.0.0.1');
+
+        try {
+            // 1. First submit with valid password (no passkey confirmation yet): refused with passkey warning,
+            //    retains primary_host as unsaved for reauth so the next submit opens the password dialog again.
+            $addr = $stale->get('/admin.php?module=settings&tab=address');
+            $this->assertSame(200, $addr->status);
+            $r1 = $stale->post('/admin.php?module=settings&action=primary_host', [
+                '_csrf' => $addr->csrf(),
+                'primary_host' => 'pw-single.test',
+                'current_password' => $site->password,
+                'reauth_dialog' => 'primary-host-single',
+            ]);
+            $this->assertSame(302, $r1->status);
+            $this->assertSame($originalUrl, $site->settingValue('site_url'));
+
+            $afterWarn = $stale->get('/admin.php?module=settings&tab=address');
+            $this->assertStringContainsString('name="primary_host_confirm"', $afterWarn->body);
+            $this->assertStringContainsString('value="pw-single.test"', $afterWarn->body);
+            $this->assertStringContainsString('data-reauth-unsaved="primary_host"', $afterWarn->body, 'passkey warning keeps primary_host unsaved for reauth');
+
+            // 2. Submitting with checkbox ticked but wrong password keeps checkbox visible and checked (no loop dropping it)
+            $rWrong = $stale->post('/admin.php?module=settings&action=primary_host', [
+                '_csrf' => $afterWarn->csrf(),
+                'primary_host' => 'pw-single.test',
+                'primary_host_confirm_shown' => '1',
+                'primary_host_confirm' => '1',
+                'current_password' => 'wrong-password',
+                'reauth_dialog' => 'primary-host-single',
+            ]);
+            $this->assertSame(302, $rWrong->status);
+            $this->assertSame($originalUrl, $site->settingValue('site_url'));
+
+            $afterWrong = $stale->get('/admin.php?module=settings&tab=address');
+            $this->assertStringContainsString('name="primary_host_confirm" value="1" checked', $afterWrong->body, 'wrong password keeps primary_host_confirm checked');
+            $this->assertStringContainsString('data-reauth-unsaved="primary_host"', $afterWrong->body);
+
+            // 3. Confirming with checkbox ticked and valid password succeeds and updates primary host + site_url
+            $r2 = $stale->post('/admin.php?module=settings&action=primary_host', [
+                '_csrf' => $afterWrong->csrf(),
+                'primary_host' => 'pw-single.test',
+                'primary_host_confirm_shown' => '1',
+                'primary_host_confirm' => '1',
+                'current_password' => $site->password,
+                'reauth_dialog' => 'primary-host-single',
+            ]);
+            $this->assertSame(302, $r2->status);
+            $this->assertSame('http://pw-single.test:' . $port, $site->settingValue('site_url'));
+            $this->assertSame('pw-single.test', (string) $site->value('SELECT host FROM tl_site_domains WHERE site_id = 1 AND is_primary = TRUE'));
+        } finally {
+            // Restore original host and clean up passkeys
+            $restorePage = $site->admin()->get('/admin.php?module=settings&tab=address');
+            $site->admin()->post('/admin.php?module=settings&action=primary_host', [
+                '_csrf' => $restorePage->csrf(),
+                'primary_host' => '127.0.0.1',
+                'primary_host_confirm' => '1',
+            ]);
+            $site->exec('DELETE FROM tl_user_passkeys');
+        }
+    }
+
     public function testDivergedSingleSiteValuesAreNotSilentlyOverwritten(): void
     {
         $site = $this->site();

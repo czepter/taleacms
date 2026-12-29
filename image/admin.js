@@ -64,7 +64,7 @@
 	document.addEventListener('submit', function (e) {
 		var form = e.target, button = e.submitter;
 		var text = (button && button.getAttribute('data-confirm')) || form.getAttribute('data-confirm');
-		if (!text || form.confirmed) { return; }
+		if (!text || form.confirmed || (button && button.closest && button.closest('dialog.reauth')) || (!button && form.querySelector('dialog.reauth[open]'))) { return; }
 		e.preventDefault();
 		if (!confirmDialog) {
 			confirmDialog = document.createElement('dialog');
