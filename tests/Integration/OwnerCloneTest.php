@@ -96,7 +96,7 @@ final class OwnerCloneTest extends DatabaseTestCase
         Sites::provision($alpha, $this->row($alpha, 'tl3_'));
 
         $copy = $alpha->forSite('tl3_');
-        $this->assertSame('alpha-mail-pass', $copy->value("SELECT value FROM {settings} WHERE name = 'smtp_password'"));
+        $this->assertNull($copy->value("SELECT value FROM {settings} WHERE name = 'smtp_password'"), 'mail credentials are not copied by default');
         $this->assertSame('alpha-ai-key', $copy->value("SELECT value FROM {settings} WHERE name = 'ai_key'"));
     }
 

@@ -8,6 +8,7 @@
  * @var string $host  the host name of this request
  * @var bool $dnsOnly  a host name of this owner is verified by the DNS record alone
  * @var array{parents: list<array<string, mixed>>, parent: ?array<string, mixed>, children: list<array<string, mixed>>, hasDraft: bool} $family  look family (Core\LookFamily)
+ * @var array<string, mixed>|null $mailSource  site whose SMTP settings were copied, null = set up separately
  */
 $id = (string) $site['public_id'];
 $hidden = '<input type="hidden" name="id" value="' . e($id) . '">';
@@ -61,6 +62,10 @@ $hidden = '<input type="hidden" name="id" value="' . e($id) . '">';
 </fieldset>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Save')) ?>"></p>
 </form>
+
+<?php if ($mailSource !== null): ?>
+<p class="small-text"><?= e(t('E-mail sending: SMTP settings copied from %s.', $mailSource['name'] !== '' ? $mailSource['name'] : $mailSource['slug'])) ?></p>
+<?php endif ?>
 
 <?php $people = $site['import_people'] !== null ? json_decode((string) $site['import_people'], true) : null; if (is_array($people) && $people !== []): ?>
 <h2><?= e(t('People in the archive')) ?></h2>

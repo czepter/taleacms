@@ -250,8 +250,14 @@ class Settings extends Module
             'cookieTable' => $tab === 'cookies' ? \Talea\Core\Privacy::cookieTable($this->app) : [],
             'cookieScan' => $tab === 'cookies' ? \Talea\Core\Privacy::lastScan($settings) : [],
             // #161: the archived monthly reports, the month the archive starts with and the month the job stores next
-            'reports' => $tab === 'reports' ? ['months' => \Talea\Core\ReportArchive::months($this->db), 'first' => \Talea\Core\ReportArchive::firstMonth($this->db),
-                'previous' => \Talea\Core\MonthlyReport::previousMonth(new \DateTimeImmutable())->format('Y-m')] : [],
+            'reports' => $tab === 'reports' ? [
+                'months' => \Talea\Core\ReportArchive::months($this->db),
+                'first' => \Talea\Core\ReportArchive::firstMonth($this->db),
+                'previous' => $prevReportMonth = \Talea\Core\MonthlyReport::previousMonth(new \DateTimeImmutable())->format('Y-m'),
+                'firstAvailable' => \Talea\Core\ReportArchive::firstAvailableMonth($this->db),
+                'hasPrevious' => \Talea\Core\ReportArchive::existedInMonth($this->db, $prevReportMonth),
+            ] : [],
+            'mailCopiedFrom' => $tab === 'mail' ? \Talea\Core\Sites::mailSourceName($this->db) : null,
             'kinds' => $tab === 'enquiries' ? \Talea\Core\Triage::kinds($settings) : [],
             'instructionsChange' => $tab === 'ai' ? \Talea\Core\ClaudeInstructions::pending($this->app) : null, // the change Home points to, before and after (#149)
             'assistant' => Extensions::isEnabled($settings, 'assistant'),
@@ -388,6 +394,9 @@ class Settings extends Module
         foreach ($pending as $key => $value) {
             $settings->set($key, (string) $value);
         }
+        if ($tab === 'mail' && array_intersect($changed, \Talea\Core\Settings::MAIL_TRANSPORT, array_keys($pending)) !== []) {
+            \Talea\Core\Sites::clearMailSource($this->db);
+        }
 
         return ['errors' => $errors, 'given' => $given, 'refused' => $refused, 'zoneBefore' => $zoneBefore, 'instructionsBefore' => $instructionsBefore];
     }
@@ -407,7 +416,9 @@ class Settings extends Module
         // a mail service chosen without JavaScript (or switched from another one) gets its server, port and encryption;
         // a server that already is the service's stays as it is – the user name and the password are never touched
         if ($tab === 'mail' && array_key_exists('smtp_provider', $_POST) && array_intersect(['smtp_host', 'smtp_provider'], $errors) === [] && !\Talea\Core\Demo::active()) {
-            \Talea\Core\MailServices::settle($settings, $this->request->post('smtp_ses_region'));
+            if (\Talea\Core\MailServices::settle($settings, $this->request->post('smtp_ses_region'))) {
+                \Talea\Core\Sites::clearMailSource($this->db);
+            }
         }
         if ($tab === 'seo') {
             \Talea\Core\IndexNow::ensureKey($settings);
@@ -660,7 +671,15 @@ class Settings extends Module
     /** The previous month's report as the e-mail shows it, in a new tab (2.9, Core\MonthlyReport) – the owner sees what the recipients get. */
     protected function actionReportPreview(): Response
     {
-        $mail = \Talea\Core\MonthlyReport::compose($this->app, \Talea\Core\MonthlyReport::previousMonth(new \DateTimeImmutable()));
+        $previous = \Talea\Core\MonthlyReport::previousMonth(new \DateTimeImmutable());
+        if (!\Talea\Core\ReportArchive::existedInMonth($this->db, $previous->format('Y-m'))) {
+            $first = \Talea\Core\ReportArchive::firstAvailableMonth($this->db);
+
+            return $this->back($first !== null
+                ? t('The first report will appear in early %s.', \Talea\Core\ReportPage::monthName($first))
+                : 'No report is available for last month yet.', '', ['tab' => 'reports'], 'error');
+        }
+        $mail = \Talea\Core\MonthlyReport::compose($this->app, $previous);
 
         // the e-mail's own inline styles, nothing else may run – like the newsletter preview
         return new Response($mail['html'], 200, ['Content-Type' => 'text/html; charset=utf-8',
@@ -681,6 +700,13 @@ class Settings extends Module
             return $this->back('This month is not in the archive.', '', ['tab' => 'reports'], 'error');
         }
         $start = $month !== '' ? new \DateTimeImmutable($month . '-01') : \Talea\Core\MonthlyReport::previousMonth(new \DateTimeImmutable());
+        if ($month === '' && !\Talea\Core\ReportArchive::existedInMonth($this->db, $start->format('Y-m'))) {
+            $first = \Talea\Core\ReportArchive::firstAvailableMonth($this->db);
+
+            return $this->back($first !== null
+                ? t('No report can be sent yet – the first report will appear in early %s.', \Talea\Core\ReportPage::monthName($first))
+                : 'No report is available for last month yet.', '', ['tab' => 'reports'], 'error');
+        }
         $sent = \Talea\Core\MonthlyReport::sendAndRecord($this->app, $start);
 
         return $sent === 0

@@ -62,6 +62,9 @@ final class Mail
     /** @var resource|null open SMTP connection */
     private static $connection = null;
 
+    /** Identity of the SMTP endpoint/credentials currently held in self::$connection, so another site never reuses it. */
+    private static string $connectionKey = '';
+
     /** How long until a failed send is retried (minutes); after the last attempt the message stays in the queue as failed. */
     private const array RETRY_DELAYS = [5, 30, 120, 720];
 
@@ -464,8 +467,11 @@ final class Mail
      */
     private static function smtp(Settings $siteSettings, string $from, array $recipients, array $headers, string $body): void
     {
-        if (!is_resource(self::$connection)) {
+        $key = self::connectionKey($siteSettings);
+        if (!is_resource(self::$connection) || self::$connectionKey !== $key) {
+            self::close();
             self::connect($siteSettings);
+            self::$connectionKey = $key;
         } else {
             self::statement('RSET', [250]);
         }
@@ -613,6 +619,12 @@ final class Mail
         return $response;
     }
 
+    private static function connectionKey(Settings $siteSettings): string
+    {
+        return strtolower($siteSettings->get('smtp_host')) . '|' . self::port($siteSettings) . '|' . $siteSettings->get('smtp_encryption')
+            . '|' . $siteSettings->get('smtp_user') . '|' . hash('sha256', $siteSettings->get('smtp_password'));
+    }
+
     public static function close(): void
     {
         if (is_resource(self::$connection)) {
@@ -620,5 +632,6 @@ final class Mail
             @fclose(self::$connection);
         }
         self::$connection = null;
+        self::$connectionKey = '';
     }
 }
