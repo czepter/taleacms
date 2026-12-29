@@ -342,7 +342,26 @@ final class DashboardFiguresQueryTest extends DatabaseTestCase
         $this->assertContains('news_awaiting', $kinds, 'author draft is shown as news_awaiting');
         $this->assertNotContains('news_drafts', $kinds, 'author draft must not be duplicated as news_drafts');
 
-        // Adding an admin's own draft shows news_drafts for that draft only (without double-counting the author's draft)
+        // A draft with author_id NULL (e.g. from site transfer or import) must remain visible in news_drafts
+        $db->insert('news', [
+            'slug' => 'imported-draft-217',
+            'title' => 'Imported draft',
+            'intro' => '<p>Intro</p>',
+            'text' => '<p>Body</p>',
+            'category_id' => $catId,
+            'author_id' => null,
+            'published_at' => $now,
+            'edited_at' => $now,
+            'visible' => false,
+        ]);
+        $viewWithNullAuthor = Dashboard::load($app, $modules);
+        $byKindNull = array_column($viewWithNullAuthor['activity'], null, 'kind');
+        $this->assertArrayHasKey('news_awaiting', $byKindNull);
+        $this->assertArrayHasKey('news_drafts', $byKindNull, 'draft with NULL author_id must not be dropped when an author draft is awaiting publication');
+        $this->assertStringContainsString('1', $byKindNull['news_drafts']['short_meta'], 'NULL-author draft is counted');
+        $this->assertSame('Imported draft', $byKindNull['news_drafts']['description']);
+
+        // Adding an admin's own draft counts both non-author drafts (NULL-author + admin) without counting the author's draft
         $db->insert('news', [
             'slug' => 'admin-draft-217',
             'title' => 'Admin draft',
@@ -358,7 +377,10 @@ final class DashboardFiguresQueryTest extends DatabaseTestCase
         $byKind = array_column($viewBoth['activity'], null, 'kind');
         $this->assertArrayHasKey('news_awaiting', $byKind);
         $this->assertArrayHasKey('news_drafts', $byKind);
-        $this->assertSame('Admin draft', $byKind['news_drafts']['description'], 'news_drafts lists only non-author drafts');
+        $this->assertStringContainsString('2', $byKind['news_drafts']['short_meta'], 'both NULL-author and admin drafts are counted');
+        $this->assertStringContainsString('Admin draft', $byKind['news_drafts']['description']);
+        $this->assertStringContainsString('Imported draft', $byKind['news_drafts']['description']);
+        $this->assertStringNotContainsString('Author draft', $byKind['news_drafts']['description']);
     }
 
     public function testDashboardLoadLogsSectionFailureToErrorLog(): void

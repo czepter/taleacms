@@ -479,7 +479,7 @@ final class Dashboard
                 $whereOther = 'FROM {news} c WHERE c.visible = FALSE AND c.deleted_at IS NULL'
                     . $auth->articleScope('c.')
                     . ' AND COALESCE(c.edited_at, c.published_at) >= NOW() - INTERVAL ' . PendingReview::ITEM_DAYS . ' DAY'
-                    . ' AND c.author_id NOT IN (SELECT user_id FROM {users} WHERE admin = 0)';
+                    . ' AND (c.author_id IS NULL OR c.author_id NOT IN (SELECT user_id FROM {users} WHERE admin = 0))';
                 $otherRows = $db->all('SELECT c.title ' . $whereOther . ' ORDER BY COALESCE(c.edited_at, c.published_at) DESC LIMIT ' . (PendingReview::EXAMPLES + 1));
                 if ($otherRows === []) {
                     continue;
