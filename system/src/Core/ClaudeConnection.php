@@ -262,6 +262,99 @@ final class ClaudeConnection
         return $until === null ? null : (string) $until;
     }
 
+    /* ---------- access level ranking & escalation (TALEA-214) ---------- */
+
+    /** Access level strength: read (0) < drafts (1) < full (2). */
+    public const array ACCESS_RANK = ['read' => 0, 'drafts' => 1, 'full' => 2];
+
+    /** Numeric rank of a connection access level; unknown values fail closed to read (0). */
+    public static function accessRank(string $access): int
+    {
+        return self::ACCESS_RANK[$access] ?? 0;
+    }
+
+    /**
+     * Weakest access level across all active rows of a connection (fail closed to 'read' on empty input).
+     *
+     * @param list<string> $accessValues
+     */
+    public static function weakestAccess(array $accessValues): string
+    {
+        if ($accessValues === []) {
+            return 'read';
+        }
+        $weakest = 'full';
+        $minRank = self::ACCESS_RANK['full'];
+        foreach ($accessValues as $value) {
+            $rank = self::accessRank($value);
+            if ($rank < $minRank) {
+                $minRank = $rank;
+                $weakest = isset(self::ACCESS_RANK[$value]) ? $value : 'read';
+            }
+        }
+
+        return $weakest;
+    }
+
+    /**
+     * Whether setting $newAccess on a connection whose active rows hold $currentAccessValues raises access for at least
+     * one row (fail closed: empty input returns true).
+     *
+     * @param list<string> $currentAccessValues
+     */
+    public static function escalatesAccess(array $currentAccessValues, string $newAccess): bool
+    {
+        if ($currentAccessValues === []) {
+            return true;
+        }
+
+        return self::accessRank($newAccess) > self::accessRank(self::weakestAccess($currentAccessValues));
+    }
+
+    /**
+     * Whether an administrator managing $adminManagedSiteIds (null = all sites of this owner) may revoke a foreign
+     * connection whose active rows have $connectionRawSites and whose user has $targetUserSiteIds (null = all sites
+     * of this owner) within $ownerSiteIds (empty when multisite is off).
+     *
+     * Narrower variant: fails closed if the connection can reach any site outside the sites the administrator manages.
+     *
+     * @param list<int>|null $adminManagedSiteIds null = all sites of this owner (non-multisite or owner admin)
+     * @param list<int>|null $targetUserSiteIds null = all sites of this owner
+     * @param list<string|null> $connectionRawSites raw allowed_sites values across active rows of the connection
+     * @param list<int> $ownerSiteIds all site_ids of this owner (empty when multisite is off)
+     */
+    public static function withinAdminScope(?array $adminManagedSiteIds, ?array $targetUserSiteIds, array $connectionRawSites, array $ownerSiteIds = []): bool
+    {
+        if ($connectionRawSites === []) {
+            return false;
+        }
+        if ($ownerSiteIds === [] && $adminManagedSiteIds === null) {
+            return true;
+        }
+        $ownerSet = array_flip($ownerSiteIds);
+        $combined = self::combineAllowedSites($connectionRawSites);
+        $union = self::parseAllowedSites($combined);
+        if ($union !== null) {
+            foreach ($union as $siteId) {
+                if (!isset($ownerSet[$siteId])) {
+                    return false;
+                }
+            }
+        }
+        if ($targetUserSiteIds === null && $union === null) {
+            $effective = $ownerSiteIds;
+        } elseif ($targetUserSiteIds === null) {
+            $effective = $union;
+        } elseif ($union === null) {
+            $effective = $targetUserSiteIds;
+        } else {
+            $effective = array_values(array_intersect($targetUserSiteIds, $union));
+        }
+        $managed = $adminManagedSiteIds === null ? $ownerSiteIds : array_values(array_intersect($ownerSiteIds, $adminManagedSiteIds));
+
+        return array_diff($effective, $managed) === [];
+    }
+
     /* ---------- multisite site selection (TALEA-183) ---------- */
 
     /**

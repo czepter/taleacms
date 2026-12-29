@@ -18,9 +18,9 @@ $link = fn (string $url, string $text): string => $admin ? ' <a href="' . e($app
 <?php if (!Talea\Core\ClaudeConnection::reachable($claude)): ?>
 	<p class="notice ask-claude-disconnected"><?= e($admin ? t('The AI is not connected to this site yet, so requests wait until it is.') : t('The AI is not connected to this site yet – requests wait until an administrator connects it.')) ?><?= $link('admin.php?action=account&tab=claude', t('Connect AI')) ?></p>
 <?php elseif ($claude['pickup'] === 'stalled'): ?>
-	<p class="notice ask-claude-when"><?= e(t('The scheduled run that picks up requests has stopped (last missed or failed %s) – requests wait until it runs again or someone asks Claude.', $claude['stalled_since'] !== null ? format_date($claude['stalled_since'], true) : '–')) ?><?= $link('admin.php?module=schedules', t('Scheduled runs')) ?></p>
+	<p class="notice ask-claude-when"><?= e(t('The scheduled run that picks up requests has stopped (last missed or failed %s) – requests wait until it runs again or someone asks the AI.', $claude['stalled_since'] !== null ? format_date($claude['stalled_since'], true) : '–')) ?><?= $link('admin.php?module=schedules', t('Scheduled runs')) ?></p>
 <?php elseif ($claude['pickup'] === 'manual' || $routine === null): ?>
-	<p class="small-text ask-claude-when"><?= e(t('Requests are picked up only when someone asks Claude – no scheduled run works through them.')) ?><?= $link('admin.php?module=schedules', t('Schedule a run')) ?></p>
+	<p class="small-text ask-claude-when"><?= e(t('Requests are picked up only when someone asks the AI – no scheduled run works through them.')) ?><?= $link('admin.php?module=schedules', t('Schedule a run')) ?></p>
 <?php else: ?>
 	<p class="small-text ask-claude-when"><?= e(t('A scheduled run works through the requests %s.', match ($routine['cadence']) {
         'weekly' => t('every %s at %s', t(AgentSchedules::WEEKDAYS[$routine['day']] ?? 'Monday'), $routine['time']),

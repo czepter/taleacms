@@ -325,7 +325,7 @@ final class Users extends Module
         $client = $this->request->post('client_id');
         $removed = $token > 0 ? $this->db->delete('api_tokens', ['token_id' => $token, 'user_id' => $id]) : ($client !== '' ? \Talea\Front\OAuth::revokeClient($this->db, $id, $client) : 0);
 
-        return $this->back($removed > 0 ? 'The connection has been revoked – Claude can no longer sign in with it.' : 'The connection no longer exists.', 'edit', ['id' => $this->publicId($id)], $removed > 0 ? 'ok' : 'error');
+        return $this->back($removed > 0 ? 'The connection has been revoked – it can no longer access the site.' : 'The connection no longer exists.', 'edit', ['id' => $this->publicId($id)], $removed > 0 ? 'ok' : 'error');
     }
 
     /**

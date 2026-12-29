@@ -18,7 +18,7 @@ final class Hubs
     public const array TABS = [
         'business' => [['business', '', 'Company and opening hours'], ['facts', '', 'Facts'], ['facts', 'claims', 'Claims'], ['blueprints', '', 'Blueprints'], ['wizard', '', 'Site wizard']],
         'features' => [['extensions', '', 'Features'], ['addons', '', 'Add-ons']],
-        'claude' => [['claude', '', 'Connection'], ['requests', '', 'Ask AI'], ['schedules', '', 'Scheduled runs'], ['notebook', '', 'Notebook'], ['changelog', 'sessions', 'AI sessions']],
+        'claude' => [['claude', '', 'Connections'], ['requests', '', 'Ask AI'], ['schedules', '', 'Scheduled runs'], ['notebook', '', 'Notebook'], ['changelog', 'sessions', 'AI sessions']],
     ];
 
     /**
