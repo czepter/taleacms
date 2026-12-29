@@ -7,6 +7,7 @@ namespace Talea\Tests\Integration;
 use PDO;
 use PDOStatement;
 use PHPUnit\Framework\Attributes\CoversClass;
+use Talea\Admin\Dashboard;
 use Talea\Admin\Kernel;
 use Talea\Core\App;
 use Talea\Core\Db;
@@ -272,54 +273,72 @@ final class DashboardFiguresQueryTest extends DatabaseTestCase
         $this->assertSame(1, $db->queryCount);
     }
 
-    public function testAdminKernelGlanceCollapsesBookingQueriesAndReusesWaitingAndSettings(): void
+    public function testDashboardLoadComputesRealStateWithBoundedQueries(): void
     {
         $db = $this->db();
         $now = date('Y-m-d H:i:s');
-        $prevCreated = date('Y-m-d H:i:s', strtotime('-40 days'));
-        $next1 = date('Y-m-d H:i:s', strtotime('+2 days'));
-        $next2 = date('Y-m-d H:i:s', strtotime('+5 days'));
-        $past = date('Y-m-d H:i:s', strtotime('-3 days'));
+        $twoDaysAgo = date('Y-m-d H:i:s', strtotime('-2 days'));
+        $today = date('Y-m-d');
 
-        $svc = $db->insert('booking_services', ['name' => 'Consult', 'duration_min' => 30]);
-        $stf = $db->insert('booking_staff', ['name' => 'Alice']);
-        // current created + upcoming confirmed (earliest)
-        $db->insert('bookings', ['service_id' => $svc, 'staff_id' => $stf, 'starts_at' => $next1, 'ends_at' => $next1, 'name' => 'Next1', 'status' => 'confirmed', 'token_hash' => hash('sha256', 'k1'), 'created_at' => $now]);
-        // previous created + upcoming pending (created > 30 days ago, still upcoming!)
-        $db->insert('bookings', ['service_id' => $svc, 'staff_id' => $stf, 'starts_at' => $next2, 'ends_at' => $next2, 'name' => 'Next2', 'status' => 'pending', 'token_hash' => hash('sha256', 'k2'), 'created_at' => $prevCreated]);
-        // current created + cancelled (counts toward count, NOT upcoming/next)
-        $db->insert('bookings', ['service_id' => $svc, 'staff_id' => $stf, 'starts_at' => date('Y-m-d H:i:s', strtotime('+1 day')), 'ends_at' => date('Y-m-d H:i:s', strtotime('+1 day')), 'name' => 'Canc', 'status' => 'cancelled', 'token_hash' => hash('sha256', 'k3'), 'created_at' => $now]);
-        // previous created + past done
-        $db->insert('bookings', ['service_id' => $svc, 'staff_id' => $stf, 'starts_at' => $past, 'ends_at' => $past, 'name' => 'Past', 'status' => 'done', 'token_hash' => hash('sha256', 'k4'), 'created_at' => $prevCreated]);
-
+        $db->insert('enquiries', ['created_at' => $twoDaysAgo, 'form' => 'contact', 'data' => '{}', 'status' => 0, 'category' => 'sales']);
         $db->insert('enquiries', ['created_at' => $now, 'form' => 'contact', 'data' => '{}', 'status' => 0, 'category' => 'sales']);
         $db->insert('enquiries', ['created_at' => $now, 'form' => 'contact', 'data' => '{}', 'status' => 1, 'category' => 'sales']);
-        $db->insert('pages', ['title' => 'Pub', 'slug' => 'pub-glance', 'text' => '', 'visible' => true, 'build_draft' => '{"v":1,"children":[]}']);
-        $db->insert('pages', ['title' => 'Hid', 'slug' => 'hid-glance', 'text' => '', 'visible' => false]);
+        $db->insert('pages', ['title' => 'Home', 'slug' => 'home-dash', 'text' => 'Hello', 'visible' => true, 'description' => '']);
+        $db->insert('pages', ['title' => 'Privacy policy', 'slug' => 'privacy-policy', 'text' => 'Policy for [COMPANY]', 'visible' => false]);
+        $db->insert('stats_days', ['day' => $today, 'visits' => 42, 'views' => 90]);
 
         $app = new App(['db' => $this->dbConfig()], new Request([], [], ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/admin.php', 'HTTP_HOST' => 'localhost', 'SCRIPT_NAME' => '/admin.php']), null, $db);
         $app->settings()->get('site_name'); // preload settings as respond() does
 
-        $kernel = new Kernel($app);
         $modules = [
             'stats' => \Talea\Admin\Modules\Stats::class,
             'enquiries' => \Talea\Admin\Modules\Enquiries::class,
-            'bookings' => \Talea\Admin\Modules\Bookings::class,
             'pages' => \Talea\Admin\Modules\Pages::class,
+            'appearance' => \Talea\Admin\Modules\Appearance::class,
         ];
-        $waiting = Kernel::waiting($app, $modules);
-        $glanceMethod = new \ReflectionMethod(Kernel::class, 'glance');
 
         $db->queryCount = 0;
-        $glance = $glanceMethod->invoke($kernel, $modules, $waiting);
+        $view = Dashboard::load($app, $modules);
 
-        $this->assertIsArray($glance);
-        $this->assertSame(1, $glance['unread']);
-        $this->assertSame(['count' => 2, 'previous' => 2, 'upcoming' => 2, 'next' => $next1], $glance['bookings']);
-        $this->assertSame(1, $glance['pages']['drafts']);
-        $this->assertGreaterThanOrEqual(1, $glance['pages']['published']);
-        $this->assertGreaterThanOrEqual(1, $glance['pages']['hidden']);
-        // Report::glance (<=6) + bookings (1) + pages (1) = <= 8 (no unread re-query, no Settings reload)
-        $this->assertLessThanOrEqual(8, $db->queryCount, 'Kernel::glance() runs at most 8 queries when Settings and waiting are reused');
+        $this->assertSame('privacy_policy', $view['up_next']['key']);
+        $this->assertSame(['site_appearance', 'seo_descriptions'], array_column($view['open_items'], 'key'));
+        $this->assertSame(3, $view['open_count']);
+        $this->assertSame(42, $view['site']['visits_30d']);
+        $this->assertSame('enquiries', $view['activity'][0]['key']);
+        $this->assertSame('2 new enquiries', $view['activity'][0]['title']);
+        $this->assertLessThanOrEqual(12, $db->queryCount, 'Dashboard::load() runs a bounded number of queries');
+    }
+
+    public function testDashboardLoadLogsSectionFailureToErrorLog(): void
+    {
+        $db = $this->db();
+        $logFile = \Talea\Core\ErrorReport::LOG;
+        $beforeSize = is_file($logFile) ? (int) filesize($logFile) : 0;
+
+        $db->run('DROP TABLE {not_found}');
+        try {
+            $app = new App(['db' => $this->dbConfig()], new Request([], [], ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/admin.php', 'HTTP_HOST' => 'localhost', 'SCRIPT_NAME' => '/admin.php']), null, $db);
+            $app->settings()->get('site_name');
+
+            $view = Dashboard::load($app, [
+                'pages' => \Talea\Admin\Modules\Pages::class,
+                'missing_pages' => \Talea\Admin\Modules\MissingPages::class,
+                'stats' => \Talea\Admin\Modules\Stats::class,
+            ]);
+
+            $this->assertTrue($view['errors']['tasks']);
+            $this->assertFalse($view['errors']['activity']);
+            $this->assertFalse($view['errors']['site']);
+            $this->assertFileExists($logFile);
+            $added = (string) file_get_contents($logFile, false, null, $beforeSize);
+            $this->assertStringContainsString('PDOException', $added, 'caught section failure is written to the error log');
+        } finally {
+            // Recreate table via fresh migration state or clean drop handled by TestCase tearDown
+            if (is_file($logFile) && $beforeSize === 0) {
+                @unlink($logFile);
+            } elseif (is_file($logFile)) {
+                @file_put_contents($logFile, (string) file_get_contents($logFile, false, null, 0, $beforeSize));
+            }
+        }
     }
 }
