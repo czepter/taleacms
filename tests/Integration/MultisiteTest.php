@@ -416,8 +416,8 @@ final class MultisiteTest extends DatabaseTestCase
         $now = date('Y-m-d H:i:s');
         putenv('TALEA_MULTISITE=1');
         try {
-            $db->update('sites', ['ready_at' => $now, 'status' => 'live'], ['prefix' => 'tl2_']);
-            $db->update('sites', ['ready_at' => $now, 'status' => 'live'], ['prefix' => $prefix]);
+            $db->update('sites', ['ready_at' => $now, 'status' => 'live', 'created_at' => '2025-01-01 00:00:00'], ['prefix' => 'tl2_']);
+            $db->update('sites', ['ready_at' => $now, 'status' => 'live', 'created_at' => '2025-01-01 00:00:00'], ['prefix' => $prefix]);
             $db->upsert('settings', ['name' => 'report_all_sites', 'value' => '1'], ['name']);
             $db->forSite('tl2_')->upsert('stats_days', ['day' => '2025-01-10', 'visits' => 11, 'views' => 22], ['day']);
             $db->forSite($prefix)->upsert('stats_days', ['day' => '2025-01-10', 'visits' => 77, 'views' => 88], ['day']);
