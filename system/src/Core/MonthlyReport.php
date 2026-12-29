@@ -541,7 +541,7 @@ final class MonthlyReport
                 . ($agency !== '' && $plainContacts !== [] ? $agency . ' · ' . implode(' · ', $plainContacts) . "\n" : '') . $footerNote . "\n";
 
             return ['subject' => $subject, 'html' => $document, 'text' => $plain];
-        }, 'admin-');
+        }, 'admin-', Language::normalizeRegister($s->get('german_register')));
     }
 
     /**
@@ -554,7 +554,7 @@ final class MonthlyReport
     {
         $s = $app->settings();
 
-        return Language::runWith(Language::defaults($s), fn (): array => self::render(ReportArchive::get($app->db(), $monthStart->format('Y-m'))['data'] ?? self::build($app, $monthStart), $s, self::siteUrl($app)), 'admin-');
+        return Language::runWith(Language::defaults($s), fn (): array => self::render(ReportArchive::get($app->db(), $monthStart->format('Y-m'))['data'] ?? self::build($app, $monthStart), $s, self::siteUrl($app)), 'admin-', Language::normalizeRegister($s->get('german_register')));
     }
 
     /**

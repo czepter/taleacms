@@ -33,7 +33,7 @@ $field('site_email', 'Site email', 'email', 'System notifications are sent to it
 	<span class="caption"><?= e(t('Suspend automatically')) ?></span>
 	<div class="options">
 		<label><input type="checkbox" name="auto_suspend[]" value="<?= e(Talea\Core\SecurityHygiene::SUSPEND_ACCOUNTS) ?>"<?= in_array(Talea\Core\SecurityHygiene::SUSPEND_ACCOUNTS, $autoSuspend, true) ? ' checked' : '' ?>> <?= e(t('block accounts nobody has used for %d days (never the last administrator)', Talea\Core\SecurityHygiene::ACCOUNT_DAYS)) ?></label><br>
-		<label><input type="checkbox" name="auto_suspend[]" value="<?= e(Talea\Core\SecurityHygiene::SUSPEND_CONNECTIONS) ?>"<?= in_array(Talea\Core\SecurityHygiene::SUSPEND_CONNECTIONS, $autoSuspend, true) ? ' checked' : '' ?>> <?= e(t('revoke Claude connections nobody has used for %d days', Talea\Core\SecurityHygiene::CONNECTION_DAYS)) ?></label>
+		<label><input type="checkbox" name="auto_suspend[]" value="<?= e(Talea\Core\SecurityHygiene::SUSPEND_CONNECTIONS) ?>"<?= in_array(Talea\Core\SecurityHygiene::SUSPEND_CONNECTIONS, $autoSuspend, true) ? ' checked' : '' ?>> <?= e(t('revoke AI connections nobody has used for %d days', Talea\Core\SecurityHygiene::CONNECTION_DAYS)) ?></label>
 		<span class="help"><?= e(t('Checked daily. Off = only report, block nothing. An administrator can reactivate blocked accounts, revoked connections have to be connected again.')) ?></span>
 	</div>
 </div>

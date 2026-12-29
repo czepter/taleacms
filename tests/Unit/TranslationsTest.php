@@ -431,4 +431,54 @@ final class TranslationsTest extends TestCase
 
         return array_values(array_unique($keys));
     }
+
+    /** TALEA-223: shipped blueprints show German titles and descriptions in both registers, English stays English. */
+    public function testShippedBlueprintsTranslateInGermanAndKeepEnglish(): void
+    {
+        $blueprints = \Talea\Core\Blueprint::available();
+        $this->assertCount(20, $blueprints);
+
+        $enNames = [];
+        $enDescs = [];
+        Language::set('en', 'admin-');
+        foreach ($blueprints as $key => $m) {
+            $enNames[$key] = \Talea\Core\Blueprint::text($m['name']);
+            $enDescs[$key] = \Talea\Core\Blueprint::text($m['description']);
+            $this->assertSame($m['name'], $enNames[$key]);
+            $this->assertSame($m['description'], $enDescs[$key]);
+        }
+
+        foreach (['formal', 'informal'] as $register) {
+            Language::setAdminRegister($register);
+            Language::set('de', 'admin-');
+            foreach ($blueprints as $key => $m) {
+                $deName = \Talea\Core\Blueprint::text($m['name']);
+                $deDesc = \Talea\Core\Blueprint::text($m['description']);
+                $this->assertNotSame($enNames[$key], $deName, "Blueprint $key name must be translated in German ($register)");
+                $this->assertNotSame($enDescs[$key], $deDesc, "Blueprint $key description must be translated in German ($register)");
+            }
+        }
+
+        // Formal vs informal register check for descriptions containing an address form
+        Language::setAdminRegister('formal');
+        Language::set('de', 'admin-');
+        $agencyFormal = \Talea\Core\Blueprint::text($blueprints['agency']['description']);
+        Language::setAdminRegister('informal');
+        Language::set('de', 'admin-');
+        $agencyInformal = \Talea\Core\Blueprint::text($blueprints['agency']['description']);
+        $this->assertNotSame($agencyFormal, $agencyInformal, 'Blueprint descriptions with address forms distinguish Sie and du');
+    }
+
+    /** TALEA-226a/b: German says Sammlung instead of Collection, and inspector.js has no Czech 'jaro' placeholder. */
+    public function testCollectionTranslationAndNoCzechPlaceholderInInspector(): void
+    {
+        $adminDeJs = (string) file_get_contents(TALEA_ROOT . '/image/languages/admin-de.js');
+        $this->assertStringContainsString('"a collection (as a hidden draft item)": "eine Sammlung (als verborgener Entwurf)"', $adminDeJs);
+
+        $adminDePhp = require TALEA_SYSTEM . '/languages/admin-de.php';
+        $this->assertSame('eine Sammlung (als verborgener Entwurf)', $adminDePhp['a collection (as a hidden draft item)'] ?? null);
+
+        $inspector = (string) file_get_contents(TALEA_ROOT . '/image/builder/inspector.js');
+        $this->assertDoesNotMatchRegularExpression('/\bjaro\b/', $inspector, 'inspector.js must not contain Czech placeholder jaro');
+    }
 }

@@ -133,7 +133,7 @@ final class PasswordReset
                 t('Hello,') . "\n\n" . t('someone (most likely you) asked for a new password for the account %s in the administration of %s.', (string) $user['username'], $siteSettings)
                     . "\n\n" . t('Set a new password at this address (valid for one hour, can be used once):') . "\n" . $link
                     . "\n\n" . t('If you did not ask for a new password, delete this e-mail – your password stays unchanged.')],
-        }, 'admin-', Language::normalizeRegister((string) ($user['register'] ?? ''))); // the recipient's form of address, not that of whoever sent the link
+        }, 'admin-', Language::adminRegister($user, $app->settings())); // the recipient's form of address, not that of whoever sent the link
         if ($reason === 'request') {
             // a request from the sign-in page (already after the response, afterResponse): the e-mail goes to the queue and
             // Mail::afterResponse sends it, so the answer takes as long whether the account exists or not (3.3.3, N59)

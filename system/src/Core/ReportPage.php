@@ -22,7 +22,7 @@ final class ReportPage
 
     /** Security events (MonthlyReport::SECURITY_EVENTS) => label. */
     private const array SECURITY = ['firewall.blocked' => 'Addresses blocked for a while by the firewall', 'security.account_suspended' => 'Unused accounts suspended',
-        'security.connection_revoked' => 'Unused Claude connections revoked'];
+        'security.connection_revoked' => 'Unused AI connections revoked'];
 
     /**
      * The whole page as an HTML document.
@@ -35,7 +35,7 @@ final class ReportPage
         $s = $app->settings();
         $siteUrl = rtrim($s->get('site_url') ?: $app->request->origin(), '/') . rtrim($app->url(''), '/');
 
-        return Language::runWith(Language::defaults($s), fn (): string => $app->view->render('admin/settings/report_print', self::viewData($stored, $s, $siteUrl) + ['script' => $script]), 'admin-');
+        return Language::runWith(Language::defaults($s), fn (): string => $app->view->render('admin/settings/report_print', self::viewData($stored, $s, $siteUrl) + ['script' => $script]), 'admin-', Language::normalizeRegister($s->get('german_register')));
     }
 
     /**

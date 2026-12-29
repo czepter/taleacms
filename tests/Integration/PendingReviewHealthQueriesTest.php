@@ -326,7 +326,7 @@ final class PendingReviewHealthQueriesTest extends DatabaseTestCase
         $byName = array_column($largeChecks, null, 'name');
         $this->assertCount(6, $byName['Two-step sign-in for administrators']['links'] ?? []);
         $this->assertCount(6, $byName['Unused accounts']['links'] ?? []);
-        $this->assertCount(6, $byName['Unused Claude connections']['links'] ?? []);
+        $this->assertCount(6, $byName['Unused AI connections']['links'] ?? []);
         $this->assertCount(6, $byName['Connections without an expiry']['links'] ?? []);
         $this->assertCount(6, $byName['Blocked accounts']['links'] ?? []);
 

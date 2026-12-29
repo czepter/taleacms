@@ -41,6 +41,27 @@ final class InstallerWizardTest extends SiteTestCase
         $this->assertStringContainsString('name="site_name" value="Acme"', $body, 'and its answers travel in hidden fields');
     }
 
+    public function testSwitchingLanguageInStepOneUpdatesDefaultSiteNameWithoutOverwritingCustomInput(): void
+    {
+        $switchedDefault = $this->post([
+            'step' => 'website',
+            'switch' => 'de:informal',
+            'site_name' => 'My website',
+            'site_language' => 'en',
+            'time_zone' => 'Europe/London',
+        ]);
+        $this->assertStringContainsString('name="site_name" class="textfield wide" value="Meine Website"', $switchedDefault, 'untouched English default becomes German default');
+
+        $switchedCustom = $this->post([
+            'step' => 'website',
+            'switch' => 'de:informal',
+            'site_name' => 'Atelier Nord',
+            'site_language' => 'en',
+            'time_zone' => 'Europe/London',
+        ]);
+        $this->assertStringContainsString('name="site_name" class="textfield wide" value="Atelier Nord"', $switchedCustom, 'user-entered site name must not be overwritten');
+    }
+
     public function testTheBusinessStepOffersAMoveFromAnotherPlatform(): void
     {
         $body = $this->post(['step' => 'website', 'go' => 'next', 'site_name' => 'Acme', 'site_language' => 'en', 'time_zone' => 'Europe/London']);

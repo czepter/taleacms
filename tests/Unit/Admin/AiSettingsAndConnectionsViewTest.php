@@ -293,4 +293,47 @@ final class AiSettingsAndConnectionsViewTest extends TestCase
             $this->assertStringNotContainsString('Claude', $editHtml, "{$name}: edit view is tool-neutral");
         }
     }
+
+    /** TALEA-227: OAuth consent, user reactivation, settings, health, audit, report, restore and guardrails use neutral/AI wording. */
+    public function testOAuthConsentAndAdminTextsUseAiInsteadOfClaude(): void
+    {
+        foreach (['en' => ['en', ''], 'de-formal' => ['de', 'formal'], 'de-informal' => ['de', 'informal']] as $name => [$lang, $register]) {
+            $app = $this->fakeApp($lang);
+            $oauthHtml = Language::runWith($lang, fn (): string => $app->view->render('admin/oauth', [
+                'app' => $app,
+                'csrf' => '<input type="hidden" name="_csrf" value="tok">',
+                'error' => null,
+                'nonce' => 'n1',
+                'pending' => ['name' => 'Example Client', 'redirect_uri' => 'https://client.example/cb'],
+                'username' => ['username' => 'admin', 'admin' => 2],
+                'url' => 'client.example',
+                'connected' => false,
+                'selectableSites' => [],
+                'selectedSites' => [],
+                'selectedAccess' => 'drafts',
+                'selectedToolSet' => 'essentials',
+            ]), 'admin-', $register);
+            $this->assertStringNotContainsString('Claude', $oauthHtml, "{$name}: OAuth consent must be tool-neutral");
+
+            $kept = Language::runWith($lang, static fn (): string => \Talea\Core\RestoreGuard::keptText(), 'admin-', $register);
+            $this->assertStringNotContainsString('Claude', $kept, "{$name}: RestoreGuard::keptText() must say AI instead of Claude");
+        }
+
+        // Check updated source strings in users/form, Users, settings/general, Health, Audit, ReportPage, Guardrails
+        foreach ([
+            'system/views/admin/users/form.php' => 'keep its Claude connections',
+            'system/src/Admin/Modules/Users.php' => 'Its Claude connections',
+            'system/views/admin/settings/general.php' => 'revoke Claude connections',
+            'system/src/Core/Health.php' => 'Unused Claude connections',
+            'system/src/Core/Audit.php' => 'The Claude connection',
+            'system/src/Core/ReportPage.php' => 'Unused Claude connections',
+            'system/src/Core/Guardrails.php' => 'Your Claude connections reached',
+        ] as $file => $forbidden) {
+            $this->assertStringNotContainsString(
+                $forbidden,
+                (string) file_get_contents(TALEA_ROOT . '/' . $file),
+                "$file must use neutral/AI wording instead of '$forbidden'"
+            );
+        }
+    }
 }

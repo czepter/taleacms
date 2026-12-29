@@ -275,4 +275,31 @@ final class ReportCreationDateTest extends DatabaseTestCase
             }
         }
     }
+
+    /** TALEA-226c: monthly report debug notice uses Sie (formal) when german_register is formal. */
+    public function testMonthlyReportUsesFormalRegisterForDebugNoticeInSieMode(): void
+    {
+        $db = $this->db();
+        $db->run('DELETE FROM {monthly_reports}');
+        $db->upsert('settings', ['name' => 'site_language', 'value' => 'de'], ['name']);
+        $db->upsert('settings', ['name' => 'german_register', 'value' => 'formal'], ['name']);
+        $db->upsert('settings', ['name' => 'site_url', 'value' => 'https://example.test'], ['name']);
+
+        Language::setAdminRegister('informal');
+        try {
+            $app = new App(
+                ['debug' => true, 'db' => $this->dbConfig()],
+                new Request([], [], ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/', 'HTTP_HOST' => 'example.test', 'SCRIPT_NAME' => '/index.php']),
+                null,
+                $db,
+            );
+            $mail = MonthlyReport::compose($app, new DateTimeImmutable('2026-11-01'));
+            $this->assertStringContainsString('schalten Sie ihn', $mail['html'], 'Monthly report debug notice must use formal Sie');
+            $this->assertStringNotContainsString('schalte ihn', $mail['html'], 'Monthly report debug notice must not use informal du in Sie mode');
+        } finally {
+            Language::set('en');
+            Language::setAdminRegister('');
+            Language::setSiteRegister('');
+        }
+    }
 }
