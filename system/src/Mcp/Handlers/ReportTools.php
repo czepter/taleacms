@@ -18,12 +18,18 @@ trait ReportTools
     private function toolListMonthlyReports(string $name, array $a): mixed
     {
         $this->onlyAdministratorsReadReports();
-        $months = ReportArchive::months($this->app->db());
+        $db = $this->app->db();
+        $months = ReportArchive::months($db);
+        $first = $months === [] ? ReportArchive::firstAvailableMonth($db) : null;
+        $firstLabel = $first !== null ? (\Talea\Core\MonthlyReport::MONTHS[(int) substr($first, 5, 2)] ?? 'January') . ' ' . substr($first, 0, 4) : null;
 
         return [
             'reports' => $months,
             'kept_months' => ReportArchive::KEEP_MONTHS,
-            'next' => $months === [] ? 'No report is stored yet: the background jobs store the previous month within an hour once a month has turned.'
+            'next' => $months === []
+                ? ($firstLabel !== null
+                    ? 'No report is stored yet: the first report will appear in early ' . $firstLabel . '.'
+                    : 'No report is stored yet: the background jobs store the previous month within an hour once a month has turned.')
                 : 'get_monthly_report with a month gives its data and the printable page (print_url) to share with the user.',
         ];
     }

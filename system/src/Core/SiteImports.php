@@ -65,13 +65,13 @@ final class SiteImports
      * @param callable(string, string): bool $move moves $source to the target (move_uploaded_file for an upload, rename for a file already here)
      * @throws \RuntimeException the archive is not usable
      */
-    public static function create(Db $owner, string $name, string $source, string $extension, int $admin, callable $move): string
+    public static function create(Db $owner, string $name, string $source, string $extension, int $admin, callable $move, int $mailSource = 0): string
     {
         $extension = strtolower($extension) === 'json' ? 'json' : 'zip';
         if (!self::looksLikeExport($source, $extension)) {
             throw new \RuntimeException('The file is not a Talea export.');
         }
-        $prefix = Sites::add($owner, $name, Sites::freeSlug($owner, $name), Sites::currentId($owner), false);
+        $prefix = Sites::add($owner, $name, Sites::freeSlug($owner, $name), Sites::currentId($owner), false, '', 0, $mailSource);
         $folder = self::folder((string) $owner->value('SELECT public_id FROM {sites} WHERE prefix = ?', [$prefix]));
         $file = 'archive.' . $extension;
         if ((!is_dir($folder) && !@mkdir($folder, 0775, true) && !is_dir($folder)) || !$move($source, $folder . '/' . $file)) {
@@ -171,6 +171,11 @@ final class SiteImports
                 $state['phase'] = 'data';
                 $state['error'] = '';
                 self::accountSettings($owner, $new, (int) ($site['source_site_id'] ?? 1));
+                if (($site['mail_source_site_id'] ?? null) !== null) {
+                    if (!Sites::copyMailTransport($owner, $new, (int) $site['mail_source_site_id'], (int) $site['site_id'])) {
+                        $owner->update('sites', ['mail_source_site_id' => null], ['site_id' => (int) $site['site_id']]);
+                    }
+                }
                 SiteImport::saveState($state);
             }
             while (in_array($state['phase'], ['data', 'media'], true) && microtime(true) < $end) {
@@ -196,7 +201,7 @@ final class SiteImports
         }
     }
 
-    /** The mail, AI, time zone and language settings of the site the new one is made beside, as for an empty site (never the archive's secrets: it has none). */
+    /** The AI, time zone and language settings of the site the new one is made beside, as for an empty site (mail settings are never copied unless explicitly chosen). */
     private static function accountSettings(Db $owner, Db $new, int $sourceId): void
     {
         $sourcePrefix = (string) ($owner->value('SELECT prefix FROM {sites} WHERE site_id = ?', [$sourceId]) ?? $owner->ownerPrefix);

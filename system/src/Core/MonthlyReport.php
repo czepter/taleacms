@@ -604,8 +604,8 @@ final class MonthlyReport
         return $sent;
     }
 
-    /** One run of the job (Core\Scheduler): sends the previous month's report when it is on and not sent yet. */
-    public static function runIfDue(App $app): string
+    /** One run of the job (Core\Scheduler): sends the previous month's report when it is on, the site existed in that month, and it is not sent yet. */
+    public static function runIfDue(App $app, ?\DateTimeImmutable $now = null): string
     {
         $s = $app->settings();
         if (!$s->bool('report_monthly') || Demo::active()) {
@@ -614,7 +614,10 @@ final class MonthlyReport
         if (AllSitesReport::coveredBySiteOne($app)) {
             return 'in the report of site 1';
         }
-        $month = self::previousMonth(new \DateTimeImmutable());
+        $month = self::previousMonth($now ?? new \DateTimeImmutable());
+        if (!ReportArchive::existedInMonth($app->db(), $month->format('Y-m'))) {
+            return 'too new';
+        }
         if ($s->get('report_last_month') === $month->format('Y-m')) {
             return 'sent already';
         }

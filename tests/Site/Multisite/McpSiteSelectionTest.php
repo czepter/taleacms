@@ -269,6 +269,7 @@ final class McpSiteSelectionTest extends SiteTestCase
                     ['site_id' => 3, 'name' => 'Second Renamed', 'visits' => 99],
                 ],
             ], JSON_THROW_ON_ERROR);
+            $site->exec("UPDATE tl_sites SET created_at = '2024-01-01 00:00:00' WHERE site_id = 1");
             $site->exec("DELETE FROM tl_monthly_reports WHERE month IN ('2025-01', '2024-12')");
             $site->exec("INSERT INTO tl_monthly_reports (public_id, month, data, created_at) VALUES ('11111111-1111-4111-8111-111111111111', '2025-01', ?, NOW())", [$reportJson]);
 

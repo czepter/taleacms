@@ -66,15 +66,19 @@ final class SiteProvisioningTest extends DatabaseTestCase
 
     public function testAnEmptySiteTakesOverTheAccountSettingsOnly(): void
     {
+        $this->db()->upsert('settings', ['name' => 'time_zone', 'value' => 'Europe/Berlin'], ['name']);
         $this->db()->upsert('settings', ['name' => 'mail_from', 'value' => 'owner@example.test'], ['name']);
+        $this->db()->upsert('settings', ['name' => 'smtp_host', 'value' => 'smtp.example.test'], ['name']);
         $this->db()->upsert('settings', ['name' => 'site_name', 'value' => 'The first site'], ['name']);
         $this->db()->insert('pages', ['slug' => 'only-on-one', 'title' => 'Only on one', 'text' => '']);
 
         Sites::provision($this->db(), $this->row('tl2_'));
 
         $site = $this->db()->forSite('tl2_');
-        $this->assertSame('owner@example.test', $site->value("SELECT value FROM {settings} WHERE name = 'mail_from'"));
-        $this->assertNull($site->value("SELECT value FROM {settings} WHERE name = 'site_name'"), 'only the account settings are taken over');
+        $this->assertSame('Europe/Berlin', $site->value("SELECT value FROM {settings} WHERE name = 'time_zone'"));
+        $this->assertNull($site->value("SELECT value FROM {settings} WHERE name = 'mail_from'"), 'mail sender is not copied by default');
+        $this->assertNull($site->value("SELECT value FROM {settings} WHERE name = 'smtp_host'"), 'SMTP settings are not copied by default');
+        $this->assertNull($site->value("SELECT value FROM {settings} WHERE name = 'site_name'"), 'only the non-mail account settings are taken over');
         $this->assertSame(0, (int) $site->value('SELECT COUNT(*) FROM {pages}'));
         $this->assertNotNull($this->row('tl2_')['ready_at']);
         $this->assertContains('tl2_', Sites::readyPrefixes($this->db()));
@@ -108,7 +112,7 @@ final class SiteProvisioningTest extends DatabaseTestCase
         $this->assertNull($copy->value("SELECT value FROM {settings} WHERE name = 'some_unlisted_option'"), 'a setting outside the allow-list is not copied');
         $this->assertSame(0, (int) $copy->value('SELECT COUNT(*) FROM {enquiries}'), 'no visitors\' personal data');
         $this->assertSame(0, (int) $copy->value('SELECT COUNT(*) FROM {subscribers}'));
-        $this->assertSame('mail-pass', $copy->value("SELECT value FROM {settings} WHERE name = 'smtp_password'"), 'account secrets are shared');
+        $this->assertNull($copy->value("SELECT value FROM {settings} WHERE name = 'smtp_password'"), 'mail credentials are not copied by default');
         $this->assertSame('ai-key', $copy->value("SELECT value FROM {settings} WHERE name = 'ai_key'"));
         $this->assertSame(0, (int) $copy->value('SELECT COUNT(*) FROM {jobs}'), 'the job state is not copied');
         $next = $copy->insert('pages', ['slug' => 'next', 'title' => 'Next', 'text' => '']);

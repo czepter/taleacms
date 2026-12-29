@@ -1,5 +1,10 @@
 <?php /** The "Mail" tab: from where and how the site sends e-mails. For the variables and the $field function see list.php. */ ?>
 <p class="notice"><?= e(t('The site sends links for new passwords, notifications and enquiries from forms. Through your own SMTP server they end up in spam less often.')) ?></p>
+<?php if (!empty($mailCopiedFrom) && $values['mail_mode'] === 'smtp'): ?>
+<p class="notice"><?= e($values['mail_from'] === '' && $app->settings()->get('site_email') === ''
+    ? t('The SMTP settings were copied from %s. Sender address and sender name are empty – set them for this site.', $mailCopiedFrom)
+    : t('The SMTP settings were copied from %s.', $mailCopiedFrom)) ?></p>
+<?php endif ?>
 <fieldset>
 <legend><?= e(t('Sending method')) ?></legend>
 <div class="cards-options">

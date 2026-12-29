@@ -130,6 +130,7 @@ final class CronNoopJobsTest extends DatabaseTestCase
         $app = $this->app();
         $db = $this->db();
         $db->run('DELETE FROM {monthly_reports}');
+        $db->update('sites', ['created_at' => '2020-01-01 00:00:00'], ['site_id' => 1]);
 
         $now = new \DateTimeImmutable();
         $prev = MonthlyReport::previousMonth($now)->format('Y-m');
