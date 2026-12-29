@@ -147,7 +147,8 @@ final class ReportArchive
     public static function store(App $app, \DateTimeImmutable $monthStart): bool
     {
         // collected in the site's default language, like the e-mail – the texts of System status are stored as they read
-        $data = Language::runWith(Language::defaults($app->settings()), fn (): array => MonthlyReport::build($app, $monthStart), 'admin-');
+        $s = $app->settings();
+        $data = Language::runWith(Language::defaults($s), fn (): array => MonthlyReport::build($app, $monthStart), 'admin-', Language::normalizeRegister($s->get('german_register')));
 
         return $app->db()->insertIgnore('monthly_reports', ['public_id' => Uuid::v4(), 'month' => $monthStart->format('Y-m'), 'created_at' => date('Y-m-d H:i:s'),
             'data' => (string) json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)]);

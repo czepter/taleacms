@@ -526,7 +526,7 @@ final class RestoreGuard
     /** What a restore keeps from today, in words (the confirmation of the Restore button and its result). */
     public static function keptText(): string
     {
-        return t('Kept as they are today: user accounts with their passwords, two-factor codes and passkeys, Claude connections and tokens, connected services and the signing key, and the queues of mail, webhooks and newsletters (nothing is sent twice). People you erased or who unsubscribed stay erased or unsubscribed.');
+        return t('Kept as they are today: user accounts with their passwords, two-factor codes and passkeys, AI connections and tokens, connected services and the signing key, and the queues of mail, webhooks and newsletters (nothing is sent twice). People you erased or who unsubscribed stay erased or unsubscribed.');
     }
 
     /**

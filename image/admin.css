@@ -933,6 +933,7 @@ table.listing .cell-wrap { white-space: normal; overflow-wrap: anywhere; }
    below 1366px its mark goes under it */
 @media (min-width: 641px) {
 	table.listing td.cell-main:has(.cell-wrap) { max-width: none; }
+	table.listing td:not(.cell-main):has(> .cell-text > .cell-wrap) { min-width: 200px; max-width: 38ch; }
 	table.listing td.cell-main[data-address]::after { content: attr(data-address); display: block; max-width: 32ch; height: 0; overflow: hidden; visibility: hidden; white-space: nowrap; font: 14px ui-monospace, monospace; }
 	.cell-label { contain: inline-size; } /* a long label is cut, it does not widen the column */
 	.cell-cut > .cell-sub { max-width: clamp(12ch, 40vw - 270px, 40ch); }
@@ -1965,7 +1966,7 @@ a.navigation.home-row-action:focus-visible {
 	align-items: center;
 	gap: 16px 24px;
 	padding: 24px;
-	border: 1px solid var(--error);
+	border: 2px solid var(--home-text);
 	border-radius: 12px;
 	background: var(--home-surface);
 }

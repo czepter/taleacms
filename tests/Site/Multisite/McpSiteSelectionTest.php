@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Talea\Tests\Site\Multisite;
 
+use PHPUnit\Framework\Attributes\Depends;
 use PHPUnit\Framework\Attributes\Group;
 use Talea\Tests\Site\Connections\ConnectionHelpers;
 use Talea\Tests\Site\Support\Http;
@@ -623,7 +624,7 @@ PHP;
         }
     }
 
-    #[Depends('testHardeningReauthMultiLoginAndConcurrency')]
+    #[Depends('testAuditFollowUpReauthOnExpansionConcurrentRefreshAndMultiLoginApps')]
     public function testAiConnectionsEditAndAdminForeignRevokeRespectMultisiteScope(): void
     {
         $site = $this->site();

@@ -155,7 +155,11 @@ $reloadUrl = $app->url('admin.php');
 				<p class="home-site-visits">
 					<a href="<?= e((string) $site['stats_url']) ?>">
 						<span><?= e(t('Visits, last 30 days:')) ?></span>
-						<strong><?= $site['visits_30d'] > 0 ? format_count($site['visits_30d']) : e(t('None yet')) ?></strong>
+<?php if ($site['visits_30d'] > 0): ?>
+						<strong><?= format_count($site['visits_30d']) ?></strong>
+<?php else: ?>
+						<span><?= e(t('none yet')) ?></span>
+<?php endif ?>
 					</a>
 				</p>
 <?php if ($site['counting_note'] !== null): ?>

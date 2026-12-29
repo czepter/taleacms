@@ -154,11 +154,11 @@ final class Blueprint
             'presets' => array_values(array_unique($presets)), 'facts' => array_values($facts), 'questions' => $questions, 'audit' => $audit, 'claude' => $claude], []];
     }
 
-    /** A manifest text in the admin language: the string, or the language's version, English, the first. */
+    /** A manifest text in the admin language: the string (translated via the active dictionary), or the language's version, English, the first. */
     public static function text(string|array $value): string
     {
         if (is_string($value)) {
-            return $value;
+            return $value !== '' ? t($value) : '';
         }
         $language = Language::code();
 

@@ -82,7 +82,7 @@ $field('cookies_log_months', 'Keep consent records (months)', 'number', 'Older r
 </table>
 </div>
 <p class="help"><?= isset($cookieScan['time']) ? e(t('Last scan of the site’s own pages: %s, %d pages, %d cookies set by the server.', format_date(date('Y-m-d H:i:s', (int) $cookieScan['time']), true), (int) ($cookieScan['pages'] ?? 0), count($cookieScan['cookies'] ?? [])))
-    . (($cookieScan['error'] ?? '') !== '' ? ' ' . e(t('The server could not reach the site: %s.', (string) $cookieScan['error'])) : '') : e(t('The site’s own pages have not been scanned yet – the background tasks do it daily.')) ?></p>
+    . (($cookieScan['error'] ?? '') !== '' ? ' ' . e(t('The server could not reach the site: %s.', \Talea\Core\Privacy::scanErrorText((string) $cookieScan['error']))) : '') : e(t('The site’s own pages have not been scanned yet – the background tasks do it daily.')) ?></p>
 <p><button class="navigation" type="submit" formaction="<?= e($module->url('cookie_scan')) ?>"><?= e(t('Scan the site now')) ?></button></p>
 </fieldset>
 <fieldset>
