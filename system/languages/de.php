@@ -16,6 +16,7 @@ return [
     '(fill in under Business details)' => '(unter Firmendaten ergänzen)',
     '(optional)' => '(optional)',
     '/ month' => '/ Monat',
+    '/%s was requested %d times and there is no page or redirect.' => '/%s wurde %d-mal aufgerufen, aber dort gibt es weder eine Seite noch eine Weiterleitung.',
     '1 hour' => '1 Stunde',
     '1 minute' => '1 Minute',
     '1 month' => '1 Monat',
@@ -57,6 +58,11 @@ return [
     'A list of services with a short description and a “from” price.' => 'Eine Liste von Leistungen mit kurzer Beschreibung und „ab“-Preis.',
     'A map with the company address – loads only after a click (privacy, speed).' => 'Eine Karte mit der Firmenadresse – wird erst nach einem Klick geladen (Datenschutz, Geschwindigkeit).',
     'A narrow strip: a sentence on the left, a button on the right.' => 'Ein schmaler Streifen: Satz links, Button rechts.',
+    'A new submission is waiting for your review. Nothing is published until you do.
+
+%s' => 'Eine neue Einsendung wartet auf Ihre Prüfung. Solange Sie nichts freigeben, wird nichts veröffentlicht.
+
+%s',
     'A new workshop and the first employees.' => 'Neue Werkstatt und die ersten Mitarbeiter.',
     'A personal project manager' => 'Persönlicher Projektleiter',
     'A reminder of your appointment with us.' => 'Eine Erinnerung an Ihren Termin bei uns.',
@@ -74,6 +80,7 @@ return [
     'A window over the page – opened by a button linking to the window\'s anchor, or automatically after a while.' => 'Ein Fenster über der Seite – geöffnet durch einen Button mit Link auf den Anker des Fensters oder automatisch nach einer Weile.',
     'A year of free service' => 'Ein Jahr Service gratis',
     'API token' => 'API-Token',
+    'About me' => 'Über mich',
     'About the author' => 'Über den Autor',
     'About us' => 'Über uns',
     'Accept all' => 'Alle akzeptieren',
@@ -197,6 +204,7 @@ return [
     'Cards of people with a photo, name and role. For a larger team use a collection.' => 'Karten mit Personen – Foto, Name und Rolle. Für ein größeres Team verwenden Sie eine Sammlung.',
     'Careers' => 'Karriere',
     'Carousel' => 'Karussell',
+    'Categories' => 'Kategorien',
     'Category' => 'Kategorie',
     'Centred hero' => 'Zentrierter Hero',
     'Change slides automatically' => 'Folien automatisch wechseln',
@@ -204,6 +212,7 @@ return [
     'Changes save automatically as a draft. Visitors see them only after Publish – before that we warn you about missing links, descriptions and low contrast.' => 'Änderungen werden automatisch als Entwurf gespeichert. Besucher sehen sie erst nach Veröffentlichen – vorher weisen wir Sie auf fehlende Links, Beschreibungen und schwachen Kontrast hin.',
     'Chart' => 'Diagramm',
     'Check' => 'Häkchen',
+    'Check availability' => 'Verfügbarkeit prüfen',
     'Check in a circle' => 'Häkchen im Kreis',
     'Check your e-mail' => 'Prüfen Sie Ihr E-Mail-Postfach',
     'Checking… The form is sent as soon as the spam check is done.' => 'Wird geprüft … Das Formular wird gesendet, sobald die Spam-Prüfung fertig ist.',
@@ -262,6 +271,7 @@ return [
     'Contact details' => 'Kontaktdaten',
     'Contact us' => 'Kontaktieren Sie uns',
     'Contact with form' => 'Kontakt mit Formular',
+    'Content' => 'Inhalt',
     'Content of the first tab.' => 'Inhalt des ersten Tabs.',
     'Content of the second tab.' => 'Inhalt des zweiten Tabs.',
     'Content split into switchable tabs – pricing by package, services by field.' => 'Inhalt in umschaltbaren Tabs – Preise nach Paketen, Leistungen nach Bereichen.',
@@ -282,6 +292,7 @@ return [
     'Craftsmanship you can rely on' => 'Handwerk, auf das Sie sich verlassen können',
     'Create a Branches collection first (Collections → New branches), or choose a collection in the Content panel.' => 'Legen Sie zuerst eine Kollektion Filialen an (Kollektionen → Neue Filialen) oder wählen Sie eine Kollektion im Bereich Inhalt.',
     'Cup' => 'Tasse',
+    'Custom' => 'Individuell',
     'Customer' => 'Kunde',
     'Customer reviews' => 'Kundenbewertungen',
     'Dark' => 'Dunkel',
@@ -386,6 +397,7 @@ return [
     'For today, please call us: %s.' => 'Für heute rufen Sie uns bitte an: %s.',
     'Form' => 'Formular',
     'Form or table' => 'Formular oder Tabelle',
+    'Form “%s” sent from %s' => 'Formular „%s“ gesendet von %s',
     'Forms and enquiries' => 'Formulare und Anfragen',
     'Found: %s' => 'Gefunden: %s',
     'Four numbered steps of working together.' => 'Vier nummerierte Schritte der Zusammenarbeit.',
@@ -420,6 +432,23 @@ return [
     'Hello,' => 'Guten Tag,',
     'Hello,
 
+please fill in this short form:
+
+%s
+
+The link works for %d days.
+
+%s' => 'Guten Tag,
+
+bitte füllen Sie dieses kurze Formular aus:
+
+%s
+
+Der Link gilt %d Tage.
+
+%s',
+    'Hello,
+
 thank you for working with us. Would you write a few words about your experience? It takes a minute, and we publish it only with your consent:
 
 %s
@@ -435,6 +464,23 @@ vielen Dank für die Zusammenarbeit. Würden Sie ein paar Worte über Ihre Erfah
 Der Link gilt %d Tage.
 
 %s',
+    'Hello,
+
+thank you for working with us. Would you write a few words about your experience? It takes a minute, and we publish it only with your consent:
+
+{link}
+
+The link works for {days} days.
+
+{site name}' => 'Guten Tag,
+
+vielen Dank für die Zusammenarbeit. Würden Sie ein paar Worte über Ihre Erfahrung schreiben? Es dauert eine Minute, und wir veröffentlichen sie nur mit Ihrer Einwilligung:
+
+{link}
+
+Der Link gilt {days} Tage.
+
+{site name}',
     'Help' => 'Hilfe',
     'Help and keyboard shortcuts (?)' => 'Hilfe und Tastenkürzel (?)',
     'Helpful people, great communication.' => 'Hilfsbereite Leute, tolle Kommunikation.',
@@ -444,6 +490,7 @@ Der Link gilt %d Tage.
     'Hero with video' => 'Hero mit Video',
     'High contrast' => 'Hoher Kontrast',
     'History' => 'Geschichte',
+    'Home' => 'Startseite',
     'Honest workmanship' => 'Ehrliche Handwerksarbeit',
     'Honesty' => 'Ehrlichkeit',
     'Horizontal' => 'Horizontal',
@@ -488,6 +535,7 @@ Der Link gilt %d Tage.
     'In the past week, visitors repeatedly could not find %d addresses (404 error). Redirect them to the right pages.' => 'In der letzten Woche haben Besucher %d Adressen wiederholt nicht gefunden (Fehler 404). Leiten Sie sie auf die richtigen Seiten um.',
     'Included:' => 'Enthalten:',
     'Information' => 'Information',
+    'Installer' => 'Installationsprogramm',
     'Instead of a password, send an e-mail invitation – the user sets their own password' => 'Statt eines Passworts eine Einladung per E-Mail senden – der Benutzer legt sein Passwort selbst fest',
     'Internal note' => 'Interne Notiz',
     'Invalid sign-in request' => 'Ungültige Anmeldeanfrage',
@@ -564,8 +612,10 @@ Der Link gilt %d Tage.
     'Member login: keeps a member signed in – only after signing in, never for other visitors' => 'Mitgliederanmeldung: hält ein Mitglied angemeldet – nur nach der Anmeldung, nie für andere Besucher',
     'Members' => 'Mitglieder',
     'Members only' => 'Nur für Mitglieder',
+    'Menu' => 'Menü',
     'Message' => 'Nachricht',
     'Mine' => 'Meine',
+    'Moments that stay' => 'Momente, die bleiben',
     'Mon' => 'Mo',
     'Monday' => 'Montag',
     'Money' => 'Geld',
@@ -672,7 +722,9 @@ Der Link gilt %d Tage.
     'Our values' => 'Unsere Werte',
     'Our work' => 'Unsere Arbeiten',
     'Out of stock' => 'Nicht auf Lager',
+    'Packages' => 'Pakete',
     'Page not found' => 'Seite nicht gefunden',
+    'Page title' => 'Seitentitel',
     'Pages' => 'Seiten',
     'Pagination' => 'Seitennavigation',
     'Parent page' => 'Übergeordnete Seite',
@@ -746,6 +798,7 @@ Der Link gilt %d Tage.
     'Projects – the other sites that are live and switched on in the Sites area appear here' => 'Projekte – hier erscheinen die anderen Websites, die live und im Bereich Websites eingeschaltet sind',
     'Provider' => 'Anbieter',
     'Publish the hidden page automatically at:' => 'Ausgeblendete Seite automatisch veröffentlichen am:',
+    'Published' => 'Veröffentlicht',
     'Publishes automatically' => 'Wird automatisch veröffentlicht',
     'Purpose' => 'Zweck',
     'Put the Newsletter sign-up element on the website – for example in the footer.' => 'Fügen Sie das Element Newsletter-Anmeldung auf der Website ein – zum Beispiel im Footer.',
@@ -782,6 +835,7 @@ Der Link gilt %d Tage.
     'Request this time' => 'Diesen Termin anfragen',
     'Request waiting for your answer: %s, %s' => 'Anfrage wartet auf Ihre Antwort: %s, %s',
     'Request withdrawn: %s, %s' => 'Anfrage zurückgezogen: %s, %s',
+    'Request:' => 'Anfrage:',
     'Reservation cancelled: %s, %s' => 'Reservierung storniert: %s, %s',
     'Reservation not found' => 'Reservierung nicht gefunden',
     'Reserve a table' => 'Tisch reservieren',
@@ -825,6 +879,7 @@ Der Link gilt %d Tage.
     'See all courses' => 'Alle Kurse ansehen',
     'See how we work' => 'Sehen Sie, wie wir arbeiten',
     'Select the parent element / cancel moving' => 'Übergeordnetes Element auswählen / Verschieben abbrechen',
+    'Selected work' => 'Ausgewählte Arbeiten',
     'Send' => 'Senden',
     'Send a new password link' => 'Link für neues Passwort senden',
     'Send comment' => 'Kommentar senden',
@@ -917,6 +972,7 @@ Der Link gilt %d Tage.
     'Tab name' => 'Tab-Name',
     'Table at %s' => 'Tisch bei %s',
     'Tabs' => 'Tabs',
+    'Tag' => 'Schlagwort',
     'Tag manager: limits the number of requests' => 'Tag-Manager: begrenzt die Anzahl der Anfragen',
     'Tags' => 'Schlagwörter',
     'Tailored design' => 'Individueller Entwurf',
@@ -1104,6 +1160,7 @@ Der Link gilt %d Tage.
     'Tom K.' => 'Thomas K.',
     'Too large for one download' => 'Zu groß für einen Download',
     'Too many attempts in a row. Please try again in a moment.' => 'Zu viele Versuche hintereinander. Bitte versuchen Sie es gleich noch einmal.',
+    'Too many attempts.' => 'Zu viele Versuche.',
     'Too many attempts. Try again in a few minutes.' => 'Zu viele Versuche. Versuchen Sie es in ein paar Minuten erneut.',
     'Too many bookings have come from your address in a short time. Please try again later.' => 'Von Ihrer Adresse kamen in kurzer Zeit zu viele Buchungen. Bitte versuchen Sie es später noch einmal.',
     'Too many messages have come from your address in a short time. Please try again later.' => 'Von Ihrer Adresse kamen in kurzer Zeit zu viele Nachrichten. Bitte versuchen Sie es später erneut.',
@@ -1144,6 +1201,7 @@ Der Link gilt %d Tage.
     'Video player: preferences' => 'Videoplayer: Einstellungen',
     'Video player: statistics of plays' => 'Videoplayer: Statistik der Wiedergaben',
     'Video player: views within a session' => 'Videoplayer: Aufrufe innerhalb einer Sitzung',
+    'View the work' => 'Arbeiten ansehen',
     'Visit the site' => 'Website besuchen',
     'Waiting list' => 'Warteliste',
     'Waiting list: {course}' => 'Warteliste: {course}',
@@ -1207,6 +1265,7 @@ Der Link gilt %d Tage.
     'What you offer – each service briefly and clearly.' => 'Was Sie anbieten – jede Leistung kurz und verständlich.',
     'What you want switched on' => 'Was aktiviert sein soll',
     'When' => 'Wann',
+    'Where' => 'Wo',
     'Where should we send your estimate?' => 'Wohin sollen wir Ihre Einschätzung senden?',
     'Where to find us' => 'So finden Sie uns',
     'Where to find us and how to get in touch.' => 'Wo Sie uns finden und wie Sie uns erreichen.',
@@ -1313,12 +1372,14 @@ Der Link gilt %d Tage.
     '[Embedded content from %s: add it again with an Embed element.]' => '[Eingebetteter Inhalt von %s: Fügen Sie ihn mit einem Einbettungs-Element erneut hinzu.]',
     '[Form from the old page: its fields could not be read. Add a form with the same fields.]' => '[Formular der alten Seite: seine Felder konnten nicht gelesen werden. Fügen Sie ein Formular mit denselben Feldern hinzu.]',
     '[Heading]' => '[Überschrift]',
+    '[How it started, what you do differently and who you do it for – three or four sentences.]' => '[Wie alles begann, was Sie anders machen und für wen Sie arbeiten – drei bis vier Sätze.]',
     '[ID]' => '[NUMMER]',
     '[NUMBER]' => '[ANZAHL]',
     '[One or two sentences about what happens next]' => '[Ein bis zwei Sätze dazu, wie es weitergeht]',
     '[One sentence: what the visitor gets at the end]' => '[Ein Satz: was Besucher am Ende erhalten]',
     '[Opening hours]' => '[Öffnungszeiten]',
     '[PHONE]' => '[TELEFON]',
+    '[Package name]' => '[Paketname]',
     '[Place, year]' => '[Ort, Jahr]',
     '[Postcode and city]' => '[PLZ und Ort]',
     '[Project name]' => '[Projektname]',
@@ -1331,7 +1392,11 @@ Der Link gilt %d Tage.
     '[Street and number]' => '[Straße und Hausnummer]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[Hier kommt die Startseite der umgezogenen Website hin: Veröffentlichen Sie die importierte Startseite und legen Sie sie als Startseite fest.]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[Video der alten Seite: Laden Sie es in die Medien hoch und fügen Sie ein Video-Element hinzu.]',
+    '[What is included, how long it takes and what the client receives.]' => '[Was enthalten ist, wie lange es dauert und was Kundinnen und Kunden erhalten.]',
+    '[Who you are and what you photograph – in two sentences, in your own words.]' => '[Wer Sie sind und was Sie fotografieren – in zwei Sätzen, in Ihren eigenen Worten.]',
+    '[Your field] · [Since year]' => '[Ihr Fachgebiet] · [Seit Jahr]',
     '[Your quick check]' => '[Ihr Schnellcheck]',
+    '[Your trade] · [Your town]' => '[Ihr Gewerk] · [Ihr Ort]',
     '[number]' => '[Zahl]',
     '[number]-year guarantee' => '[Anzahl] Jahre Garantie',
     '[price]' => '[Preis]',

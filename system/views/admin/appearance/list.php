@@ -166,8 +166,8 @@ $pairings = array_filter(DesignSystem::PAIRINGS, fn (array $p): bool => isset($l
 <p class="notice notice-warning"><?= e(Talea\Builder\FontScripts::message($problem)) ?></p>
 <?php endforeach ?>
 <div class="font-sample" aria-live="polite">
-	<strong data-font-sample="ds[font_heading]" class="font-sample-heading" style="font-family:<?= e(DesignSystem::fontFamily($ds, $ds['font_heading'], true)) ?>"><?= e('Handsome headlines, set with care') ?></strong>
-	<p data-font-sample="ds[font_body]" style="font-family:<?= e(DesignSystem::fontFamily($ds, $ds['font_body'], false)) ?>"><?= e('The quick brown fox jumps over the lazy dog. 0123456789 € &') ?></p>
+	<strong data-font-sample="ds[font_heading]" class="font-sample-heading" style="font-family:<?= e(DesignSystem::fontFamily($ds, $ds['font_heading'], true)) ?>"><?= e(t('Handsome headlines, set with care')) ?></strong>
+	<p data-font-sample="ds[font_body]" style="font-family:<?= e(DesignSystem::fontFamily($ds, $ds['font_body'], false)) ?>"><?= e(t('The quick brown fox jumps over the lazy dog. 0123456789 € &')) ?></p>
 </div>
 <?php if ($pairings !== []): ?>
 <div class="row">
