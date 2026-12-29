@@ -185,8 +185,10 @@ jobs:
 
   build:
     # one native build per architecture, pushed by digest only; the job image puts them under one index with the tags.
-    # both run on GitHub-hosted runners (free for a public repository), arm64 on an arm64 one: no QEMU
+    # both run on GitHub-hosted runners (free for a public repository), arm64 on an arm64 one: no QEMU.
+    # explicit !cancelled() keeps GitHub Actions from treating the skipped MySQL `test` job as a skipped ancestor.
     needs: meta
+    if: "!cancelled() && needs.meta.result == 'success'"
     strategy:
       matrix:
         include:
@@ -245,6 +247,7 @@ jobs:
 
   image:
     needs: [meta, build]
+    if: "!cancelled() && needs.meta.result == 'success' && needs.build.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -298,6 +301,7 @@ jobs:
 
   release:
     needs: image
+    if: "!cancelled() && needs.image.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -330,3 +334,30 @@ jobs:
           args=(--notes-file "$RUNNER_TEMP/notes.md" --latest="$LATEST")
           [[ $TAG != *-* ]] || args+=(--prerelease)
           gh release edit "$TAG" "${args[@]}"
+
+  verify:
+    # a release workflow run that did not build, sign and publish an image must never report success
+    name: Verify image was published
+    needs: [meta, build, image, release]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail if the release did not build, sign and publish an image
+        env:
+          META_RESULT: ${{ needs.meta.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          IMAGE_RESULT: ${{ needs.image.result }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [ "$META_RESULT" != "success" ] || [ "$BUILD_RESULT" != "success" ] || [ "$IMAGE_RESULT" != "success" ] || [ "$RELEASE_RESULT" != "success" ]; then
+            echo "::error::Release did not publish an image (meta=$META_RESULT, build=$BUILD_RESULT, image=$IMAGE_RESULT, release=$RELEASE_RESULT)"
+            exit 1
+          fi
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Release did not produce a valid image digest (digest=$DIGEST)"
+            exit 1
+          fi
