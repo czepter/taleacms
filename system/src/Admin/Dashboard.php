@@ -115,6 +115,7 @@ final class Dashboard
             'appearance_default' => false,
             'logo_missing' => false,
             'missing_descriptions' => 0,
+            'missing_description_titles' => [],
             'missing_pages_count' => 0,
             'site_email_missing' => false,
         ];
@@ -261,6 +262,7 @@ final class Dashboard
             'short_title' => t('Write a news post'),
             'short_meta' => t('Share an update'),
             'action' => t('Write'),
+            'short_action' => t('Write'),
             'url' => $url('admin.php?module=news&action=new'),
         ] : null;
 
@@ -277,7 +279,7 @@ final class Dashboard
             ? $siteIn['counting_since']
             : null;
         $countingNote = $visits30d !== null && $countingSince !== null && $countingSince > date('Y-m-d', strtotime('-30 days'))
-            ? Stats::countingNote($countingSince)
+            ? Stats::countingNote(format_date($countingSince))
             : null;
 
         return [
@@ -329,6 +331,7 @@ final class Dashboard
         $privacyState = 'ok';
         $privacyPageId = null;
         $missingDescriptions = 0;
+        $missingDescriptionTitles = [];
 
         if (!empty($modules['pages'])) {
             $summary = $db->one(
@@ -338,6 +341,18 @@ final class Dashboard
             ) ?? [];
             $visiblePages = (int) ($summary['visible_n'] ?? 0);
             $missingDescriptions = (int) ($summary['no_desc_n'] ?? 0);
+            if ($missingDescriptions > 0) {
+                $missingDescriptionTitles = array_values(array_filter(
+                    array_map(
+                        static fn (array $r): string => trim((string) ($r['title'] ?? '')),
+                        $db->all(
+                            "SELECT title FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE AND noindex = FALSE AND TRIM(COALESCE(description, '')) = ''"
+                            . ' ORDER BY sort_order ASC, page_id ASC LIMIT 4',
+                        ),
+                    ),
+                    static fn (string $title): bool => $title !== '',
+                ));
+            }
 
             $policyUrl = trim($settings->get('cookies_policy_url'));
             if (!preg_match('#^https?://#i', $policyUrl)) {
@@ -391,6 +406,7 @@ final class Dashboard
             'appearance_default' => $appearanceDefault,
             'logo_missing' => $logoMissing,
             'missing_descriptions' => $missingDescriptions,
+            'missing_description_titles' => $missingDescriptionTitles,
             'missing_pages_count' => $missingPagesCount,
             'site_email_missing' => $siteEmailMissing && $hasActiveForm,
         ];
@@ -437,22 +453,47 @@ final class Dashboard
         $latestNews = null;
         if (isset($modules['news'])) {
             $row = $db->one(
-                'SELECT c.public_id, c.title FROM {news} c'
+                'SELECT c.public_id, c.title, c.published_at FROM {news} c'
                 . ' WHERE c.deleted_at IS NULL AND c.visible = TRUE AND c.published_at <= NOW()'
                 . ' AND c.published_at >= NOW() - INTERVAL 30 DAY'
                 . $auth->articleScope('c.')
                 . ' ORDER BY c.published_at DESC, c.news_id DESC LIMIT 1',
             );
             if ($row !== null) {
-                $latestNews = ['public_id' => (string) $row['public_id'], 'title' => (string) $row['title']];
+                $latestNews = [
+                    'public_id' => (string) $row['public_id'],
+                    'title' => (string) $row['title'],
+                    'published_at' => (string) ($row['published_at'] ?? ''),
+                ];
                 $publishedNews = 1;
             }
         }
 
-        $pendingReview = array_values(array_filter(
-            PendingReview::all($app, $modules),
-            static fn (array $p): bool => $p['kind'] !== 'booking_requests',
-        ));
+        $pendingReview = [];
+        foreach (PendingReview::all($app, $modules) as $entry) {
+            if ($entry['kind'] === 'booking_requests') {
+                continue;
+            }
+            // PendingReview's news_drafts includes News::AWAITING_PUBLICATION; keep only non-author drafts when news_awaiting is shown.
+            if ($entry['kind'] === 'news_drafts' && $newsAwaiting > 0) {
+                $whereOther = 'FROM {news} c WHERE c.visible = FALSE AND c.deleted_at IS NULL'
+                    . $auth->articleScope('c.')
+                    . ' AND COALESCE(c.edited_at, c.published_at) >= NOW() - INTERVAL ' . PendingReview::ITEM_DAYS . ' DAY'
+                    . ' AND (c.author_id IS NULL OR c.author_id NOT IN (SELECT user_id FROM {users} WHERE admin = 0))';
+                $otherRows = $db->all('SELECT c.title ' . $whereOther . ' ORDER BY COALESCE(c.edited_at, c.published_at) DESC LIMIT ' . (PendingReview::EXAMPLES + 1));
+                if ($otherRows === []) {
+                    continue;
+                }
+                $entry['count'] = count($otherRows) > PendingReview::EXAMPLES
+                    ? (int) $db->value('SELECT COUNT(*) ' . $whereOther)
+                    : count($otherRows);
+                $entry['examples'] = array_map(
+                    static fn (array $r): string => (string) $r['title'],
+                    array_slice($otherRows, 0, PendingReview::EXAMPLES),
+                );
+            }
+            $pendingReview[] = $entry;
+        }
 
         return [
             'unread_enquiries' => $unreadEnquiries,
@@ -566,7 +607,7 @@ final class Dashboard
      * @param array<string, bool> $modules
      * @param array<string, mixed> $tasks
      * @param callable(string): string $url
-     * @return list<array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, url: string}>
+     * @return list<array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, short_action: string, url: string}>
      */
     private static function buildOpenItems(array $modules, array $tasks, bool $isAdmin, bool $isFirstOwner, bool $lookFamilyChild, callable $url): array
     {
@@ -581,6 +622,7 @@ final class Dashboard
                     'short_title' => t('Cookie banner'),
                     'short_meta' => t('Tracking without consent'),
                     'action' => t('Open settings'),
+                    'short_action' => t('Open'),
                     'url' => $url('admin.php?module=settings&tab=cookies'),
                 ] : null,
                 'company_details' => !empty($modules['business']) && !empty($tasks['company_incomplete']) ? [
@@ -590,6 +632,7 @@ final class Dashboard
                     'short_title' => t('Company details'),
                     'short_meta' => t('Address missing'),
                     'action' => t('Open details'),
+                    'short_action' => t('Open'),
                     'url' => $url('admin.php?module=business'),
                 ] : null,
                 'database_backup' => self::buildBackupTask($modules, $tasks, $isAdmin, $isFirstOwner, $url),
@@ -600,6 +643,7 @@ final class Dashboard
                     'short_title' => t('AI instructions'),
                     'short_meta' => t('Review changes'),
                     'action' => t('Check instructions'),
+                    'short_action' => t('Review'),
                     'url' => $url('admin.php?module=settings&tab=ai#instructions-change'),
                 ] : null,
                 'site_appearance' => self::buildAppearanceTask($modules, $tasks, $lookFamilyChild, $url),
@@ -612,6 +656,7 @@ final class Dashboard
                     'short_title' => t('Site email'),
                     'short_meta' => t('Missing'),
                     'action' => t('Open settings'),
+                    'short_action' => t('Open'),
                     'url' => $url('admin.php?module=settings&tab=general#site_email'),
                 ] : null,
             };
@@ -630,7 +675,7 @@ final class Dashboard
      * @param array<string, bool> $modules
      * @param array<string, mixed> $tasks
      * @param callable(string): string $url
-     * @return array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, url: string}|null
+     * @return array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, short_action: string, url: string}|null
      */
     private static function buildBackupTask(array $modules, array $tasks, bool $isAdmin, bool $isFirstOwner, callable $url): ?array
     {
@@ -652,6 +697,7 @@ final class Dashboard
                 'short_title' => t('Database backup'),
                 'short_meta' => t('No backup yet'),
                 'action' => t('Open backups'),
+                'short_action' => t('Open'),
                 'url' => $url('admin.php?module=settings&tab=backups'),
             ];
         }
@@ -664,6 +710,7 @@ final class Dashboard
             'short_title' => t('Database backup'),
             'short_meta' => t('Last from %s', $formatted),
             'action' => t('Open backups'),
+            'short_action' => t('Open'),
             'url' => $url('admin.php?module=settings&tab=backups'),
         ];
     }
@@ -672,7 +719,7 @@ final class Dashboard
      * @param array<string, bool> $modules
      * @param array<string, mixed> $tasks
      * @param callable(string): string $url
-     * @return array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, url: string}|null
+     * @return array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, short_action: string, url: string}|null
      */
     private static function buildPrivacyTask(array $modules, array $tasks, callable $url): ?array
     {
@@ -699,6 +746,7 @@ final class Dashboard
                 'short_title' => t('Privacy policy'),
                 'short_meta' => t('Still hidden'),
                 'action' => t('Open draft'),
+                'short_action' => t('Open'),
                 'url' => $editUrl,
             ];
         }
@@ -710,6 +758,7 @@ final class Dashboard
                 'short_title' => t('Privacy policy'),
                 'short_meta' => t('Placeholders left'),
                 'action' => t('Open page'),
+                'short_action' => t('Open'),
                 'url' => $editUrl,
             ];
         }
@@ -721,6 +770,7 @@ final class Dashboard
             'short_title' => t('Privacy policy'),
             'short_meta' => t('Missing'),
             'action' => t('Create page'),
+            'short_action' => t('Open'),
             'url' => $url('admin.php?module=pages&action=new'),
         ];
     }
@@ -729,7 +779,7 @@ final class Dashboard
      * @param array<string, bool> $modules
      * @param array<string, mixed> $tasks
      * @param callable(string): string $url
-     * @return array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, url: string}|null
+     * @return array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, short_action: string, url: string}|null
      */
     private static function buildAppearanceTask(array $modules, array $tasks, bool $lookFamilyChild, callable $url): ?array
     {
@@ -748,6 +798,7 @@ final class Dashboard
                 'short_title' => t('Logo'),
                 'short_meta' => t('Not set yet'),
                 'action' => t('Open appearance'),
+                'short_action' => t('Open'),
                 'url' => $url('admin.php?module=appearance'),
             ];
         }
@@ -759,6 +810,7 @@ final class Dashboard
             'short_title' => t('Logo and colors'),
             'short_meta' => t('Still default'),
             'action' => t('Open appearance'),
+            'short_action' => t('Open'),
             'url' => $url('admin.php?module=appearance'),
         ];
     }
@@ -767,7 +819,7 @@ final class Dashboard
      * @param array<string, bool> $modules
      * @param array<string, mixed> $tasks
      * @param callable(string): string $url
-     * @return array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, url: string}|null
+     * @return array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, short_action: string, url: string}|null
      */
     private static function buildSeoDescriptionsTask(array $modules, array $tasks, callable $url): ?array
     {
@@ -775,27 +827,60 @@ final class Dashboard
         if (empty($modules['pages']) || $count <= 0) {
             return null;
         }
+        $titles = array_values(array_filter(
+            array_map(static fn (mixed $v): string => is_string($v) ? trim($v) : '', (array) ($tasks['missing_description_titles'] ?? [])),
+            static fn (string $v): bool => $v !== '',
+        ));
+        $description = self::formatMissingDescriptionPages($count, $titles);
 
         return [
             'key' => 'seo_descriptions',
             'title' => isset(self::SEO_PAGE_TITLES[$count])
                 ? t(self::SEO_PAGE_TITLES[$count])
                 : t('Describe %d pages for Google', $count),
-            'description' => $count === 1
-                ? t('Without a description, Google picks a snippet from the page text.')
-                : t('Without descriptions, Google picks snippets from the page text.'),
+            'description' => $description,
             'short_title' => t('Google descriptions'),
             'short_meta' => $count === 1 ? t('1 page without') : t('%d pages without', $count),
             'action' => t('View pages'),
+            'short_action' => t('View'),
             'url' => $url('admin.php?module=pages'),
         ];
+    }
+
+    /**
+     * Names up to three pages missing a Google description; caps longer lists with "+ N more".
+     *
+     * @param list<string> $titles
+     */
+    private static function formatMissingDescriptionPages(int $count, array $titles): string
+    {
+        if ($titles === []) {
+            return $count === 1
+                ? t('Without a description, Google picks a snippet from the page text.')
+                : t('Without descriptions, Google picks snippets from the page text.');
+        }
+        $shown = array_slice($titles, 0, 3);
+        $shownCount = count($shown);
+        if ($count <= $shownCount) {
+            return match ($shownCount) {
+                1 => t('%s has no description.', $shown[0]),
+                2 => t('%s and %s have no description.', $shown[0], $shown[1]),
+                default => t('%s, %s and %s have no description.', $shown[0], $shown[1], $shown[2]),
+            };
+        }
+        $rest = $count - $shownCount;
+        $list = implode(', ', $shown);
+
+        return $rest === 1
+            ? t('%s and 1 more page have no description.', $list)
+            : t('%s and %d more pages have no description.', $list, $rest);
     }
 
     /**
      * @param array<string, bool> $modules
      * @param array<string, mixed> $tasks
      * @param callable(string): string $url
-     * @return array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, url: string}|null
+     * @return array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, short_action: string, url: string}|null
      */
     private static function buildMissingPagesTask(array $modules, array $tasks, callable $url): ?array
     {
@@ -813,6 +898,7 @@ final class Dashboard
             'short_title' => t('Missing pages'),
             'short_meta' => $count === 1 ? t('1 address') : t('%d addresses', $count),
             'action' => t('Review addresses'),
+            'short_action' => t('Review'),
             'url' => $url('admin.php?module=missing_pages'),
         ];
     }
@@ -823,7 +909,7 @@ final class Dashboard
      * @param array<string, bool> $modules
      * @param array<string, mixed> $activity
      * @param callable(string): string $url
-     * @return list<array{key: string, kind: string, title: string, description: string, short_title: string, short_meta: string, action: string, url: string}>
+     * @return list<array{key: string, kind: string, title: string, description: string, short_title: string, short_meta: string, action: string, short_action: string, url: string}>
      */
     private static function buildActivityItems(array $modules, bool $canPublish, array $activity, callable $url): array
     {
@@ -849,6 +935,7 @@ final class Dashboard
                 'short_title' => $title,
                 'short_meta' => $meta,
                 'action' => t('Respond'),
+                'short_action' => t('View'),
                 'url' => $url('admin.php?module=enquiries&status=open'),
             ];
         }
@@ -864,6 +951,7 @@ final class Dashboard
                 'short_title' => t('Booking requests'),
                 'short_meta' => $bookings === 1 ? t('1 waiting') : t('%s waiting', format_count($bookings)),
                 'action' => t('Review'),
+                'short_action' => t('View'),
                 'url' => $url('admin.php?module=bookings&status=pending&view=all'),
             ];
         }
@@ -879,6 +967,7 @@ final class Dashboard
                 'short_title' => t('Reservations'),
                 'short_meta' => $reservations === 1 ? t('1 waiting') : t('%s waiting', format_count($reservations)),
                 'action' => t('Review'),
+                'short_action' => t('View'),
                 'url' => $url('admin.php?module=reservations'),
             ];
         }
@@ -896,6 +985,7 @@ final class Dashboard
                 'short_title' => t('News awaiting review'),
                 'short_meta' => $newsAwaiting === 1 ? t('1 draft') : t('%s drafts', format_count($newsAwaiting)),
                 'action' => t('Review'),
+                'short_action' => t('View'),
                 'url' => $url('admin.php?module=news&status=awaiting_publication'),
             ];
         }
@@ -925,6 +1015,7 @@ final class Dashboard
                 'short_title' => $label,
                 'short_meta' => $count === 1 ? t('1 waiting') : t('%s waiting', format_count($count)),
                 'action' => t('Review'),
+                'short_action' => t('View'),
                 'url' => $url((string) ($pending['url'] ?? 'admin.php')),
             ];
         }
@@ -932,18 +1023,44 @@ final class Dashboard
         $latestNews = $activity['latest_news'] ?? null;
         if (!empty($modules['news']) && is_array($latestNews) && !empty($latestNews['public_id']) && !empty($latestNews['title'])) {
             $newsTitle = (string) $latestNews['title'];
+            $publishedAt = is_string($latestNews['published_at'] ?? null) ? trim($latestNews['published_at']) : '';
+            $when = $publishedAt !== '' ? self::formatPublishedWhen($publishedAt) : '';
+            $description = $when !== ''
+                ? t('“%s”, %s', $newsTitle, $when)
+                : t('“%s”', $newsTitle);
             $items[] = [
                 'key' => 'news_published',
                 'kind' => 'news_published',
                 'title' => t('News post published'),
-                'description' => $newsTitle,
+                'description' => $description,
                 'short_title' => t('News post published'),
                 'short_meta' => $newsTitle,
                 'action' => t('View'),
+                'short_action' => t('View'),
                 'url' => $url('admin.php?module=news&action=edit&id=' . (string) $latestNews['public_id']),
             ];
         }
 
         return $items;
+    }
+
+    /** Formats a publication timestamp for the "News published" row ("today 19:35", "yesterday 08:15", or localized date + time). */
+    private static function formatPublishedWhen(string $publishedAt): string
+    {
+        try {
+            $dt = new \DateTimeImmutable($publishedAt);
+        } catch (\Throwable) {
+            return '';
+        }
+        $days = days_ago($dt->getTimestamp());
+        $time = $dt->format('H:i');
+        if ($days === 0) {
+            return t('today %s', $time);
+        }
+        if ($days === 1) {
+            return t('yesterday %s', $time);
+        }
+
+        return format_date($dt, true);
     }
 }

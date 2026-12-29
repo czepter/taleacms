@@ -107,7 +107,7 @@ final class VisitBeaconTest extends SiteTestCase
         $this->assertStringNotContainsString('class="chart" role="img"', $stats->body, 'no image around focusable bars');
         $this->assertStringContainsString('class="small-text stats-counting"', $stats->body, 'Statistics name the day counting changed');
         $this->assertStringContainsString('Figures before ' . $today . ' counted every request', $stats->body, 'the note carries the day');
-        $this->assertStringContainsString('Figures before ' . $today, $site->admin()->get('/admin.php?days=7')->body, 'the dashboard marks it too');
+        $this->assertStringContainsString('Figures before ' . date('j M Y', strtotime($today)), $site->admin()->get('/admin.php?days=7')->body, 'the dashboard marks it with a localized date');
         $text = $this->site()->mcpText('get_stats', ['days' => 7]);
         $this->assertStringContainsString('"counting":{"method":"A visit is counted when', $text, 'get_stats explains how visits are counted');
         $this->assertStringContainsString('"changed_on":"' . $today . '"', $text, 'get_stats names the day counting changed');

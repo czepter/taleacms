@@ -306,7 +306,81 @@ final class DashboardFiguresQueryTest extends DatabaseTestCase
         $this->assertSame(42, $view['site']['visits_30d']);
         $this->assertSame('enquiries', $view['activity'][0]['key']);
         $this->assertSame('2 new enquiries', $view['activity'][0]['title']);
-        $this->assertLessThanOrEqual(12, $db->queryCount, 'Dashboard::load() runs a bounded number of queries');
+        $this->assertLessThanOrEqual(13, $db->queryCount, 'Dashboard::load() runs a bounded number of queries');
+    }
+
+    /** TALEA-217: an author's unpublished draft appears once (news_awaiting), not twice via PendingReview news_drafts. */
+    public function testAuthorNewsDraftAppearsOnlyOnceInActivity(): void
+    {
+        $db = $this->db();
+        $now = date('Y-m-d H:i:s');
+        $adminId = $db->insert('users', ['username' => 'admin_217', 'name' => 'Admin', 'email' => 'admin217@example.test', 'password' => 'x', 'admin' => 2]);
+        $authorId = $db->insert('users', ['username' => 'author_217', 'name' => 'Author', 'email' => 'author217@example.test', 'password' => 'x', 'admin' => 0]);
+        $catId = $db->insert('categories', ['name' => 'News', 'slug' => 'news-217', 'description' => '']);
+        $db->insert('news', [
+            'slug' => 'author-draft-217',
+            'title' => 'Author draft',
+            'intro' => '<p>Intro</p>',
+            'text' => '<p>Body</p>',
+            'category_id' => $catId,
+            'author_id' => $authorId,
+            'published_at' => $now,
+            'edited_at' => $now,
+            'visible' => false,
+        ]);
+
+        $app = new App(['db' => $this->dbConfig()], new Request([], [], ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/admin.php', 'HTTP_HOST' => 'localhost', 'SCRIPT_NAME' => '/admin.php']), null, $db);
+        // Simulate signed-in admin via reflection on Auth::$user
+        $auth = $app->auth();
+        $authRef = new \ReflectionProperty($auth, 'user');
+        $authRef->setValue($auth, ['user_id' => $adminId, 'username' => 'admin_217', 'admin' => 2, 'public_id' => 'adm-217']);
+
+        $modules = ['news' => \Talea\Admin\Modules\News::class];
+        $view = Dashboard::load($app, $modules);
+        $kinds = array_column($view['activity'], 'kind');
+
+        $this->assertContains('news_awaiting', $kinds, 'author draft is shown as news_awaiting');
+        $this->assertNotContains('news_drafts', $kinds, 'author draft must not be duplicated as news_drafts');
+
+        // A draft with author_id NULL (e.g. from site transfer or import) must remain visible in news_drafts
+        $db->insert('news', [
+            'slug' => 'imported-draft-217',
+            'title' => 'Imported draft',
+            'intro' => '<p>Intro</p>',
+            'text' => '<p>Body</p>',
+            'category_id' => $catId,
+            'author_id' => null,
+            'published_at' => $now,
+            'edited_at' => $now,
+            'visible' => false,
+        ]);
+        $viewWithNullAuthor = Dashboard::load($app, $modules);
+        $byKindNull = array_column($viewWithNullAuthor['activity'], null, 'kind');
+        $this->assertArrayHasKey('news_awaiting', $byKindNull);
+        $this->assertArrayHasKey('news_drafts', $byKindNull, 'draft with NULL author_id must not be dropped when an author draft is awaiting publication');
+        $this->assertStringContainsString('1', $byKindNull['news_drafts']['short_meta'], 'NULL-author draft is counted');
+        $this->assertSame('Imported draft', $byKindNull['news_drafts']['description']);
+
+        // Adding an admin's own draft counts both non-author drafts (NULL-author + admin) without counting the author's draft
+        $db->insert('news', [
+            'slug' => 'admin-draft-217',
+            'title' => 'Admin draft',
+            'intro' => '<p>Intro</p>',
+            'text' => '<p>Body</p>',
+            'category_id' => $catId,
+            'author_id' => $adminId,
+            'published_at' => $now,
+            'edited_at' => $now,
+            'visible' => false,
+        ]);
+        $viewBoth = Dashboard::load($app, $modules);
+        $byKind = array_column($viewBoth['activity'], null, 'kind');
+        $this->assertArrayHasKey('news_awaiting', $byKind);
+        $this->assertArrayHasKey('news_drafts', $byKind);
+        $this->assertStringContainsString('2', $byKind['news_drafts']['short_meta'], 'both NULL-author and admin drafts are counted');
+        $this->assertStringContainsString('Admin draft', $byKind['news_drafts']['description']);
+        $this->assertStringContainsString('Imported draft', $byKind['news_drafts']['description']);
+        $this->assertStringNotContainsString('Author draft', $byKind['news_drafts']['description']);
     }
 
     public function testDashboardLoadLogsSectionFailureToErrorLog(): void

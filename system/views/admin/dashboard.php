@@ -24,12 +24,7 @@ $reloadUrl = $app->url('admin.php');
 ?>
 <div class="home">
 	<header class="home-header">
-		<h1>
-			<span><?= e($d['headline_status']) ?></span>
-<?php if ($d['headline_detail'] !== ''): ?>
-			<span><?= e($d['headline_detail']) ?></span>
-<?php endif ?>
-		</h1>
+		<h1><span><?= e($d['headline_status']) ?></span><?php if ($d['headline_detail'] !== ''): ?> <span><?= e($d['headline_detail']) ?></span><?php endif ?></h1>
 <?php if ($guideUrl !== null): ?>
 		<a class="navigation home-guide" href="<?= e($guideUrl) ?>" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5zM4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span><?= e(t('How to use this')) ?></span><span class="visually-hidden"> – <?= e(t('guide, opens in a new tab')) ?></span></a>
 <?php endif ?>
@@ -109,31 +104,30 @@ $reloadUrl = $app->url('admin.php');
 			</section>
 
 			<div class="home-mobile-only">
+<?php if ($d['is_empty']): ?>
+				<h2 class="home-mobile-heading"><?= e(t('New for you')) ?></h2>
+<?php endif ?>
 <?php if ($d['mobile_items'] !== [] || $d['write_news'] !== null): ?>
 <?php if ($d['is_empty'] && !$d['errors']['activity'] && $d['activity'] === []): ?>
 				<p class="home-empty-note"><?= e(t('Nothing new yet. Enquiries and published updates appear here.')) ?></p>
 <?php endif ?>
 				<ul class="home-mobile-list" aria-label="<?= e(t('More items')) ?>">
 <?php foreach ($d['mobile_items'] as $item): ?>
-					<li>
-						<a class="home-mobile-row" href="<?= e($item['url']) ?>">
-							<span class="home-mobile-row-body">
-								<strong class="home-mobile-row-title"><?= e($item['short_title']) ?></strong>
-								<span class="home-mobile-row-meta"><?= ($item['kind'] ?? '') === 'news_published' ? bdi($item['short_meta']) : e($item['short_meta']) ?></span>
-							</span>
-							<svg class="home-mobile-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-						</a>
+					<li class="home-mobile-row">
+						<div class="home-mobile-row-body">
+							<strong class="home-mobile-row-title"><?= e($item['short_title']) ?></strong>
+							<span class="home-mobile-row-meta"><?= ($item['kind'] ?? '') === 'news_published' ? bdi($item['short_meta']) : e($item['short_meta']) ?></span>
+						</div>
+						<a class="navigation home-mobile-action" href="<?= e($item['url']) ?>"><?= e($item['short_action']) ?></a>
 					</li>
 <?php endforeach ?>
 <?php if ($d['write_news'] !== null): $wn = $d['write_news']; ?>
-					<li>
-						<a class="home-mobile-row" href="<?= e($wn['url']) ?>">
-							<span class="home-mobile-row-body">
-								<strong class="home-mobile-row-title"><?= e($wn['short_title']) ?></strong>
-								<span class="home-mobile-row-meta"><?= e($wn['short_meta']) ?></span>
-							</span>
-							<svg class="home-mobile-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-						</a>
+					<li class="home-mobile-row">
+						<div class="home-mobile-row-body">
+							<strong class="home-mobile-row-title"><?= e($wn['short_title']) ?></strong>
+							<span class="home-mobile-row-meta"><?= e($wn['short_meta']) ?></span>
+						</div>
+						<a class="navigation home-mobile-action" href="<?= e($wn['url']) ?>"><?= e($wn['short_action']) ?></a>
 					</li>
 <?php endif ?>
 				</ul>
@@ -143,7 +137,7 @@ $reloadUrl = $app->url('admin.php');
 <?php if ($d['errors']['activity'] && !$d['errors']['tasks']): ?>
 				<?= $renderError($reloadUrl) ?>
 <?php endif ?>
-				<a class="navigation home-mobile-site" href="<?= e($site['view_url']) ?>" target="_blank" rel="noopener"><?= e(t('View site')) ?></a>
+				<a class="navigation home-mobile-site" href="<?= e($site['view_url']) ?>" target="_blank" rel="noopener"><?= e(t('View site')) ?><span class="visually-hidden"> – <?= e(t('opens in a new tab')) ?></span></a>
 			</div>
 		</div>
 
@@ -174,7 +168,7 @@ $reloadUrl = $app->url('admin.php');
 <?php if ($site['can_edit']): ?>
 					<a class="btn" href="<?= e($site['edit_url']) ?>"><?= e(t('Edit website')) ?></a>
 <?php endif ?>
-					<a class="navigation" href="<?= e($site['view_url']) ?>" target="_blank" rel="noopener"><?= e(t('View site')) ?></a>
+					<a class="navigation" href="<?= e($site['view_url']) ?>" target="_blank" rel="noopener"><?= e(t('View site')) ?><span class="visually-hidden"> – <?= e(t('opens in a new tab')) ?></span></a>
 				</div>
 			</div>
 		</aside>
