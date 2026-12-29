@@ -15,10 +15,10 @@ if ((!isset($modules['claude']) && !isset($modules['requests'])) || !Talea\Core\
 }
 $claude = ClaudeConnection::status($app->db(), $app->settings());
 [$kind, $label, $detail] = match (true) {
-    !ClaudeConnection::reachable($claude) => ['off', t('Claude not connected'), $claude['waiting'] > 0 ? t('%d request(s) wait', $claude['waiting']) : ''],
-    $claude['pickup'] === 'stalled' => ['hidden', t('Claude: requests wait'), t('the scheduled run stopped')],
-    $claude['state'] === 'active' => ['live', t('Claude connected'), t('last call %s', format_ago($claude['last_call']))],
-    default => ['draft', t('Claude idle'), $claude['last_call'] !== null ? t('last call %s', format_ago($claude['last_call'])) : t('no call yet')],
+    !ClaudeConnection::reachable($claude) => ['off', t('AI not connected'), $claude['waiting'] > 0 ? t('%d request(s) wait', $claude['waiting']) : ''],
+    $claude['pickup'] === 'stalled' => ['hidden', t('AI: requests wait'), t('the scheduled run stopped')],
+    $claude['state'] === 'active' => ['live', t('AI connected'), t('last call %s', format_ago($claude['last_call']))],
+    default => ['draft', t('AI idle'), $claude['last_call'] !== null ? t('last call %s', format_ago($claude['last_call'])) : t('no call yet')],
 };
 $text = $label . ($detail !== '' ? ' – ' . $detail : '');
 ?>

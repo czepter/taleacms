@@ -18,7 +18,7 @@ final class Account
     public const array TOKEN_LIFETIMES = [30, 90, 365, 0];
 
     /** The screens of My account in its sidebar (?tab=): tab => label; 'claude' only while the Claude connection is on. */
-    public const array TABS = ['details' => 'My details', 'password' => 'Password', 'sign-in' => 'Two-factor sign-in', 'claude' => 'AI connection'];
+    public const array TABS = ['details' => 'My details', 'password' => 'Password', 'sign-in' => 'Two-factor sign-in', 'claude' => 'AI connections'];
 
     /** The screen a form belongs to: a POST answers (and redirects) there, whatever the address said. */
     private const array OP_TABS = [
@@ -45,7 +45,7 @@ final class Account
         $op = $r->isPost() ? ($db->internalId('api_tokens', $r->post('delete_token')) > 0 ? 'token_delete' : ($r->post('disconnect_client') !== '' ? 'app_disconnect' : ($r->post('tool_set_switch') !== '' ? 'tool_set' : $r->post('op')))) : '';
         $tab = $this->tab(self::OP_TABS[$op] ?? $r->get('tab'));
 
-        if ($r->isPost() && ($user['operator_user_id'] ?? null) !== null) {
+        if ($r->isPost() && (($user['operator_user_id'] ?? null) !== null || $app->auth()->connection() !== null)) {
             // the row that stands for an operator has no password, e-mail, second factor or token of its own to change (Core\Owners)
             $app->session->flash('error', 'This account belongs to the operator of the installation and cannot be changed here.');
 
@@ -133,7 +133,7 @@ final class Account
                     $toolSet = in_array($toolSet, \Talea\Mcp\Catalog::offered($app->settings()), true) ? $toolSet : 'all';
                     // a token with an expiry ends by itself (2.8); one without works until it is revoked and System status reports it
                     $days = in_array($r->postInt('lifetime', 365), self::TOKEN_LIFETIMES, true) ? $r->postInt('lifetime', 365) : 365;
-                    $db->insert('api_tokens', ['user_id' => $user['user_id'], 'name' => mb_substr($r->post('name') ?: 'Claude', 0, 100), 'access' => $access, 'tool_set' => $toolSet, 'allowed_sites' => $allowedSites, 'token_hash' => hash('sha256', $token), 'created_at' => date('Y-m-d H:i:s'),
+                    $db->insert('api_tokens', ['user_id' => $user['user_id'], 'name' => mb_substr($r->post('name') ?: 'AI connection', 0, 100), 'access' => $access, 'tool_set' => $toolSet, 'allowed_sites' => $allowedSites, 'token_hash' => hash('sha256', $token), 'created_at' => date('Y-m-d H:i:s'),
                         'expires_at' => $days > 0 ? date('Y-m-d H:i:s', time() + $days * 86400) : null]);
                     ChangeLog::write($app, 'account', 'claude_token', $access . ($toolSet !== 'all' ? ', ' . $toolSet : '') . ($days > 0 ? ', ' . $days . ' days' : ', no expiry'));
                     // the token is shown only now - hence no redirect
@@ -219,16 +219,16 @@ final class Account
                         ChangeLog::write($app, 'account', 'claude_tool_set', $toolSet);
                     }
                     $message = ['ok', match ($toolSet) {
-                        'essentials' => 'Done – Claude will load the essentials in the next conversation it starts and find the other tools when it needs them.',
-                        'migration' => 'Done – Claude will load the tools of a site move in the next conversation it starts and find the others when it needs them.',
-                        'fleet' => 'Done – Claude will load the fleet console tools in the next conversation it starts and find the others when it needs them.',
-                        default => 'Done – Claude will see all tools in the next conversation it starts.',
+                        'essentials' => 'Done – the AI will load the essentials in the next conversation and find the other tools when needed.',
+                        'migration' => 'Done – the AI will load the migration tools in the next conversation and find the others when needed.',
+                        'fleet' => 'Done – the AI will load the fleet console tools in the next conversation and find the others when needed.',
+                        default => 'Done – the AI will see all tools in the next conversation.',
                     }];
                     break;
                 case 'app_disconnect':
                     \Talea\Front\OAuth::revokeClient($db, (int) $user['user_id'], $r->post('disconnect_client'));
                     ChangeLog::write($app, 'account', 'disconnect_app');
-                    $message = ['ok', 'The application is disconnected – it will not get into the website until you allow it again.'];
+                    $message = ['ok', 'Connection revoked.'];
                     break;
                 case 'totp_start':
                     // an attacker's secret on the account would be the second factor: the key appears only after the password (N56)
