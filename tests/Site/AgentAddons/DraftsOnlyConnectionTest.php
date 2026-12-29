@@ -138,9 +138,9 @@ final class DraftsOnlyConnectionTest extends SiteTestCase
         $this->assertStringContainsString('"kind":"proposed_hours"', $text, '3.2: and the proposal');
         $this->assertStringContainsString('"admin_url":"http', $text, '3.2: with admin links');
 
-        $dashboard = $this->assertPage('/admin.php', 200, 'class="awaiting-you"', message: '3.2: Home shows Waiting for you');
-        $this->assertStringContainsString('data-kind="proposed_hours"', $dashboard->body, '3.2: Waiting for you has a row for the proposal');
-        $this->assertStringContainsString('data-kind="hidden_items"', $dashboard->body, '3.2: Waiting for you has a row for the hidden item');
+        $dashboard = $this->assertPage('/admin.php', 200, 'data-home-activity', message: '3.2: Home shows New for you');
+        $this->assertStringContainsString('data-kind="proposed_hours"', $dashboard->body, '3.2: New for you has a row for the proposal');
+        $this->assertStringContainsString('data-kind="hidden_items"', $dashboard->body, '3.2: New for you has a row for the hidden item');
     }
 
     public function testAPersonAppliesOrDiscardsAProposal(): void

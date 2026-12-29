@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Talea\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
+use Talea\Admin\Dashboard;
 use Talea\Builder\ElementSchema;
 use Talea\Core\Language;
 use Talea\Core\MailServices;
+use Talea\Core\PendingReview;
 use Talea\Core\Scheduler;
 use Talea\Core\Settings;
 use Talea\Tests\Support\FakeSettings;
@@ -202,6 +204,19 @@ final class TranslationsTest extends TestCase
                 $missing[] = "Scheduler::JOBS[{$job}]: {$info[2]}";
             }
         }
+        foreach (PendingReview::KINDS as $kind => $info) {
+            if (!isset($admin[$info[0]])) {
+                $missing[] = "PendingReview::KINDS[{$kind}]: {$info[0]}";
+            }
+        }
+        $dashboardRef = new \ReflectionClass(Dashboard::class);
+        foreach (['OPEN_COUNT_HEADLINES', 'SEO_PAGE_TITLES'] as $constName) {
+            foreach ((array) $dashboardRef->getConstant($constName) as $count => $label) {
+                if (is_string($label) && !isset($admin[$label])) {
+                    $missing[] = "Dashboard::{$constName}[{$count}]: {$label}";
+                }
+            }
+        }
         foreach (['maintenance_text', 'cookies_text', 'newsletter_footer'] as $settingKey) {
             $default = Settings::DEFAULTS[$settingKey];
             if (!isset($site[$default])) {
@@ -256,6 +271,14 @@ final class TranslationsTest extends TestCase
         $brevoDns = MailServices::PROVIDERS['brevo']['dns'];
         $this->assertStringContainsString('Authentifizieren Sie', $formal($brevoDns));
         $this->assertStringContainsString('Authentifiziere', $informal($brevoDns));
+
+        // Redesigned Home dashboard (TALEA-206) in both registers
+        $this->assertSame('Ihre Website ist online.', $formal('Your website is online.'));
+        $this->assertSame('Deine Website ist online.', $informal('Your website is online.'));
+        $this->assertSame('Neu für Sie', $formal('New for you'));
+        $this->assertSame('Neu für dich', $informal('New for you'));
+        $this->assertSame('Zeigen Sie, was gerade bei Ihnen passiert.', $formal('Show what is happening right now.'));
+        $this->assertSame('Zeig, was gerade bei dir passiert.', $informal('Show what is happening right now.'));
     }
 
     /**
