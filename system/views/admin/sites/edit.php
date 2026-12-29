@@ -97,7 +97,7 @@ $hidden = '<input type="hidden" name="id" value="' . e($id) . '">';
 <?php if ((int) $site['site_id'] === $current): ?>
 <p class="small-text"><a href="<?= e($app->url('admin.php?module=settings&tab=address')) ?>"><?= e(t('Host names, status and search engines are set in Address and visibility.')) ?></a></p>
 <?php else: ?>
-<p class="small-text"><?= e(t('To change the host names of this site, open it first (Open this site in the list) and use Address and visibility there.')) ?></p>
+<p class="small-text"><?= e(t('To change the host names of this site, open it first (Open in the list) and use Address and visibility there.')) ?></p>
 <?php endif ?>
 
 <?php if ((int) $site['site_id'] !== 1): ?>
@@ -116,7 +116,7 @@ $hidden = '<input type="hidden" name="id" value="' . e($id) . '">';
 <p class="buttons"><button class="btn danger" type="submit"><?= e(t('Empty this site')) ?></button></p>
 </form>
 <?php else: ?>
-<p class="small-text"><?= e(t('To empty this site, open it first (Open this site in the list) and use this page there.')) ?></p>
+<p class="small-text"><?= e(t('To empty this site, open it first (Open in the list) and use this page there.')) ?></p>
 <?php endif ?>
 <?php endif ?>
 

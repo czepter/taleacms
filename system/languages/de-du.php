@@ -9,6 +9,11 @@ return [
     'A file sent with a form could not be stored; the enquiry was saved without it. Check that the folder storage/attachments is writable.' => 'Eine mit einem Formular gesendete Datei konnte nicht gespeichert werden; die Anfrage wurde ohne sie gespeichert. Prüfe, ob der Ordner storage/attachments beschreibbar ist.',
     'A floating arrow back to the top of the page – put it in the footer.' => 'Ein schwebender Pfeil zurück zum Seitenanfang – füge ihn in den Footer ein.',
     'A heading and three cards with the main reasons to choose you.' => 'Eine Überschrift und drei Karten mit den wichtigsten Gründen, sich für dich zu entscheiden.',
+    'A new submission is waiting for your review. Nothing is published until you do.
+
+%s' => 'Eine neue Einsendung wartet auf deine Prüfung. Solange du nichts freigibst, wird nichts veröffentlicht.
+
+%s',
     'A reminder of your appointment with us.' => 'Eine Erinnerung an deinen Termin bei uns.',
     'A row of logos of companies you work with.' => 'Eine Reihe von Logos der Firmen, mit denen du zusammenarbeitest.',
     'A seat for you: {course}' => 'Ein Platz für dich: {course}',
@@ -77,6 +82,24 @@ return [
     'Get in touch – within [number] hours we will come back with a proposal for next steps.' => 'Melde dich – innerhalb von [Anzahl] Stunden melden wir uns mit einem Vorschlag für das weitere Vorgehen.',
     'Have a project? Let\'s talk.' => 'Du hast ein Projekt? Lass uns darüber sprechen.',
     'Hello {name|there},' => 'Hallo {name|zusammen},',
+    'Hello,' => 'Hallo,',
+    'Hello,
+
+please fill in this short form:
+
+%s
+
+The link works for %d days.
+
+%s' => 'Hallo,
+
+bitte füll dieses kurze Formular aus:
+
+%s
+
+Der Link gilt %d Tage.
+
+%s',
     'Hello,
 
 thank you for working with us. Would you write a few words about your experience? It takes a minute, and we publish it only with your consent:
@@ -94,6 +117,23 @@ vielen Dank für die Zusammenarbeit. Würdest du ein paar Worte über deine Erfa
 Der Link gilt %d Tage.
 
 %s',
+    'Hello,
+
+thank you for working with us. Would you write a few words about your experience? It takes a minute, and we publish it only with your consent:
+
+{link}
+
+The link works for {days} days.
+
+{site name}' => 'Hallo,
+
+vielen Dank für die Zusammenarbeit. Würdest du ein paar Worte über deine Erfahrung schreiben? Es dauert eine Minute, und wir veröffentlichen sie nur mit deiner Einwilligung:
+
+{link}
+
+Der Link gilt {days} Tage.
+
+{site name}',
     'How can we help you?' => 'Wie können wir dir helfen?',
     'If anything changes, please cancel here: %s. See you soon!' => 'Wenn sich etwas ändert, storniere bitte hier: %s. Bis bald!',
     'If anything changes, please cancel here: %s. This helps us give the table to other guests. See you soon!' => 'Wenn sich etwas ändert, storniere bitte hier: %s. So hilfst du uns, den Tisch an andere Gäste zu vergeben. Bis bald!',
@@ -338,10 +378,14 @@ Der Link gilt %d Tage.
     '[A form was here: switch on Enquiries and add a form.]' => '[Hier war ein Formular: Schalte Anfragen ein und füge ein Formular hinzu.]',
     '[Embedded content from %s: add it again with an Embed element.]' => '[Eingebetteter Inhalt von %s: Füge ihn mit einem Einbettungs-Element erneut hinzu.]',
     '[Form from the old page: its fields could not be read. Add a form with the same fields.]' => '[Formular der alten Seite: seine Felder konnten nicht gelesen werden. Füge ein Formular mit denselben Feldern hinzu.]',
+    '[How it started, what you do differently and who you do it for – three or four sentences.]' => '[Wie alles begann, was du anders machst und für wen du arbeitest – drei bis vier Sätze.]',
     '[Sound from the old page: upload it to Media and add a Video element.]' => '[Ton der alten Seite: Lade ihn in die Medien hoch und füge ein Video-Element hinzu.]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[Hier kommt die Startseite der umgezogenen Website hin: Veröffentliche die importierte Startseite und lege sie als Startseite fest.]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[Video der alten Seite: Lade es in die Medien hoch und füge ein Video-Element hinzu.]',
+    '[Who you are and what you photograph – in two sentences, in your own words.]' => '[Wer du bist und was du fotografierst – in zwei Sätzen, in deinen eigenen Worten.]',
+    '[Your field] · [Since year]' => '[Dein Fachgebiet] · [Seit Jahr]',
     '[Your quick check]' => '[Dein Schnellcheck]',
+    '[Your trade] · [Your town]' => '[Dein Gewerk] · [Dein Ort]',
     'a seat in {course} is free for you: {seats} from {dates}, {schedule}, {place}.' => 'für dich ist ein Platz in {course} frei: {seats} ab {dates}, {schedule}, {place}.',
     'it works: your table for {people} on {weekday}, {date} at {time} is reserved.' => 'es klappt: dein Tisch für {people} am {weekday}, {date} um {time} Uhr ist reserviert.',
     'the administrator of %s has sent you a link to set a new password for the account %s.' => 'Der Administrator von %s hat dir einen Link zum Festlegen eines neuen Passworts für das Konto %s gesendet.',
