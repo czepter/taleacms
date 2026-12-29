@@ -162,9 +162,8 @@ final class OwnersOperatorsTest extends SiteTestCase
         $site->exec("INSERT INTO tlb_users (username, password, name, email, admin, language) SELECT 'client', password, 'Client admin', 'client@beta.example', 2, '' FROM tl_users WHERE username = 'admin'");
         self::$betaToken = 'talea_' . bin2hex(random_bytes(24));
         $site->exec("INSERT INTO tlb_api_tokens (user_id, name, token_hash, created_at) SELECT user_id, 'test', ?, NOW() FROM tlb_users WHERE username = 'client'", [hash('sha256', self::$betaToken)]);
-        foreach (['site_url' => 'http://' . self::BETA . ':' . $site->port, 'site_name' => 'Beta site'] as $name => $value) {
-            $site->exec('INSERT INTO tlb_settings (name, value) VALUES (?, ?)', [$name, $value]);
-        }
+        $this->assertSame('http://' . self::BETA . ':' . $site->port, (string) $site->value("SELECT value FROM tlb_settings WHERE name = 'site_url'"), 'adding the first host derives the client owner\'s site address');
+        $site->exec('INSERT INTO tlb_settings (name, value) VALUES (?, ?)', ['site_name', 'Beta site']);
         $site->exec("INSERT INTO tlb_settings (name, value) SELECT name, value FROM tl_settings WHERE name IN ('extensions', 'tasks_token')");
         $this->assertFalse($this->mcp(true, 'create_page', ['title' => 'Beta home', 'slug' => 'beta-home', 'content' => '<p>BETA-TEXT</p>', 'visible' => true])['error']);
     }

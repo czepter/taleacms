@@ -3,15 +3,17 @@
 <legend><?= e(t('Website')) ?></legend>
 <?php
 $field('site_name', 'Site name', 'text', '', 'maxlength="150" required');
-if (Talea\Core\SiteUrl::locked($app->db())) {
-    // the server sets the address (TALEA_SITE_URL, applied when the site starts): shown, not saved
-    $field('site_url', 'Site address', 'url', 'Set by the server (TALEA_SITE_URL). It is applied when the site starts: change it in the hosting and restart the site.', 'readonly');
-} else {
-    $field('site_url', 'Site address', 'url', 'For example https://www.example.com, without a trailing slash. Change it here after moving to another domain.', 'required placeholder="https://"');
-}
-if (in_array('site_url', $invalidFields, true) && !Talea\Core\SiteUrl::locked($app->db())) {
-    echo '<div class="row"><span class="caption"></span><div><label><input type="checkbox" name="site_url_confirm" value="1"> ', e(t('Change the host name anyway')), '</label></div></div>';
-}
+$siteAddress = $app->settings()->get('site_url');
+$addressLocked = Talea\Core\SiteUrl::locked($app->db());
+?>
+<div class="row">
+	<span class="caption"><?= e(t('Site address')) ?></span>
+	<div>
+		<code id="site_url"><?= e($siteAddress !== '' ? $siteAddress : '–') ?></code>
+		<span class="help"><?php if ($addressLocked): ?><?= e(t('Set by the server (TALEA_SITE_URL). It is applied when the site starts: change it in the hosting and restart the site.')) ?><?php else: ?><?= e(t('Derived from the primary host name. Change it in')) ?> <a href="<?= e($module->url('list', ['tab' => 'address'])) ?>#host-names"><?= e(t('Address and visibility')) ?></a>.<?php endif ?></span>
+	</div>
+</div>
+<?php
 $field('site_description', 'Site description', 'lines', 'One or two sentences – a motto, a description for search engines and RSS.');
 $field('site_email', 'Site email', 'email', 'System notifications are sent to it.');
 ?>
@@ -24,7 +26,7 @@ $field('site_email', 'Site email', 'email', 'System notifications are sent to it
 	</select><span class="help"><?= e(t('Anyone who must have it and has not turned it on yet can only reach My account after signing in until they set it up.')) ?></span></div>
 </div>
 <?php $field('passkey_only', 'Passkey-only sign-in', 'flag', 'Accounts with a passkey sign in only with it, or with the password and a backup code. Accounts without a passkey are not affected.'); ?>
-<?php $protected = ['site_url', 'redirect_to_site_url', 'require_2fa', 'passkey_only']; ?>
+<?php $protected = ['require_2fa', 'passkey_only']; ?>
 <?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'weaken-confirm', 'action' => 'save', 'submitter' => ':not([formaction])', 'watch' => $protected, 'unsaved' => array_values(array_intersect($protected, $proofFields ?? [])), 'title' => t('Confirm the change'), 'text' => t('These settings are especially protected.')]) ?>
 <?php $autoSuspend = explode(',', $values['auto_suspend'] ?? ''); ?>
 <div class="row">

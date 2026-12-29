@@ -9,20 +9,51 @@ use Talea\Core\Db;
 use Talea\Core\Domains;
 use Talea\Core\Request;
 use Talea\Core\Sites;
+use Talea\Core\SiteUrl;
 
-/** The host names of the current site for the Address and visibility tab (several websites only). */
+/** Primary host name and host list data for the Address and visibility tab (both single-site and multisite). */
 final class AddressHosts
 {
-    /** @return array{site: array<string, mixed>, host: string, dnsOnly: bool}|null */
-    public static function of(App $app, Db $db, Request $request): ?array
+    /**
+     * @return array{
+     *     multisite: bool,
+     *     site: array<string, mixed>|null,
+     *     host: string,
+     *     dnsOnly: bool,
+     *     locked: bool,
+     *     siteUrl: string,
+     *     primaryDomainHost: ?string,
+     *     divergence: ?array{site_url: string, site_url_host: string, primary_host: string},
+     *     passkeyCount: int
+     * }
+     */
+    public static function of(App $app, Db $db, Request $request): array
     {
-        $id = (int) ($app->site['site_id'] ?? 1);
-        foreach (Sites::overview($db, false) as $site) {
-            if ((int) $site['site_id'] === $id) {
-                return ['site' => $site, 'host' => Sites::requestHost($request), 'dnsOnly' => Domains::dnsOnly($db)];
+        $multisite = Sites::enabled();
+        $id = $multisite ? (int) ($app->site['site_id'] ?? 1) : 1;
+        $site = null;
+        if ($multisite) {
+            foreach (Sites::overview($db, false) as $row) {
+                if ((int) $row['site_id'] === $id) {
+                    $site = $row;
+                    break;
+                }
             }
         }
+        $siteUrl = $app->settings()->get('site_url');
+        $primaryDomainHost = Sites::primaryDomainHost($db, $id);
+        $oldHosts = array_values(array_filter([$primaryDomainHost ?? '', SiteUrl::hostOf($siteUrl)]));
 
-        return null;
+        return [
+            'multisite' => $multisite,
+            'site' => $site,
+            'host' => Sites::requestHost($request),
+            'dnsOnly' => $multisite && Domains::dnsOnly($db),
+            'locked' => SiteUrl::lockedForSite($db, $id),
+            'siteUrl' => $siteUrl,
+            'primaryDomainHost' => $primaryDomainHost,
+            'divergence' => SiteUrl::divergence($db, $id),
+            'passkeyCount' => SiteUrl::passkeyFallbacksForHosts($db, $oldHosts, ''),
+        ];
     }
 }

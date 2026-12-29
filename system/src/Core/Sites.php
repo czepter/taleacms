@@ -305,6 +305,17 @@ final class Sites
         return $host === null || $host === false ? null : (string) $host;
     }
 
+    /** The primary domain host of $siteId (kind = 'domain' and is_primary = TRUE), or null when the site has none yet. */
+    public static function primaryDomainHost(Db $db, int $siteId): ?string
+    {
+        if (!$db->tableExists('site_domains')) {
+            return null;
+        }
+        $host = $db->value("SELECT host FROM {site_domains} WHERE site_id = ? AND kind = 'domain' AND is_primary = TRUE ORDER BY domain_id LIMIT 1", [$siteId]);
+
+        return $host === null || $host === false ? null : (string) $host;
+    }
+
     /** The host of the request without its port, lower-case. */
     public static function requestHost(Request $request): string
     {
@@ -683,6 +694,12 @@ final class Sites
             }
         }
         $db->update('sites', ['ready_at' => date('Y-m-d H:i:s')], ['site_id' => (int) $site['site_id']]);
+        if ((string) ($new->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? '') === '') {
+            $primary = self::primaryDomainHost($db, (int) $site['site_id']);
+            if ($primary !== null) {
+                SiteUrl::syncForSite($db, (int) $site['site_id'], $primary);
+            }
+        }
         Domains::addPreview($db, (int) $site['site_id'], (string) $site['slug']);
         LookFamily::pushTo($db, $site); // a child made with a look parent takes its look now that its tables exist
     }
@@ -989,10 +1006,10 @@ final class Sites
     }
 
     /**
-     * Adds a host to a site (the first one becomes primary). With $verify the host starts unverified and gets a token (Core\Domains: it
+     * Adds a host to a site (the first one becomes primary and updates site_url). With $verify the host starts unverified and gets a token (Core\Domains: it
      * routes once the owner has shown it points here); without, it is verified at once. Returns an error text, null = added.
      */
-    public static function addDomain(Db $db, int $siteId, string $input, bool $verify = false): ?string
+    public static function addDomain(Db $db, int $siteId, string $input, bool $verify = false, ?App $app = null): ?string
     {
         if (self::transferRefusal($db, $siteId) !== null) {
             return 'This site is being moved to another owner.';
@@ -1008,18 +1025,24 @@ final class Sites
             return 'This host name is already used by a site.';
         }
         $first = $db->value("SELECT 1 FROM {site_domains} WHERE site_id = ? AND kind = 'domain'", [$siteId]) === null;
+        if ($first && SiteUrl::lockedForSite($db, $siteId) && $host !== SiteUrl::hostOf(SiteUrl::fromEnvironment())) {
+            return SiteUrl::LOCKED_MESSAGE;
+        }
         $db->insert('site_domains', ['site_id' => $siteId, 'host' => $host, 'is_primary' => $first, 'redirect_to_primary' => false,
             'verified_at' => $verify ? null : date('Y-m-d H:i:s'), 'token' => $verify ? Domains::newToken() : null, 'created_at' => date('Y-m-d H:i:s')]);
         if (!$verify) {
             Domains::dropUnverified($db, $host); // the name is proven now: another owner's earlier, unproven claim goes
+        }
+        if ($first) {
+            SiteUrl::syncForSite($db, $siteId, $host, $app, 'primary host');
         }
         \Talea\Front\Cache::clearAll(); // the Projects cards of the other sites show state and host
 
         return null;
     }
 
-    /** Removes a host; when it was the primary one, the oldest remaining host takes over. Returns an error text, null = removed. */
-    public static function removeDomain(Db $db, int $siteId, int $domainId, string $currentHost): ?string
+    /** Removes a host; when it was the primary one, the oldest remaining host takes over and updates site_url. Returns an error text, null = removed. */
+    public static function removeDomain(Db $db, int $siteId, int $domainId, string $currentHost, ?App $app = null): ?string
     {
         if (self::transferRefusal($db, $siteId) !== null) {
             return 'This site is being moved to another owner.';
@@ -1028,29 +1051,78 @@ final class Sites
         if ($domain === null) {
             return 'The host name does not exist.';
         }
+        if (!empty($domain['is_primary']) && SiteUrl::lockedForSite($db, $siteId)) {
+            return SiteUrl::LOCKED_MESSAGE;
+        }
         if ($domain['host'] === $currentHost) {
             return 'This is the host name you are using right now – remove it from another one.';
         }
         $db->delete('site_domains', ['domain_id' => $domainId]);
         \Talea\Front\Cache::clearAll(); // the Projects cards of the other sites show state and host
         if ($domain['is_primary']) {
-            $next = $db->value("SELECT domain_id FROM {site_domains} WHERE site_id = ? AND kind = 'domain' ORDER BY domain_id LIMIT 1", [$siteId]);
+            $next = $db->one("SELECT domain_id, host FROM {site_domains} WHERE site_id = ? AND kind = 'domain' ORDER BY domain_id LIMIT 1", [$siteId]);
             if ($next !== null) {
-                $db->update('site_domains', ['is_primary' => true, 'redirect_to_primary' => false], ['domain_id' => (int) $next]);
+                $db->update('site_domains', ['is_primary' => true, 'redirect_to_primary' => false], ['domain_id' => (int) $next['domain_id']]);
+                SiteUrl::syncForSite($db, $siteId, (string) $next['host'], $app, 'primary host');
             }
         }
 
         return null;
     }
 
-    /** Makes a host the primary one of its site. */
-    public static function makePrimary(Db $db, int $siteId, int $domainId): void
+    /** Makes a host the primary one of its site and derives site_url from it. Returns false when refused (missing or server-locked). */
+    public static function makePrimary(Db $db, int $siteId, int $domainId, ?App $app = null): bool
     {
-        if ($db->value("SELECT 1 FROM {site_domains} WHERE domain_id = ? AND site_id = ? AND kind = 'domain'", [$domainId, $siteId]) === null) {
-            return;
+        $domain = $db->one("SELECT domain_id, host FROM {site_domains} WHERE domain_id = ? AND site_id = ? AND kind = 'domain'", [$domainId, $siteId]);
+        if ($domain === null || SiteUrl::lockedForSite($db, $siteId)) {
+            return false;
         }
         $db->run('UPDATE {site_domains} SET is_primary = CASE WHEN domain_id = ? THEN TRUE ELSE FALSE END, redirect_to_primary = CASE WHEN domain_id = ? THEN FALSE ELSE redirect_to_primary END WHERE site_id = ?', [$domainId, $domainId, $siteId]);
+        SiteUrl::syncForSite($db, $siteId, (string) $domain['host'], $app, 'primary host');
         \Talea\Front\Cache::clearAll(); // the Projects cards of the other sites show state and host
+
+        return true;
+    }
+
+    /**
+     * Single-site installation (TALEA_MULTISITE off): sets site 1's primary host name and derives site_url from it.
+     * Returns an error text, null = updated.
+     */
+    public static function setSinglePrimaryHost(Db $db, string $input, ?App $app = null): ?string
+    {
+        if (SiteUrl::lockedForSite($db, 1)) {
+            return SiteUrl::LOCKED_MESSAGE;
+        }
+        $host = self::normalizeHost($input);
+        if ($host === null) {
+            return 'Enter a host name such as www.example.com – no http://, no port, no path.';
+        }
+        if (Domains::inPreviewZone($host)) {
+            return 'This host name belongs to the installation\'s preview addresses. Use your own domain.';
+        }
+        $existing = $db->one("SELECT domain_id FROM {site_domains} WHERE site_id = 1 AND host = ? AND kind = 'domain'", [$host]);
+        if ($existing !== null) {
+            self::makePrimary($db, 1, (int) $existing['domain_id'], $app);
+
+            return null;
+        }
+        if (Owners::hostTaken($db, $host)) {
+            return 'This host name is already used by a site.';
+        }
+        $domains = $db->all("SELECT domain_id, is_primary FROM {site_domains} WHERE site_id = 1 AND kind = 'domain' ORDER BY is_primary DESC, domain_id");
+        if (count($domains) === 1) {
+            $db->update('site_domains', ['host' => $host, 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null], ['domain_id' => (int) $domains[0]['domain_id']]);
+            SiteUrl::syncForSite($db, 1, $host, $app, 'primary host');
+        } elseif ($domains === []) {
+            $db->insert('site_domains', ['site_id' => 1, 'host' => $host, 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null, 'created_at' => date('Y-m-d H:i:s')]);
+            SiteUrl::syncForSite($db, 1, $host, $app, 'primary host');
+        } else {
+            $newId = $db->insert('site_domains', ['site_id' => 1, 'host' => $host, 'is_primary' => false, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null, 'created_at' => date('Y-m-d H:i:s')]);
+            self::makePrimary($db, 1, $newId, $app);
+        }
+        \Talea\Front\Cache::clearAll();
+
+        return null;
     }
 
     /** Whether a secondary host answers with a 301 to the primary one (the primary host never does). */

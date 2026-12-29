@@ -33,10 +33,11 @@ final class SettingsFormsTest extends TestCase
                     'screen_collections', 'new_screen_token', 'smtp_ses_region', // smtp_ses_region: read by MailServices::settle(); 2.11 screen mode: the collections list is added by fields() from the site's collections, the button makes a new address
                     'kind_key', 'kind_name', 'kind_description', 'kind_move', 'kind_delete', // the kinds of enquiries (Triage::storeKinds in Settings::actionSave)
                     'instructions_seen', 'month', 'group', 'language', 'reset_message', // #149: the acknowledge button (Settings::actionAcknowledgeInstructions); #161: the month a report send or view names
-                    'site_url_confirm', // #332: the host-name confirmation, read by Settings::actionSave
+                    'primary_host', 'primary_host_confirm', // TALEA-210: single-site primary host form (Settings::actionPrimaryHost)
                     'search'], true)) { // the overview's search (a GET form that finds screens and single settings, Kernel::settingsSearch)
                     $unknownFields[] = basename($view) . ': ' . $name;
                 }
+                $this->assertNotSame('site_url', $name, basename($view) . ' must never expose site_url as an editable form field');
             }
         }
         $this->assertSame([], $unknownFields, '2.3.1: settings forms post only fields the save reads');
