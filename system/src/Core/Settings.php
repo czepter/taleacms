@@ -237,9 +237,11 @@ final class Settings
         'appearance_saved' => '',        // the administrator has already saved the site appearance (first steps do not count the appearance from the starter site)
     ];
 
-    /** The owner's account-level settings (mail, AI, time zone, languages): a new site of the owner starts with a copy of them (Core\Sites::provision). */
-    public const array ACCOUNT = ['mail_mode', 'mail_from', 'mail_from_name', 'mail_reply_to', 'mail_reply_to_name', 'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_user', 'smtp_password', 'smtp_provider',
-        'ai_provider', 'ai_key', 'ai_model', 'ai_models', 'time_zone', 'site_language', 'german_register'];
+    /** The owner's account-level settings (AI, time zone, languages): a new site of the owner starts with a copy of them (Core\Sites::provision). Mail settings are never copied by default. */
+    public const array ACCOUNT = ['ai_provider', 'ai_key', 'ai_model', 'ai_models', 'time_zone', 'site_language', 'german_register'];
+
+    /** Mail transport settings that a new site may explicitly adopt from another site of the same owner; sender address, sender name and reply-to stay empty. */
+    public const array MAIL_TRANSPORT = ['mail_mode', 'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_user', 'smtp_password', 'smtp_provider'];
 
     /**
      * Settings that can be filled in separately for each additional language version of the site (key_en, key_de…); the

@@ -140,6 +140,7 @@ final class SiteImportsTest extends DatabaseTestCase
             'text' => '<p>Story <img src="/' . $main . '" alt=""><img data-id="' . $db->publicId('media', $survivorId) . '" src="https://cdn.example.test/a.jpg" alt=""></p>', 'category_id' => $category, 'author_id' => $admin, 'published_at' => $now, 'visible' => 1]);
         $db->insert('news_tags', ['news_id' => $news, 'tag_id' => $tagId]);
         $db->upsert('settings', ['name' => 'site_name', 'value' => 'Old site'], ['name']);
+        $db->upsert('settings', ['name' => 'time_zone', 'value' => 'Europe/Berlin'], ['name']);
         $db->upsert('settings', ['name' => 'smtp_host', 'value' => 'mail.owner.test'], ['name']);
 
         // the archive, with secrets the export never has smuggled into its settings
@@ -263,7 +264,8 @@ final class SiteImportsTest extends DatabaseTestCase
         foreach (['ai_key', 'secret_key', 'tasks_token', 'smtp_password'] as $name) {
             $this->assertNotSame(self::SECRET, $new->value('SELECT value FROM {settings} WHERE name = ?', [$name]), $name . ' of the archive is not imported');
         }
-        $this->assertSame('mail.owner.test', $new->value("SELECT value FROM {settings} WHERE name = 'smtp_host'"), 'the owner\'s own account settings are taken over as for an empty site');
+        $this->assertSame('Europe/Berlin', $new->value("SELECT value FROM {settings} WHERE name = 'time_zone'"), 'the owner\'s non-mail account settings are taken over as for an empty site');
+        $this->assertNull($new->value("SELECT value FROM {settings} WHERE name = 'smtp_host'"), 'SMTP settings are not copied unless explicitly chosen');
         $people = json_decode((string) $db->value('SELECT import_people FROM {sites} WHERE prefix = ?', [self::$facts['one']]), true);
         $this->assertIsArray($people);
         $this->assertContains('Importer', array_column($people, 'name'), 'the account list of the archive is kept for the administrator');

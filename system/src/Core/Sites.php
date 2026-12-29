@@ -360,9 +360,10 @@ final class Sites
 
     /**
      * Registers a further site (paused: not public yet) and returns its prefix. Its tables come from the next Migrator::migrate(), its
-     * settings (and with $clone its content) from provision(); until then ready_at is NULL.
+     * settings (and with $clone its content) from provision(); until then ready_at is NULL. Mail transport settings are copied only when
+     * $mailSource explicitly names a ready site of this owner; sender address and name always stay empty.
      */
-    public static function add(Db $db, string $name, string $slug, int $source = 1, bool $clone = false, string $sourceOwner = '', int $lookParent = 0): string
+    public static function add(Db $db, string $name, string $slug, int $source = 1, bool $clone = false, string $sourceOwner = '', int $lookParent = 0, int $mailSource = 0): string
     {
         // the next number whose prefix has no tables yet: after restoring an older backup or on a database shared with something else
         // the tables of a site that is not registered may still exist, and a new site must not take them over
@@ -372,9 +373,139 @@ final class Sites
         }
         self::forgetCurrent(); // a dropped site's prefix may be handed out again with a new number
         $db->insert('sites', ['name' => $name, 'slug' => $slug, 'prefix' => $prefix, 'status' => 'paused', 'source_site_id' => $source, 'source_owner' => $sourceOwner, 'clone' => $clone,
-            'look_parent_id' => $lookParent > 0 ? $lookParent : null, 'created_at' => date('Y-m-d H:i:s')]);
+            'look_parent_id' => $lookParent > 0 ? $lookParent : null, 'mail_source_site_id' => $mailSource > 0 ? $mailSource : null, 'created_at' => date('Y-m-d H:i:s')]);
 
         return $prefix;
+    }
+
+    /**
+     * Whether $user may manage mail credentials on $siteId of this owner (and thus copy them into a new site).
+     * Requires administrator rights, access to that site, and an active, ready, non-transferring site of this owner.
+     *
+     * @param array<string, mixed>|null $user a row of {users}
+     */
+    public static function canManageMail(Db $db, ?array $user, int $siteId): bool
+    {
+        if ($user === null || (int) ($user['admin'] ?? -1) !== Auth::ADMIN || !self::allows($db, $user, $siteId)) {
+            return false;
+        }
+        $row = $db->one('SELECT site_id, status, ready_at, transfer_to, transfer_by FROM {sites} WHERE site_id = ?', [$siteId]);
+
+        return $row !== null && $row['ready_at'] !== null && $row['status'] !== 'trashed' && $row['transfer_to'] === null && $row['transfer_by'] === null;
+    }
+
+    /** Whether a ready site of this owner has SMTP sending configured (mail_mode = smtp and non-empty smtp_host). */
+    public static function hasSmtpSettings(Db $owner, string $prefix): bool
+    {
+        $site = $owner->forSite($prefix);
+        if (!$site->tableExists('settings')) {
+            return false;
+        }
+        $pair = $site->pairs("SELECT name, value FROM {settings} WHERE name IN ('mail_mode', 'smtp_host')");
+
+        return ($pair['mail_mode'] ?? '') === 'smtp' && trim((string) ($pair['smtp_host'] ?? '')) !== '';
+    }
+
+    /**
+     * Sites of this owner whose SMTP transport settings $user may copy into a new site: ready, not trashed, not being moved,
+     * accessible to $user (administrator with rights on that site), and configured for SMTP sending.
+     *
+     * @param array<string, mixed>|null $user a row of {users}
+     * @return list<array{site_id: int, public_id: string, name: string}>
+     */
+    public static function mailSources(Db $db, ?array $user): array
+    {
+        if ($user === null || (int) ($user['admin'] ?? -1) !== Auth::ADMIN) {
+            return [];
+        }
+        $out = [];
+        foreach (self::overview($db, false) as $s) {
+            $siteId = (int) $s['site_id'];
+            if (!$s['ready'] || $s['status'] === 'trashed' || ($s['transfer_to'] ?? null) !== null || ($s['transfer_by'] ?? null) !== null) {
+                continue;
+            }
+            if (!self::allows($db, $user, $siteId) || !self::hasSmtpSettings($db, (string) $s['prefix'])) {
+                continue;
+            }
+            $out[] = ['site_id' => $siteId, 'public_id' => (string) $s['public_id'], 'name' => $s['name'] !== '' ? (string) $s['name'] : (string) $s['slug']];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Validates a chosen mail-source site public id for $user in this owner.
+     *
+     * @param array<string, mixed>|null $user a row of {users}
+     * @return array{0: array<string, mixed>|null, 1: string|null} [site row or null, untranslated error or null]
+     */
+    public static function checkMailSource(Db $db, ?array $user, string $publicId): array
+    {
+        $row = $publicId !== '' ? $db->byPublicId('sites', $publicId) : null;
+        if ($row === null || !self::canManageMail($db, $user, (int) $row['site_id'])) {
+            return [null, 'Choose a site whose e-mail settings you may manage.'];
+        }
+        if (!self::hasSmtpSettings($db, (string) $row['prefix'])) {
+            return [null, 'The chosen site has no SMTP settings to copy.'];
+        }
+
+        return [$row, null];
+    }
+
+    /**
+     * Copies only the SMTP transport settings (Settings::MAIL_TRANSPORT) from $mailSourceSiteId of the same owner into $new.
+     * Sender address, sender name and reply-to are never copied and stay empty. Returns false when the source is no longer eligible.
+     */
+    public static function copyMailTransport(Db $owner, Db $new, int $mailSourceSiteId, int $newSiteId): bool
+    {
+        if ($mailSourceSiteId <= 0 || $mailSourceSiteId === $newSiteId) {
+            return false;
+        }
+        $sourceRow = $owner->one('SELECT site_id, prefix, status, ready_at, transfer_to, transfer_by FROM {sites} WHERE site_id = ?', [$mailSourceSiteId]);
+        if ($sourceRow === null || $sourceRow['ready_at'] === null || $sourceRow['status'] === 'trashed' || $sourceRow['transfer_to'] !== null || $sourceRow['transfer_by'] !== null) {
+            return false;
+        }
+        $sourcePrefix = (string) $sourceRow['prefix'];
+        if ($sourcePrefix === $new->prefix) {
+            return false;
+        }
+        $source = $owner->forSite($sourcePrefix);
+        $marks = implode(', ', array_fill(0, count(Settings::MAIL_TRANSPORT), '?'));
+        $rows = $source->pairs('SELECT name, value FROM {settings} WHERE name IN (' . $marks . ')', Settings::MAIL_TRANSPORT);
+        if (($rows['mail_mode'] ?? '') !== 'smtp' || trim((string) ($rows['smtp_host'] ?? '')) === '') {
+            return false;
+        }
+        foreach ($rows as $name => $value) {
+            $new->upsert('settings', ['name' => (string) $name, 'value' => (string) $value], ['name']);
+        }
+        foreach (['mail_from', 'mail_from_name', 'mail_reply_to', 'mail_reply_to_name'] as $identity) {
+            $new->delete('settings', ['name' => $identity]);
+        }
+
+        return true;
+    }
+
+    /** Display name of the site this site adopted its SMTP settings from, or null when mail was set up separately. */
+    public static function mailSourceName(Db $db): ?string
+    {
+        if (!self::enabled() || !$db->tableExists('sites') || !in_array('mail_source_site_id', $db->columns('sites'), true)) {
+            return null;
+        }
+        $row = $db->one('SELECT m.name, m.slug FROM {sites} s JOIN {sites} m ON m.site_id = s.mail_source_site_id WHERE s.site_id = ?', [self::currentId($db)]);
+        if ($row === null) {
+            return null;
+        }
+
+        return (string) ($row['name'] !== '' ? $row['name'] : $row['slug']);
+    }
+
+    /** Clears the adopted-mail marker on the current site once its administrator changes SMTP transport settings. */
+    public static function clearMailSource(Db $db): void
+    {
+        if (!self::enabled() || !$db->tableExists('sites') || !in_array('mail_source_site_id', $db->columns('sites'), true)) {
+            return;
+        }
+        $db->update('sites', ['mail_source_site_id' => null], ['site_id' => self::currentId($db)]);
     }
 
     /** A free address slug for a site name ("main", "main-2" …). */
@@ -530,8 +661,8 @@ final class Sites
                 self::copyOwnRows($db, $new, (int) ($site['source_site_id'] ?? 1), (int) $site['site_id']);
             }
             // an allow-list: only the settings that may move to another site (SiteExport::SETTINGS, with their language variants) and, inside
-            // one owner, the account settings stay; the rest (secrets, tokens, keys) is made again on first use. Across owners the account
-            // settings (SMTP, mail identity, AI key) belong to the source owner and are never copied.
+            // one owner, the non-mail account settings stay; the rest (mail credentials, sender identity, secrets, tokens, keys) is not copied.
+            // Across owners the account settings (AI key, etc.) belong to the source owner and are never copied.
             foreach ($new->all('SELECT name FROM {settings}') as $r) {
                 $name = (string) $r['name'];
                 $base = (string) preg_replace('/_' . Language::TAG . '$/D', '', $name);
@@ -544,6 +675,11 @@ final class Sites
             $marks = implode(', ', array_fill(0, count(Settings::ACCOUNT), '?'));
             foreach ($source->all('SELECT name, value FROM {settings} WHERE name IN (' . $marks . ')', Settings::ACCOUNT) as $r) {
                 $new->upsert('settings', ['name' => $r['name'], 'value' => $r['value']], ['name']);
+            }
+        }
+        if (!$cross && ($site['mail_source_site_id'] ?? null) !== null) {
+            if (!self::copyMailTransport($db, $new, (int) $site['mail_source_site_id'], (int) $site['site_id'])) {
+                $db->update('sites', ['mail_source_site_id' => null], ['site_id' => (int) $site['site_id']]);
             }
         }
         $db->update('sites', ['ready_at' => date('Y-m-d H:i:s')], ['site_id' => (int) $site['site_id']]);

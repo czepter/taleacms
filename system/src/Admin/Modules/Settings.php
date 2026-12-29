@@ -252,6 +252,7 @@ class Settings extends Module
             // #161: the archived monthly reports, the month the archive starts with and the month the job stores next
             'reports' => $tab === 'reports' ? ['months' => \Talea\Core\ReportArchive::months($this->db), 'first' => \Talea\Core\ReportArchive::firstMonth($this->db),
                 'previous' => \Talea\Core\MonthlyReport::previousMonth(new \DateTimeImmutable())->format('Y-m')] : [],
+            'mailCopiedFrom' => $tab === 'mail' ? \Talea\Core\Sites::mailSourceName($this->db) : null,
             'kinds' => $tab === 'enquiries' ? \Talea\Core\Triage::kinds($settings) : [],
             'instructionsChange' => $tab === 'ai' ? \Talea\Core\ClaudeInstructions::pending($this->app) : null, // the change Home points to, before and after (#149)
             'assistant' => Extensions::isEnabled($settings, 'assistant'),
@@ -388,6 +389,9 @@ class Settings extends Module
         foreach ($pending as $key => $value) {
             $settings->set($key, (string) $value);
         }
+        if ($tab === 'mail' && array_intersect($changed, \Talea\Core\Settings::MAIL_TRANSPORT, array_keys($pending)) !== []) {
+            \Talea\Core\Sites::clearMailSource($this->db);
+        }
 
         return ['errors' => $errors, 'given' => $given, 'refused' => $refused, 'zoneBefore' => $zoneBefore, 'instructionsBefore' => $instructionsBefore];
     }
@@ -407,7 +411,9 @@ class Settings extends Module
         // a mail service chosen without JavaScript (or switched from another one) gets its server, port and encryption;
         // a server that already is the service's stays as it is – the user name and the password are never touched
         if ($tab === 'mail' && array_key_exists('smtp_provider', $_POST) && array_intersect(['smtp_host', 'smtp_provider'], $errors) === [] && !\Talea\Core\Demo::active()) {
-            \Talea\Core\MailServices::settle($settings, $this->request->post('smtp_ses_region'));
+            if (\Talea\Core\MailServices::settle($settings, $this->request->post('smtp_ses_region'))) {
+                \Talea\Core\Sites::clearMailSource($this->db);
+            }
         }
         if ($tab === 'seo') {
             \Talea\Core\IndexNow::ensureKey($settings);
