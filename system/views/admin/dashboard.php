@@ -109,10 +109,8 @@ $reloadUrl = $app->url('admin.php');
 			</section>
 
 			<div class="home-mobile-only">
-<?php if ($d['errors']['activity'] && !$d['errors']['tasks']): ?>
-				<?= $renderError($reloadUrl) ?>
-<?php elseif ($d['mobile_items'] !== [] || $d['write_news'] !== null): ?>
-<?php if ($d['is_empty'] && $d['activity'] === []): ?>
+<?php if ($d['mobile_items'] !== [] || $d['write_news'] !== null): ?>
+<?php if ($d['is_empty'] && !$d['errors']['activity'] && $d['activity'] === []): ?>
 				<p class="home-empty-note"><?= e(t('Nothing new yet. Enquiries and published updates appear here.')) ?></p>
 <?php endif ?>
 				<ul class="home-mobile-list" aria-label="<?= e(t('More items')) ?>">
@@ -139,8 +137,11 @@ $reloadUrl = $app->url('admin.php');
 					</li>
 <?php endif ?>
 				</ul>
-<?php elseif ($d['is_empty']): ?>
+<?php elseif ($d['is_empty'] && !$d['errors']['activity']): ?>
 				<p class="home-empty-note"><?= e(t('Nothing new yet. Enquiries and published updates appear here.')) ?></p>
+<?php endif ?>
+<?php if ($d['errors']['activity'] && !$d['errors']['tasks']): ?>
+				<?= $renderError($reloadUrl) ?>
 <?php endif ?>
 				<a class="navigation home-mobile-site" href="<?= e($site['view_url']) ?>" target="_blank" rel="noopener"><?= e(t('View site')) ?></a>
 			</div>

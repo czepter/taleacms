@@ -6,7 +6,11 @@ namespace Talea\Tests\Unit\Admin;
 
 use PHPUnit\Framework\TestCase;
 use Talea\Admin\Dashboard;
+use Talea\Core\App;
 use Talea\Core\Language;
+use Talea\Core\Request;
+use Talea\Core\View;
+use Talea\Tests\Support\FakeSettings;
 
 /**
  * Selection, fixed legal-first priority order, permissions, site publication status,
@@ -460,5 +464,48 @@ final class DashboardTest extends TestCase
         ])), 'admin-', 'formal');
         $this->assertSame('Datenbank-Backup anlegen', $sie['up_next']['title']);
         $this->assertSame('Ihre Website hat noch kein Datenbank-Backup.', $sie['up_next']['description']);
+    }
+
+    public function testMobileViewKeepsOpenItemsVisibleWhenOnlyActivityFails(): void
+    {
+        $dashboard = Dashboard::compose($this->baseSignals([
+            'tasks' => [
+                'privacy_state' => 'hidden',
+                'privacy_page_id' => 'priv-1',
+                'has_active_form' => true,
+                'appearance_default' => true,
+                'missing_descriptions' => 3,
+            ],
+            'errors' => [
+                'tasks' => false,
+                'activity' => true,
+                'site' => false,
+            ],
+        ]));
+
+        $request = new Request([], [], ['HTTP_HOST' => 'example.test', 'REQUEST_URI' => '/admin.php']);
+        $view = new View([TALEA_SYSTEM . '/views']);
+        $ref = new \ReflectionClass(App::class);
+        $app = $ref->newInstanceWithoutConstructor();
+        $ref->getProperty('config')->setValue($app, ['db' => ['prefix' => 'tl_']]);
+        $ref->getProperty('request')->setValue($app, $request);
+        $ref->getProperty('view')->setValue($app, $view);
+        $ref->getProperty('settings')->setValue($app, FakeSettings::site(['site_url' => 'https://example.test', 'site_language' => 'en']));
+
+        $html = $view->render('admin/dashboard', [
+            'app' => $app,
+            'modules' => [],
+            'dashboard' => $dashboard,
+        ]);
+
+        // Extract the mobile block (.home-mobile-only ... up to <aside class="home-site")
+        $this->assertSame(1, preg_match('#<div class="home-mobile-only">(.*?)</div>\s*</div>\s*<aside class="home-site"#s', $html, $matches));
+        $mobile = $matches[1];
+
+        $this->assertStringContainsString('class="home-mobile-list"', $mobile, 'mobile block keeps the list of remaining open items');
+        $this->assertStringContainsString('Logo and colors', $mobile, 'mobile list still shows first remaining open item');
+        $this->assertStringContainsString('Google descriptions', $mobile, 'mobile list still shows second remaining open item');
+        $this->assertStringContainsString('role="alert"', $mobile, 'mobile block still shows the activity error card');
+        $this->assertStringContainsString('Reload', $mobile, 'mobile error card offers reload');
     }
 }

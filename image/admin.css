@@ -2163,6 +2163,9 @@ a.btn.home-error-action {
 	flex: none;
 	color: var(--home-muted);
 }
+.home-mobile-only .home-error {
+	margin-top: 20px;
+}
 a.navigation.home-mobile-site {
 	display: flex;
 	align-items: center;
