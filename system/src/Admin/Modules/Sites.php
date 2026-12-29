@@ -692,7 +692,7 @@ final class Sites extends Module
             return $this->back();
         }
         $verify = Domains::needsVerification($this->db, $this->app->auth()->user());
-        $error = SiteRegistry::addDomain($this->db, (int) $site['site_id'], $this->request->post('host'), $verify);
+        $error = SiteRegistry::addDomain($this->db, (int) $site['site_id'], $this->request->post('host'), $verify, $this->app);
 
         return $error === null ? $this->domainBack($verify ? 'The host name is added. It answers once it is verified: follow the steps next to it, then choose Check now.' : 'The host name is added.', $site['public_id']) : $this->domainBack($error, $site['public_id'], 'error');
     }
@@ -717,12 +717,15 @@ final class Sites extends Module
         if (!$this->request->isPost() || $site === null || $domain === null) {
             return $this->back();
         }
-        if ((int) $site['site_id'] === 1 && !empty($domain['is_primary'])) {
+        if (!empty($domain['is_primary'])) {
+            if (\Talea\Core\SiteUrl::lockedForSite($this->db, (int) $site['site_id'])) {
+                return $this->domainBack(\Talea\Core\SiteUrl::LOCKED_MESSAGE, (string) $site['public_id'], 'error');
+            }
             if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
                 return $this->domainBack(t('Nothing was removed: %s', t($refusal)), (string) $site['public_id'], 'error');
             }
         }
-        $error = SiteRegistry::removeDomain($this->db, (int) $site['site_id'], (int) $domain['domain_id'], SiteRegistry::requestHost($this->request));
+        $error = SiteRegistry::removeDomain($this->db, (int) $site['site_id'], (int) $domain['domain_id'], SiteRegistry::requestHost($this->request), $this->app);
 
         return $error === null ? $this->domainBack('The host name is removed.', $site['public_id']) : $this->domainBack($error, $site['public_id'], 'error');
     }
@@ -732,12 +735,23 @@ final class Sites extends Module
         $site = $this->site();
         $domain = $site === null ? null : $this->domain((int) $site['site_id']);
         if ($this->request->isPost() && $site !== null && $domain !== null) {
-            if ((int) $site['site_id'] === 1 && empty($domain['is_primary'])) {
+            $siteId = (int) $site['site_id'];
+            if (\Talea\Core\SiteUrl::lockedForSite($this->db, $siteId)) {
+                return $this->domainBack(\Talea\Core\SiteUrl::LOCKED_MESSAGE, (string) $site['public_id'], 'error');
+            }
+            if (!Domains::isVerified($this->db, $domain)) {
+                return $this->domainBack('Verify this host name before making it the primary host name.', (string) $site['public_id'], 'error');
+            }
+            $siteDb = $this->db->forSite((string) $site['prefix']);
+            $storedUrl = $siteDb->tableExists('settings') ? trim((string) ($siteDb->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? '')) : '';
+            $derivedUrl = \Talea\Core\SiteUrl::forHost($this->db, $siteId, (string) $domain['host']);
+            $needsChange = empty($domain['is_primary']) || $storedUrl !== $derivedUrl;
+            if ($needsChange) {
                 if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
                     return $this->domainBack(t('The primary host name was not changed: %s', t($refusal)), (string) $site['public_id'], 'error');
                 }
             }
-            SiteRegistry::makePrimary($this->db, (int) $site['site_id'], (int) $domain['domain_id']);
+            SiteRegistry::makePrimary($this->db, $siteId, (int) $domain['domain_id'], $this->app);
         }
 
         return $this->domainBack('The primary host name is changed.', (string) ($site['public_id'] ?? ''));

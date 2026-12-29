@@ -312,13 +312,28 @@ trait SiteTools
         $this->siteAdmin();
         $db = $this->app->db();
         $site = $this->siteByPublicId($a['id'] ?? null);
-        $error = Sites::addDomain($db, (int) $site['site_id'], (string) ($a['host'] ?? ''), \Talea\Core\Domains::needsVerification($db, $this->app->auth()->user()));
+        $siteId = (int) $site['site_id'];
+        $verify = \Talea\Core\Domains::needsVerification($db, $this->app->auth()->user());
+        $host = Sites::normalizeHost((string) ($a['host'] ?? ''), $verify);
+        if (($a['primary'] ?? false) === true) {
+            if (\Talea\Core\SiteUrl::lockedForSite($db, $siteId)) {
+                throw new \DomainException(\Talea\Core\SiteUrl::LOCKED_MESSAGE);
+            }
+            if ($host !== null) {
+                $willBeVerified = !$verify || (\Talea\Core\Owners::isFirst($db) && \Talea\Core\Domains::envVerified($host));
+                if (!$willBeVerified) {
+                    throw new \DomainException('Verify this host name before making it the primary host name. Add it without primary first, verify it with check_site_domain, then call update_site_domain.');
+                }
+                $this->guardPrimaryChange($site, $host);
+            }
+        }
+        $error = Sites::addDomain($db, $siteId, (string) ($a['host'] ?? ''), $verify, $this->app);
         if ($error !== null) {
             throw new \InvalidArgumentException($error);
         }
-        $this->applyDomainFlags($site, (string) Sites::normalizeHost((string) $a['host']), $a);
+        $this->applyDomainFlags($site, (string) $host, $a);
 
-        return ['site' => $this->siteOutput($this->siteRow((int) $site['site_id']))];
+        return ['site' => $this->siteOutput($this->siteRow($siteId))];
     }
 
     /** check_site_domain */
@@ -359,43 +374,80 @@ trait SiteTools
         $this->siteAdmin();
         $db = $this->app->db();
         $site = $this->siteByPublicId($a['id'] ?? null);
-        $domain = $db->one('SELECT * FROM {site_domains} WHERE site_id = ? AND host = ?', [(int) $site['site_id'], (string) Sites::normalizeHost((string) ($a['host'] ?? ''))]);
+        $siteId = (int) $site['site_id'];
+        $domain = $db->one('SELECT * FROM {site_domains} WHERE site_id = ? AND host = ?', [$siteId, (string) Sites::normalizeHost((string) ($a['host'] ?? ''))]);
         if ($domain === null) {
             throw new \InvalidArgumentException('This site has no such host name. list_owner_sites shows them.');
         }
-        if ((int) $site['site_id'] === 1 && !empty($domain['is_primary'])) {
-            $next = (string) ($db->value("SELECT host FROM {site_domains} WHERE site_id = 1 AND kind = 'domain' AND domain_id <> ? ORDER BY domain_id LIMIT 1", [(int) $domain['domain_id']]) ?? '');
-            if (($n = \Talea\Core\SiteUrl::passkeyFallbacksForHost($db, (string) $domain['host'], $next)) > 0) {
-                throw new \DomainException('This is the primary sign-in host name for all websites, and ' . $n . ' account(s) have passkeys for it that would stop working. A person removes it in Settings → Address and visibility and confirms it there.');
+        if (!empty($domain['is_primary'])) {
+            if (\Talea\Core\SiteUrl::lockedForSite($db, $siteId)) {
+                throw new \DomainException(\Talea\Core\SiteUrl::LOCKED_MESSAGE);
+            }
+            $nextRow = $db->one("SELECT host, verified_at FROM {site_domains} WHERE site_id = ? AND kind = 'domain' AND domain_id <> ? ORDER BY CASE WHEN verified_at IS NULL THEN 1 ELSE 0 END, domain_id LIMIT 1", [$siteId, (int) $domain['domain_id']]);
+            $next = $nextRow !== null && \Talea\Core\Domains::isVerified($db, $nextRow) ? (string) $nextRow['host'] : '';
+            $oldHosts = $this->siteAddressHosts($site, (string) $domain['host']);
+            if (($n = \Talea\Core\SiteUrl::passkeyFallbacksForHosts($db, $oldHosts, $next)) > 0) {
+                throw new \DomainException($siteId === 1
+                    ? 'This is the primary sign-in host name for all websites, and ' . $n . ' account(s) have passkeys for it that would stop working. A person removes it in Settings → Address and visibility and confirms it there.'
+                    : 'Removing this primary host name changes the site address, and ' . $n . ' account(s) have passkeys for it that would stop working. A person removes it in Settings → Address and visibility and confirms it there.');
             }
         }
-        $error = Sites::removeDomain($db, (int) $site['site_id'], (int) $domain['domain_id'], Sites::requestHost($this->app->request));
+        $error = Sites::removeDomain($db, $siteId, (int) $domain['domain_id'], Sites::requestHost($this->app->request), $this->app);
         if ($error !== null) {
             throw new \DomainException($error);
         }
 
-        return ['site' => $this->siteOutput($this->siteRow((int) $site['site_id']))];
+        return ['site' => $this->siteOutput($this->siteRow($siteId))];
     }
 
     /** primary / redirect_to_primary of add_site_domain and update_site_domain @param array<string, mixed> $site @param array<string, mixed> $a */
     private function applyDomainFlags(array $site, string $host, array $a): void
     {
         $db = $this->app->db();
-        $domain = (array) $db->one('SELECT * FROM {site_domains} WHERE site_id = ? AND host = ?', [(int) $site['site_id'], $host]);
+        $siteId = (int) $site['site_id'];
+        $domain = (array) $db->one('SELECT * FROM {site_domains} WHERE site_id = ? AND host = ?', [$siteId, $host]);
         if (($a['primary'] ?? false) === true) {
-            if ((int) $site['site_id'] === 1 && empty($domain['is_primary'])) {
-                $currentPrimary = Sites::primaryLoginHost($db);
-                if ($currentPrimary !== null && ($n = \Talea\Core\SiteUrl::passkeyFallbacksForHost($db, $currentPrimary, $host)) > 0) {
-                    throw new \DomainException('Changing the primary host name of site 1 affects central sign-in for all websites, and ' . $n . ' account(s) have passkeys for ' . $currentPrimary . ' that would stop working. A person changes it in Settings → Address and visibility and confirms it there.');
-                }
+            if (\Talea\Core\SiteUrl::lockedForSite($db, $siteId)) {
+                throw new \DomainException(\Talea\Core\SiteUrl::LOCKED_MESSAGE);
             }
-            Sites::makePrimary($db, (int) $site['site_id'], (int) $domain['domain_id']);
+            if (!\Talea\Core\Domains::isVerified($db, $domain)) {
+                throw new \DomainException('Verify this host name before making it the primary host name.');
+            }
+            $this->guardPrimaryChange($site, $host);
+            Sites::makePrimary($db, $siteId, (int) $domain['domain_id'], $this->app);
         }
         if (isset($a['redirect_to_primary'])) {
             if (($a['redirect_to_primary'] === true) && (bool) ((array) $db->one('SELECT is_primary FROM {site_domains} WHERE domain_id = ?', [(int) $domain['domain_id']]))['is_primary']) {
                 throw new \InvalidArgumentException('The primary host name cannot redirect to itself.');
             }
-            Sites::setRedirect($db, (int) $site['site_id'], (int) $domain['domain_id'], $a['redirect_to_primary'] === true);
+            Sites::setRedirect($db, $siteId, (int) $domain['domain_id'], $a['redirect_to_primary'] === true);
         }
+    }
+
+    /** Refuses changing a site's primary host / site_url over MCP when accounts have passkeys bound to an affected host. @param array<string, mixed> $site */
+    private function guardPrimaryChange(array $site, string $newHost): void
+    {
+        $db = $this->app->db();
+        $siteId = (int) $site['site_id'];
+        $currentPrimary = $siteId === 1 ? Sites::primaryLoginHost($db) : Sites::primaryDomainHost($db, $siteId);
+        $oldHosts = $this->siteAddressHosts($site, (string) ($currentPrimary ?? ''));
+        if (($n = \Talea\Core\SiteUrl::passkeyFallbacksForHosts($db, $oldHosts, $newHost)) > 0) {
+            $affected = array_values(array_filter($oldHosts, static fn (string $h): bool => strtolower($h) !== strtolower($newHost)));
+            $label = $affected[0] ?? ($currentPrimary ?? $oldHosts[0]);
+            throw new \DomainException($siteId === 1
+                ? 'Changing the primary host name of site 1 affects central sign-in for all websites, and ' . $n . ' account(s) have passkeys for ' . $label . ' that would stop working. A person changes it in Settings → Address and visibility and confirms it there.'
+                : 'Changing the primary host name changes the site address, and ' . $n . ' account(s) have passkeys for the current address that would stop working. A person changes it in Settings → Address and visibility and confirms it there.');
+        }
+    }
+
+    /** Current host names tied to $site's passkeys (primary host plus stored site_url host if diverged). @param array<string, mixed> $site @return list<string> */
+    private function siteAddressHosts(array $site, string $currentPrimary): array
+    {
+        $siteDb = $this->app->db()->forSite((string) $site['prefix']);
+        $urlHost = $siteDb->tableExists('settings')
+            ? \Talea\Core\SiteUrl::hostOf((string) ($siteDb->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? ''))
+            : '';
+
+        return array_values(array_filter([$currentPrimary, $urlHost]));
     }
 }

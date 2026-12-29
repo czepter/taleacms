@@ -279,6 +279,17 @@ final class TranslationsTest extends TestCase
         $this->assertSame('Neu für dich', $informal('New for you'));
         $this->assertSame('Zeigen Sie, was gerade bei Ihnen passiert.', $formal('Show what is happening right now.'));
         $this->assertSame('Zeig, was gerade bei dir passiert.', $informal('Show what is happening right now.'));
+
+        // Unified site address and primary host name (TALEA-210) in both registers
+        $lockedMsg = 'The primary host name and site address are set by the server (TALEA_SITE_URL). They are applied when the site starts: change TALEA_SITE_URL in the hosting and restart the site.';
+        $this->assertStringContainsString('Ändern Sie TALEA_SITE_URL', $formal($lockedMsg));
+        $this->assertStringContainsString('Ändere TALEA_SITE_URL', $informal($lockedMsg));
+        $derivedHint = 'Derived from the primary host name. Change it in';
+        $this->assertStringContainsString('Ändern Sie', $formal($derivedHint));
+        $this->assertStringContainsString('Ändere', $informal($derivedHint));
+        $mismatchMsg = 'The stored site address (%s) does not match the primary host name (%s). Links in e-mails, feeds, the sitemap and canonical addresses still use %s until you confirm or change the primary host name.';
+        $this->assertStringContainsString('bis Sie den Haupt-Hostnamen', $formal($mismatchMsg));
+        $this->assertStringContainsString('bis du den Haupt-Hostnamen', $informal($mismatchMsg));
     }
 
     /**
