@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\Group;
+use Talea\Core\Domains;
 use Talea\Core\Migrator;
 use Talea\Core\Sites;
 use Talea\Core\SiteUrl;
@@ -40,9 +41,9 @@ final class SiteAddressUnificationTest extends DatabaseTestCase
     public function testDomainOperationsSyncSiteUrlOnlyWhenPrimaryChanges(): void
     {
         $db = $this->db();
-        $db->upsert('settings', ['name' => 'site_url', 'value' => 'https://initial.example'], ['name']);
+        $db->delete('settings', ['name' => 'site_url']);
 
-        // Adding the first domain makes it primary and derives site_url
+        // Adding the first verified domain when site_url is empty makes it primary and derives site_url
         $this->assertNull(Sites::addDomain($db, 1, 'primary.example'));
         $this->assertSame('https://primary.example', $db->value("SELECT value FROM {settings} WHERE name = 'site_url'"));
 
@@ -61,10 +62,140 @@ final class SiteAddressUnificationTest extends DatabaseTestCase
         $this->assertNull(Sites::removeDomain($db, 1, $extraId, 'alias.example'));
         $this->assertSame('https://alias.example', $db->value("SELECT value FROM {settings} WHERE name = 'site_url'"));
 
-        // Removing the primary domain promotes the next domain and derives site_url from it
+        // Removing the primary domain promotes the next verified domain and derives site_url from it
         $this->assertNull(Sites::removeDomain($db, 1, $aliasId, 'other.example'));
         $this->assertSame('primary.example', Sites::primaryDomainHost($db, 1));
         $this->assertSame('https://primary.example', $db->value("SELECT value FROM {settings} WHERE name = 'site_url'"));
+    }
+
+    public function testAddDomainNeverOverwritesExistingSiteUrlAndNeverSyncsUnverifiedHost(): void
+    {
+        $db = $this->db();
+
+        // Site 1 has an existing non-empty site_url and no domains yet: adding a verified first host must NOT overwrite site_url
+        $db->upsert('settings', ['name' => 'site_url', 'value' => 'https://existing.example'], ['name']);
+        $this->assertNull(Sites::addDomain($db, 1, 'new-first.example'));
+        $this->assertSame('new-first.example', Sites::primaryDomainHost($db, 1));
+        $this->assertSame('https://existing.example', $db->value("SELECT value FROM {settings} WHERE name = 'site_url'"), 'adding first verified domain never overwrites non-empty site_url');
+        $this->assertSame([
+            'site_url' => 'https://existing.example',
+            'site_url_host' => 'existing.example',
+            'primary_host' => 'new-first.example',
+            'primary_verified' => true,
+        ], SiteUrl::divergence($db, 1));
+
+        // Explicit makePrimary updates site_url to the verified primary host
+        $firstId = (int) $db->value('SELECT domain_id FROM {site_domains} WHERE host = ?', ['new-first.example']);
+        $this->assertTrue(Sites::makePrimary($db, 1, $firstId));
+        $this->assertSame('https://new-first.example', $db->value("SELECT value FROM {settings} WHERE name = 'site_url'"));
+
+        // Empty site_url + unverified host must NOT set site_url, and makePrimary / syncForSite must refuse unverified hosts
+        $db->delete('site_domains', ['site_id' => 1]);
+        $db->delete('settings', ['name' => 'site_url']);
+        $this->assertNull(Sites::addDomain($db, 1, 'unverified.example', verify: true));
+        $this->assertSame('', (string) ($db->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? ''), 'unverified first host must not set empty site_url');
+
+        $unvId = (int) $db->value('SELECT domain_id FROM {site_domains} WHERE host = ?', ['unverified.example']);
+        $this->assertFalse(Sites::makePrimary($db, 1, $unvId), 'makePrimary refuses unverified host');
+        $this->assertFalse(SiteUrl::syncForSite($db, 1, 'unverified.example'), 'syncForSite refuses unverified host');
+        $this->assertSame('', (string) ($db->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? ''));
+    }
+
+    public function testVerificationProvisionAndRemovalRespectNonEmptyAndUnverifiedRules(): void
+    {
+        $db = $this->db();
+        $inTx = $db->pdo()->inTransaction();
+        if ($inTx) {
+            $db->pdo()->rollBack();
+        }
+        $createdPrefix = '';
+        try {
+            $direct = \Talea\Core\Db::fromConfig($this->dbConfig());
+            $direct->delete('site_domains', ['site_id' => 1]);
+
+            // 1. Provisioning with an unverified primary host must leave site_url empty; verifying it then fills empty site_url
+            $createdPrefix = Sites::add($direct, 'Provisioned Unverified', 'prov-unv');
+            Migrator::migrate($this->dbConfig());
+            $siteRow = (array) $direct->one('SELECT * FROM {sites} WHERE prefix = ?', [$createdPrefix]);
+            $siteId = (int) $siteRow['site_id'];
+            $this->assertNull(Sites::addDomain($direct, $siteId, 'prov-unverified.example', verify: true));
+            Sites::provision($direct, $siteRow);
+            $siteDb = $direct->forSite($createdPrefix);
+            $this->assertSame('', (string) ($siteDb->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? ''), 'provision must not derive site_url from unverified primary host');
+
+            $provDomId = (int) $direct->value('SELECT domain_id FROM {site_domains} WHERE host = ?', ['prov-unverified.example']);
+            $this->assertNull(Domains::markVerified($direct, $siteId, $provDomId));
+            $this->assertSame('https://prov-unverified.example', (string) $siteDb->value("SELECT value FROM {settings} WHERE name = 'site_url'"), 'verifying primary host fills empty site_url');
+
+            // 2. Verifying a primary host on Site 1 with existing non-empty site_url MUST NOT overwrite site_url
+            $direct->upsert('settings', ['name' => 'site_url', 'value' => 'https://keep-existing.example'], ['name']);
+            $this->assertNull(Sites::addDomain($direct, 1, 'pending-site1.example', verify: true));
+            $this->assertSame('https://keep-existing.example', (string) $direct->value("SELECT value FROM {settings} WHERE name = 'site_url'"));
+            $this->assertFalse(SiteUrl::divergence($direct, 1)['primary_verified'] ?? true);
+
+            $pendingRow = (array) $direct->one('SELECT * FROM {site_domains} WHERE host = ?', ['pending-site1.example']);
+            $prevTxt = Domains::$txt;
+            $prevFetch = Domains::$fetch;
+            Domains::$fetch = static fn (array $target): ?string => null;
+            Domains::$txt = static fn (string $name): array => [Domains::txtValue((string) $pendingRow['token'])];
+            try {
+                $this->assertNull(Domains::check($direct, $pendingRow));
+            } finally {
+                Domains::$txt = $prevTxt;
+                Domains::$fetch = $prevFetch;
+            }
+            $this->assertSame('https://keep-existing.example', (string) $direct->value("SELECT value FROM {settings} WHERE name = 'site_url'"), 'Domains::check must never overwrite non-empty site_url');
+            $this->assertTrue(SiteUrl::divergence($direct, 1)['primary_verified'] ?? false);
+
+            // 3. Removing primary when remaining host is unverified must NOT set site_url to the unverified host
+            $direct->delete('site_domains', ['site_id' => 1]);
+            $direct->upsert('settings', ['name' => 'site_url', 'value' => 'https://verified-a.example'], ['name']);
+            $this->assertNull(Sites::addDomain($direct, 1, 'verified-a.example'));
+            $this->assertNull(Sites::addDomain($direct, 1, 'only-unverified.example', verify: true));
+            $verAId = (int) $direct->value('SELECT domain_id FROM {site_domains} WHERE host = ?', ['verified-a.example']);
+            $this->assertNull(Sites::removeDomain($direct, 1, $verAId, 'other.example'));
+            $this->assertSame('https://verified-a.example', (string) $direct->value("SELECT value FROM {settings} WHERE name = 'site_url'"), 'removeDomain must not set site_url to unverified next host');
+
+            // 4. Removing primary prefers a verified remaining host over an older unverified one
+            $direct->delete('site_domains', ['site_id' => 1]);
+            $direct->upsert('settings', ['name' => 'site_url', 'value' => 'https://ver-primary.example'], ['name']);
+            $this->assertNull(Sites::addDomain($direct, 1, 'ver-primary.example'));
+            $this->assertNull(Sites::addDomain($direct, 1, 'older-unverified.example', verify: true));
+            $this->assertNull(Sites::addDomain($direct, 1, 'newer-verified.example'));
+            $verPrimaryId = (int) $direct->value('SELECT domain_id FROM {site_domains} WHERE host = ?', ['ver-primary.example']);
+            $this->assertNull(Sites::removeDomain($direct, 1, $verPrimaryId, 'other.example'));
+            $this->assertSame('newer-verified.example', Sites::primaryDomainHost($direct, 1));
+            $this->assertSame('https://newer-verified.example', (string) $direct->value("SELECT value FROM {settings} WHERE name = 'site_url'"));
+
+            // 5. Removing primary on a diverged site must NOT silently overwrite the diverged site_url
+            $direct->upsert('settings', ['name' => 'site_url', 'value' => 'https://diverged-keep.example'], ['name']);
+            $this->assertNull(Sites::addDomain($direct, 1, 'another-verified.example'));
+            $newerId = (int) $direct->value('SELECT domain_id FROM {site_domains} WHERE host = ?', ['newer-verified.example']);
+            $this->assertNull(Sites::removeDomain($direct, 1, $newerId, 'other.example'));
+            $this->assertSame('another-verified.example', Sites::primaryDomainHost($direct, 1));
+            $this->assertSame('https://diverged-keep.example', (string) $direct->value("SELECT value FROM {settings} WHERE name = 'site_url'"), 'removeDomain must not silently overwrite diverged site_url');
+
+            // Clean up
+            Sites::dropTables($direct, $createdPrefix);
+            $direct->delete('site_domains', ['site_id' => $siteId]);
+            $direct->delete('sites', ['site_id' => $siteId]);
+            $direct->delete('site_domains', ['site_id' => 1]);
+            $direct->delete('settings', ['name' => 'site_url']);
+        } finally {
+            if ($createdPrefix !== '') {
+                try {
+                    $cleanup = \Talea\Core\Db::fromConfig($this->dbConfig());
+                    if ($cleanup->value('SELECT 1 FROM {sites} WHERE prefix = ?', [$createdPrefix]) !== null) {
+                        Sites::dropTables($cleanup, $createdPrefix);
+                        $cleanup->delete('sites', ['prefix' => $createdPrefix]);
+                    }
+                } catch (\Throwable) {
+                }
+            }
+            if ($inTx) {
+                $db->pdo()->beginTransaction();
+            }
+        }
     }
 
     public function testSingleSitePrimaryHostUpdatesBothDomainAndSiteUrl(): void
@@ -126,6 +257,7 @@ final class SiteAddressUnificationTest extends DatabaseTestCase
             'site_url' => 'https://stored-url.example',
             'site_url_host' => 'stored-url.example',
             'primary_host' => 'domain-primary.example',
+            'primary_verified' => true,
         ], $div);
 
         // Adding and removing a secondary alias does not overwrite either diverged value

@@ -6956,6 +6956,7 @@ return [
     'Verified' => 'Bestätigt',
     'Verify code' => 'Code bestätigen',
     'Verify the sending domain in Amazon SES with Easy DKIM: add the three CNAME records (…._domainkey) SES shows. include:amazonses.com in SPF is needed only with a custom MAIL FROM domain.' => 'Bestätigen Sie die Absenderdomain in Amazon SES mit Easy DKIM: Fügen Sie die drei CNAME-Einträge (…._domainkey) hinzu, die SES anzeigt. include:amazonses.com im SPF-Eintrag ist nur bei einer eigenen MAIL-FROM-Domain nötig.',
+    'Verify this host name before making it the primary host name.' => 'Bestätigen Sie diesen Hostnamen, bevor Sie ihn zum Haupt-Hostnamen machen.',
     'Version' => 'Versionsstand',
     'Version B has no content to promote.' => 'Version B hat keinen Inhalt zum Übernehmen.',
     'Version B has no content yet. Publish it first.' => 'Version B hat noch keinen Inhalt. Veröffentlichen Sie sie zuerst.',

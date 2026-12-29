@@ -694,11 +694,9 @@ final class Sites
             }
         }
         $db->update('sites', ['ready_at' => date('Y-m-d H:i:s')], ['site_id' => (int) $site['site_id']]);
-        if ((string) ($new->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? '') === '') {
-            $primary = self::primaryDomainHost($db, (int) $site['site_id']);
-            if ($primary !== null) {
-                SiteUrl::syncForSite($db, (int) $site['site_id'], $primary);
-            }
+        $primary = self::primaryDomainHost($db, (int) $site['site_id']);
+        if ($primary !== null) {
+            SiteUrl::syncForSite($db, (int) $site['site_id'], $primary, onlyWhenEmpty: true);
         }
         Domains::addPreview($db, (int) $site['site_id'], (string) $site['slug']);
         LookFamily::pushTo($db, $site); // a child made with a look parent takes its look now that its tables exist
@@ -1006,8 +1004,9 @@ final class Sites
     }
 
     /**
-     * Adds a host to a site (the first one becomes primary and updates site_url). With $verify the host starts unverified and gets a token (Core\Domains: it
-     * routes once the owner has shown it points here); without, it is verified at once. Returns an error text, null = added.
+     * Adds a host to a site (the first one becomes primary and derives site_url only when site_url is empty and the host is verified).
+     * With $verify the host starts unverified and gets a token (Core\Domains: it routes once the owner has shown it points here);
+     * without, it is verified at once. Returns an error text, null = added.
      */
     public static function addDomain(Db $db, int $siteId, string $input, bool $verify = false, ?App $app = null): ?string
     {
@@ -1033,15 +1032,19 @@ final class Sites
         if (!$verify) {
             Domains::dropUnverified($db, $host); // the name is proven now: another owner's earlier, unproven claim goes
         }
-        if ($first) {
-            SiteUrl::syncForSite($db, $siteId, $host, $app, 'primary host');
+        if ($first && (!$verify || (Owners::isFirst($db) && Domains::envVerified($host)))) {
+            SiteUrl::syncForSite($db, $siteId, $host, $app, 'primary host', onlyWhenEmpty: true);
         }
         \Talea\Front\Cache::clearAll(); // the Projects cards of the other sites show state and host
 
         return null;
     }
 
-    /** Removes a host; when it was the primary one, the oldest remaining host takes over and updates site_url. Returns an error text, null = removed. */
+    /**
+     * Removes a host; when it was the primary one, the oldest remaining verified host (else oldest host) takes over.
+     * Updates site_url only when the promoted host is verified and site_url was empty or matched the removed primary
+     * (never overwrites a diverged site_url, never writes from an unverified host). Returns an error text, null = removed.
+     */
     public static function removeDomain(Db $db, int $siteId, int $domainId, string $currentHost, ?App $app = null): ?string
     {
         if (self::transferRefusal($db, $siteId) !== null) {
@@ -1060,21 +1063,30 @@ final class Sites
         $db->delete('site_domains', ['domain_id' => $domainId]);
         \Talea\Front\Cache::clearAll(); // the Projects cards of the other sites show state and host
         if ($domain['is_primary']) {
-            $next = $db->one("SELECT domain_id, host FROM {site_domains} WHERE site_id = ? AND kind = 'domain' ORDER BY domain_id LIMIT 1", [$siteId]);
+            $next = $db->one("SELECT domain_id, host, verified_at FROM {site_domains} WHERE site_id = ? AND kind = 'domain' ORDER BY CASE WHEN verified_at IS NULL THEN 1 ELSE 0 END, domain_id LIMIT 1", [$siteId]);
             if ($next !== null) {
                 $db->update('site_domains', ['is_primary' => true, 'redirect_to_primary' => false], ['domain_id' => (int) $next['domain_id']]);
-                SiteUrl::syncForSite($db, $siteId, (string) $next['host'], $app, 'primary host');
+                if (Domains::isVerified($db, $next)) {
+                    $prefix = $siteId === 1 ? $db->ownerPrefix : (string) ($db->value('SELECT prefix FROM {sites} WHERE site_id = ?', [$siteId]) ?? '');
+                    $siteDb = $prefix !== '' ? $db->forSite($prefix) : null;
+                    $urlHost = $siteDb !== null && $siteDb->tableExists('settings')
+                        ? SiteUrl::hostOf((string) ($siteDb->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? ''))
+                        : '';
+                    if ($urlHost === '' || $urlHost === (string) $domain['host']) {
+                        SiteUrl::syncForSite($db, $siteId, (string) $next['host'], $app, 'primary host');
+                    }
+                }
             }
         }
 
         return null;
     }
 
-    /** Makes a host the primary one of its site and derives site_url from it. Returns false when refused (missing or server-locked). */
+    /** Makes a verified host the primary one of its site and derives site_url from it. Returns false when refused (missing, unverified or server-locked). */
     public static function makePrimary(Db $db, int $siteId, int $domainId, ?App $app = null): bool
     {
-        $domain = $db->one("SELECT domain_id, host FROM {site_domains} WHERE domain_id = ? AND site_id = ? AND kind = 'domain'", [$domainId, $siteId]);
-        if ($domain === null || SiteUrl::lockedForSite($db, $siteId)) {
+        $domain = $db->one("SELECT domain_id, host, verified_at FROM {site_domains} WHERE domain_id = ? AND site_id = ? AND kind = 'domain'", [$domainId, $siteId]);
+        if ($domain === null || SiteUrl::lockedForSite($db, $siteId) || !Domains::isVerified($db, $domain)) {
             return false;
         }
         $db->run('UPDATE {site_domains} SET is_primary = CASE WHEN domain_id = ? THEN TRUE ELSE FALSE END, redirect_to_primary = CASE WHEN domain_id = ? THEN FALSE ELSE redirect_to_primary END WHERE site_id = ?', [$domainId, $domainId, $siteId]);
@@ -1100,8 +1112,11 @@ final class Sites
         if (Domains::inPreviewZone($host)) {
             return 'This host name belongs to the installation\'s preview addresses. Use your own domain.';
         }
-        $existing = $db->one("SELECT domain_id FROM {site_domains} WHERE site_id = 1 AND host = ? AND kind = 'domain'", [$host]);
+        $existing = $db->one("SELECT domain_id, verified_at FROM {site_domains} WHERE site_id = 1 AND host = ? AND kind = 'domain'", [$host]);
         if ($existing !== null) {
+            if ($existing['verified_at'] === null) {
+                $db->update('site_domains', ['verified_at' => date('Y-m-d H:i:s'), 'token' => null], ['domain_id' => (int) $existing['domain_id']]);
+            }
             self::makePrimary($db, 1, (int) $existing['domain_id'], $app);
 
             return null;

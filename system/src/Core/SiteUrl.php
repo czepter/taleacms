@@ -147,14 +147,18 @@ final class SiteUrl
      * Detects when an existing installation's stored site_url and primary host name in site_domains both exist and differ.
      * Pure read: never overwrites either value.
      *
-     * @return array{site_url: string, site_url_host: string, primary_host: string}|null
+     * @return array{site_url: string, site_url_host: string, primary_host: string, primary_verified: bool}|null
      */
     public static function divergence(Db $db, int $siteId): ?array
     {
-        $primaryHost = Sites::primaryDomainHost($db, $siteId);
-        if ($primaryHost === null) {
+        if (!$db->tableExists('site_domains')) {
             return null;
         }
+        $primary = $db->one("SELECT host, verified_at FROM {site_domains} WHERE site_id = ? AND kind = 'domain' AND is_primary = TRUE ORDER BY domain_id LIMIT 1", [$siteId]);
+        if ($primary === null) {
+            return null;
+        }
+        $primaryHost = (string) $primary['host'];
         $prefix = $siteId === 1 ? $db->ownerPrefix : (string) ($db->value('SELECT prefix FROM {sites} WHERE site_id = ?', [$siteId]) ?? '');
         if ($prefix === '') {
             return null;
@@ -169,15 +173,29 @@ final class SiteUrl
             return null;
         }
 
-        return ['site_url' => $storedUrl, 'site_url_host' => $urlHost, 'primary_host' => $primaryHost];
+        return [
+            'site_url' => $storedUrl,
+            'site_url_host' => $urlHost,
+            'primary_host' => $primaryHost,
+            'primary_verified' => Domains::isVerified($db, $primary),
+        ];
     }
 
     /**
-     * Derives and writes site_url for $siteId from its primary host $host when the site's tables are ready.
-     * Returns true when site_url changed.
+     * Derives and writes site_url for $siteId from its verified primary host $host when the site's tables are ready.
+     * With $onlyWhenEmpty, leaves any existing non-empty site_url untouched (used by automatic paths such as adding or
+     * verifying a host, or provisioning a new site). Never writes from an unverified host. Returns true when site_url changed.
      */
-    public static function syncForSite(Db $db, int $siteId, string $host, ?App $app = null, string $reason = 'primary host'): bool
+    public static function syncForSite(Db $db, int $siteId, string $host, ?App $app = null, string $reason = 'primary host', bool $onlyWhenEmpty = false): bool
     {
+        $host = Sites::normalizeHost($host) ?? rtrim(strtolower(trim($host)), '.');
+        if ($host === '' || !$db->tableExists('site_domains')) {
+            return false;
+        }
+        $domain = $db->one("SELECT host, verified_at FROM {site_domains} WHERE site_id = ? AND host = ? AND kind = 'domain' LIMIT 1", [$siteId, $host]);
+        if ($domain === null || !Domains::isVerified($db, $domain)) {
+            return false;
+        }
         $site = $db->tableExists('sites') ? $db->one('SELECT prefix, ready_at FROM {sites} WHERE site_id = ?', [$siteId]) : null;
         $prefix = $site !== null ? (string) $site['prefix'] : ($siteId === 1 ? $db->ownerPrefix : '');
         if ($prefix === '' || ($site !== null && $site['ready_at'] === null)) {
@@ -187,8 +205,11 @@ final class SiteUrl
         if (!$siteDb->tableExists('settings')) {
             return false;
         }
+        $oldUrl = trim((string) ($siteDb->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? ''));
+        if ($onlyWhenEmpty && $oldUrl !== '') {
+            return false;
+        }
         $newUrl = self::forHost($db, $siteId, $host);
-        $oldUrl = (string) ($siteDb->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? '');
         if ($oldUrl === $newUrl) {
             return false;
         }

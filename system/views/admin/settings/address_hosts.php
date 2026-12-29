@@ -11,7 +11,7 @@
  *     locked: bool,
  *     siteUrl: string,
  *     primaryDomainHost: ?string,
- *     divergence: ?array{site_url: string, site_url_host: string, primary_host: string},
+ *     divergence: ?array{site_url: string, site_url_host: string, primary_host: string, primary_verified: bool},
  *     passkeyCount: int
  * } $address
  */
@@ -39,7 +39,7 @@ $alignConfirm = $alignFallbacks > 0
 ?>
 <div class="notice notice-warning">
 	<p><?= e(t('The stored site address (%s) does not match the primary host name (%s). Links in e-mails, feeds, the sitemap and canonical addresses still use %s until you confirm or change the primary host name.', $divergence['site_url'], $divergence['primary_host'], $divergence['site_url'])) ?></p>
-<?php if ($multisite && !$locked && $site !== null): ?>
+<?php if ($multisite && !$locked && $site !== null && $divergence['primary_verified']): ?>
 <?php $alignHidden = '<input type="hidden" name="id" value="' . e((string) $site['public_id']) . '"><input type="hidden" name="return" value="address">'; ?>
 	<form class="inline" method="post" action="<?= e($app->url('admin.php?module=sites&action=domain_primary')) ?>"<?= $alignConfirm !== '' ? ' data-confirm="' . e($alignConfirm) . '"' : '' ?>><?= $csrf . $alignHidden ?><input type="hidden" name="host" value="<?= e($divergence['primary_host']) ?>"><button class="navigation" type="submit"><?= e(t('Use %s as the site address', $divergence['primary_host'])) ?></button><?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'align-site-url', 'action' => 'domain_primary', 'watch' => [], 'title' => t('Update the site address'), 'text' => $alignConfirm !== '' ? $alignConfirm : t('Update the site address to match the primary host name %s?', $divergence['primary_host']), 'button' => t('Confirm')]) ?></form>
 <?php endif ?>
@@ -72,10 +72,11 @@ $alignConfirm = $alignFallbacks > 0
         $primaryFallbacks = !$d['is_primary']
             ? Talea\Core\SiteUrl::passkeyFallbacksForHosts($app->db(), $oldHosts, (string) $d['host'])
             : 0;
+        $isVerified = Talea\Core\Domains::isVerified($app->db(), $d);
         $nextHost = '';
         if (!empty($d['is_primary'])) {
             foreach ($domainRows as $candidate) {
-                if ((int) $candidate['domain_id'] !== (int) $d['domain_id']) {
+                if ((int) $candidate['domain_id'] !== (int) $d['domain_id'] && Talea\Core\Domains::isVerified($app->db(), $candidate)) {
                     $nextHost = (string) $candidate['host'];
                     break;
                 }
@@ -111,7 +112,7 @@ $alignConfirm = $alignFallbacks > 0
 		<form class="inline" method="post" action="<?= $action('domain_check') ?>"><?= $csrf . $hidden . $field ?><button class="navigation" type="submit"><?= e(t('Check now')) ?></button></form>
 <?php endif ?>
 <?php if (!$d['is_primary']): ?>
-<?php if (!$locked): ?>
+<?php if (!$locked && $isVerified): ?>
 		<form class="inline" method="post" action="<?= $action('domain_primary') ?>"<?= $primaryConfirm !== '' ? ' data-confirm="' . e($primaryConfirm) . '"' : '' ?>><?= $csrf . $hidden . $field ?><button class="navigation" type="submit"><?= e(t('Make primary')) ?></button><?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'primary-host-' . (int) $d['domain_id'], 'action' => 'domain_primary', 'watch' => [], 'title' => $isSiteOne ? t('Change the primary sign-in website') : t('Change the primary host name'), 'text' => $primaryConfirm !== '' ? $primaryConfirm : t('Changing the primary host name changes the site address.'), 'button' => t('Make primary')]) ?></form>
 <?php endif ?>
 		<form class="inline" method="post" action="<?= $action('domain_redirect') ?>"><?= $csrf . $hidden . $field ?><input type="hidden" name="redirect" value="<?= $d['redirect_to_primary'] ? '0' : '1' ?>"><button class="navigation" type="submit"><?= e($d['redirect_to_primary'] ? t('Answer on its own') : t('Redirect to the primary')) ?></button></form>

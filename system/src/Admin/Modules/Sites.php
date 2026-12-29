@@ -739,7 +739,13 @@ final class Sites extends Module
             if (\Talea\Core\SiteUrl::lockedForSite($this->db, $siteId)) {
                 return $this->domainBack(\Talea\Core\SiteUrl::LOCKED_MESSAGE, (string) $site['public_id'], 'error');
             }
-            $needsChange = empty($domain['is_primary']) || \Talea\Core\SiteUrl::divergence($this->db, $siteId) !== null;
+            if (!Domains::isVerified($this->db, $domain)) {
+                return $this->domainBack('Verify this host name before making it the primary host name.', (string) $site['public_id'], 'error');
+            }
+            $siteDb = $this->db->forSite((string) $site['prefix']);
+            $storedUrl = $siteDb->tableExists('settings') ? trim((string) ($siteDb->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? '')) : '';
+            $derivedUrl = \Talea\Core\SiteUrl::forHost($this->db, $siteId, (string) $domain['host']);
+            $needsChange = empty($domain['is_primary']) || $storedUrl !== $derivedUrl;
             if ($needsChange) {
                 if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
                     return $this->domainBack(t('The primary host name was not changed: %s', t($refusal)), (string) $site['public_id'], 'error');

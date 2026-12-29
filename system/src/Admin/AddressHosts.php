@@ -23,7 +23,7 @@ final class AddressHosts
      *     locked: bool,
      *     siteUrl: string,
      *     primaryDomainHost: ?string,
-     *     divergence: ?array{site_url: string, site_url_host: string, primary_host: string},
+     *     divergence: ?array{site_url: string, site_url_host: string, primary_host: string, primary_verified: bool},
      *     passkeyCount: int
      * }
      */

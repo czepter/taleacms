@@ -28,7 +28,7 @@ final class SiteAddressMultisiteTest extends SiteTestCase
 
     protected static function siteOptions(): array
     {
-        return ['env' => ['TALEA_MULTISITE' => '1', 'TALEA_BACKGROUND' => '0']];
+        return ['env' => ['TALEA_MULTISITE' => '1', 'TALEA_BACKGROUND' => '0', 'TALEA_TRUSTED_PROXIES' => '127.0.0.1']];
     }
 
     /** @return list<string> */
@@ -221,5 +221,120 @@ final class SiteAddressMultisiteTest extends SiteTestCase
             'return' => 'address',
         ], $this->onHost(self::SECOND_NEW));
         $this->assertSame('http://' . self::SECOND_NEW . ':' . $site->port, (string) $site->value("SELECT value FROM tl2_settings WHERE name = 'site_url'"));
+    }
+
+    /** @param array<string, mixed> $arguments @return array<string, mixed> */
+    private function mcpOnHost(string $host, string $tool, array $arguments = [], ?string $token = null): array
+    {
+        $site = $this->site();
+        $body = (string) json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => (object) $arguments]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $headers = array_merge($this->onHost($host), ['X-Forwarded-Proto: https', 'Authorization: Bearer ' . ($token ?? $site->mcpToken), 'Content-Type: application/json']);
+        $res = $site->client('mcp-host')->post('/mcp', $body, $headers);
+        $this->assertSame(200, $res->status, 'MCP HTTP 200 on ' . $host . ': ' . $res->body);
+
+        return (array) $res->json();
+    }
+
+    public function testAddingFirstHostToSiteOneWithDivergingSiteUrlNeverOverwritesViaAdminOrMcp(): void
+    {
+        $site = $this->site();
+        $site1Id = $site->publicId('sites', 1);
+        $divergedUrl = 'http://diverged-site1.test:' . $site->port;
+
+        // Ensure we have a signed-in admin session on site 2 (second-new.test) BEFORE removing site 1's domain
+        $second = $site->client('site1-div-second');
+        $primary = $site->client('site1-div-primary');
+        $r1 = $second->get('/admin', $this->onHost(self::SECOND_NEW));
+        $lp = $primary->get($this->pathOf($r1->headers['location']));
+        $post = $primary->post('/admin.php', [
+            '_csrf' => $lp->csrf(),
+            'username' => 'admin',
+            'password' => $site->password,
+            'central_target' => $this->extractHidden($lp->body, 'central_target'),
+            'central_host' => $this->extractHidden($lp->body, 'central_host'),
+            'central_flow' => $this->extractHidden($lp->body, 'central_flow'),
+        ]);
+        $second->post('/admin/handoff', ['token' => $this->extractHidden($post->body, 'token')], $this->onHost(self::SECOND_NEW));
+        $second->get('/admin/handoff', $this->onHost(self::SECOND_NEW));
+
+        // Put site 1 into the pre-existing state: non-empty site_url and 0 domain hosts
+        $site->exec("DELETE FROM tl_site_domains WHERE site_id = 1 AND kind = 'domain'");
+        $site->exec("UPDATE tl_settings SET value = ? WHERE name = 'site_url'", [$divergedUrl]);
+
+        try {
+            // 1. Admin actionDomainAdd on site 1 adds the host as primary, MUST NOT overwrite site_url
+            $csrf2 = $second->get('/admin.php?module=sites&action=edit&id=' . $site1Id, $this->onHost(self::SECOND_NEW))->csrf();
+            $addRes = $second->post('/admin.php?module=sites&action=domain_add', [
+                '_csrf' => $csrf2,
+                'id' => $site1Id,
+                'host' => '127.0.0.1',
+            ], $this->onHost(self::SECOND_NEW));
+            $this->assertSame(302, $addRes->status);
+            $this->assertSame('127.0.0.1', (string) $site->value("SELECT host FROM tl_site_domains WHERE site_id = 1 AND is_primary = TRUE AND kind = 'domain'"));
+            $this->assertSame($divergedUrl, (string) $site->value("SELECT value FROM tl_settings WHERE name = 'site_url'"), 'Admin actionDomainAdd must never overwrite existing non-empty site_url');
+
+            // 2. Site 1 Address tab shows the divergence notice and passkey warning, and aligning requires fresh proof
+            // Remember-me sign-in followed by dropping the session cookie restores the session WITHOUT fresh proof
+            $staleAdmin = $site->client('site1-stale');
+            $loginPage = $staleAdmin->get('/admin.php');
+            $loginRes = $staleAdmin->post('/admin.php', ['_csrf' => $loginPage->csrf(), 'username' => 'admin', 'password' => $site->password, 'remember' => '1']);
+            $this->assertSame(302, $loginRes->status, 'remember-me sign-in succeeds');
+            $staleAdmin->dropCookie('talea');
+            $this->registerKey('admin', '21033333-1111-4222-8333-444444444444', 'diverged-site1.test');
+            $addr1 = $staleAdmin->get('/admin.php?module=settings&tab=address');
+            $this->assertSame(200, $addr1->status);
+            $this->assertStringContainsString('does not match', $addr1->body);
+            $this->assertStringContainsString($divergedUrl, $addr1->body);
+            $this->assertStringContainsString('Use 127.0.0.1 as the site address', $addr1->body);
+            $this->assertStringContainsString('1 account(s)', $addr1->body);
+
+            // Stale session cannot align site_url via domain_primary
+            $staleAdmin->post('/admin.php?module=sites&action=domain_primary', [
+                '_csrf' => $addr1->csrf(),
+                'id' => $site1Id,
+                'host' => '127.0.0.1',
+                'return' => 'address',
+            ]);
+            $this->assertSame($divergedUrl, (string) $site->value("SELECT value FROM tl_settings WHERE name = 'site_url'"), 'aligning site_url requires requireFresh');
+
+            // MCP update_site_domain(primary: true) is refused while passkeys exist on diverged-site1.test
+            $mcpAlignRefused = $this->mcpOnHost('127.0.0.1', 'update_site_domain', ['id' => $site1Id, 'host' => '127.0.0.1', 'primary' => true]);
+            $this->assertTrue(($mcpAlignRefused['result']['isError'] ?? false) === true, 'MCP refuses aligning diverged site_url while passkeys depend on the stored site_url host');
+            $this->assertStringContainsString('diverged-site1.test', (string) ($mcpAlignRefused['result']['content'][0]['text'] ?? ''));
+            $this->assertSame($divergedUrl, (string) $site->value("SELECT value FROM tl_settings WHERE name = 'site_url'"));
+
+            // 3. MCP add_site_domain WITHOUT primary on site 1 with 0 domains and diverging site_url MUST NOT overwrite site_url
+            $site->exec("DELETE FROM tl_site_domains WHERE site_id = 1 AND kind = 'domain'");
+            $mcpAddNoPrimary = $this->mcpOnHost(self::SECOND_NEW, 'add_site_domain', ['id' => $site1Id, 'host' => '127.0.0.1']);
+            $this->assertFalse(($mcpAddNoPrimary['result']['isError'] ?? false) === true);
+            $this->assertSame($divergedUrl, (string) $site->value("SELECT value FROM tl_settings WHERE name = 'site_url'"), 'MCP add_site_domain without primary must never overwrite existing non-empty site_url');
+
+            // 4. MCP add_site_domain WITH primary: true while passkeys depend on diverged site_url MUST refuse BEFORE inserting
+            $site->exec("DELETE FROM tl_site_domains WHERE site_id = 1 AND kind = 'domain'");
+            $mcpAddPrimary = $this->mcpOnHost(self::SECOND_NEW, 'add_site_domain', ['id' => $site1Id, 'host' => '127.0.0.1', 'primary' => true]);
+            $this->assertTrue(($mcpAddPrimary['result']['isError'] ?? false) === true, 'MCP add_site_domain with primary:true refuses when passkeys depend on diverged site_url');
+            $this->assertSame(0, (int) $site->value("SELECT COUNT(*) FROM tl_site_domains WHERE site_id = 1 AND kind = 'domain'"), 'refused primary add must not leave host inserted');
+            $this->assertSame($divergedUrl, (string) $site->value("SELECT value FROM tl_settings WHERE name = 'site_url'"));
+
+            // 5. Restore 127.0.0.1 without primary, then explicit fresh Admin confirmation aligns site_url
+            $site->exec('DELETE FROM tl_user_passkeys');
+            $this->mcpOnHost(self::SECOND_NEW, 'add_site_domain', ['id' => $site1Id, 'host' => '127.0.0.1']);
+            $freshAdmin = $site->client('site1-fresh-align');
+            $site->signIn($freshAdmin);
+            $freshCsrf = $freshAdmin->get('/admin.php?module=settings&tab=address')->csrf();
+            $freshAdmin->post('/admin.php?module=sites&action=domain_primary', [
+                '_csrf' => $freshCsrf,
+                'id' => $site1Id,
+                'host' => '127.0.0.1',
+                'return' => 'address',
+            ]);
+            $this->assertSame('http://127.0.0.1:' . $site->port, (string) $site->value("SELECT value FROM tl_settings WHERE name = 'site_url'"), 'explicit fresh confirmation aligns diverged site_url');
+        } finally {
+            $site->exec('DELETE FROM tl_user_passkeys');
+            if ($site->value("SELECT 1 FROM tl_site_domains WHERE site_id = 1 AND host = '127.0.0.1'") === null) {
+                $site->exec("INSERT INTO tl_site_domains (site_id, host, is_primary, redirect_to_primary, verified_at) VALUES (1, '127.0.0.1', TRUE, FALSE, CURRENT_TIMESTAMP)");
+            }
+            $site->exec("UPDATE tl_settings SET value = ? WHERE name = 'site_url'", ['http://127.0.0.1:' . $site->port]);
+        }
     }
 }
