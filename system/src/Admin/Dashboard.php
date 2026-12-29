@@ -260,7 +260,7 @@ final class Dashboard
             'title' => t('Write a news post'),
             'description' => t('Show what is happening right now.'),
             'short_title' => t('Write a news post'),
-            'short_meta' => t('Share an update'),
+            'short_meta' => t('Show what is happening right now.'),
             'action' => t('Write'),
             'short_action' => t('Write'),
             'url' => $url('admin.php?module=news&action=new'),

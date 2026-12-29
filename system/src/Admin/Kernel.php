@@ -323,7 +323,7 @@ final class Kernel
 
         // admin language: the user's choice (My account); the sign-in page follows the site language. It is set first so that even the message about an expired form is translated
         // (a regional site language such as de-at gives the administration of its language)
-        \Talea\Core\Language::setAdminRegister((string) ($app->auth()->user()['register'] ?? ''));
+        \Talea\Core\Language::setAdminRegister(\Talea\Core\Language::adminRegister($app->auth()->user(), $app->settings()));
         \Talea\Core\Language::setSiteRegister($app->settings()->get('german_register'));
         \Talea\Core\Language::set(\Talea\Core\Language::adminCode($app->auth()->user(), $app->settings()), 'admin-');
         $action = $request->get('action');

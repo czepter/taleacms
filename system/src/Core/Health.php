@@ -74,7 +74,7 @@ final class Health
         $exposure = Exposure::last($siteSettings);
         $add(t('Security'), t('Private files'), match ($exposure['state'] ?? '') { 'leak' => 'error', 'unreachable' => 'warning', default => 'ok' }, match ($exposure['state'] ?? '') {
             'leak' => t('the web server hands out %s – block storage/ and config.php in its configuration (docs/DEPLOYMENT.md)', implode(', ', $exposure['leaks'] ?? [])),
-            'unreachable' => t('not checked: the server could not reach its own address (%s)', (string) ($exposure['error'] ?? '')),
+            'unreachable' => t('not checked: the server could not reach its own address (%s)', Exposure::errorText((string) ($exposure['error'] ?? ''))),
             'ok' => t('checked %s: storage/ and config.php are not served', format_date(date('Y-m-d H:i:s', (int) ($exposure['time'] ?? 0)), true)),
             default => t('not checked yet – the daily background job (cron) does it'),
         });

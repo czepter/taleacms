@@ -131,6 +131,16 @@ final class Installer
             $position = (int) array_search($step, self::STEPS, true);
             if ($this->request->post('switch') !== '' || ($step === 'look' && $go === '' && $this->request->hasPost('look'))) {
                 // only the language changed, or a look card was pressed: the same step again
+                if ($this->request->post('switch') !== '') {
+                    $previousLanguage = (string) ($_POST['language'] ?? '');
+                    $previousRegister = (string) ($_POST['register'] ?? '');
+                    $previousDefault = isset(self::TIME_ZONES[$previousLanguage])
+                        ? \Talea\Core\Language::runWith($previousLanguage, static fn (): string => t('My website'), 'install-', $previousRegister === 'formal' ? 'formal' : 'informal')
+                        : 'My website';
+                    if ($data['site_name'] === $previousDefault || $data['site_name'] === 'My website') {
+                        $data['site_name'] = t('My website');
+                    }
+                }
             } elseif ($go === 'prev') {
                 $step = self::STEPS[max(0, $position - 1)];
             } elseif (in_array($go, self::STEPS, true)) {

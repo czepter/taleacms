@@ -711,4 +711,29 @@ final class DashboardTest extends TestCase
         }
         $this->assertSame([], array_values(array_unique($missing)), 'every Dashboard t() key must exist in German dictionaries');
     }
+
+    /** TALEA-221: mobile write-news subtext, black/white error card border, and lowercase unbolded zero visits. */
+    public function testEntryRefinementsForWriteNewsErrorBorderAndZeroVisits(): void
+    {
+        $du = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals()), 'admin-', 'informal');
+        $this->assertSame('Zeig, was gerade bei dir passiert.', $du['write_news']['short_meta']);
+
+        $sie = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals()), 'admin-', 'formal');
+        $this->assertSame('Zeigen Sie, was gerade bei Ihnen passiert.', $sie['write_news']['short_meta']);
+
+        $en = Dashboard::compose($this->baseSignals());
+        $this->assertSame('Show what is happening right now.', $en['write_news']['short_meta']);
+
+        $css = (string) file_get_contents(TALEA_ROOT . '/image/admin.css');
+        $this->assertSame(1, preg_match('/\.home-error\s*\{([^}]+)\}/', $css, $m), '.home-error rule exists');
+        $this->assertStringContainsString('var(--home-text)', $m[1], 'error card border uses black/white text color');
+        $this->assertStringNotContainsString('var(--error)', $m[1], 'error card border must not be red');
+
+        $htmlDe = $this->renderDashboardHtml(Dashboard::compose($this->baseSignals([
+            'site' => ['visits_30d' => 0],
+        ])), 'de', 'informal');
+        $this->assertStringContainsString('noch keine', $htmlDe);
+        $this->assertStringNotContainsString('<strong>Noch keine</strong>', $htmlDe);
+        $this->assertStringNotContainsString('<strong>noch keine</strong>', $htmlDe);
+    }
 }

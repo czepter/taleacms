@@ -35,8 +35,9 @@ final class Logo extends Element
         $name = $siteSettings->get('site_name');
         $logo = $siteSettings->get('logo');
         $home = $k->url('');
+        $showName = !empty($p['content']['show_name']);
         $content = $logo !== ''
-            ? '<img src="' . e($k->image($logo)) . '" alt="' . e($p['content']['name'] ? '' : $name) . '">' . ($p['content']['name'] ? '<span>' . e($name) . '</span>' : '')
+            ? '<img src="' . e($k->image($logo)) . '" alt="' . e($showName ? '' : $name) . '">' . ($showName ? '<span>' . e($name) . '</span>' : '')
             : e($name);
 
         return '<a' . Text::withClass($a, 'tl-logo') . ' href="' . e($home) . '"' . ($k->path === $home ? ' aria-current="page"' : '') . '>' . $content . '</a>';

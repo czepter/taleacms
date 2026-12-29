@@ -287,6 +287,19 @@ final class Language
     }
 
     /**
+     * Form of address of the administration: the signed-in user's own choice, or when logged out (sign-in, password reset)
+     * the site's german_register setting.
+     *
+     * @param array<string, mixed>|null $user
+     */
+    public static function adminRegister(?array $user, Settings $s): string
+    {
+        $choice = (string) ($user['register'] ?? '');
+
+        return self::normalizeRegister($choice !== '' ? $choice : $s->get('german_register'));
+    }
+
+    /**
      * The admin script dictionaries of the loaded language that exist (image/languages/admin-<code>.js, then for the informal register its
      * -du overlay), in the order a page loads them: every page with admin scripts (T()) prints all of them.
      *

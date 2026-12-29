@@ -2876,7 +2876,7 @@ window.TALEA_TRANSLATIONS = {
 	"Your unsaved text from %s is back.": "Ihr nicht gespeicherter Text von %s ist wieder da.",
 	"Zoom": "Zoom",
 	"a CV (PDF, Word, OpenDocument or an image)": "ein Lebenslauf (PDF, Word, OpenDocument oder ein Bild)",
-	"a collection (as a hidden draft item)": "eine Collection (als verborgener Entwurf)",
+	"a collection (as a hidden draft item)": "eine Sammlung (als verborgener Entwurf)",
 	"a named set of sections, for example only Enquiries for a salesperson.": "ein benannter Satz von Bereichen, zum Beispiel nur Anfragen für einen Vertriebsmitarbeiter.",
 	"a new “Uncategorised” category": "einer neuen Kategorie „Nicht zugeordnet“",
 	"above": "darüber",

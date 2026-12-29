@@ -52,7 +52,7 @@ final class Exposure
             foreach ($paths as $path => $kind) {
                 $answer = $fetch($base . '/' . $path);
                 if ($answer === null) {
-                    $error = 'the site did not answer at ' . $base . '/' . $path;
+                    $error = t('the site did not answer at %s', $base . '/' . $path);
                     break; // the server cannot reach itself: nothing else would be answered either
                 }
                 if (self::leaks($kind, $answer, $token)) {
@@ -89,6 +89,16 @@ final class Exposure
         $result = json_decode($settings->get(self::SETTING), true);
 
         return is_array($result) ? $result : [];
+    }
+
+    /** Formats a stored exposure error in the active language (also translates entries stored in English). */
+    public static function errorText(string $error): string
+    {
+        if (str_starts_with($error, 'the site did not answer at ')) {
+            return t('the site did not answer at %s', substr($error, strlen('the site did not answer at ')));
+        }
+
+        return $error !== '' ? t($error) : '';
     }
 
     /** One GET of the site's own address, without redirects; the first bytes are enough to recognise a probe or PHP source. @return array{status: int, body: string}|null */

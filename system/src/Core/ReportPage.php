@@ -35,7 +35,7 @@ final class ReportPage
         $s = $app->settings();
         $siteUrl = rtrim($s->get('site_url') ?: $app->request->origin(), '/') . rtrim($app->url(''), '/');
 
-        return Language::runWith(Language::defaults($s), fn (): string => $app->view->render('admin/settings/report_print', self::viewData($stored, $s, $siteUrl) + ['script' => $script]), 'admin-');
+        return Language::runWith(Language::defaults($s), fn (): string => $app->view->render('admin/settings/report_print', self::viewData($stored, $s, $siteUrl) + ['script' => $script]), 'admin-', Language::normalizeRegister($s->get('german_register')));
     }
 
     /**
