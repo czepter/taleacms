@@ -308,4 +308,37 @@ final class DashboardFiguresQueryTest extends DatabaseTestCase
         $this->assertSame('2 new enquiries', $view['activity'][0]['title']);
         $this->assertLessThanOrEqual(12, $db->queryCount, 'Dashboard::load() runs a bounded number of queries');
     }
+
+    public function testDashboardLoadLogsSectionFailureToErrorLog(): void
+    {
+        $db = $this->db();
+        $logFile = \Talea\Core\ErrorReport::LOG;
+        $beforeSize = is_file($logFile) ? (int) filesize($logFile) : 0;
+
+        $db->run('DROP TABLE {not_found}');
+        try {
+            $app = new App(['db' => $this->dbConfig()], new Request([], [], ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/admin.php', 'HTTP_HOST' => 'localhost', 'SCRIPT_NAME' => '/admin.php']), null, $db);
+            $app->settings()->get('site_name');
+
+            $view = Dashboard::load($app, [
+                'pages' => \Talea\Admin\Modules\Pages::class,
+                'missing_pages' => \Talea\Admin\Modules\MissingPages::class,
+                'stats' => \Talea\Admin\Modules\Stats::class,
+            ]);
+
+            $this->assertTrue($view['errors']['tasks']);
+            $this->assertFalse($view['errors']['activity']);
+            $this->assertFalse($view['errors']['site']);
+            $this->assertFileExists($logFile);
+            $added = (string) file_get_contents($logFile, false, null, $beforeSize);
+            $this->assertStringContainsString('PDOException', $added, 'caught section failure is written to the error log');
+        } finally {
+            // Recreate table via fresh migration state or clean drop handled by TestCase tearDown
+            if (is_file($logFile) && $beforeSize === 0) {
+                @unlink($logFile);
+            } elseif (is_file($logFile)) {
+                @file_put_contents($logFile, (string) file_get_contents($logFile, false, null, 0, $beforeSize));
+            }
+        }
+    }
 }

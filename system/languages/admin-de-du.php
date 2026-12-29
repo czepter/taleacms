@@ -1215,6 +1215,7 @@ return [
     'Your rights' => 'Deine Rechte',
     'Your session has expired. Sign in again in a new tab – your unsaved changes stay here and will save automatically.' => 'Deine Sitzung ist abgelaufen. Melde dich in einem neuen Tab erneut an – deine nicht gespeicherten Änderungen bleiben hier erhalten und werden automatisch gespeichert.',
     'Your site as drafts' => 'Deine Website als Entwürfe',
+    'Your site has no database backup yet.' => 'Deine Website hat noch kein Datenbank-Backup.',
     'Your sites' => 'Deine Websites',
     'Your tasks could not be loaded.' => 'Deine Aufgaben konnten nicht geladen werden.',
     'Your template · %d sections' => 'Deine Vorlage · %d Abschnitte',

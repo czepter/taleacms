@@ -46,6 +46,7 @@ final class DashboardTest extends TestCase
             ],
             'can_publish' => true,
             'is_admin' => true,
+            'is_first_owner' => true,
             'look_family_child' => false,
             'site' => [
                 'name' => 'Studio North',
@@ -65,6 +66,7 @@ final class DashboardTest extends TestCase
                 'has_active_form' => false,
                 'tracking_without_cookies' => false,
                 'company_incomplete' => false,
+                'backup_last_time' => time(),
                 'claude_instructions_pending' => false,
                 'appearance_default' => false,
                 'logo_missing' => false,
@@ -100,12 +102,13 @@ final class DashboardTest extends TestCase
             'privacy_policy',
             'cookie_consent',
             'company_details',
+            'database_backup',
             'claude_instructions',
             'site_appearance',
             'seo_descriptions',
             'missing_pages',
             'site_email',
-        ], Dashboard::OPEN_ORDER, 'documented fixed priority order puts legally required items first');
+        ], Dashboard::OPEN_ORDER, 'documented fixed priority order puts legally required items first, then database backup');
 
         $view = Dashboard::compose($this->baseSignals([
             'tasks' => [
@@ -114,6 +117,7 @@ final class DashboardTest extends TestCase
                 'has_active_form' => true,
                 'tracking_without_cookies' => true,
                 'company_incomplete' => true,
+                'backup_last_time' => 0,
                 'claude_instructions_pending' => true,
                 'appearance_default' => true,
                 'logo_missing' => true,
@@ -132,14 +136,15 @@ final class DashboardTest extends TestCase
         $this->assertSame([
             'cookie_consent',
             'company_details',
+            'database_backup',
             'claude_instructions',
             'site_appearance',
             'seo_descriptions',
             'missing_pages',
             'site_email',
         ], $remainingKeys);
-        $this->assertSame(8, $view['open_count']);
-        $this->assertSame('Eight things are still missing.', $view['headline_detail']);
+        $this->assertSame(9, $view['open_count']);
+        $this->assertSame('Nine things are still missing.', $view['headline_detail']);
     }
 
     public function testNextItemPromotesInFixedOrderWhenEarlierItemsAreResolved(): void
@@ -386,5 +391,74 @@ final class DashboardTest extends TestCase
 
         $errSie = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals(['errors' => ['tasks' => true]])), 'admin-', 'formal');
         $this->assertSame('Ihre Aufgaben konnten nicht geladen werden.', $errSie['headline_status']);
+    }
+
+    public function testDatabaseBackupConditionAndPermissions(): void
+    {
+        // Admin of first owner, no backup yet -> shown as Up next after legal items are clear
+        $noBackup = Dashboard::compose($this->baseSignals([
+            'is_admin' => true,
+            'is_first_owner' => true,
+            'tasks' => ['backup_last_time' => 0],
+        ]));
+        $this->assertSame('database_backup', $noBackup['up_next']['key']);
+        $this->assertSame('Create a database backup', $noBackup['up_next']['title']);
+        $this->assertSame('Your site has no database backup yet.', $noBackup['up_next']['description']);
+        $this->assertSame('Open backups', $noBackup['up_next']['action']);
+        $this->assertSame('admin.php?module=settings&tab=backups', $noBackup['up_next']['url']);
+
+        // Admin of first owner, last backup older than 8 days (9 days ago) -> shown
+        $oldTime = strtotime('-9 days');
+        $staleBackup = Dashboard::compose($this->baseSignals([
+            'is_admin' => true,
+            'is_first_owner' => true,
+            'tasks' => ['backup_last_time' => $oldTime],
+        ]));
+        $this->assertSame('database_backup', $staleBackup['up_next']['key']);
+        $this->assertSame('Update database backup', $staleBackup['up_next']['title']);
+        $this->assertStringContainsString(format_date(date('Y-m-d H:i:s', $oldTime)), $staleBackup['up_next']['description']);
+
+        // Admin of first owner, backup exactly 8 days ago -> NOT shown (> 8 days condition)
+        $freshBoundary = Dashboard::compose($this->baseSignals([
+            'is_admin' => true,
+            'is_first_owner' => true,
+            'tasks' => ['backup_last_time' => strtotime('-8 days')],
+        ]));
+        $this->assertNull($freshBoundary['up_next'], 'backup 8 days ago is still within threshold');
+
+        // Admin of further owner (multisite agency mode) -> NOT shown (backups belong to first owner only)
+        $otherOwner = Dashboard::compose($this->baseSignals([
+            'is_admin' => true,
+            'is_first_owner' => false,
+            'tasks' => ['backup_last_time' => 0],
+        ]));
+        $this->assertNull($otherOwner['up_next'], 'further owner admin never sees installation backup warning');
+
+        // Editor (non-admin, even on first owner) -> NOT shown
+        $editor = Dashboard::compose($this->baseSignals([
+            'modules' => ['pages' => true, 'enquiries' => true, 'business' => true],
+            'is_admin' => false,
+            'is_first_owner' => true,
+            'tasks' => ['backup_last_time' => 0],
+        ]));
+        $this->assertNull($editor['up_next'], 'editor never sees database backup warning');
+
+        // German informal (du) and formal (Sie) texts
+        $du = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals([
+            'is_admin' => true,
+            'is_first_owner' => true,
+            'tasks' => ['backup_last_time' => 0],
+        ])), 'admin-', 'informal');
+        $this->assertSame('Datenbank-Backup anlegen', $du['up_next']['title']);
+        $this->assertSame('Deine Website hat noch kein Datenbank-Backup.', $du['up_next']['description']);
+        $this->assertSame('Backups öffnen', $du['up_next']['action']);
+
+        $sie = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals([
+            'is_admin' => true,
+            'is_first_owner' => true,
+            'tasks' => ['backup_last_time' => 0],
+        ])), 'admin-', 'formal');
+        $this->assertSame('Datenbank-Backup anlegen', $sie['up_next']['title']);
+        $this->assertSame('Ihre Website hat noch kein Datenbank-Backup.', $sie['up_next']['description']);
     }
 }

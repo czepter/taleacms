@@ -6,11 +6,14 @@ namespace Talea\Admin;
 
 use Talea\Admin\Modules\News;
 use Talea\Core\App;
+use Talea\Core\Backup;
 use Talea\Core\Booking;
 use Talea\Core\BookingRequests;
 use Talea\Core\ClaudeInstructions;
+use Talea\Core\ErrorReport;
 use Talea\Core\LookFamily;
 use Talea\Core\NotFound;
+use Talea\Core\Owners;
 use Talea\Core\PendingReview;
 use Talea\Core\Sites;
 use Talea\Front\Seo;
@@ -40,6 +43,7 @@ final class Dashboard
         'privacy_policy',
         'cookie_consent',
         'company_details',
+        'database_backup',
         'claude_instructions',
         'site_appearance',
         'seo_descriptions',
@@ -106,6 +110,7 @@ final class Dashboard
             'has_active_form' => false,
             'tracking_without_cookies' => false,
             'company_incomplete' => false,
+            'backup_last_time' => null,
             'claude_instructions_pending' => false,
             'appearance_default' => false,
             'logo_missing' => false,
@@ -114,10 +119,13 @@ final class Dashboard
             'site_email_missing' => false,
         ];
         $lookFamilyChild = false;
+        $isFirstOwner = true;
 
         try {
-            $tasks = self::loadTasks($app, $moduleFlags, $visiblePages, $lookFamilyChild);
-        } catch (\Throwable) {
+            $isFirstOwner = Owners::isFirst($db);
+            $tasks = self::loadTasks($app, $moduleFlags, $isFirstOwner, $visiblePages, $lookFamilyChild);
+        } catch (\Throwable $e) {
+            self::reportFailure('tasks', $e);
             $errors['tasks'] = true;
         }
 
@@ -133,7 +141,8 @@ final class Dashboard
 
         try {
             $activity = self::loadActivity($app, $modules, $publishedNews);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            self::reportFailure('activity', $e);
             $errors['activity'] = true;
         }
 
@@ -169,8 +178,9 @@ final class Dashboard
                 );
                 $site['counting_since'] = Stats::countingChange($db, $settings);
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
             // Keep basic site metadata (status, domain, links) if only stats or page count fails.
+            self::reportFailure('site', $e);
             $errors['site'] = true;
         }
 
@@ -178,6 +188,7 @@ final class Dashboard
             'modules' => $moduleFlags,
             'can_publish' => $auth->canPublish(),
             'is_admin' => $auth->isAdmin(),
+            'is_first_owner' => $isFirstOwner,
             'look_family_child' => $lookFamilyChild,
             'site' => $site,
             'tasks' => $tasks,
@@ -202,6 +213,8 @@ final class Dashboard
         $url = $urlBuilder ?? static fn (string $path): string => $path;
         $modules = (array) ($signals['modules'] ?? []);
         $canPublish = (bool) ($signals['can_publish'] ?? false);
+        $isAdmin = (bool) ($signals['is_admin'] ?? false);
+        $isFirstOwner = (bool) ($signals['is_first_owner'] ?? true);
         $lookFamilyChild = (bool) ($signals['look_family_child'] ?? false);
         $siteIn = (array) ($signals['site'] ?? []);
         $tasksIn = (array) ($signals['tasks'] ?? []);
@@ -221,7 +234,7 @@ final class Dashboard
             default => t('Not online yet'),
         };
 
-        $openAll = $errors['tasks'] ? [] : self::buildOpenItems($modules, $tasksIn, $lookFamilyChild, $url);
+        $openAll = $errors['tasks'] ? [] : self::buildOpenItems($modules, $tasksIn, $isAdmin, $isFirstOwner, $lookFamilyChild, $url);
         $openCount = count($openAll);
         $upNext = $openAll[0] ?? null;
         $openItems = array_slice($openAll, 1);
@@ -257,7 +270,7 @@ final class Dashboard
         $otherActivity = array_values(array_filter($activity, static fn (array $item): bool => !in_array($item['key'], $urgentKeys, true)));
         $mobileItems = [...$urgentActivity, ...$openItems, ...$otherActivity];
 
-        $visits30d = !empty($modules['stats']) && isset($siteIn['visits_30d']) && $siteIn['visits_30d'] !== null
+        $visits30d = !empty($modules['stats']) && isset($siteIn['visits_30d'])
             ? (int) $siteIn['visits_30d']
             : null;
         $countingSince = !empty($modules['stats']) && is_string($siteIn['counting_since'] ?? null) && $siteIn['counting_since'] !== ''
@@ -295,12 +308,20 @@ final class Dashboard
     }
 
     /**
+     * Records a caught dashboard section failure to the local error log and optional tracker.
+     */
+    private static function reportFailure(string $section, \Throwable $e): void
+    {
+        ErrorReport::log($e, ErrorReport::capture($e, 'error', ['tags' => ['dashboard' => $section]]));
+    }
+
+    /**
      * Collects task signals from the database and settings.
      *
      * @param array<string, bool> $modules
      * @return array<string, mixed>
      */
-    private static function loadTasks(App $app, array $modules, ?int &$visiblePages, bool &$lookFamilyChild): array
+    private static function loadTasks(App $app, array $modules, bool $isFirstOwner, ?int &$visiblePages, bool &$lookFamilyChild): array
     {
         $db = $app->db();
         $settings = $app->settings();
@@ -344,6 +365,11 @@ final class Dashboard
             || (trim($settings->get('company_phone')) === '' && trim($settings->get('company_email')) === '' && trim($settings->get('site_email')) === '')
         );
 
+        $backupLastTime = null;
+        if ($app->auth()->isAdmin() && !empty($modules['settings']) && $isFirstOwner) {
+            $backupLastTime = (int) (Backup::listAll()[0]['time'] ?? 0);
+        }
+
         $claudePending = !empty($modules['settings']) && ClaudeInstructions::pending($app) !== null;
 
         $logoMissing = trim($settings->get('logo')) === '';
@@ -360,6 +386,7 @@ final class Dashboard
             'has_active_form' => $hasActiveForm,
             'tracking_without_cookies' => $trackingWithoutCookies,
             'company_incomplete' => $companyIncomplete,
+            'backup_last_time' => $backupLastTime,
             'claude_instructions_pending' => $claudePending,
             'appearance_default' => $appearanceDefault,
             'logo_missing' => $logoMissing,
@@ -541,7 +568,7 @@ final class Dashboard
      * @param callable(string): string $url
      * @return list<array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, url: string}>
      */
-    private static function buildOpenItems(array $modules, array $tasks, bool $lookFamilyChild, callable $url): array
+    private static function buildOpenItems(array $modules, array $tasks, bool $isAdmin, bool $isFirstOwner, bool $lookFamilyChild, callable $url): array
     {
         $items = [];
         foreach (self::OPEN_ORDER as $key) {
@@ -565,6 +592,7 @@ final class Dashboard
                     'action' => t('Open details'),
                     'url' => $url('admin.php?module=business'),
                 ] : null,
+                'database_backup' => self::buildBackupTask($modules, $tasks, $isAdmin, $isFirstOwner, $url),
                 'claude_instructions' => !empty($modules['settings']) && !empty($tasks['claude_instructions_pending']) ? [
                     'key' => 'claude_instructions',
                     'title' => t('Check AI instructions'),
@@ -586,7 +614,6 @@ final class Dashboard
                     'action' => t('Open settings'),
                     'url' => $url('admin.php?module=settings&tab=general#site_email'),
                 ] : null,
-                default => null,
             };
             if ($item !== null) {
                 $items[] = $item;
@@ -594,6 +621,51 @@ final class Dashboard
         }
 
         return $items;
+    }
+
+    /**
+     * Database backup warning: shown only to administrators of the first owner when no backup exists
+     * or the latest backup is older than 8 days.
+     *
+     * @param array<string, bool> $modules
+     * @param array<string, mixed> $tasks
+     * @param callable(string): string $url
+     * @return array{key: string, title: string, description: string, short_title: string, short_meta: string, action: string, url: string}|null
+     */
+    private static function buildBackupTask(array $modules, array $tasks, bool $isAdmin, bool $isFirstOwner, callable $url): ?array
+    {
+        if (!$isAdmin || !$isFirstOwner || empty($modules['settings'])) {
+            return null;
+        }
+        $lastBackup = $tasks['backup_last_time'] ?? null;
+        if (!is_int($lastBackup)) {
+            return null;
+        }
+        if ($lastBackup > 0 && days_ago($lastBackup) <= 8) {
+            return null;
+        }
+        if ($lastBackup === 0) {
+            return [
+                'key' => 'database_backup',
+                'title' => t('Create a database backup'),
+                'description' => t('Your site has no database backup yet.'),
+                'short_title' => t('Database backup'),
+                'short_meta' => t('No backup yet'),
+                'action' => t('Open backups'),
+                'url' => $url('admin.php?module=settings&tab=backups'),
+            ];
+        }
+        $formatted = format_date(date('Y-m-d H:i:s', $lastBackup));
+
+        return [
+            'key' => 'database_backup',
+            'title' => t('Update database backup'),
+            'description' => t('The last database backup is from %s.', $formatted),
+            'short_title' => t('Database backup'),
+            'short_meta' => t('Last from %s', $formatted),
+            'action' => t('Open backups'),
+            'url' => $url('admin.php?module=settings&tab=backups'),
+        ];
     }
 
     /**
