@@ -16,7 +16,7 @@ use Talea\Core\Extensions;
 final class Kernel
 {
     /** Actions that belong to no module: /admin/account, /admin/oauth … (no module ident may take these names). */
-    public const array OWN_ACTIONS = ['account', 'oauth', 'token', 'logout', 'password', 'hide_first_steps', 'skip_first_step', 'waiting', 'site_counts', 'handoff', 'local', 'proof', 'passkey_setup'];
+    public const array OWN_ACTIONS = ['account', 'oauth', 'token', 'logout', 'password', 'waiting', 'site_counts', 'handoff', 'local', 'proof', 'passkey_setup'];
 
     /**
      * The editors' ongoing requests (unsaved state, assistant, build draft, the SEO tab's live check): they do not change the site, so they neither clear the
@@ -159,9 +159,6 @@ final class Kernel
     /** Sections of the sidebar in their order (Module::GROUP); Settings is the gear at the bottom, not a section of the list. */
     public const array SECTIONS = ['Website', 'Search engines', 'Content', 'Enquiries', 'Customers', 'E-mail', 'Analytics', 'AI'];
 
-    /** The periods "At a glance" on Home offers (days; Core\Report::PERIODS has a year too, Analytics shows that). */
-    public const array GLANCE_PERIODS = [7, 30, 90];
-
     /**
      * The sidebar of the Settings area (the gear), grouped (docs/specs/settings-ux.md section 4): group => list of
      * [module ident, settings tab ('' = the module's own screen), label, optional minimum Deployment level]. Adding a screen to
@@ -252,13 +249,6 @@ final class Kernel
 
         return $menu;
     }
-
-    /** Home: the first steps in collapsible groups (step name => group); every step of firstSteps() is listed. */
-    private const array FIRST_STEP_GROUPS = [
-        'Set up your site' => 'Build your website', 'Give your site a face' => 'Build your website', 'Prepare your pages' => 'Build your website',
-        'Complete the privacy policy' => 'Build your website', 'Fill in company details' => 'Describe your business', 'Your kind of business' => 'Describe your business',
-        'Connect Claude' => 'Connect Claude and e-mail', 'Set up e-mail' => 'Connect Claude and e-mail',
-    ];
 
     /**
      * The menu entries of each section: section => [ident => class], without the modules that sit under a parent.
@@ -499,20 +489,6 @@ final class Kernel
         if ($action === 'oauth') {
             return $this->handleOAuthConsent();
         }
-        if ($action === 'hide_first_steps' && $request->isPost() && $app->auth()->isAdmin()) {
-            $app->settings()->set('first_steps_hidden', '1');
-
-            return Response::redirect($app->url('admin.php'));
-        }
-        // one step skipped (not wanted, or done elsewhere) or brought back
-        if ($action === 'skip_first_step' && $request->isPost() && $app->auth()->isAdmin() && array_key_exists($request->post('step'), self::FIRST_STEP_GROUPS)) {
-            $step = $request->post('step');
-            $skipped = $this->skippedFirstSteps();
-            $skipped = in_array($step, $skipped, true) ? array_diff($skipped, [$step]) : [...$skipped, $step];
-            $app->settings()->set('first_steps_skipped', (string) json_encode(array_values($skipped)));
-
-            return Response::redirect($app->url('admin.php'));
-        }
         if ($ident === '') {
             return $this->page('', $app->view->render('admin/dashboard', $this->desktop()));
         }
@@ -650,127 +626,23 @@ final class Kernel
     }
 
     /**
-     * Data of the start screen: site overview.
+     * Data of the start screen (TALEA-206).
      *
      * @return array<string, mixed>
      */
     private function desktop(): array
     {
         $modules = $this->modules();
-        $data = ['app' => $this->app, 'modules' => $modules];
-        $db = $this->app->db();
-        $aliasedScope = ' AND c.deleted_at IS NULL' . $this->app->auth()->articleScope('c.');  // for queries with the alias c
 
-        $warnings = [];
-        if (isset($modules['missing_pages'])) {
-            // only addresses that still end in 404 and nobody ignored (Core\NotFound cleans the rest up)
-            $missing = count(\Talea\Core\NotFound::pending($this->app));
-            if ($missing > 0) {
-                $warnings[] = [t('Addresses on your site that repeatedly ended with “page not found” this week: %d. Visitors came from an old link or a typo – send each one to the right page with a redirect, or ignore it.', $missing),
-                    $this->app->url('admin.php?module=missing_pages'), t('Review the addresses'), $this->app->url('admin.php?module=missing_pages&action=ignore_all')];
-            }
-        }
-        if ($this->app->auth()->isAdmin()) {
-            $backup = \Talea\Core\Backup::listAll()[0]['time'] ?? 0;
-            if (($backup === 0 || days_ago($backup) > 8) && \Talea\Core\Owners::isFirst($this->app->db())) { // the backups are the install's, not a further owner's
-                $warnings[] = [$backup === 0 ? t('The site has no database backup yet.') : t('The last database backup is from %s.', format_date(date('Y-m-d H:i:s', $backup))), $this->app->url('admin.php?module=settings&tab=backups')];
-            }
-            // the instructions steer every Claude connection and a connection may rewrite them: shown until an administrator checked them (#149)
-            if (($change = \Talea\Core\ClaudeInstructions::pending($this->app)) !== null) {
-                $warnings[] = [\Talea\Core\ClaudeInstructions::who($change) . ' ' . t('Check them.'), $this->app->url('admin.php?module=settings&tab=ai#instructions-change'), t('Check the instructions')];
-            }
-        }
-        // recently edited content: pages and news together
-        $edited = [];
-        if (isset($modules['pages'])) {
-            foreach ($db->all('SELECT public_id, title, updated_at, visible, build_draft IS NOT NULL AS has_draft FROM {pages} WHERE deleted_at IS NULL AND updated_at IS NOT NULL ORDER BY updated_at DESC LIMIT 6') as $r) {
-                $edited[] = ['kind' => t('Page'), 'title' => $r['title'], 'edited' => (string) $r['updated_at'], 'url' => $this->app->url('admin.php?module=pages&action=edit&id=' . $r['public_id']),
-                    'status' => !$r['visible'] ? t('hidden') : ($r['has_draft'] ? t('unpublished changes') : '')];
-            }
-        }
-        if (isset($modules['news'])) {
-            foreach ($db->all('SELECT c.public_id, c.title, COALESCE(c.edited_at, c.published_at) AS edited, c.visible, c.published_at > NOW() AS plan FROM {news} c WHERE 1 = 1' . $aliasedScope . ' ORDER BY COALESCE(c.edited_at, c.published_at) DESC LIMIT 6') as $r) {
-                $edited[] = ['kind' => t('News item'), 'title' => $r['title'], 'edited' => (string) $r['edited'], 'url' => $this->app->url('admin.php?module=news&action=edit&id=' . $r['public_id']),
-                    'status' => !$r['visible'] ? t('draft') : ($r['plan'] ? t('scheduled') : '')];
-            }
-        }
-        usort($edited, fn (array $a, array $b): int => strcmp($b['edited'], $a['edited']));
-
-        // Home shows the box only once Claude is connected; until then it stays above the requests with the note how to connect
-        $ask = $this->askClaude();
-        $waiting = $this->waiting ??= self::waiting($this->app, $modules);
-        $glance = $this->glance($modules, $waiting);
-
-        return $data + [
-            'ask' => $ask !== null && $ask['connected'] ? $ask : null,
-            // "Waiting for you" (3.2): drafts and proposals that wait for a person – only what this person may open
-            'pending' => [
-                // drafts of news authors wait for an editor – a row only when there are some
-                ...(isset($modules['news']) && ($awaiting = Modules\News::countAwaitingPublication($this->app)) > 0
-                    ? [['kind' => 'news_awaiting', 'label' => 'News from authors awaiting publication', 'count' => $awaiting, 'url' => 'admin.php?module=news&status=awaiting_publication', 'examples' => []]] : []),
-                ...\Talea\Core\PendingReview::all($this->app, $modules),
-            ],
-            'firstSteps' => $this->firstSteps(),
-            'warnings' => $warnings,
-            // the site card: what the site is called, where it lives and what waits for publishing
-            'site' => [
-                'name' => $this->app->settings()->get('site_name'),
-                'url' => rtrim($this->app->settings()->get('site_url') ?: $this->app->request->origin(), '/') . rtrim($this->app->url(''), '/'),
-                'drafts' => isset($modules['pages']) && $glance !== null ? (int) ($glance['pages']['drafts'] ?? 0) : 0,
-                'look' => $this->app->auth()->isAdmin() && \Talea\Core\Look::hasDraft($this->app->settings()),
-            ],
-            'edited' => array_slice($edited, 0, 6),
-            'glance' => $glance,
+        return [
+            'app' => $this->app,
+            'modules' => $modules,
+            'dashboard' => Dashboard::load($this->app, $modules),
         ];
     }
 
     /**
-     * "At a glance" on Home: visits, enquiries, bookings and pages of a period (?days=7|30|90) – each part only for whoever
-     * may open its section; null when there is none of them.
-     *
-     * @param array<string, class-string<Module>> $modules
-     * @param array<string, int>|null $waiting sidebar counts already queried for this request
-     * @return array<string, mixed>|null
-     */
-    private function glance(array $modules, ?array $waiting = null): ?array
-    {
-        $parts = array_intersect_key($modules, array_flip(['stats', 'enquiries', 'bookings', 'pages']));
-        if ($parts === []) {
-            return null;
-        }
-        $db = $this->app->db();
-        $days = in_array($this->app->request->getInt('days'), self::GLANCE_PERIODS, true) ? $this->app->request->getInt('days') : 30;
-        $report = \Talea\Core\Report::glance($db, $days, $this->app->settings());
-        $since = date('Y-m-d 00:00:00', strtotime('-' . ($days - 1) . ' days'));
-        $before = date('Y-m-d 00:00:00', strtotime('-' . (2 * $days - 1) . ' days'));
-
-        $bookings = [];
-        if (isset($parts['bookings'])) {
-            $b = $db->one(
-                'SELECT COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS current_n,'
-                . ' COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS prev_n,'
-                . " COALESCE(SUM(CASE WHEN status IN ('pending', 'confirmed') AND starts_at >= NOW() THEN 1 ELSE 0 END), 0) AS upcoming_n,"
-                . " MIN(CASE WHEN status IN ('pending', 'confirmed') AND starts_at >= NOW() THEN starts_at END) AS next_at"
-                . " FROM {bookings} WHERE created_at >= ? OR (status IN ('pending', 'confirmed') AND starts_at >= NOW())",
-                [$since, $before, $since, $before],
-            ) ?? [];
-            $bookings = ['bookings' => [
-                'count' => (int) ($b['current_n'] ?? 0),
-                'previous' => (int) ($b['prev_n'] ?? 0),
-                'upcoming' => (int) ($b['upcoming_n'] ?? 0),
-                'next' => (string) ($b['next_at'] ?? ''),
-            ]];
-        }
-
-        return ['days' => $days, 'parts' => array_keys($parts), 'report' => $report]
-            + (isset($parts['enquiries']) ? ['unread' => $waiting !== null ? (int) ($waiting['enquiries'] ?? 0) : (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE status = 0 AND category <> \'spam\' AND deleted_at IS NULL')] : [])
-            + $bookings
-            + (isset($parts['pages']) ? ['pages' => array_map(intval(...), $db->one('SELECT COALESCE(SUM(CASE WHEN visible = TRUE THEN 1 ELSE 0 END), 0) AS published, COALESCE(SUM(CASE WHEN visible = FALSE THEN 1 ELSE 0 END), 0) AS hidden,
-                COALESCE(SUM(CASE WHEN build_draft IS NOT NULL THEN 1 ELSE 0 END), 0) AS drafts FROM {pages} WHERE deleted_at IS NULL') ?? [])] : []);
-    }
-
-    /**
-     * "Ask Claude" (3.1): a front door to the requests inbox, on Home and above the requests (#113) – only with the section and the
+     * "Ask Claude" (3.1): a front door to the requests inbox, above the requests (#113) – only with the section and the
      * Claude connection on (not in the public demo, where the Claude connection is refused); it knows whether Claude was
      * connected at all (3.1.1). null = no box.
      *
@@ -790,61 +662,6 @@ final class Kernel
             'prompt' => \Talea\Core\AskClaude::prompt(rtrim($this->app->settings()->get('site_url') ?: $this->app->request->origin(), '/') . rtrim($this->app->url(''), '/'), \Talea\Core\Language::visitorAddress($this->app->settings())),
             'admin' => $this->app->auth()->isAdmin(),
         ] : null;
-    }
-
-    /**
-     * First steps after installation: what is already done is recognized from the data, a step the administrator skipped
-     * counts as done. Only the administrator sees them, until they hide or complete them.
-     *
-     * @return array<int, array{name: string, description: string, url: string, done: bool, skipped: bool, group: string}>
-     */
-    private function firstSteps(): array
-    {
-        $app = $this->app;
-        $s = $app->settings();
-        if (!$app->auth()->isAdmin() || $s->bool('first_steps_hidden')) {
-            return [];
-        }
-        $db = $app->db();
-        $steps = [
-            // done only after the user's own choice: appearance and pages from the starter site do not count
-            ['Give your site a face', 'Logo, main colour and fonts.', 'admin.php?module=appearance', $s->get('logo') !== '' || $s->bool('appearance_saved')],
-            ['Fill in company details', 'Address, phone and opening hours appear on the contact page, in the footer and to search engines.', 'admin.php?module=business', $s->get('company_street') !== '' && ($s->get('company_phone') !== '' || $s->get('company_email') !== '' || $s->get('site_email') !== '')],
-            ['Prepare your pages', 'About us, Services, Contact – and pick the home page in Settings.', 'admin.php?module=pages', (int) $db->value('SELECT COUNT(*) FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE') >= 3 && $s->int('home_page') > 0
-                && $db->value('SELECT 1 FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE AND updated_at IS NOT NULL LIMIT 1') !== null],
-            ['Complete the privacy policy', 'The enquiry form collects personal data – visitors must know how you handle it. The page is prepared as a hidden draft: fill in the details in square brackets and publish it.', 'admin.php?module=pages',
-                // done once the page exists and no longer contains the square brackets of the skeleton from the installation ([COMPANY NAME]…)
-                $db->value("SELECT 1 FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE AND (" . implode(' OR ', array_map(fn (string $w): string => "slug LIKE '%" . $w . "%'", ['soukromi', 'osobni', 'osobnych', 'gdpr', 'dsgvo', 'privacy', 'datenschutz', 'privacidad', 'confidentialite', 'riservatezza', 'prywatnosc', 'prywatnosci'])) . ") AND text NOT LIKE '%[%]%' LIMIT 1") !== null],
-            ['Set up e-mail', 'Where the site sends e-mail from (forms, password reset).', 'admin.php?module=settings&tab=mail', $s->get('mail_mode') === 'smtp' || $s->get('mail_from') !== ''],
-            // 3.2: a suggestion, not an installer question – done once a blueprint is applied
-            ['Your kind of business', 'Twenty blueprints – from a software company or a restaurant to a clinic or a trade – add the collections, facts and checks such a business needs; Claude can make one for any other.', 'admin.php?module=blueprints',
-                $db->value('SELECT 1 FROM {blueprints} LIMIT 1') !== null],
-        ];
-        // #31, #46: setting up the site – three questions, then a look or the AI wizard, all as drafts; done once either has run
-        array_unshift($steps, ['Set up your site', 'Three questions, then a look tried on your own site, the features and first pages you need – all as drafts. With your own AI key the assistant can write the texts.', 'admin.php?module=wizard',
-            $db->value("SELECT 1 FROM {change_log} WHERE (module = 'assistant' AND action = 'wizard') OR (module = 'wizard' AND action = 'onboarding') LIMIT 1") !== null]);
-        // 2.2: Claude is the main way to build and edit a Talea site – done once any user has connected it; the first step
-        // since 3.1.1, because "Ask Claude" on the dashboard and the scheduled runs depend on it
-        if (\Talea\Core\Extensions::isEnabled($s, 'claude')) {
-            array_unshift($steps, ['Connect Claude', 'Build and edit the site by talking to Claude. In the Claude app, add a custom connector with your site address followed by /mcp – My account shows the exact address.',
-                'admin.php?action=account&tab=claude', \Talea\Core\AskClaude::connected($db, $s)]);
-        }
-        $skipped = $this->skippedFirstSteps();
-        $result = array_map(fn (array $k): array => ['name' => $k[0], 'description' => $k[1], 'url' => $app->url($k[2]), 'done' => (bool) $k[3] || in_array($k[0], $skipped, true),
-            'skipped' => !$k[3] && in_array($k[0], $skipped, true), 'group' => self::FIRST_STEP_GROUPS[$k[0]]], $steps);
-        // Home shows the groups in the order of FIRST_STEP_GROUPS, the steps keep their order within a group
-        $order = array_flip(array_values(array_unique(self::FIRST_STEP_GROUPS)));
-        usort($result, fn (array $a, array $b): int => $order[$a['group']] <=> $order[$b['group']]);
-
-        return array_filter($result, fn (array $k): bool => !$k['done']) === [] ? [] : $result;
-    }
-
-    /** @return list<string> names of the first steps the administrator skipped */
-    private function skippedFirstSteps(): array
-    {
-        $skipped = json_decode($this->app->settings()->get('first_steps_skipped'), true);
-
-        return is_array($skipped) ? array_values(array_filter($skipped, 'is_string')) : [];
     }
 
     /** Where to go after sign-in: if an app connection via OAuth (the Claude connector) is waiting, straight to the consent, otherwise to the overview. */
