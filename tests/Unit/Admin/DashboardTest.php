@@ -75,6 +75,7 @@ final class DashboardTest extends TestCase
                 'appearance_default' => false,
                 'logo_missing' => false,
                 'missing_descriptions' => 0,
+                'missing_description_titles' => [],
                 'missing_pages_count' => 0,
                 'site_email_missing' => false,
             ],
@@ -507,5 +508,207 @@ final class DashboardTest extends TestCase
         $this->assertStringContainsString('Google descriptions', $mobile, 'mobile list still shows second remaining open item');
         $this->assertStringContainsString('role="alert"', $mobile, 'mobile block still shows the activity error card');
         $this->assertStringContainsString('Reload', $mobile, 'mobile error card offers reload');
+    }
+
+    /** Renders views/admin/dashboard.php with a minimal App stub. */
+    private function renderDashboardHtml(array $dashboard, string $lang = 'en', string $register = 'informal'): string
+    {
+        $request = new Request([], [], ['HTTP_HOST' => 'example.test', 'REQUEST_URI' => '/admin.php']);
+        $view = new View([TALEA_SYSTEM . '/views']);
+        $ref = new \ReflectionClass(App::class);
+        $app = $ref->newInstanceWithoutConstructor();
+        $ref->getProperty('config')->setValue($app, ['db' => ['prefix' => 'tl_']]);
+        $ref->getProperty('request')->setValue($app, $request);
+        $ref->getProperty('view')->setValue($app, $view);
+        $ref->getProperty('settings')->setValue($app, FakeSettings::site(['site_url' => 'https://example.test', 'site_language' => $lang]));
+
+        return Language::runWith($lang, static fn (): string => $view->render('admin/dashboard', [
+            'app' => $app,
+            'modules' => [],
+            'dashboard' => $dashboard,
+        ]), 'admin-', $register);
+    }
+
+    /** TALEA-215: mobile rows below "Up next" have real right-aligned buttons instead of whole-row chevron links. */
+    public function testMobileRowsRenderRealButtonsWithoutChevron(): void
+    {
+        $signals = $this->baseSignals([
+            'tasks' => [
+                'privacy_state' => 'hidden',
+                'privacy_page_id' => 'priv-1',
+                'has_active_form' => true,
+                'appearance_default' => true,
+                'missing_descriptions' => 3,
+                'missing_description_titles' => ['Home', 'Leistungen', 'Kontakt'],
+            ],
+            'activity' => [
+                'unread_enquiries' => 2,
+                'oldest_enquiry_days' => 2,
+            ],
+        ]);
+
+        $dashboard = Language::runWith('de', fn (): array => Dashboard::compose($signals), 'admin-', 'informal');
+        $html = $this->renderDashboardHtml($dashboard, 'de', 'informal');
+
+        $this->assertSame(1, preg_match('#<div class="home-mobile-only">(.*?)</div>\s*</div>\s*<aside class="home-site"#s', $html, $matches));
+        $mobile = $matches[1];
+
+        $this->assertStringNotContainsString('home-mobile-chevron', $mobile, 'mobile rows must not render chevron arrows');
+        $this->assertStringNotContainsString('<a class="home-mobile-row"', $mobile, 'mobile rows must not wrap the entire row in a link');
+        $this->assertStringContainsString('<li class="home-mobile-row">', $mobile, 'each mobile row is an li with body and button');
+        $this->assertStringContainsString('class="navigation home-mobile-action" href="admin.php?module=enquiries&amp;status=open">Ansehen</a>', $mobile);
+        $this->assertStringContainsString('class="navigation home-mobile-action" href="admin.php?module=appearance">Öffnen</a>', $mobile);
+        $this->assertStringContainsString('class="navigation home-mobile-action" href="admin.php?module=pages">Ansehen</a>', $mobile);
+    }
+
+    /** TALEA-216 & TALEA-219b: below 860 px hide .home-guide and let the headline wrap naturally without forced line break. */
+    public function testMobileCssHidesGuideButtonAndWrapsHeadlineNaturally(): void
+    {
+        $css = (string) file_get_contents(TALEA_ROOT . '/image/admin.css');
+        $this->assertSame(1, preg_match('#@media\s*\(max-width:\s*860px\)\s*\{\s*\.home-header\b(.*?)\n\}#s', $css, $m), 'Home mobile media query exists');
+        $mobileCss = $m[1];
+
+        $this->assertMatchesRegularExpression('#a\.navigation\.home-guide\s*\{[^}]*display:\s*none#s', $mobileCss, 'TALEA-216: .home-guide hidden below 860 px');
+        $this->assertMatchesRegularExpression('#\.home-header\s+h1\s+span\s*\{[^}]*display:\s*inline#s', $mobileCss, 'TALEA-219b: headline spans flow inline below 860 px');
+
+        $html = $this->renderDashboardHtml(Dashboard::compose($this->baseSignals([
+            'tasks' => ['appearance_default' => true],
+        ])));
+        $this->assertMatchesRegularExpression('#<span>Your website is online\.</span>\s+<span>One thing is still missing\.</span>#', $html, 'headline keeps whitespace between sentences when inline');
+    }
+
+    /** TALEA-218: "View site" links on desktop website card and mobile announce opening in a new tab. */
+    public function testViewSiteLinksAnnounceNewTabOnDesktopAndMobile(): void
+    {
+        $enHtml = $this->renderDashboardHtml(Dashboard::compose($this->baseSignals()), 'en');
+        $this->assertSame(2, substr_count($enHtml, 'View site<span class="visually-hidden"> – opens in a new tab</span>'), 'both desktop and mobile View site links announce new tab in EN');
+
+        $deDash = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals()), 'admin-', 'informal');
+        $deHtml = $this->renderDashboardHtml($deDash, 'de', 'informal');
+        $this->assertSame(2, substr_count($deHtml, 'Website ansehen<span class="visually-hidden"> – öffnet sich in einem neuen Tab</span>'), 'both desktop and mobile Website ansehen links announce new tab in DE');
+    }
+
+    /** TALEA-219a: mobile empty state shows "New for you" heading, empty copy, write-news row with button, and View site. */
+    public function testMobileEmptyStateShowsNewForYouHeadingEmptyTextWriteNewsAndViewSite(): void
+    {
+        $deDash = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals()), 'admin-', 'informal');
+        $html = $this->renderDashboardHtml($deDash, 'de', 'informal');
+
+        $this->assertSame(1, preg_match('#<div class="home-mobile-only">(.*?)</div>\s*</div>\s*<aside class="home-site"#s', $html, $matches));
+        $mobile = $matches[1];
+
+        $headingPos = strpos($mobile, '>Neu für dich</h2>');
+        $emptyPos = strpos($mobile, 'Noch nichts Neues. Anfragen und Veröffentlichungen erscheinen hier.');
+        $writePos = strpos($mobile, 'Neue News schreiben');
+        $writeBtnPos = strpos($mobile, '>Schreiben</a>');
+        $viewSitePos = strpos($mobile, 'class="navigation home-mobile-site"');
+
+        $this->assertNotFalse($headingPos, 'mobile empty state renders "Neu für dich" heading');
+        $this->assertNotFalse($emptyPos, 'mobile empty state renders empty note');
+        $this->assertNotFalse($writePos, 'mobile empty state renders write-news row');
+        $this->assertNotFalse($writeBtnPos, 'mobile empty state renders real Schreiben button');
+        $this->assertNotFalse($viewSitePos, 'mobile empty state renders full-width View site button');
+        $this->assertTrue($headingPos < $emptyPos && $emptyPos < $writePos && $writePos < $writeBtnPos && $writeBtnPos < $viewSitePos, 'mobile empty state elements follow expected order');
+    }
+
+    /** TALEA-219c: desktop Google descriptions row names affected pages and caps long lists sensibly. */
+    public function testSeoDescriptionsRowNamesAffectedPagesAndCapsList(): void
+    {
+        $one = Dashboard::compose($this->baseSignals([
+            'tasks' => ['missing_descriptions' => 1, 'missing_description_titles' => ['Contact']],
+        ]));
+        $this->assertSame('Contact has no description.', $one['up_next']['description']);
+
+        $two = Dashboard::compose($this->baseSignals([
+            'tasks' => ['missing_descriptions' => 2, 'missing_description_titles' => ['Home', 'Contact']],
+        ]));
+        $this->assertSame('Home and Contact have no description.', $two['up_next']['description']);
+
+        $threeDe = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals([
+            'tasks' => ['missing_descriptions' => 3, 'missing_description_titles' => ['Home', 'Leistungen', 'Kontakt']],
+        ])), 'admin-', 'informal');
+        $this->assertSame('Home, Leistungen und Kontakt haben keine Beschreibung.', $threeDe['up_next']['description']);
+
+        $fourDe = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals([
+            'tasks' => ['missing_descriptions' => 4, 'missing_description_titles' => ['Home', 'Leistungen', 'Kontakt', 'Über uns']],
+        ])), 'admin-', 'informal');
+        $this->assertSame('Home, Leistungen, Kontakt und 1 weitere Seite haben keine Beschreibung.', $fourDe['up_next']['description']);
+
+        $sixEn = Dashboard::compose($this->baseSignals([
+            'tasks' => ['missing_descriptions' => 6, 'missing_description_titles' => ['Home', 'Services', 'Contact', 'About']],
+        ]));
+        $this->assertSame('Home, Services, Contact and 3 more pages have no description.', $sixEn['up_next']['description']);
+    }
+
+    /** TALEA-219d: desktop "News published" row shows title and formatted publication time. */
+    public function testPublishedNewsRowShowsTitleAndFormattedTime(): void
+    {
+        $todayAt = date('Y-m-d') . ' 19:35:00';
+        $yesterdayAt = date('Y-m-d', strtotime('-1 day')) . ' 08:15:00';
+        $olderAt = date('Y-m-d', strtotime('-5 days')) . ' 14:20:00';
+
+        $todayDe = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals([
+            'activity' => ['latest_news' => ['public_id' => 'n1', 'title' => 'Neue Werkstatt', 'published_at' => $todayAt]],
+        ])), 'admin-', 'informal');
+        $this->assertSame('„Neue Werkstatt“, heute 19:35', $todayDe['activity'][0]['description']);
+
+        $todayEn = Dashboard::compose($this->baseSignals([
+            'activity' => ['latest_news' => ['public_id' => 'n1', 'title' => 'Spring opening', 'published_at' => $todayAt]],
+        ]));
+        $this->assertSame('“Spring opening”, today 19:35', $todayEn['activity'][0]['description']);
+
+        $yesterdayDe = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals([
+            'activity' => ['latest_news' => ['public_id' => 'n2', 'title' => 'Update', 'published_at' => $yesterdayAt]],
+        ])), 'admin-', 'informal');
+        $this->assertSame('„Update“, gestern 08:15', $yesterdayDe['activity'][0]['description']);
+
+        $olderDe = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals([
+            'activity' => ['latest_news' => ['public_id' => 'n3', 'title' => 'Rückblick', 'published_at' => $olderAt]],
+        ])), 'admin-', 'informal');
+        $this->assertSame('„Rückblick“, ' . date('d.m.Y', strtotime($olderAt)) . ' 14:20', $olderDe['activity'][0]['description']);
+    }
+
+    /** TALEA-219e: website card counting note uses localized date format, never raw ISO YYYY-MM-DD. */
+    public function testWebsiteCardFormatsCountingNoteDateWithoutRawIso(): void
+    {
+        $recentIso = date('Y-m-d', strtotime('-2 days'));
+        $enView = Dashboard::compose($this->baseSignals([
+            'site' => ['visits_30d' => 15, 'counting_since' => $recentIso],
+        ]));
+        $this->assertNotNull($enView['site']['counting_note']);
+        $this->assertStringNotContainsString($recentIso, $enView['site']['counting_note'], 'EN website card must not show raw ISO date');
+        $this->assertStringContainsString(date('j M Y', strtotime($recentIso)), $enView['site']['counting_note']);
+
+        $deView = Language::runWith('de', fn (): array => Dashboard::compose($this->baseSignals([
+            'site' => ['visits_30d' => 15, 'counting_since' => $recentIso],
+        ])), 'admin-', 'informal');
+        $this->assertNotNull($deView['site']['counting_note']);
+        $this->assertStringNotContainsString($recentIso, $deView['site']['counting_note'], 'DE website card must not show raw ISO date');
+        $this->assertStringContainsString(date('d.m.Y', strtotime($recentIso)), $deView['site']['counting_note']);
+    }
+
+    /** TALEA-219f: admin-de.php includes Logo and every single-quoted t() key used by Dashboard. */
+    public function testDashboardHasNoMissingGermanTranslations(): void
+    {
+        $known = [];
+        foreach (['de.php', 'admin-de.php', 'install-de.php'] as $dict) {
+            $known += array_fill_keys(array_map('strval', array_keys(require TALEA_SYSTEM . '/languages/' . $dict)), true);
+        }
+        $missing = [];
+        foreach ([TALEA_SYSTEM . '/src/Admin/Dashboard.php', TALEA_SYSTEM . '/views/admin/dashboard.php'] as $file) {
+            $prev = '';
+            foreach (\PhpToken::tokenize((string) file_get_contents($file)) as $tok) {
+                if ($tok->id === T_CONSTANT_ENCAPSED_STRING && $prev === 't(' && $tok->text[0] === "'") {
+                    $key = stripslashes(substr($tok->text, 1, -1));
+                    if (!isset($known[$key]) && preg_match('/\p{L}{2}/u', $key) === 1 && preg_match('/^[a-z_]+$/', $key) !== 1) {
+                        $missing[] = basename($file) . ': ' . $key;
+                    }
+                }
+                if (!$tok->isIgnorable()) {
+                    $prev = $tok->text === '(' && $prev === 't' ? 't(' : $tok->text;
+                }
+            }
+        }
+        $this->assertSame([], array_values(array_unique($missing)), 'every Dashboard t() key must exist in German dictionaries');
     }
 }

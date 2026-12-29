@@ -622,4 +622,95 @@ PHP;
             $this->assertStringContainsString('Unknown site', $this->call('list_pages', ['site' => self::$second], $newAccess)['text'], 'freshly rotated access token enforces [1]');
         }
     }
+
+    #[Depends('testHardeningReauthMultiLoginAndConcurrency')]
+    public function testAiConnectionsEditAndAdminForeignRevokeRespectMultisiteScope(): void
+    {
+        $site = $this->site();
+        $admin = $site->admin();
+
+        // Create a second user (editor) who has access to Site 1 and Site 2
+        $editorPass = 'MsEditorPass12345!';
+        $uForm = $admin->get('/admin.php?module=users&action=new');
+        $admin->post('/admin.php?module=users&action=save', [
+            '_csrf' => $uForm->csrf(), 'user_id' => '', 'name' => 'MS Editor', 'username' => 'mseditor',
+            'password' => $editorPass, 'admin' => '1',
+        ]);
+        $editorPublicId = (string) $site->value("SELECT public_id FROM tl_users WHERE username = 'mseditor'");
+        $editor = $site->client('mseditor');
+        $login = $editor->get('/admin.php');
+        $editor->post('/admin.php', ['_csrf' => $login->csrf(), 'username' => 'mseditor', 'password' => $editorPass]);
+
+        // Editor creates a token reaching [1, 2]
+        $acc = $editor->get('/admin.php?action=account&tab=claude');
+        $created = $editor->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $acc->csrf(), 'op' => 'token_new', 'name' => 'MS Editor Token', 'lifetime' => '365',
+            'access' => 'full', 'tool_set' => 'all', 'sites' => [self::$first, self::$second], 'current_password' => $editorPass,
+        ])->body;
+        $this->assertSame(1, preg_match('/talea_[a-f0-9]{48}/', $created, $tm));
+        $editorToken = $tm[0];
+        $editorTokenId = (string) $site->value('SELECT public_id FROM tl_api_tokens WHERE token_hash = ?', [hash('sha256', $editorToken)]);
+
+        // If Site 2 is currently transferring out (outside admin's managed scope), admin CANNOT revoke a foreign token reaching Site 2
+        $site->exec('UPDATE tl_sites SET transfer_to = 999 WHERE site_id = 2');
+        try {
+            $list = $admin->get('/admin.php?module=claude');
+            $this->assertStringNotContainsString('data-confirm="MS Editor Token loses access immediately. Revoke?"', $list->body, 'out-of-scope foreign token has no Revoke button');
+            $admin->post('/admin.php?module=claude&action=revoke', [
+                '_csrf' => $list->csrf(), 'kind' => 'token', 'id' => $editorTokenId, 'owner' => $editorPublicId,
+            ]);
+            $this->assertSame('1', (string) $site->value('SELECT COUNT(*) FROM tl_api_tokens WHERE public_id = ?', [$editorTokenId]), 'narrower multisite guard refuses foreign revoke reaching transferring site');
+        } finally {
+            $site->exec('UPDATE tl_sites SET transfer_to = NULL WHERE site_id = 2');
+        }
+
+        // Once Site 2 is back within the admin's managed owner sites, admin CAN revoke the foreign token, but still CANNOT edit it
+        $list = $admin->get('/admin.php?module=claude');
+        $this->assertStringContainsString('data-confirm="MS Editor Token loses access immediately. Revoke?"', $list->body, 'in-scope foreign token gets Revoke button');
+        $this->assertStringNotContainsString('/admin/claude/edit/' . $editorTokenId, $list->body, 'admin never gets Edit link for foreign token');
+
+        $admin->post('/admin.php?module=claude&action=save', [
+            '_csrf' => $list->csrf(), 'kind' => 'token', 'id' => $editorTokenId, 'owner' => $editorPublicId,
+            'access' => 'read', 'tool_set' => 'essentials', 'sites' => [self::$first], 'current_password' => $site->password,
+        ]);
+        $this->assertSame('full', $site->value('SELECT access FROM tl_api_tokens WHERE public_id = ?', [$editorTokenId]), 'admin cannot edit foreign token in multisite');
+
+        $admin->post('/admin.php?module=claude&action=revoke', [
+            '_csrf' => $list->csrf(), 'kind' => 'token', 'id' => $editorTokenId, 'owner' => $editorPublicId,
+        ]);
+        $this->assertSame('0', (string) $site->value('SELECT COUNT(*) FROM tl_api_tokens WHERE public_id = ?', [$editorTokenId]), 'admin revokes in-scope foreign token');
+
+        // Own edit on /admin/claude/edit: narrowing sites & access works without password; expanding sites requires password
+        $accA = $admin->get('/admin.php?action=account&tab=claude');
+        $createdA = $admin->post('/admin.php?action=account&tab=claude', [
+            '_csrf' => $accA->csrf(), 'op' => 'token_new', 'name' => 'Admin MS Token', 'lifetime' => '365',
+            'access' => 'full', 'tool_set' => 'all', 'sites' => [self::$first, self::$second], 'current_password' => $site->password,
+        ])->body;
+        $this->assertSame(1, preg_match('/talea_[a-f0-9]{48}/', $createdA, $am));
+        $adminTokenId = (string) $site->value('SELECT public_id FROM tl_api_tokens WHERE token_hash = ?', [hash('sha256', $am[0])]);
+
+        $editA = $admin->get('/admin.php?module=claude&action=edit&kind=token&id=' . $adminTokenId);
+        $this->assertSame(200, $editA->status);
+        $admin->post('/admin.php?module=claude&action=save', [
+            '_csrf' => $editA->csrf(), 'kind' => 'token', 'id' => $adminTokenId,
+            'access' => 'drafts', 'tool_set' => 'essentials', 'sites' => [self::$first],
+        ]);
+        $this->assertSame('drafts', $site->value('SELECT access FROM tl_api_tokens WHERE public_id = ?', [$adminTokenId]));
+        $this->assertSame('[1]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE public_id = ?', [$adminTokenId]));
+
+        // Expanding sites without password via /admin/claude/save is refused
+        $editA = $admin->get('/admin.php?module=claude&action=edit&kind=token&id=' . $adminTokenId);
+        $admin->post('/admin.php?module=claude&action=save', [
+            '_csrf' => $editA->csrf(), 'kind' => 'token', 'id' => $adminTokenId,
+            'access' => 'drafts', 'tool_set' => 'essentials', 'sites' => [self::$first, self::$second],
+        ]);
+        $this->assertSame('[1]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE public_id = ?', [$adminTokenId]), 'expanding sites on AI connections edit requires password');
+
+        // Expanding sites WITH password succeeds
+        $admin->post('/admin.php?module=claude&action=save', [
+            '_csrf' => $editA->csrf(), 'kind' => 'token', 'id' => $adminTokenId,
+            'access' => 'drafts', 'tool_set' => 'essentials', 'sites' => [self::$first, self::$second], 'current_password' => $site->password,
+        ]);
+        $this->assertSame('[1,2]', $site->value('SELECT allowed_sites FROM tl_api_tokens WHERE public_id = ?', [$adminTokenId]));
+    }
 }

@@ -73,11 +73,11 @@ foreach (Talea\Core\Language::ADMIN_LANGUAGES as $languageCode => $languageName)
 <div class="row"><label for="new_password"><?= e(t('New password')) ?></label><div><input class="textfield" type="password" id="new_password" name="new_password" size="30" minlength="10" autocomplete="new-password" required><span class="help"><?= e(t('At least 10 characters.')) ?></span></div></div>
 <div class="row"><label for="new_password_again"><?= e(t('New password again')) ?></label><div><input class="textfield" type="password" id="new_password_again" name="new_password_again" size="30" autocomplete="new-password" required></div></div>
 <?php if ($tokens !== []): ?>
-<div class="row"><span class="caption"><?= e(t('Connections')) ?></span><div class="options"><label><input type="checkbox" name="revoke_tokens" value="1" checked> <?= e(t('also revoke connection tokens (Claude, API)')) ?></label>
+<div class="row"><span class="caption"><?= e(t('Connections')) ?></span><div class="options"><label><input type="checkbox" name="revoke_tokens" value="1" checked> <?= e(t('also revoke AI and API tokens')) ?></label>
 	<span class="help"><?= e(t('A token works without the password and without two-factor sign-in. If you are changing the password because you suspect misuse, leave this ticked and create the connection again afterwards.')) ?></span></div></div>
 <?php endif ?>
 <?php if ($apps !== []): ?>
-<p class="help"><?= e(t('Apps connected to this account (the Claude connector) are disconnected with the new password – connect them again in the Claude app.')) ?></p>
+<p class="help"><?= e(t('AI apps connected to this account are disconnected with the new password – reconnect them afterwards.')) ?></p>
 <?php endif ?>
 </fieldset>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Change password')) ?>"></p>
@@ -221,17 +221,17 @@ foreach (Talea\Core\Language::ADMIN_LANGUAGES as $languageCode => $languageName)
 // per-connection site selection uses its own form inside <details>, and the new-token form below has "Create token" as its only button ?>
 <form id="claude-connections" method="post" action="<?= $action ?>"><?= $csrf ?></form>
 <div class="form">
-<fieldset id="claude"><legend><?= e(t('AI connection')) ?></legend>
+<fieldset id="claude"><legend><?= e(t('AI connections')) ?></legend>
 <?php if ($newToken !== ''): ?>
 <div class="notice notice-ok">
 	<p><strong><?= e(t('The token has been created.')) ?></strong> <?= e(t('Copy it now – it will not be shown again.')) ?></p>
 	<p><code class="totp-key"><?= e($newToken) ?></code></p>
 	<p><?= e(t('In Claude Code, run:')) ?></p>
 	<p><code class="totp-key" style="font-size:12px">claude mcp add --transport http talea <?= e($mcpUrl) ?> --header "Authorization: Bearer <?= e($newToken) ?>"</code></p>
-	<p class="help"><?= e(t('In the Claude app you do not need a token: add a custom connector with the address %s and confirm access by signing in.', $mcpUrl)) ?></p>
+	<p class="help"><?= e(t('For tools with automatic sign-in (such as the Claude app), add a custom connector with the address %s – no token needed.', $mcpUrl)) ?></p>
 </div>
 <?php endif ?>
-<p><?= e(t('The easiest way is to add a custom connector in the Claude app with the address %s – Claude sends you here to sign in and confirm access, no token to copy. The token below is for Claude Code and other tools without sign-in.', $mcpUrl)) ?></p>
+<p><?= e(t('Tools with automatic sign-in (such as the Claude app) connect with the address %s – no token to copy. Create a personal token below for Claude Code and other tools.', $mcpUrl)) ?></p>
 <?php $accessLabel = array_map(fn (string $label): string => t($label), Talea\Front\OAuth::ACCESS_LABELS); ?>
 <?php
 // the tool set of a connection and the button that switches it ("<set>:token:<public id>" or "<set>:app:<client_id>")
@@ -293,27 +293,30 @@ $siteSwitch = function (?string $raw, string $target, ?array $commonAllowed) use
 };
 $defaultSelectedSites = array_values(array_map(static fn (array $s): string => $s['public_id'], array_filter($sitesList, static fn (array $s): bool => $s['current'])));
 ?>
+<?php if ($apps === [] && $tokens === []): ?>
+<p><?= e(t('No AI connected yet.')) ?></p>
+<?php endif ?>
 <?php if ($apps !== []): ?>
 <h2><?= e(t('Connected applications')) ?></h2>
 <?php foreach ($apps as $a):
     $appAllowedRaw = array_key_exists('allowed_sites', $a) && $a['allowed_sites'] !== null ? (string) $a['allowed_sites'] : null;
     $appCommon = array_key_exists('common_allowed_sites', $a) ? $a['common_allowed_sites'] : Talea\Core\ClaudeConnection::parseAllowedSites($appAllowedRaw); ?>
 <div class="connection"><p><span class="badge"><?= e($a['name']) ?></span> <span class="badge"><?= e($accessLabel[$a['access']] ?? $accessLabel['read']) ?></span> <?= $toolSetLabel((string) $a['tool_set']) ?><?= $siteBadge($appAllowedRaw) ?> <?= e(t('connected %s', format_date($a['created_at']))) ?>, <?= e($a['used_at'] ? t('last used %s', format_date($a['used_at'], true)) : t('not used yet')) ?></p>
-	<div class="navigation-row"><?= $toolSetSwitch((string) $a['tool_set'], 'app:' . $a['client_id']) ?><?= $siteSwitch($appAllowedRaw, 'app:' . $a['client_id'], $appCommon) ?>
-	<button class="navigation danger" type="submit" form="claude-connections" name="disconnect_client" value="<?= e($a['client_id']) ?>" data-confirm="<?= e(t('Disconnect the application? It will not get into the website until you allow it again.')) ?>"><?= e(t('Disconnect')) ?></button></div></div>
+	<div class="navigation-row"><a class="navigation" href="<?= e($app->url('admin.php?module=claude&action=edit&kind=app&id=' . $a['client_id'])) ?>"><?= e(t('Edit')) ?></a><?= $toolSetSwitch((string) $a['tool_set'], 'app:' . $a['client_id']) ?><?= $siteSwitch($appAllowedRaw, 'app:' . $a['client_id'], $appCommon) ?>
+	<button class="navigation danger" type="submit" form="claude-connections" name="disconnect_client" value="<?= e($a['client_id']) ?>" data-confirm="<?= e(t('%s loses access immediately. Revoke?', (string) $a['name'])) ?>"><?= e(t('Revoke')) ?></button></div></div>
 <?php endforeach ?>
 <?php endif ?>
-<p><?= e(t('Claude will work with the site')) ?> <strong><?= e(t('in your name and with your permissions')) ?></strong>: <?= e(t((int) $username['admin'] === 2 ? 'write and edit pages and news, and manage categories, collections and the look of the site.' : 'write and edit news.')) ?> <?= e(t('It creates new news items as drafts and new pages as hidden. All its changes are in the Change log. Protect the token like a password.')) ?></p>
+<p><?= e(t('An AI connection works with the site')) ?> <strong><?= e(t('in your name and with your permissions')) ?></strong>: <?= e(t((int) $username['admin'] === 2 ? 'write and edit pages and news, and manage categories, collections and the look of the site.' : 'write and edit news.')) ?> <?= e(t('It creates new news items as drafts and new pages as hidden. All its changes are in the Change log. Protect the token like a password.')) ?></p>
 <?php foreach ($tokens as $t):
     $tokenAllowedRaw = array_key_exists('allowed_sites', $t) && $t['allowed_sites'] !== null ? (string) $t['allowed_sites'] : null; ?>
 <div class="connection"><p><span class="badge"><?= e($t['name']) ?></span> <span class="badge"><?= e($accessLabel[$t['access']] ?? $accessLabel['read']) ?></span> <?= $toolSetLabel((string) $t['tool_set']) ?><?= $siteBadge($tokenAllowedRaw) ?> <?= e(t('created %s', format_date($t['created_at']))) ?>, <?= e($t['used_at'] ? t('last used %s', format_date($t['used_at'], true)) : t('not used yet')) ?>,
 	<?= $t['expires_at'] === null ? e(t('no expiry')) : ($t['expires_at'] < date('Y-m-d H:i:s') ? '<strong>' . e(t('expired %s', format_date($t['expires_at']))) . '</strong>' : e(t('valid until %s', format_date($t['expires_at'])))) ?></p>
-	<div class="navigation-row"><?= $toolSetSwitch((string) $t['tool_set'], 'token:' . $t['public_id']) ?><?= $siteSwitch($tokenAllowedRaw, 'token:' . $t['public_id'], Talea\Core\ClaudeConnection::parseAllowedSites($tokenAllowedRaw)) ?>
-	<button class="navigation danger" type="submit" form="claude-connections" name="delete_token" value="<?= e($t['public_id']) ?>" data-confirm="<?= e(t('Revoke the token? Claude will no longer be able to sign in with it.')) ?>"><?= e(t('Revoke token')) ?></button></div></div>
+	<div class="navigation-row"><a class="navigation" href="<?= e($app->url('admin.php?module=claude&action=edit&kind=token&id=' . $t['public_id'])) ?>"><?= e(t('Edit')) ?></a><?= $toolSetSwitch((string) $t['tool_set'], 'token:' . $t['public_id']) ?><?= $siteSwitch($tokenAllowedRaw, 'token:' . $t['public_id'], Talea\Core\ClaudeConnection::parseAllowedSites($tokenAllowedRaw)) ?>
+	<button class="navigation danger" type="submit" form="claude-connections" name="delete_token" value="<?= e($t['public_id']) ?>" data-confirm="<?= e(t('%s loses access immediately. Revoke?', (string) $t['name'])) ?>"><?= e(t('Revoke')) ?></button></div></div>
 <?php endforeach ?>
 <form method="post" action="<?= $action ?>">
 <?= $csrf ?>
-<div class="row"><label for="token-name"><?= e(t('Name of the new token')) ?></label><div><input class="textfield" type="text" id="token-name" name="name" maxlength="100" size="30" placeholder="<?= e(t('e.g. Claude on my laptop')) ?>"></div></div>
+<div class="row"><label for="token-name"><?= e(t('Name of the new token')) ?></label><div><input class="textfield" type="text" id="token-name" name="name" maxlength="100" size="30" placeholder="<?= e(t('e.g. AI on my laptop')) ?>"></div></div>
 <div class="row"><label for="token-lifetime"><?= e(t('Valid for')) ?></label><div><select id="token-lifetime" name="lifetime">
 <?php foreach (Talea\Admin\Account::TOKEN_LIFETIMES as $days): ?>
 	<option value="<?= $days ?>"<?= $days === 365 ? ' selected' : '' ?>><?= e($days === 0 ? t('no expiry') : ($days === 365 ? t('1 year') : t('%d days', $days))) ?></option>

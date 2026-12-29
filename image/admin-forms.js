@@ -68,6 +68,7 @@
 	//   data-reauth-every="n" data-reauth-had="1"   a role form: asks when every box of that name is ticked, unless it was so before
 	//   data-reauth-grants="admin|every|"           a user form: asks when the person becomes an administrator or gets every section
 	//   data-reauth-adds="sites[]" data-reauth-allowed="a b"  asks when any ticked box of that name is not in the allowed list (expanding sites)
+	//   data-reauth-raises="access" data-reauth-access-level="0|1|2"  asks when the chosen access level is higher than the current weakest level
 	//   data-reauth-download   the form downloads a file: the page stays, so the dialog closes after the confirmed send
 	// The button that sent the form is kept for the confirmed send. A dialog that comes open with the page (a refused confirmation, or
 	// the page of a browser without scripts) is shown as a modal, with the focus in the field.
@@ -90,6 +91,12 @@
 		var name = dialog.getAttribute('data-reauth-adds'), allowed = reauthWords(dialog, 'data-reauth-allowed');
 		return Array.prototype.some.call(form.querySelectorAll('[name="' + name + '"]:checked'), function (box) { return allowed.indexOf(box.value) === -1; });
 	};
+	var reauthRaises = function (form, dialog) {
+		var name = dialog.getAttribute('data-reauth-raises'), max = Number(dialog.getAttribute('data-reauth-access-level'));
+		var chosen = form.querySelector('[name="' + name + '"]:checked');
+		var ranks = { read: 0, drafts: 1, full: 2 };
+		return !!(chosen && (ranks[chosen.value] || 0) > max);
+	};
 	// the same rule as Users::sensitiveChanges for a new administrator or every section (the other reasons are fields: data-reauth)
 	var reauthGrants = function (form, dialog) {
 		var had = dialog.getAttribute('data-reauth-grants'), role = form.querySelector('[name="admin"]:checked');
@@ -109,6 +116,7 @@
 		if (chosen && chosen.value === when[1]) { return true; }
 		if (dialog.hasAttribute('data-reauth-every') && !dialog.hasAttribute('data-reauth-had') && reauthAll(form, dialog.getAttribute('data-reauth-every'))) { return true; }
 		if (dialog.hasAttribute('data-reauth-adds') && reauthAdds(form, dialog)) { return true; }
+		if (dialog.hasAttribute('data-reauth-raises') && reauthRaises(form, dialog)) { return true; }
 		return dialog.hasAttribute('data-reauth-grants') && reauthGrants(form, dialog);
 	};
 	document.querySelectorAll('dialog.reauth[open]').forEach(function (d) {
