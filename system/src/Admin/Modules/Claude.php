@@ -76,7 +76,8 @@ final class Claude extends Module
             $publicId = (string) $row['public_id'];
             $clientId = $row['client_id'] !== null ? (string) $row['client_id'] : '';
             $appKey = $rowUserId . ':' . $clientId;
-            $rawList = $kind === 'token' ? [$tokenDetails[$publicId]['allowed_sites'] ?? null] : ($appSites[$appKey] ?? []);
+            $tokenDetail = $tokenDetails[$publicId] ?? null;
+            $rawList = $kind === 'token' ? [$tokenDetail['allowed_sites'] ?? null] : ($appSites[$appKey] ?? []);
             $canRevoke = ($isOwn && !$isOperator);
             if (!$isOwn && $isAdmin && empty($row['owner_is_operator'])) {
                 $targetUser = ['user_id' => $rowUserId, 'admin' => (int) $row['owner_admin'], 'sites_limited' => !empty($row['owner_sites_limited'])];
@@ -89,8 +90,8 @@ final class Claude extends Module
                 'name' => (string) $row['name'],
                 'username' => (string) $row['username'],
                 'access' => (string) $row['access'],
-                'tool_set' => $kind === 'token' ? ($tokenDetails[$publicId]['tool_set'] ?? 'all') : ($appToolSet[$appKey] ?? 'all'),
-                'allowed_sites' => $kind === 'token' ? ($tokenDetails[$publicId]['allowed_sites'] ?? null) : ClaudeConnection::combineAllowedSites($rawList),
+                'tool_set' => $kind === 'token' ? ($tokenDetail !== null ? $tokenDetail['tool_set'] : 'all') : ($appToolSet[$appKey] ?? 'all'),
+                'allowed_sites' => $kind === 'token' ? ($tokenDetail['allowed_sites'] ?? null) : ClaudeConnection::combineAllowedSites($rawList),
                 'created_at' => (string) $row['created_at'],
                 'used_at' => $row['used_at'] !== null ? (string) $row['used_at'] : null,
                 'expires_at' => $row['expires_at'] !== null ? (string) $row['expires_at'] : null,
