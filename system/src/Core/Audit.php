@@ -708,10 +708,10 @@ final class Audit
                 'admin.php?module=users&action=edit&id=' . ($userPublicIds[(int) $u['user_id']] ?? ''), null, ['handover' => 'unused_account', 'username' => (int) $u['user_id']]);
         }
         foreach ($hygiene['unused_connections'] as $c) {
-            $this->add('handover', $site, t('The Claude connection “%s” of %s has not been used for %d days – revoke it, or let the automatic suspension do it.', (string) $c['name'], (string) $c['username'], SecurityHygiene::daysAgo((string) $c['last'])),
+            $this->add('handover', $site, t('The AI connection “%s” of %s has not been used for %d days – revoke it, or let the automatic suspension do it.', (string) $c['name'], (string) $c['username'], SecurityHygiene::daysAgo((string) $c['last'])),
                 'admin.php?module=users&action=edit&id=' . ($userPublicIds[(int) $c['user_id']] ?? '') . '#connections', null, ['handover' => 'unused_connection', 'username' => (int) $c['user_id'], 'connection' => (string) $c['name']]);
         }
-        $check(SecurityHygiene::autoSuspend($s) !== [], t('Unused accounts and Claude connections are only reported – switch on the automatic suspension (Settings → General) so that leftover access closes itself.'), 'admin.php?module=settings&tab=general', 'auto_suspend');
+        $check(SecurityHygiene::autoSuspend($s) !== [], t('Unused accounts and AI connections are only reported – switch on the automatic suspension (Settings → General) so that leftover access closes itself.'), 'admin.php?module=settings&tab=general', 'auto_suspend');
         $check((int) $db->value('SELECT COUNT(*) FROM {users} WHERE admin < 2 AND blocked = FALSE') > 0, t('The client has no account of their own yet – create one with the Client role (Users → Roles).'), 'admin.php?module=users', 'client_account');
         Agency::visible($s) && $check($s->get('agency_name') !== '' && ($s->get('agency_email') !== '' || $s->get('agency_phone') !== ''), t('Your contact is not set – the client will not see whom to ask (Settings → General → Built and looked after by).'), 'admin.php?module=settings&tab=general', 'agency');
         if (Extensions::isEnabled($s, 'newsletter_signup')) {

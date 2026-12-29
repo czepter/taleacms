@@ -22,7 +22,7 @@ final class ReportPage
 
     /** Security events (MonthlyReport::SECURITY_EVENTS) => label. */
     private const array SECURITY = ['firewall.blocked' => 'Addresses blocked for a while by the firewall', 'security.account_suspended' => 'Unused accounts suspended',
-        'security.connection_revoked' => 'Unused Claude connections revoked'];
+        'security.connection_revoked' => 'Unused AI connections revoked'];
 
     /**
      * The whole page as an HTML document.

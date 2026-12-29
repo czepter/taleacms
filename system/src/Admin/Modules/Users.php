@@ -308,7 +308,7 @@ final class Users extends Module
         Auth::endEverySignIn($this->db, $id);
         $revoked = self::revokeAccess($this->db, $id);
 
-        return $this->back($revoked > 0 ? 'The account has been reactivated – the user can sign in again. Its Claude connections and personal tokens were revoked.' : 'The account has been reactivated – the user can sign in again.');
+        return $this->back($revoked > 0 ? 'The account has been reactivated – the user can sign in again. Its AI connections and personal tokens were revoked.' : 'The account has been reactivated – the user can sign in again.');
     }
 
     /** Revokes one Claude connection of the user: a personal token (token_id) or a connected application (klient). */
