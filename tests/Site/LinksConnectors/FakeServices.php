@@ -51,10 +51,10 @@ trait FakeServices
         return json_encode($this->site()->mcpResult($tool, $arguments), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
-    /** The site's own date (the CI shell is UTC, the site runs in its time zone). */
+    /** The site's own date (the CI shell is UTC, the site runs in its configured time zone). */
     protected function siteDate(string $when): string
     {
-        return trim($this->site()->php('echo date("Y-m-d", strtotime(' . var_export($when, true) . '));'));
+        return trim($this->site()->php('Talea\\Core\\App::boot()->applyTimezone(); echo date("Y-m-d", strtotime(' . var_export($when, true) . '));'));
     }
 
     /** The name of the first (default language) news category, which the old sections took over from section 17. */
