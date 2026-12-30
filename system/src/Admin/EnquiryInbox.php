@@ -6,6 +6,7 @@ namespace Talea\Admin;
 
 use Talea\Core\Db;
 use Talea\Core\EnquiryStatus;
+use Talea\Core\Mail;
 use Talea\Core\SavedReplies;
 use Talea\Core\Settings;
 
@@ -96,12 +97,13 @@ final class EnquiryInbox
      */
     public static function extractData(array $row, Settings $settings): array
     {
-        $email = trim((string) ($row['email'] ?? ''));
+        $email = (string) ($row['email'] ?? '');
+        $trimmedEmail = trim($email);
         $form = trim((string) ($row['form'] ?? ''));
         $topic = trim((string) ($row['topic'] ?? ''));
         $values = SavedReplies::valuesFor($settings, $row);
         $name = trim($values['name']);
-        $sender = $name !== '' ? $name : ($email !== '' ? $email : ($form !== '' ? $form : t('Enquiry')));
+        $sender = $name !== '' ? $name : ($trimmedEmail !== '' ? $trimmedEmail : ($form !== '' ? $form : t('Enquiry')));
 
         $raw = json_decode((string) ($row['data'] ?? ''), true);
         $items = is_array($raw) ? array_values(array_filter($raw, static fn (mixed $item): bool => is_array($item))) : [];
@@ -117,7 +119,7 @@ final class EnquiryInbox
         if ($messageIndex === null) {
             foreach ($items as $i => $d) {
                 $val = trim((string) ($d[1] ?? ''));
-                if (!isset($d[2]) && $val !== '' && strcasecmp($val, $name) !== 0 && strcasecmp($val, $email) !== 0) {
+                if (!isset($d[2]) && $val !== '' && strcasecmp($val, $name) !== 0 && strcasecmp($val, $trimmedEmail) !== 0) {
                     $messageIndex = $i;
                     break;
                 }
@@ -165,21 +167,20 @@ final class EnquiryInbox
     }
 
     /**
-     * Normalizes a single email address for use in the path component of a RFC 6068 mailto: URI.
-     * Rejects URI delimiters and control/whitespace characters and percent-encodes local-part and domain.
+     * Validates a single email address against the strict allowlist (without trimming) and percent-encodes
+     * local-part and domain for use in a RFC 6068 mailto: URI.
      */
     public static function mailtoAddress(string $email): string
     {
-        $trimmed = trim($email);
-        if ($trimmed === '' || preg_match('/[\x00-\x20\x7F?#,;<>]/', $trimmed) === 1) {
+        if (!Mail::isValidAddress($email)) {
             return '';
         }
-        $parts = explode('@', $trimmed);
-        if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
+        $at = strpos($email, '@');
+        if ($at === false) {
             return '';
         }
 
-        return rawurlencode($parts[0]) . '@' . rawurlencode($parts[1]);
+        return rawurlencode(substr($email, 0, $at)) . '@' . rawurlencode(substr($email, $at + 1));
     }
 
     /**

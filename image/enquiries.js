@@ -9,20 +9,29 @@
 	var DEFAULT_MAILTO_LIMIT = 1800;
 	var replaceDialog = null;
 
+	var EMAIL_PATTERN = /^[\p{L}0-9_+'-]+(?:\.[\p{L}0-9_+'-]+)*@(?:[\p{L}0-9](?:[\p{L}0-9-]*[\p{L}0-9])?\.)+[\p{L}0-9](?:[\p{L}0-9-]*[\p{L}0-9])?$/u;
+
 	/**
-	 * Normalizes a single email address for the path of a RFC 6068 mailto: URI.
-	 * Rejects URI delimiters and control/whitespace characters and percent-encodes both parts.
+	 * Validates a single email address against the strict allowlist without trimming whitespace or newlines.
+	 */
+	function isValidEmail(email) {
+		return typeof email === 'string' && EMAIL_PATTERN.test(email);
+	}
+
+	function encodeMailtoPart(value) {
+		return encodeURIComponent(value).replace(/'/g, '%27');
+	}
+
+	/**
+	 * Validates a single email address against the strict allowlist and percent-encodes local-part and domain
+	 * for use in a RFC 6068 mailto: URI.
 	 */
 	function mailtoAddress(email) {
-		var trimmed = String(email || '').trim();
-		if (!trimmed || /[\x00-\x20\x7F?#,;<>]/.test(trimmed)) {
+		if (!isValidEmail(email)) {
 			return '';
 		}
-		var parts = trimmed.split('@');
-		if (parts.length !== 2 || !parts[0] || !parts[1]) {
-			return '';
-		}
-		return encodeURIComponent(parts[0]) + '@' + encodeURIComponent(parts[1]);
+		var at = email.indexOf('@');
+		return encodeMailtoPart(email.slice(0, at)) + '@' + encodeMailtoPart(email.slice(at + 1));
 	}
 
 	/**
@@ -671,6 +680,8 @@
 	}
 
 	window.TaleaEnquiries = {
+		isValidEmail: isValidEmail,
+		mailtoAddress: mailtoAddress,
 		buildMailto: buildMailto,
 	};
 })();

@@ -75,6 +75,18 @@ final class Mail
     public const string EXPIRED = 'not-sent:expired';
 
     /**
+     * Strict allowlist for a single email address without trimming:
+     * local-part (letters, digits, . _ + ' -) @ domain labels (letters incl. umlauts, digits, inner hyphens) with at least one dot.
+     */
+    public const string EMAIL_PATTERN = "/\\A[\\p{L}0-9_+'-]+(?:\\.[\\p{L}0-9_+'-]+)*@(?:[\\p{L}0-9](?:[\\p{L}0-9-]*[\\p{L}0-9])?\\.)+[\\p{L}0-9](?:[\\p{L}0-9-]*[\\p{L}0-9])?\\z/u";
+
+    /** Validates a single email address against the strict allowlist without trimming whitespace or newlines. */
+    public static function isValidAddress(string $email): bool
+    {
+        return $email !== '' && preg_match(self::EMAIL_PATTERN, $email) === 1;
+    }
+
+    /**
      * Sends the message right away. When that fails (SMTP outage), it stores it in the queue and retries later - so
      * a registration confirmation or a new password is not lost. Every message has a log entry ("Settings → Mail").
      *
