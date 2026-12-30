@@ -337,4 +337,96 @@ final class SiteAddressMultisiteTest extends SiteTestCase
             $site->exec("UPDATE tl_settings SET value = ? WHERE name = 'site_url'", ['http://127.0.0.1:' . $site->port]);
         }
     }
+
+    public function testAddingFirstVerifiedHostRequiresFreshProofRetainsInputAndGuardsPreviewPasskeys(): void
+    {
+        $site = $this->site();
+
+        // Create a third site with no domain hosts yet and empty site_url, plus a preview row so we can open its admin
+        $site->signIn($site->admin());
+        $newCsrf = $site->admin()->get('/admin.php?module=sites&action=new')->csrf();
+        $site->admin()->post('/admin.php?module=sites&action=create', ['_csrf' => $newCsrf, 'name' => 'Third Site', 'from' => '']);
+        $thirdId = $site->publicId('sites', 3);
+        $this->assertStringContainsString('site tl3_: ready', $site->cli(['system/docker.php', 'cron'], ['TALEA_MULTISITE' => '1', 'TALEA_BACKGROUND' => '0']));
+        $editCsrf = $site->admin()->get('/admin.php?module=sites&action=edit&id=' . $thirdId)->csrf();
+        $site->admin()->post('/admin.php?module=sites&action=save', ['_csrf' => $editCsrf, 'id' => $thirdId, 'name' => 'Third Site', 'status' => 'live', 'redirect_to' => '']);
+        $this->assertSame('', (string) ($site->value("SELECT value FROM tl3_settings WHERE name = 'site_url'") ?? ''));
+
+        // Build a stale admin session on site 1 (remember-me sign-in, then drop session cookie -> freshSeconds === 0)
+        $stale = $site->client('site3-stale-add');
+        $lp = $stale->get('/admin.php');
+        $this->assertSame(302, $stale->post('/admin.php', [
+            '_csrf' => $lp->csrf(),
+            'username' => 'admin',
+            'password' => $site->password,
+            'remember' => '1',
+        ])->status);
+        $stale->dropCookie('talea');
+
+        try {
+            // 1. Stale session cannot add the first, immediately verified primary host to site 3 without password confirmation
+            $staleEdit = $stale->get('/admin.php?module=sites&action=edit&id=' . $thirdId);
+            $stale->post('/admin.php?module=sites&action=domain_add', [
+                '_csrf' => $staleEdit->csrf(),
+                'id' => $thirdId,
+                'host' => 'third-stale.test',
+                'return' => 'address',
+                'reauth_dialog' => 'add-primary-host',
+            ]);
+            $this->assertSame(0, (int) $site->value("SELECT COUNT(*) FROM tl_site_domains WHERE site_id = 3 AND kind = 'domain'"), 'stale session must not add first verified primary host');
+            $this->assertSame('', (string) ($site->value("SELECT value FROM tl3_settings WHERE name = 'site_url'") ?? ''));
+
+            // Wrong password also refuses and retains typed host for reauth on the Address tab
+            $staleAddr = $stale->get('/admin.php?module=settings&tab=address');
+            $stale->post('/admin.php?module=sites&action=domain_add', [
+                '_csrf' => $staleAddr->csrf(),
+                'id' => $thirdId,
+                'host' => 'third-confirmed.test',
+                'return' => 'address',
+                'reauth_dialog' => 'add-primary-host',
+                'current_password' => 'wrong-password',
+            ]);
+            $this->assertSame(0, (int) $site->value("SELECT COUNT(*) FROM tl_site_domains WHERE site_id = 3 AND kind = 'domain'"), 'wrong password must not add first verified primary host');
+            $afterWrong = $stale->get('/admin.php?module=settings&tab=address');
+            $this->assertStringContainsString('value="third-confirmed.test"', $afterWrong->body, 'typed host is retained after reauth refusal');
+
+            // 2. Confirming with valid current_password adds the first primary host and derives site_url
+            $stale->post('/admin.php?module=sites&action=domain_add', [
+                '_csrf' => $afterWrong->csrf(),
+                'id' => $thirdId,
+                'host' => 'third-confirmed.test',
+                'return' => 'address',
+                'reauth_dialog' => 'add-primary-host',
+                'current_password' => $site->password,
+            ]);
+            $this->assertSame('third-confirmed.test', (string) $site->value("SELECT host FROM tl_site_domains WHERE site_id = 3 AND is_primary = TRUE AND kind = 'domain'"));
+            $this->assertSame('http://third-confirmed.test:' . $site->port, (string) $site->value("SELECT value FROM tl3_settings WHERE name = 'site_url'"));
+
+            // 3. Adding a secondary alias to site 3 does NOT change primary host / site_url and works without current_password
+            $stale->post('/admin.php?module=sites&action=domain_add', [
+                '_csrf' => $afterWrong->csrf(),
+                'id' => $thirdId,
+                'host' => 'third-alias.test',
+            ]);
+            $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tl_site_domains WHERE site_id = 3 AND host = 'third-alias.test' AND is_primary = FALSE"));
+            $this->assertSame('http://third-confirmed.test:' . $site->port, (string) $site->value("SELECT value FROM tl3_settings WHERE name = 'site_url'"));
+
+            // 4. MCP add_site_domain without primary:true on site 1 when a verified preview host currently serves primaryLoginHost and holds a passkey is refused
+            $site1Id = $site->publicId('sites', 1);
+            $site->exec("DELETE FROM tl_site_domains WHERE site_id = 1 AND kind = 'domain'");
+            $site->exec("INSERT INTO tl_site_domains (site_id, host, is_primary, redirect_to_primary, kind, verified_at) VALUES (1, 'main.preview.test', FALSE, FALSE, 'preview', CURRENT_TIMESTAMP)");
+            $this->registerKey('admin', '21044444-1111-4222-8333-444444444444', 'main.preview.test');
+
+            $mcpPreviewGuard = $this->mcpOnHost(self::SECOND_NEW, 'add_site_domain', ['id' => $site1Id, 'host' => '127.0.0.1']);
+            $this->assertTrue(($mcpPreviewGuard['result']['isError'] ?? false) === true, 'MCP add_site_domain must refuse displacing a verified preview primaryLoginHost that holds passkeys');
+            $this->assertSame(0, (int) $site->value("SELECT COUNT(*) FROM tl_site_domains WHERE site_id = 1 AND kind = 'domain'"));
+        } finally {
+            $site->exec('DELETE FROM tl_user_passkeys');
+            $site->exec("DELETE FROM tl_site_domains WHERE site_id = 1 AND host = 'main.preview.test'");
+            if ($site->value("SELECT 1 FROM tl_site_domains WHERE site_id = 1 AND host = '127.0.0.1'") === null) {
+                $site->exec("INSERT INTO tl_site_domains (site_id, host, is_primary, redirect_to_primary, verified_at) VALUES (1, '127.0.0.1', TRUE, FALSE, CURRENT_TIMESTAMP)");
+            }
+            $site->exec("UPDATE tl_settings SET value = ? WHERE name = 'site_url'", ['http://127.0.0.1:' . $site->port]);
+        }
+    }
 }

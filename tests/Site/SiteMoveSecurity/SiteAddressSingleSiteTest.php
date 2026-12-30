@@ -253,4 +253,40 @@ final class SiteAddressSingleSiteTest extends SiteTestCase
         $this->assertSame($storedUrl, $site->settingValue('site_url'));
         $this->assertSame('legacy-domain.test', (string) $site->value('SELECT host FROM tl_site_domains WHERE site_id = 1 AND is_primary = TRUE'));
     }
+
+    public function testEmptySiteUrlIsNeverPrefilledFromUnconfirmedRequestHost(): void
+    {
+        $site = $this->site();
+        $originalUrl = 'http://127.0.0.1:' . $site->port;
+        $hostHeaders = ['Host: unconfirmed-header.test:' . $site->port];
+
+        try {
+            // Sign in on the unconfirmed host while site_url is empty and 0 verified domain rows exist
+            $site->exec('DELETE FROM tl_site_domains WHERE site_id = 1');
+            $site->setting('site_url', '');
+
+            $admin = $site->client('single-unconfirmed-host');
+            $login = $admin->get('/admin.php', $hostHeaders);
+            $this->assertSame(302, $admin->post('/admin.php', [
+                '_csrf' => $login->csrf(),
+                'username' => 'admin',
+                'password' => $site->password,
+            ], $hostHeaders)->status);
+
+            // 1. Empty site_url and 0 verified domain rows: admin GET with unconfirmed HTTP_HOST must NOT write HTTP_HOST into site_url
+            $res = $admin->get('/admin.php?module=settings&tab=address', $hostHeaders);
+            $this->assertSame(200, $res->status);
+            $this->assertSame('', $site->settingValue('site_url'), 'empty site_url must never be pre-filled from unconfirmed HTTP_HOST');
+
+            // 2. Empty site_url WITH a verified primary domain row in site_domains: admin GET derives site_url from the DB row, never HTTP_HOST
+            $site->exec("INSERT INTO tl_site_domains (site_id, host, is_primary, redirect_to_primary, verified_at) VALUES (1, 'confirmed-db.test', TRUE, FALSE, CURRENT_TIMESTAMP)");
+            $res2 = $admin->get('/admin.php?module=settings&tab=address', $hostHeaders);
+            $this->assertSame(200, $res2->status);
+            $this->assertSame('https://confirmed-db.test', $site->settingValue('site_url'), 'empty site_url derives from verified primary domain in DB, never HTTP_HOST');
+        } finally {
+            $site->exec('DELETE FROM tl_site_domains WHERE site_id = 1');
+            $site->exec("INSERT INTO tl_site_domains (site_id, host, is_primary, redirect_to_primary, verified_at) VALUES (1, '127.0.0.1', TRUE, FALSE, CURRENT_TIMESTAMP)");
+            $site->setting('site_url', $originalUrl);
+        }
+    }
 }

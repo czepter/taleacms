@@ -271,4 +271,81 @@ final class SiteAddressVerificationTest extends SiteTestCase
         ], $this->onHost(self::BETA));
         $this->assertSame($originalUrl, (string) $site->value("SELECT value FROM tlb2_settings WHERE name = 'site_url'"), 'Admin domain_remove must not set site_url to unverified next host');
     }
+
+    public function testOperatorsFirstHostAddVerifyAndClientPrimaryCheckRequireFreshProof(): void
+    {
+        $site = $this->site();
+
+        // Build a stale operator session on owner 1
+        $staleOp = $site->client('op-stale-f01');
+        $lp = $staleOp->get('/admin.php');
+        $this->assertSame(302, $staleOp->post('/admin.php', [
+            '_csrf' => $lp->csrf(),
+            'username' => 'admin',
+            'password' => $site->password,
+            'remember' => '1',
+        ])->status);
+        $staleOp->dropCookie('talea');
+
+        // Create a third owner Gamma with empty site_url and 0 domains on site 1
+        $site->signIn($site->admin());
+        $new = $site->admin()->get('/admin.php?module=owners&action=new');
+        $site->admin()->post('/admin.php?module=owners&action=create', ['_csrf' => $new->csrf(), 'name' => 'Gamma GmbH', 'kind' => 'organisation', 'admin_email' => 'boss@gamma.example']);
+        $gammaOwner = (string) $site->value("SELECT public_id FROM tl_owners WHERE prefix = 'tlc_'");
+        $this->assertStringContainsString('owner tlc_: ready', $site->cli(['system/docker.php', 'cron'], $this->env()));
+
+        // 1. Stale operator cannot set Gamma's first verified primary host via Owners::actionDomainAdd without password
+        $opEdit = $staleOp->get('/admin.php?module=owners&action=edit&id=' . $gammaOwner);
+        $this->assertStringContainsString('reauth', $opEdit->body, 'Owners edit page renders reauth dialog for first primary host add');
+        $staleOp->post('/admin.php?module=owners&action=domain_add', [
+            '_csrf' => $opEdit->csrf(),
+            'id' => $gammaOwner,
+            'host' => 'gamma-stale.test',
+        ]);
+        $this->assertSame(0, (int) $site->value("SELECT COUNT(*) FROM tlc_site_domains WHERE site_id = 1 AND kind = 'domain'"), 'stale operator must not add first verified primary host');
+        $this->assertSame('', (string) ($site->value("SELECT value FROM tlc_settings WHERE name = 'site_url'") ?? ''));
+
+        // With valid current_password, Owners::actionDomainAdd succeeds
+        $staleOp->post('/admin.php?module=owners&action=domain_add', [
+            '_csrf' => $opEdit->csrf(),
+            'id' => $gammaOwner,
+            'host' => 'gamma-verified.test',
+            'current_password' => $site->password,
+        ]);
+        $this->assertSame('gamma-verified.test', (string) $site->value("SELECT host FROM tlc_site_domains WHERE site_id = 1 AND is_primary = TRUE AND kind = 'domain'"));
+
+        // 2. Client site 2 (tlb2_) has an unverified primary domain (still-pending.test from previous test); clear site_url to test activation guards
+        $site->exec("UPDATE tlb2_settings SET value = '' WHERE name = 'site_url'");
+        $this->assertSame('still-pending.test', (string) $site->value("SELECT host FROM tlb_site_domains WHERE site_id = 2 AND is_primary = TRUE AND verified_at IS NULL"));
+
+        // Stale client admin cannot verify unverified primary domain via Sites::actionDomainCheck without password
+        $staleClient = $this->betaAdmin('beta-stale-check', stale: true);
+        $clientCsrf = $staleClient->get('/admin.php?module=sites&action=edit&id=' . self::$betaSite2Id, $this->onHost(self::BETA))->csrf();
+        $staleClient->post('/admin.php?module=sites&action=domain_check', [
+            '_csrf' => $clientCsrf,
+            'id' => self::$betaSite2Id,
+            'host' => 'still-pending.test',
+        ], $this->onHost(self::BETA));
+        $this->assertNull($site->value("SELECT verified_at FROM tlb_site_domains WHERE site_id = 2 AND host = 'still-pending.test'"), 'stale client session must not verify primary host');
+
+        // Stale operator cannot vouch-verify unverified primary domain via Owners::actionDomainVerify without password
+        $opBetaEdit = $staleOp->get('/admin.php?module=owners&action=edit&id=' . self::$betaOwner);
+        $staleOp->post('/admin.php?module=owners&action=domain_verify', [
+            '_csrf' => $opBetaEdit->csrf(),
+            'id' => self::$betaOwner,
+            'host' => 'still-pending.test',
+        ]);
+        $this->assertNull($site->value("SELECT verified_at FROM tlb_site_domains WHERE site_id = 2 AND host = 'still-pending.test'"), 'stale operator must not vouch-verify primary host');
+        $this->assertSame('', (string) ($site->value("SELECT value FROM tlb2_settings WHERE name = 'site_url'") ?? ''));
+
+        // With valid current_password, operator vouch-verification succeeds and derives empty site_url
+        $staleOp->post('/admin.php?module=owners&action=domain_verify', [
+            '_csrf' => $opBetaEdit->csrf(),
+            'id' => self::$betaOwner,
+            'host' => 'still-pending.test',
+            'current_password' => $site->password,
+        ]);
+        $this->assertNotNull($site->value("SELECT verified_at FROM tlb_site_domains WHERE site_id = 2 AND host = 'still-pending.test'"));
+        $this->assertSame('http://still-pending.test:' . $site->port, (string) $site->value("SELECT value FROM tlb2_settings WHERE name = 'site_url'"));
+    }
 }

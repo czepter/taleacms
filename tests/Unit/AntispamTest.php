@@ -182,7 +182,7 @@ final class AntispamTest extends TestCase
         $this->assertGreaterThanOrEqual(3600, Antispam::MAX_SECONDS - Antispam::CACHED_AT_MOST, 'the oldest copy leaves an hour or more to fill the form in');
     }
 
-    /** 10-second view-* counters expire after 120 seconds, while other counter prefixes keep their 2-hour retention. */
+    /** 10-second view-* counters expire after 120 seconds, 1-hour counters after 2 hours, and 24-hour search-term-* counters after 48 hours. */
     public function testCleanUpCountersExpiresOldViewFilesSoonerThanOtherCounters(): void
     {
         $root = TALEA_ROOT . '/storage/cache/limits';
@@ -194,10 +194,14 @@ final class AntispamTest extends TestCase
         $files = [
             'viewOld' => [$root . '/view-1-' . $tag, $now - 180],
             'viewFresh' => [$root . '/view-2-' . $tag, $now - 60],
-            'searchRecent' => [$root . '/search-term-1-' . $tag, $now - 180],
-            'searchExpired' => [$root . '/search-term-2-' . $tag, $now - 7300],
+            'hourlyRecent' => [$root . '/oauth-refresh-1-' . $tag, $now - 180],
+            'hourlyExpired' => [$root . '/oauth-refresh-2-' . $tag, $now - 7300],
+            'searchTwoHours' => [$root . '/search-term-1-' . $tag, $now - 7300],
+            'searchPrevDay' => [$root . '/search-term-2-' . $tag, $now - 90000],
+            'searchExpired' => [$root . '/search-term-3-' . $tag, $now - 172900],
             'ownerViewOld' => [$ownerDir . '/view-3-' . $tag, $now - 180],
-            'ownerSearchRecent' => [$ownerDir . '/search-term-3-' . $tag, $now - 180],
+            'ownerSearchTwoHours' => [$ownerDir . '/search-term-4-' . $tag, $now - 7300],
+            'ownerSearchExpired' => [$ownerDir . '/search-term-5-' . $tag, $now - 172900],
         ];
 
         try {
@@ -210,15 +214,46 @@ final class AntispamTest extends TestCase
 
             $this->assertFileDoesNotExist($files['viewOld'][0], '180s-old view-* file is removed');
             $this->assertFileExists($files['viewFresh'][0], '60s-old view-* file is kept');
-            $this->assertFileExists($files['searchRecent'][0], '180s-old search-term-* file is kept');
-            $this->assertFileDoesNotExist($files['searchExpired'][0], '2h+-old search-term-* file is removed');
+            $this->assertFileExists($files['hourlyRecent'][0], '180s-old 1h counter file is kept');
+            $this->assertFileDoesNotExist($files['hourlyExpired'][0], '2h+-old 1h counter file is removed');
+            $this->assertFileExists($files['searchTwoHours'][0], '2h+-old search-term-* file must NOT be removed');
+            $this->assertFileExists($files['searchPrevDay'][0], '25h-old search-term-* sliding-window bucket must be kept');
+            $this->assertFileDoesNotExist($files['searchExpired'][0], '48h+-old search-term-* file is removed');
             $this->assertFileDoesNotExist($files['ownerViewOld'][0], '180s-old owner view-* file is removed');
-            $this->assertFileExists($files['ownerSearchRecent'][0], '180s-old owner search-term-* file is kept');
+            $this->assertFileExists($files['ownerSearchTwoHours'][0], '2h+-old owner search-term-* file must NOT be removed');
+            $this->assertFileDoesNotExist($files['ownerSearchExpired'][0], '48h+-old owner search-term-* file is removed');
         } finally {
             foreach ($files as [$path]) {
                 @unlink($path);
             }
             @rmdir($ownerDir);
+        }
+    }
+
+    /** Daily search-term cap (86400s sliding window) survives cleanUpCounters() after more than two hours of inactivity. */
+    public function testCleanUpCountersPreserves24HourSearchTermWindowBeyondTwoHours(): void
+    {
+        $key = 'search|tl_|198.51.100.' . random_int(1, 250) . '-' . bin2hex(random_bytes(4));
+        $hash = substr(hash('sha256', $key), 0, 24);
+        $folder = Antispam::limitsFolder();
+        $now = (float) time();
+        $bucket = intdiv((int) floor($now), 86400);
+        $file = $folder . '/search-term-' . $bucket . '-' . $hash;
+
+        try {
+            for ($i = 0; $i < \Talea\Core\SearchStats::DAILY_CAP; $i++) {
+                Antispam::tally($key, 'search-term', 86400, true, $now);
+            }
+            $this->assertFileExists($file);
+            // Simulate 3 hours passing without new searches, followed by the hourly cleanUpCounters() job
+            touch($file, (int) $now - 10800);
+            Antispam::cleanUpCounters();
+
+            $this->assertGreaterThan(\Talea\Core\SearchStats::DAILY_CAP, Antispam::tally($key, 'search-term', 86400, true, $now), 'daily search-term cap must not reset after 2h counter cleanup');
+        } finally {
+            foreach (glob($folder . '/search-term-*-' . $hash) ?: [] as $f) {
+                @unlink($f);
+            }
         }
     }
 

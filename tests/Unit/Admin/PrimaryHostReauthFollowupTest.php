@@ -187,4 +187,76 @@ final class PrimaryHostReauthFollowupTest extends TestCase
             $de['The primary host name was not changed: %s'] ?? null,
         );
     }
+
+    /**
+     * Multisite Address and visibility renders reauth dialogs when adding the first immediately verified primary host
+     * (including when only a preview subdomain exists), retains a refused host input, omits the dialog once a domain
+     * host exists, and renders a reauth dialog on Check now when verifying an unverified primary host.
+     */
+    public function testMultisiteFirstDomainAddAndUnverifiedPrimaryCheckRenderReauthDialog(): void
+    {
+        // 1. Site has only a preview row (0 kind=domain rows): domain_add renders add-primary-host-dialog and retains refused host
+        $previewOnlySite = [
+            'site_id' => 2,
+            'public_id' => '22222222-2222-4222-8222-222222222222',
+            'domains' => [
+                ['domain_id' => 10, 'host' => 'shop.preview.test', 'is_primary' => false, 'redirect_to_primary' => false, 'kind' => 'preview', 'verified_at' => '2026-12-30 00:00:00', 'token' => null],
+            ],
+        ];
+        $htmlFirst = $this->renderSingleSiteAddressHosts(
+            addressOverrides: [
+                'multisite' => true,
+                'site' => $previewOnlySite,
+                'siteUrl' => '',
+                'primaryDomainHost' => null,
+                'passkeyCount' => 0,
+            ],
+            values: ['host' => 'www.shop.test'],
+            invalidFields: ['host'],
+            proofFields: ['host'],
+        );
+
+        $this->assertStringContainsString('id="add-primary-host-dialog"', $htmlFirst, 'first verified domain add must render reauth dialog');
+        $this->assertStringContainsString('data-reauth="host"', $htmlFirst);
+        $this->assertStringContainsString('data-reauth-unsaved="host"', $htmlFirst, 'refused host input must stay marked unsaved for reauth');
+        $this->assertStringContainsString('name="host" value="www.shop.test"', $htmlFirst, 'typed host value must be retained on refusal');
+
+        // 2. Site already has a verified primary domain: adding a secondary alias does not render add-primary-host-dialog
+        $hasPrimarySite = [
+            'site_id' => 2,
+            'public_id' => '22222222-2222-4222-8222-222222222222',
+            'domains' => [
+                ['domain_id' => 11, 'host' => 'www.shop.test', 'is_primary' => true, 'redirect_to_primary' => false, 'kind' => 'domain', 'verified_at' => '2026-12-30 00:00:00', 'token' => null],
+            ],
+        ];
+        $htmlAlias = $this->renderSingleSiteAddressHosts(
+            addressOverrides: [
+                'multisite' => true,
+                'site' => $hasPrimarySite,
+                'siteUrl' => 'https://www.shop.test',
+                'primaryDomainHost' => 'www.shop.test',
+                'passkeyCount' => 0,
+            ],
+        );
+        $this->assertStringNotContainsString('id="add-primary-host-dialog"', $htmlAlias, 'adding a secondary alias must not ask for fresh proof');
+
+        // 3. Site has an unverified primary domain: Check now renders check-primary reauth dialog
+        $unverifiedPrimarySite = [
+            'site_id' => 2,
+            'public_id' => '22222222-2222-4222-8222-222222222222',
+            'domains' => [
+                ['domain_id' => 12, 'host' => 'pending-shop.test', 'is_primary' => true, 'redirect_to_primary' => false, 'kind' => 'domain', 'verified_at' => null, 'token' => str_repeat('a', 32)],
+            ],
+        ];
+        $htmlUnv = $this->renderSingleSiteAddressHosts(
+            addressOverrides: [
+                'multisite' => true,
+                'site' => $unverifiedPrimarySite,
+                'siteUrl' => '',
+                'primaryDomainHost' => 'pending-shop.test',
+                'passkeyCount' => 0,
+            ],
+        );
+        $this->assertStringContainsString('id="check-primary-12-dialog"', $htmlUnv, 'verifying an unverified primary domain must render reauth dialog');
+    }
 }

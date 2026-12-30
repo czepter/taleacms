@@ -51,6 +51,11 @@ $alignConfirm = $alignFallbacks > 0
     $currentPrimary = $isSiteOne ? Talea\Core\Sites::primaryLoginHost($app->db()) : $primaryDomainHost;
     $hidden = '<input type="hidden" name="id" value="' . e((string) $site['public_id']) . '"><input type="hidden" name="return" value="address">';
     $action = fn (string $name): string => e($app->url('admin.php?module=sites&action=' . $name));
+    $domainRows = array_values(array_filter($site['domains'], static fn (array $row): bool => $row['kind'] === 'domain'));
+    $needsVerification = Talea\Core\Domains::needsVerification($app->db(), $app->auth()->user());
+    $addHostInput = $values['host'] ?? '';
+    $addHostInvalid = in_array('host', $invalidFields ?? [], true);
+    $addHostUnsaved = in_array('host', $proofFields ?? [], true);
 ?>
 <p class="small-text"><?= e(t('The site answers to these host names. Point each one to this installation in the DNS. The primary one determines the site address and is where people are sent when they open the site from here.')) ?></p>
 <?php if (!$locked && $isSiteOne): ?>
@@ -65,7 +70,6 @@ $alignConfirm = $alignFallbacks > 0
 <thead><tr><th scope="col"><?= e(t('Host name')) ?></th><th scope="col"><?= e(t('Role')) ?></th><th scope="col"><?= e(t('Status')) ?></th><th scope="col"><span class="visually-hidden"><?= e(t('Actions')) ?></span></th></tr></thead>
 <tbody>
 <?php
-    $domainRows = array_values(array_filter($site['domains'], static fn (array $row): bool => $row['kind'] === 'domain'));
     foreach ($site['domains'] as $d):
         $field = '<input type="hidden" name="host" value="' . e($d['host']) . '">';
         $oldHosts = array_values(array_filter([$currentPrimary ?? '', $storedUrlHost]));
@@ -109,7 +113,7 @@ $alignConfirm = $alignFallbacks > 0
 		<span class="small-text"><?= e(t('Never indexed by search engines')) ?></span>
 <?php else: ?>
 <?php if ($d['verified_at'] === null): ?>
-		<form class="inline" method="post" action="<?= $action('domain_check') ?>"><?= $csrf . $hidden . $field ?><button class="navigation" type="submit"><?= e(t('Check now')) ?></button></form>
+		<form class="inline" method="post" action="<?= $action('domain_check') ?>"><?= $csrf . $hidden . $field ?><button class="navigation" type="submit"><?= e(t('Check now')) ?></button><?php if (!$locked && !empty($d['is_primary'])): ?><?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'check-primary-' . (int) $d['domain_id'], 'action' => 'domain_check', 'watch' => [], 'title' => $isSiteOne ? t('Change the primary sign-in website') : t('Verify the primary host name'), 'text' => t('Verifying the primary host name activates it and sets the site address.'), 'button' => t('Check now')]) ?><?php endif ?></form>
 <?php endif ?>
 <?php if (!$d['is_primary']): ?>
 <?php if (!$locked && $isVerified): ?>
@@ -149,8 +153,11 @@ $alignConfirm = $alignFallbacks > 0
 <?= $csrf . $hidden ?>
 <div class="row">
 	<label for="host"><?= e(t('Add a host name')) ?></label>
-	<div><input class="textfield" type="text" id="host" name="host" maxlength="253" placeholder="www.example.com" required autocapitalize="none" spellcheck="false"><span class="help"><?= e(t('Only the name: no http://, no port, no path.')) ?></span></div>
+	<div><input class="textfield" type="text" id="host" name="host" value="<?= e($addHostInput) ?>" maxlength="253" placeholder="www.example.com" required autocapitalize="none" spellcheck="false"<?= $addHostInvalid ? ' aria-invalid="true"' : '' ?>><span class="help"><?= e(t('Only the name: no http://, no port, no path.')) ?></span></div>
 </div>
+<?php if (!$locked && $domainRows === [] && !$needsVerification): ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'add-primary-host', 'action' => 'domain_add', 'watch' => ['host'], 'unsaved' => $addHostUnsaved ? ['host'] : [], 'title' => $isSiteOne ? t('Change the primary sign-in website') : t('Set the primary host name'), 'text' => $isSiteOne ? t('The first host name becomes the primary sign-in address for all websites and sets the site address.') : t('The first host name becomes the primary host name and sets the site address.'), 'button' => t('Add')]) ?>
+<?php endif ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Add')) ?>"></p>
 </form>
 

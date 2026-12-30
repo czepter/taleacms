@@ -323,4 +323,37 @@ final class SecurityReleaseTest extends TestCase
             str_contains($seo, "getenv('TALEA_CAPTCHA_SCRIPT')"),
         ], 'captcha.js knows the scripts of Turnstile and hCaptcha; a test stand-in comes only from its own <script> tag (Front\Seo, TALEA_CAPTCHA_SCRIPT), the widget names none');
     }
+
+    /** Production Composer lockfile resolves non-vulnerable transitive packages without adding dependencies, and CI runs composer audit --no-dev. */
+    public function testProductionComposerPackagesAreAuditedInCiAndResolvedPastAdvisories(): void
+    {
+        $composerJson = json_decode((string) file_get_contents(TALEA_ROOT . '/composer.json'), true);
+        $this->assertIsArray($composerJson);
+        $required = array_keys((array) ($composerJson['require'] ?? []));
+        sort($required);
+        $this->assertSame(['ext-pdo', 'php', 'robmorgan/phinx'], $required, 'no new production dependencies');
+
+        $ciYaml = (string) file_get_contents(TALEA_ROOT . '/.github/workflows/ci.yml');
+        $this->assertMatchesRegularExpression('/composer\s+audit\s+--no-dev\b/', $ciYaml, 'ci.yml must audit production Composer dependencies');
+
+        $lock = json_decode((string) file_get_contents(TALEA_ROOT . '/composer.lock'), true);
+        $this->assertIsArray($lock);
+        $versions = [];
+        foreach ((array) ($lock['packages'] ?? []) as $pkg) {
+            if (is_array($pkg) && isset($pkg['name'], $pkg['version'])) {
+                $versions[(string) $pkg['name']] = ltrim((string) $pkg['version'], 'v');
+            }
+        }
+        $this->assertTrue(version_compare($versions['cakephp/database'] ?? '0.0.0', '5.4.5', '>='), 'cakephp/database must be >= 5.4.5');
+        $this->assertTrue(
+            (version_compare($versions['symfony/filesystem'] ?? '0.0.0', '8.0.16', '>=') && version_compare($versions['symfony/filesystem'] ?? '0.0.0', '8.1.0', '<'))
+            || version_compare($versions['symfony/filesystem'] ?? '0.0.0', '8.1.11', '>='),
+            'symfony/filesystem must be patched past CVE-2026-135803 (got ' . ($versions['symfony/filesystem'] ?? 'missing') . ')',
+        );
+        $this->assertTrue(
+            (version_compare($versions['symfony/config'] ?? '0.0.0', '8.0.16', '>=') && version_compare($versions['symfony/config'] ?? '0.0.0', '8.1.0', '<'))
+            || version_compare($versions['symfony/config'] ?? '0.0.0', '8.1.11', '>='),
+            'symfony/config must be patched past CVE-2026-123824 (got ' . ($versions['symfony/config'] ?? 'missing') . ')',
+        );
+    }
 }

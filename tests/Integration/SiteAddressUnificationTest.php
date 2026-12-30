@@ -312,4 +312,84 @@ final class SiteAddressUnificationTest extends DatabaseTestCase
         // Aligning site_url to domain-primary.example affects u2 and u3 (both only on stored-url.example, not on domain-primary.example)
         $this->assertSame(2, SiteUrl::passkeyFallbacksForHosts($db, ['domain-primary.example', 'stored-url.example'], 'domain-primary.example'));
     }
+
+    public function testSetSinglePrimaryHostNeverVerifiesHostHeldVerifiedByAnotherOwnerOrSite(): void
+    {
+        $db = $this->db();
+        $inTx = $db->pdo()->inTransaction();
+        if ($inTx) {
+            $db->pdo()->rollBack();
+        }
+        $owner2Prefix = '';
+        $site2Prefix = '';
+        try {
+            $direct = \Talea\Core\Db::fromConfig($this->dbConfig());
+            $direct->delete('site_domains', ['site_id' => 1]);
+            $direct->upsert('settings', ['name' => 'site_url', 'value' => 'https://owner1-initial.example'], ['name']);
+            $this->assertNull(Sites::setSinglePrimaryHost($direct, 'owner1-initial.example'));
+
+            // Provision a second owner (`tlb_`) holding `claimed-by-owner2.example` verified and `unproven-by-owner2.example` unverified
+            putenv('TALEA_MULTISITE=1');
+            putenv('TALEA_OWNERS=1');
+            $owner2Prefix = \Talea\Core\Owners::add($direct, 'Second Owner', 'organisation', 'o2@example.test');
+            \Talea\Core\Owners::provisionPending($direct, $this->dbConfig());
+            $owner2Db = $direct->forOwner($owner2Prefix);
+            $owner2Db->insert('site_domains', ['site_id' => 1, 'host' => 'claimed-by-owner2.example', 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null]);
+            $owner2Db->insert('site_domains', ['site_id' => 1, 'host' => 'unproven-by-owner2.example', 'is_primary' => false, 'redirect_to_primary' => false, 'verified_at' => null, 'token' => Domains::newToken()]);
+
+            // Also add an UNVERIFIED row for `claimed-by-owner2.example` and `unproven-by-owner2.example` on Owner 1's site 1
+            $direct->insert('site_domains', ['site_id' => 1, 'host' => 'claimed-by-owner2.example', 'is_primary' => false, 'redirect_to_primary' => false, 'verified_at' => null, 'token' => Domains::newToken()]);
+            $direct->insert('site_domains', ['site_id' => 1, 'host' => 'unproven-by-owner2.example', 'is_primary' => false, 'redirect_to_primary' => false, 'verified_at' => null, 'token' => Domains::newToken()]);
+
+            // Also create a second site on Owner 1 holding `claimed-by-site2.example` verified
+            $site2Prefix = Sites::add($direct, 'Owner1 Site2', 'o1-s2');
+            $site2Id = (int) $direct->value('SELECT site_id FROM {sites} WHERE prefix = ?', [$site2Prefix]);
+            $direct->insert('site_domains', ['site_id' => $site2Id, 'host' => 'claimed-by-site2.example', 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null]);
+
+            // 1. With TALEA_MULTISITE=1 & TALEA_OWNERS=1: setSinglePrimaryHost must refuse verifying `claimed-by-owner2.example`
+            $this->assertSame('This host name is already used by a site.', Sites::setSinglePrimaryHost($direct, 'claimed-by-owner2.example'));
+            $this->assertNull($direct->value('SELECT verified_at FROM {site_domains} WHERE site_id = 1 AND host = ?', ['claimed-by-owner2.example']), 'existing unverified row must stay unverified');
+            $this->assertSame('owner1-initial.example', Sites::primaryDomainHost($direct, 1));
+            $this->assertSame('https://owner1-initial.example', (string) $direct->value("SELECT value FROM {settings} WHERE name = 'site_url'"));
+
+            // 2. With TALEA_MULTISITE off (single-site mode, as Settings::actionPrimaryHost runs): must STILL refuse `claimed-by-owner2.example` and `claimed-by-site2.example`
+            putenv('TALEA_OWNERS');
+            putenv('TALEA_MULTISITE');
+            $this->assertSame('This host name is already used by a site.', Sites::setSinglePrimaryHost($direct, 'claimed-by-owner2.example'));
+            $this->assertNull($direct->value('SELECT verified_at FROM {site_domains} WHERE site_id = 1 AND host = ?', ['claimed-by-owner2.example']));
+            $this->assertSame('This host name is already used by a site.', Sites::setSinglePrimaryHost($direct, 'claimed-by-site2.example'));
+            $this->assertSame('owner1-initial.example', Sites::primaryDomainHost($direct, 1));
+
+            // 3. Verifying `unproven-by-owner2.example` (which Owner 2 only holds UNVERIFIED) succeeds and drops Owner 2's unverified claim
+            $this->assertNull(Sites::setSinglePrimaryHost($direct, 'unproven-by-owner2.example'));
+            $this->assertNotNull($direct->value('SELECT verified_at FROM {site_domains} WHERE site_id = 1 AND host = ?', ['unproven-by-owner2.example']));
+            $this->assertSame('unproven-by-owner2.example', Sites::primaryDomainHost($direct, 1));
+            $this->assertNull($owner2Db->value('SELECT 1 FROM {site_domains} WHERE host = ?', ['unproven-by-owner2.example']), 'competing unverified claim in other owner is dropped');
+        } finally {
+            putenv('TALEA_OWNERS');
+            putenv('TALEA_MULTISITE');
+            try {
+                $cleanup = \Talea\Core\Db::fromConfig($this->dbConfig());
+                if ($owner2Prefix !== '') {
+                    $tables = array_values(array_filter($cleanup->dialect()->dumpTables($cleanup->pdo(), $owner2Prefix), static fn (string $t): bool => str_starts_with($t, $owner2Prefix)));
+                    foreach ($cleanup->dialect()->dropTablesSql($tables) as $sql) {
+                        $cleanup->run($sql);
+                    }
+                    if ($cleanup->tableExists('owners')) {
+                        $cleanup->delete('owners', ['prefix' => $owner2Prefix]);
+                    }
+                }
+                if ($site2Prefix !== '') {
+                    $cleanup->delete('site_domains', ['host' => 'claimed-by-site2.example']);
+                    $cleanup->delete('sites', ['prefix' => $site2Prefix]);
+                }
+                $cleanup->delete('site_domains', ['site_id' => 1]);
+                $cleanup->delete('settings', ['name' => 'site_url']);
+            } catch (\Throwable) {
+            }
+            if ($inTx) {
+                $db->pdo()->beginTransaction();
+            }
+        }
+    }
 }
