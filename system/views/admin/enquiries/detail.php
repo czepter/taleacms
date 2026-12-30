@@ -99,7 +99,7 @@ $pageLink = $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank"
 </div>
 <?php if ($p['category'] === 'spam' && in_array($p['triaged_by'], ['claude', 'assistant', 'rule'], true)): ?>
 <div class="notice notice-warning notice-actions enquiry-spam" role="status">
-	<p><?= e(t('%s sorted this enquiry as spam.', match ($p['triaged_by']) { 'claude' => t('AI'), 'assistant' => t('The writing assistant'), default => t('A rule') })) ?></p>
+	<p><?= e($p['triaged_by'] === 'claude' ? t('The AI sorted this enquiry as spam.') : t('%s sorted this enquiry as spam.', $p['triaged_by'] === 'assistant' ? t('The writing assistant') : t('A rule'))) ?></p>
 	<form class="navigation-row" method="post" action="<?= e($module->url('triage')) ?>"><?= $csrf ?><input type="hidden" name="id" value="<?= e($p['public_id']) ?>"><button class="navigation" type="submit" name="category" value=""><?= e(t('Not spam')) ?></button></form>
 </div>
 <?php endif ?>
@@ -198,7 +198,7 @@ $pageLink = $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank"
 		<option value="<?= e($p['category']) ?>" selected><?= e($p['category']) ?></option>
 <?php endif ?>
 	</select>
-	<?php if ($p['triaged_by'] !== ''): ?><span class="help"><?= e(t('Sorted by %s', match ($p['triaged_by']) { 'claude' => t('AI'), 'assistant' => t('the writing assistant'), 'rule' => t('a rule'), default => $p['triaged_by'] })) ?></span><?php endif ?></div>
+	<?php if ($p['triaged_by'] !== ''): ?><span class="help"><?= e($p['triaged_by'] === 'claude' ? t('Sorted by the AI') : t('Sorted by %s', match ($p['triaged_by']) { 'assistant' => t('the writing assistant'), 'rule' => t('a rule'), default => $p['triaged_by'] })) ?></span><?php endif ?></div>
 	<fieldset class="enquiry-field"><legend><?= e(t('Priority')) ?></legend><div class="segmented">
 <?php foreach (Talea\Core\Triage::PRIORITIES as $value => $name): ?>
 		<label><input type="radio" name="priority" value="<?= $value ?>"<?= (int) $p['priority'] === $value ? ' checked' : '' ?>><span><?= e(t($name)) ?></span></label>
