@@ -48,23 +48,55 @@ final class Onboarding
     }
 
     /**
-     * Uses a look: the extensions of the features are switched on, the look (with the palette and font pair) goes to the draft look
-     * and the starter pages the site does not have yet are added as hidden drafts. Null for an unknown look or variant.
+     * Uses a look: saves the site name and optional uploaded logo, switches on the chosen extensions, puts the look (with its
+     * palette, font pair and optional design overrides) into the draft look (skipped for a look family's child) and adds the
+     * starter pages the site does not have yet as hidden drafts. Nothing is published. Null for an unknown look or variant.
      *
      * @param list<string> $features
+     * @param array<string, mixed> $designOverrides optional overrides (button_radius, button_style, font_heading, font_body)
+     * @param array<string, mixed>|null $previewState unsaved onboarding state (for committing a temporary logo)
      * @return array{look: string, extensions: list<string>, pages: list<array{title: string, url: string}>}|null
      */
-    public static function apply(App $app, string $look, int $palette, int $fonts, array $features): ?array
-    {
-        if (Looks::variant($look, $palette, $fonts) === null) {
+    public static function apply(
+        App $app,
+        string $look,
+        int $palette,
+        int $fonts,
+        array $features,
+        array $designOverrides = [],
+        ?string $siteName = null,
+        ?array $previewState = null,
+    ): ?array {
+        $isFamilyChild = LookFamily::parent($app->db()) !== null;
+        if (!$isFamilyChild && Looks::variant($look, $palette, $fonts) === null) {
             return null;
         }
         $s = $app->settings();
+        if ($siteName !== null && trim($siteName) !== '') {
+            $cleanName = mb_substr(trim((string) preg_replace('/\s+/u', ' ', strip_tags($siteName))), 0, 100);
+            if ($cleanName !== '') {
+                $s->set('site_name', $cleanName);
+                if ($s->get('company_name') === '') {
+                    $s->set('company_name', $cleanName);
+                }
+            }
+        }
+        if ($previewState !== null) {
+            OnboardingPreview::commitLogo($app, $previewState);
+        }
         $before = Extensions::enabled($s);
         Extensions::save($s, array_values(array_unique([...$before, ...array_filter(array_map(fn (string $f): string => self::FEATURES[$f][1], $features))])));
         // after the extensions: the footer templates offer the newsletter sign-up only while it is on
-        if (LookFamily::parent($app->db()) === null) { // a look family's child already has its parent's look
+        $lookName = '';
+        if (!$isFamilyChild) { // a look family's child already has its parent's look
             Looks::apply($app, $look, $palette, $fonts);
+            if ($designOverrides !== []) {
+                $variant = Looks::variant($look, $palette, $fonts);
+                if ($variant !== null) {
+                    Look::setDesignSystem($s, $designOverrides + $variant);
+                }
+            }
+            $lookName = (string) Looks::get($look)['name'];
         }
         $s->set('appearance_saved', '1');
         $pages = [];
@@ -74,9 +106,9 @@ final class Onboarding
             }
         }
         \Talea\Front\Cache::clear();
-        ChangeLog::write($app, 'wizard', 'onboarding', mb_substr($look . ' ' . $palette . '/' . $fonts . ($features !== [] ? ', ' . implode(', ', $features) : ''), 0, 250));
+        ChangeLog::write($app, 'wizard', 'onboarding', mb_substr(($isFamilyChild ? 'family-child' : $look . ' ' . $palette . '/' . $fonts) . ($features !== [] ? ', ' . implode(', ', $features) : ''), 0, 250));
 
-        return ['look' => (string) Looks::get($look)['name'], 'extensions' => array_values(array_diff(Extensions::enabled($s), $before)), 'pages' => $pages];
+        return ['look' => $lookName, 'extensions' => array_values(array_diff(Extensions::enabled($s), $before)), 'pages' => $pages];
     }
 
     /**

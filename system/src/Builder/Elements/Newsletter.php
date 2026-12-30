@@ -38,7 +38,8 @@ final class Newsletter extends Element
 .tl-newsletter ::placeholder { color: var(--tl-color-muted); opacity: 1; }
 .tl-newsletter :autofill { --tl-autofill: inset 0 0 0 100vmax light-dark(#e8f0fe, color-mix(in srgb, rgb(70 90 126) 40%, var(--tl-color-background))); box-shadow: var(--tl-autofill); }
 .tl-newsletter input[type="email"]:user-invalid { border-color: color-mix(in oklch, #c4281c 80%, var(--tl-color-text)); box-shadow: 0 0 0 1px color-mix(in oklch, #c4281c 80%, var(--tl-color-text)), var(--tl-error-halo, 0 0 #0000), var(--tl-autofill, 0 0 #0000); }
-.tl-newsletter button { padding: 0.65em 1.2em; border: 0; border-radius: var(--tl-radius); background: var(--tl-color-primary); color: var(--tl-color-on-primary); font: inherit; font-weight: 600; cursor: pointer; box-shadow: var(--tl-button-ring, none); }
+.tl-newsletter button { padding: 0.65em 1.2em; border: 2px solid var(--tl-button-border, transparent); border-radius: var(--tl-button-radius, var(--tl-radius)); background: var(--tl-button-background, var(--tl-color-primary)); color: var(--tl-button-color, var(--tl-color-on-primary)); font: inherit; font-weight: 600; cursor: pointer; box-shadow: var(--tl-button-ring, none); }
+.tl-newsletter button:hover { background: var(--tl-button-hover-background, color-mix(in oklch, var(--tl-color-primary) 85%, black)); color: var(--tl-button-hover-color, var(--tl-color-on-primary)); }
 :where(.tl-newsletter) :focus-visible { outline-color: var(--tl-on, var(--tl-accent, #1f4fe0)); outline-offset: var(--tl-focus-offset, 2px); }
 .tl-newsletter small { color: var(--tl-on, var(--tl-color-muted)); }
 .tl-newsletter-notice { margin: 0; padding: 0.3em 0.5em; border-radius: var(--tl-radius); background: var(--tl-color-background); color: var(--tl-color-text); font-weight: 600; }';

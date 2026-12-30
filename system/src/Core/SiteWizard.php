@@ -107,14 +107,15 @@ final class SiteWizard
     }
 
     /**
-     * Applies the reviewed plan as drafts, in one journal session. Returns what was made and what the owner still has to confirm.
+     * Applies the reviewed plan as drafts, in one journal session. Returns what was made, any pages that failed (so only
+     * missing pages can be retried while already created pages stay) and what the owner still has to confirm. Never publishes.
      *
      * @param array<string, string> $answers
      * @param array{blueprint: string, look: string, pages: list<array{title: string, brief: string}>} $plan
-     * @return array{session: int, blueprint: string, look: string, pages: list<array{id: string, title: string, url: string, placeholders: int, unknown_facts: list<string>}>, text: bool, saved: list<string>}
-     * @throws \RuntimeException with a message for the user (the pages made until then stay, and the session can be undone)
+     * @param array<string, mixed>|null $previewState optional unsaved onboarding state (for committing an uploaded logo)
+     * @return array{session: int, blueprint: string, look: string, pages: list<array{id: string, title: string, url: string, placeholders: int, unknown_facts: list<string>}>, failed_pages: list<array{title: string, brief: string, error: string}>, text: bool, saved: list<string>}
      */
-    public static function apply(App $app, array $answers, array $plan): array
+    public static function apply(App $app, array $answers, array $plan, ?array $previewState = null): array
     {
         $db = $app->db();
         $settings = $app->settings();
@@ -124,7 +125,7 @@ final class SiteWizard
         $look = Looks::get($plan['look']);
         $user = $app->auth()->user();
         $db->journal = AgentJournal::start($db, mb_substr('Assistant: ' . ((string) ($user['name'] ?? '') ?: (string) ($user['username'] ?? '')) . ' – setup wizard', 0, 100), 'wizard', true, (int) $app->auth()->id());
-        $result = ['session' => (int) ($db->journal?->session ?? 0), 'blueprint' => '', 'look' => '', 'pages' => [], 'text' => $text, 'saved' => []];
+        $result = ['session' => (int) ($db->journal?->session ?? 0), 'blueprint' => '', 'look' => '', 'pages' => [], 'failed_pages' => [], 'text' => $text, 'saved' => []];
         try {
             // what the owner typed is theirs: it fills the company details (and so the facts), empty answers change nothing
             foreach (self::COMPANY_FIELDS as $key) {
@@ -137,19 +138,30 @@ final class SiteWizard
                 $settings->set('company_name', $answers['name']);
                 $result['saved'][] = 'company_name';
             }
+            if ($answers['name'] !== '' && $settings->get('site_name') === Settings::DEFAULTS['site_name']) {
+                $settings->set('site_name', $answers['name']);
+                $result['saved'][] = 'site_name';
+            }
+            if ($previewState !== null && OnboardingPreview::commitLogo($app, $previewState) !== null) {
+                $result['saved'][] = 'logo';
+            }
             if ($manifest !== null) {
                 Blueprint::apply($app, $manifest);
                 $result['blueprint'] = Blueprint::text($manifest['name']);
             }
-            if ($look !== null) {
-                LookFamily::parent($app->db()) === null && Looks::apply($app, $look['key']); // a look family's child keeps its parent's look
+            if ($look !== null && LookFamily::parent($app->db()) === null) { // a look family's child keeps its parent's look
+                Looks::apply($app, $look['key']);
                 $settings->set('appearance_saved', '1');
                 $result['look'] = $look['name'];
             }
             if ($text) {
                 $known = array_keys(array_filter(Facts::all($app, $answers['language'] === Language::defaults($settings) ? '' : $answers['language']), fn (array $f): bool => $f['value'] !== ''));
                 foreach ($plan['pages'] as $page) {
-                    $result['pages'][] = self::page($app, $assistant, $answers, $page, $known);
+                    try {
+                        $result['pages'][] = self::page($app, $assistant, $answers, $page, $known);
+                    } catch (\RuntimeException $e) {
+                        $result['failed_pages'][] = ['title' => $page['title'], 'brief' => $page['brief'], 'error' => t($e->getMessage())];
+                    }
                 }
             }
         } finally {
@@ -157,6 +169,44 @@ final class SiteWizard
         }
         ChangeLog::write($app, 'assistant', 'wizard', mb_substr($answers['name'] . ' – ' . $result['blueprint'] . ($result['look'] !== '' ? ', ' . $result['look'] : '') . ', ' . count($result['pages']) . ' draft pages', 0, 250),
             mb_substr($answers['type'] . ': ' . $answers['services'], 0, 255));
+
+        return $result;
+    }
+
+    /**
+     * Retries only missing/failed pages from a partial AI wizard run: already created pages stay untouched, blueprint and look
+     * are not re-applied, and nothing is published.
+     *
+     * @param array<string, string> $answers
+     * @param list<array{title: string, brief: string}> $pages
+     * @return array{session: int, pages: list<array{id: string, title: string, url: string, placeholders: int, unknown_facts: list<string>}>, failed_pages: list<array{title: string, brief: string, error: string}>}
+     */
+    public static function applyPages(App $app, array $answers, array $pages): array
+    {
+        $db = $app->db();
+        $settings = $app->settings();
+        $assistant = new Assistant($settings);
+        $user = $app->auth()->user();
+        $journal = AgentJournal::start($db, mb_substr('Assistant: ' . ((string) ($user['name'] ?? '') ?: (string) ($user['username'] ?? '')) . ' – setup wizard retry', 0, 100), 'wizard', true, (int) $app->auth()->id());
+        $db->journal = $journal;
+        $result = ['session' => $journal->session, 'pages' => [], 'failed_pages' => []];
+        try {
+            if ($assistant->isReady() && $pages !== []) {
+                $known = array_keys(array_filter(Facts::all($app, $answers['language'] === Language::defaults($settings) ? '' : $answers['language']), fn (array $f): bool => $f['value'] !== ''));
+                foreach ($pages as $page) {
+                    try {
+                        $result['pages'][] = self::page($app, $assistant, $answers, $page, $known);
+                    } catch (\RuntimeException $e) {
+                        $result['failed_pages'][] = ['title' => $page['title'], 'brief' => $page['brief'], 'error' => t($e->getMessage())];
+                    }
+                }
+            }
+        } finally {
+            $db->journal = null;
+        }
+        if ($result['pages'] !== []) {
+            ChangeLog::write($app, 'assistant', 'wizard', mb_substr($answers['name'] . ' – ' . count($result['pages']) . ' draft pages (retry)', 0, 250), '');
+        }
 
         return $result;
     }

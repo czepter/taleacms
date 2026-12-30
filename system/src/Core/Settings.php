@@ -253,6 +253,9 @@ final class Settings
     /** @var array<string, string>|null */
     private ?array $values = null;
 
+    /** @var array<string, string> in-memory overrides for this request only (never written to the database) */
+    private array $overrides = [];
+
     public function __construct(private readonly Db $db)
     {
     }
@@ -268,6 +271,9 @@ final class Settings
 
     public function get(string $key): string
     {
+        if (array_key_exists($key, $this->overrides)) {
+            return $this->overrides[$key];
+        }
         $this->values ??= $this->db->pairs('SELECT name, value FROM {settings}');
         // a language version (/en/, /de/…) may have its own site name and description; empty = as in the default language
         if (in_array($key, self::PER_LANGUAGE, true) && ($language = Language::siteColumn()) !== '' && ($this->values[$key . '_' . $language] ?? '') !== '') {
@@ -313,6 +319,18 @@ final class Settings
     public function reload(): void
     {
         $this->values = null;
+    }
+
+    /** Sets an in-memory value for this request only (e.g. admin onboarding preview). Never persisted. */
+    public function override(string $key, string $value): void
+    {
+        $this->overrides[$key] = $value;
+    }
+
+    /** Drops all in-memory request overrides. */
+    public function clearOverrides(): void
+    {
+        $this->overrides = [];
     }
 
     public function set(string $key, string $value): void

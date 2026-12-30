@@ -28,7 +28,8 @@ final class Search extends Element
     {
         return '.tl-search { display: flex; gap: var(--tl-space-xs); max-width: 32rem; }
 .tl-search input { flex: 1; min-width: 0; padding: 0.6em 0.9em; border: 1px solid var(--tl-color-line); border-radius: var(--tl-radius); background: var(--tl-color-background); color: inherit; font: inherit; }
-.tl-search button { padding: 0.6em 1.1em; border: 0; border-radius: var(--tl-radius); background: var(--tl-color-primary); color: var(--tl-color-on-primary); font: inherit; font-weight: 600; cursor: pointer; }';
+.tl-search button { padding: 0.6em 1.1em; border: 2px solid var(--tl-button-border, transparent); border-radius: var(--tl-button-radius, var(--tl-radius)); background: var(--tl-button-background, var(--tl-color-primary)); color: var(--tl-button-color, var(--tl-color-on-primary)); font: inherit; font-weight: 600; cursor: pointer; }
+.tl-search button:hover { background: var(--tl-button-hover-background, color-mix(in oklch, var(--tl-color-primary) 85%, black)); color: var(--tl-button-hover-color, var(--tl-color-on-primary)); }';
     }
 
     public static function render(array $p, string $a, string $children, Context $k): string

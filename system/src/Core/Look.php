@@ -22,6 +22,7 @@ final class Look
     /** Design system settings in words for the summary (colours come from DesignSystem::COLORS). */
     private const array DS_LABELS = ['font_heading' => 'Heading font', 'font_body' => 'Text font', 'base_min' => 'Base font size', 'base_max' => 'Base font size',
         'ratio_min' => 'Type scale', 'ratio_max' => 'Type scale', 'width' => 'Content width', 'text_width' => 'Text width', 'radius' => 'Corner radius',
+        'button_radius' => 'Button corners', 'button_style' => 'Button style',
         'custom_fonts' => 'Custom fonts', 'typography' => 'Typography styles'];
 
     /** The draft look applies to this request (a preview or the builder of an administrator). */
