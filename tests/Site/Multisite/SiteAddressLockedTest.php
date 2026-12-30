@@ -78,6 +78,26 @@ final class SiteAddressLockedTest extends SiteTestCase
         $this->assertTrue(($mcpRemove['result']['isError'] ?? false) === true);
         $this->assertStringContainsString('TALEA_SITE_URL', (string) ($mcpRemove['result']['content'][0]['text'] ?? ''));
 
+        // Unverified primary host on site 1 that diverges from TALEA_SITE_URL is refused by both Admin domain_check and MCP check_site_domain
+        $site->exec("UPDATE tl_site_domains SET is_primary = FALSE WHERE site_id = 1");
+        $site->exec("INSERT INTO tl_site_domains (site_id, host, is_primary, redirect_to_primary, kind, verified_at, token) VALUES (1, 'pending-locked.example.com', TRUE, FALSE, 'domain', NULL, '0123456789abcdef0123456789abcdef')");
+        try {
+            $mcpCheck = $site->mcp('check_site_domain', ['id' => $site1Id, 'host' => 'pending-locked.example.com']);
+            $this->assertTrue(($mcpCheck['result']['isError'] ?? false) === true);
+            $this->assertStringContainsString('TALEA_SITE_URL', (string) ($mcpCheck['result']['content'][0]['text'] ?? ''));
+
+            $site->admin()->post('/admin.php?module=sites&action=domain_check', [
+                '_csrf' => $addr->csrf(),
+                'id' => $site1Id,
+                'host' => 'pending-locked.example.com',
+                'return' => 'address',
+            ]);
+            $this->assertNull($site->value("SELECT verified_at FROM tl_site_domains WHERE site_id = 1 AND host = 'pending-locked.example.com'"));
+        } finally {
+            $site->exec("DELETE FROM tl_site_domains WHERE site_id = 1 AND host = 'pending-locked.example.com'");
+            $site->exec("UPDATE tl_site_domains SET is_primary = TRUE WHERE site_id = 1 AND host = '127.0.0.1'");
+        }
+
         // Site 2 is NOT locked by TALEA_SITE_URL and can freely change its primary host
         $created = $site->mcpResult('create_site', ['name' => 'Second Unlocked']);
         self::$secondId = (string) $created['site']['id'];

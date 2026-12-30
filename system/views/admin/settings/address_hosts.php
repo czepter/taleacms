@@ -85,9 +85,17 @@ $alignConfirm = $alignFallbacks > 0
                     break;
                 }
             }
+            if ($nextHost === '' && $isSiteOne) {
+                foreach ($site['domains'] as $candidate) {
+                    if ($candidate['kind'] === 'preview' && Talea\Core\Domains::isVerified($app->db(), $candidate)) {
+                        $nextHost = (string) $candidate['host'];
+                        break;
+                    }
+                }
+            }
         }
         $removeFallbacks = !empty($d['is_primary'])
-            ? Talea\Core\SiteUrl::passkeyFallbacksForHosts($app->db(), array_values(array_filter([(string) $d['host'], $storedUrlHost])), $nextHost)
+            ? Talea\Core\SiteUrl::passkeyFallbacksForHosts($app->db(), array_values(array_unique(array_filter([(string) $d['host'], $currentPrimary ?? '', $storedUrlHost]))), $nextHost)
             : 0;
         $primaryConfirm = $isSiteOne
             ? ($primaryFallbacks > 0

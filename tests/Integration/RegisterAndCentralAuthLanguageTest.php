@@ -504,16 +504,7 @@ final class RegisterAndCentralAuthLanguageTest extends DatabaseTestCase
             $db->run("DELETE FROM {users} WHERE username IN ('de_sie_user', 'inherit_user')");
             $db->run('DELETE FROM {site_domains}');
             $db->run('DELETE FROM {sites} WHERE site_id <> 1');
-            [$off, $on] = $db->dialect()->foreignKeysOff();
-            foreach ($off as $sql) {
-                $db->run($sql);
-            }
-            foreach (array_reverse($db->all($db->dialect()->listTablesSql(), [addcslashes($site2Prefix, '_%\\') . '%'])) as $t) {
-                $db->run('DROP TABLE IF EXISTS ' . $db->dialect()->quote((string) $t['name']));
-            }
-            foreach ($on as $sql) {
-                $db->run($sql);
-            }
+            Sites::dropTables($db, $site2Prefix);
         }
     }
 }

@@ -38,27 +38,35 @@ final class Claude extends Module
         $where = "(t.kind = 'token' OR (t.client_id IS NOT NULL AND t.expires_at > ?))" . ($isAdmin ? '' : ' AND t.user_id = ?');
         $params = $isAdmin ? [$now] : [$now, $userId];
         $rows = $this->db->all(
-            "SELECT t.user_id, t.client_id, MAX(t.public_id) AS public_id, MAX(t.name) AS name, "
+            "SELECT t.user_id, t.client_id, MAX(t.token_id) AS latest_token_id, MAX(t.name) AS name, "
             . OAuth::strongestAccessSql('t.access') . " AS access, MIN(t.created_at) AS created_at, MAX(t.used_at) AS used_at, "
-            . "MAX(t.expires_at) AS expires_at, MAX(CASE WHEN u.name = '' OR u.name IS NULL THEN u.username ELSE u.name END) AS username, "
-            . "MAX(u.public_id) AS owner_public_id, MAX(u.admin) AS owner_admin, MAX(CASE WHEN u.sites_limited = TRUE THEN 1 ELSE 0 END) AS owner_sites_limited, "
-            . "MAX(CASE WHEN u.operator_user_id IS NOT NULL THEN 1 ELSE 0 END) AS owner_is_operator "
+            . "MAX(t.expires_at) AS expires_at "
             . "FROM {api_tokens} t JOIN {users} u ON u.user_id = t.user_id WHERE {$where} "
             . "GROUP BY t.user_id, t.client_id, CASE WHEN t.client_id IS NULL THEN t.token_id ELSE 0 END "
             . "ORDER BY MAX(t.used_at) IS NULL, MAX(t.used_at) DESC, MAX(t.token_id) DESC LIMIT 200",
             $params,
         );
 
-        // batch-load tool_set (newest row) and allowed_sites (union across active rows of each OAuth app) in one query
+        // batch-load user metadata, tool_set (newest row) and allowed_sites (union across active rows of each OAuth app)
+        $usersById = [];
         $tokenDetails = [];
         $appToolSet = [];
         $appSites = [];
         if ($rows !== []) {
+            $userIds = array_values(array_unique(array_map(static fn (array $r): int => (int) $r['user_id'], $rows)));
+            $userPlaceholders = implode(', ', array_fill(0, count($userIds), '?'));
+            foreach ($this->db->all("SELECT user_id, public_id, username, name, admin, sites_limited, operator_user_id FROM {users} WHERE user_id IN ({$userPlaceholders})", $userIds) as $u) {
+                $usersById[(int) $u['user_id']] = $u;
+            }
             $detailWhere = "(kind = 'token' OR (client_id IS NOT NULL AND expires_at > ?))" . ($isAdmin ? '' : ' AND user_id = ?');
-            foreach ($this->db->all("SELECT user_id, client_id, public_id, kind, tool_set, allowed_sites FROM {api_tokens} WHERE {$detailWhere} ORDER BY token_id DESC", $params) as $d) {
+            foreach ($this->db->all("SELECT token_id, user_id, client_id, public_id, kind, tool_set, allowed_sites FROM {api_tokens} WHERE {$detailWhere} ORDER BY token_id DESC", $params) as $d) {
                 $rawSites = array_key_exists('allowed_sites', $d) && $d['allowed_sites'] !== null ? (string) $d['allowed_sites'] : null;
                 if ($d['kind'] === 'token') {
-                    $tokenDetails[(string) $d['public_id']] = ['tool_set' => (string) $d['tool_set'], 'allowed_sites' => $rawSites];
+                    $tokenDetails[(int) $d['token_id']] = [
+                        'public_id' => (string) $d['public_id'],
+                        'tool_set' => (string) $d['tool_set'],
+                        'allowed_sites' => $rawSites,
+                    ];
                 } else {
                     $key = (int) $d['user_id'] . ':' . (string) $d['client_id'];
                     $appToolSet[$key] ??= (string) $d['tool_set'];
@@ -71,24 +79,30 @@ final class Claude extends Module
         $connections = [];
         foreach ($rows as $row) {
             $rowUserId = (int) $row['user_id'];
+            $ownerRow = $usersById[$rowUserId] ?? null;
+            if ($ownerRow === null) {
+                continue;
+            }
             $isOwn = $rowUserId === $userId;
             $kind = $row['client_id'] === null ? 'token' : 'app';
-            $publicId = (string) $row['public_id'];
+            $tokenDetail = $kind === 'token' ? ($tokenDetails[(int) $row['latest_token_id']] ?? null) : null;
+            $publicId = $tokenDetail !== null ? $tokenDetail['public_id'] : '';
             $clientId = $row['client_id'] !== null ? (string) $row['client_id'] : '';
             $appKey = $rowUserId . ':' . $clientId;
-            $tokenDetail = $tokenDetails[$publicId] ?? null;
             $rawList = $kind === 'token' ? [$tokenDetail['allowed_sites'] ?? null] : ($appSites[$appKey] ?? []);
+            $ownerIsOperator = ($ownerRow['operator_user_id'] ?? null) !== null;
             $canRevoke = ($isOwn && !$isOperator);
-            if (!$isOwn && $isAdmin && empty($row['owner_is_operator'])) {
-                $targetUser = ['user_id' => $rowUserId, 'admin' => (int) $row['owner_admin'], 'sites_limited' => !empty($row['owner_sites_limited'])];
+            if (!$isOwn && $isAdmin && !$ownerIsOperator) {
+                $targetUser = ['user_id' => $rowUserId, 'admin' => (int) $ownerRow['admin'], 'sites_limited' => !empty($ownerRow['sites_limited'])];
                 $canRevoke = ClaudeConnection::withinAdminScope($adminManaged, Sites::limitedTo($this->db, $targetUser), $rawList, $ownerSiteIds);
             }
+            $ownerDisplayName = trim((string) ($ownerRow['name'] ?? ''));
             $connections[] = [
                 'kind' => $kind,
                 'id' => ($isOwn || $canRevoke) ? ($kind === 'token' ? $publicId : $clientId) : '',
-                'owner_id' => (!$isOwn && $canRevoke) ? (string) $row['owner_public_id'] : '',
+                'owner_id' => (!$isOwn && $canRevoke) ? (string) $ownerRow['public_id'] : '',
                 'name' => (string) $row['name'],
-                'username' => (string) $row['username'],
+                'username' => $ownerDisplayName !== '' ? $ownerDisplayName : (string) $ownerRow['username'],
                 'access' => (string) $row['access'],
                 'tool_set' => $kind === 'token' ? ($tokenDetail !== null ? $tokenDetail['tool_set'] : 'all') : ($appToolSet[$appKey] ?? 'all'),
                 'allowed_sites' => $kind === 'token' ? ($tokenDetail['allowed_sites'] ?? null) : ClaudeConnection::combineAllowedSites($rawList),

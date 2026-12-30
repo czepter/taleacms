@@ -386,12 +386,24 @@ final class DashboardFiguresQueryTest extends DatabaseTestCase
     public function testDashboardLoadLogsSectionFailureToErrorLog(): void
     {
         $db = $this->db();
+        $inTx = $db->pdo()->inTransaction();
+        if ($inTx) {
+            $db->pdo()->rollBack();
+        }
+        $direct = \Talea\Core\Db::fromConfig($this->dbConfig());
         $logFile = \Talea\Core\ErrorReport::LOG;
         $beforeSize = is_file($logFile) ? (int) filesize($logFile) : 0;
 
-        $db->run('DROP TABLE {not_found}');
+        $table = $direct->dialect()->quote($direct->table('not_found'));
+        $backup = $direct->dialect()->quote($direct->table('not_found_missing_test'));
+        $backupBare = $direct->dialect()->quote('tl_not_found_missing_test');
+        $renameSql = $this->isPostgres() || $this->isSqlite()
+            ? ["ALTER TABLE {$table} RENAME TO {$backupBare}", "ALTER TABLE {$backup} RENAME TO " . $direct->dialect()->quote($direct->table('not_found'))]
+            : ["ALTER TABLE {$table} RENAME TO {$backup}", "ALTER TABLE {$backup} RENAME TO {$table}"];
+
+        $direct->run($renameSql[0]);
         try {
-            $app = new App(['db' => $this->dbConfig()], new Request([], [], ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/admin.php', 'HTTP_HOST' => 'localhost', 'SCRIPT_NAME' => '/admin.php']), null, $db);
+            $app = new App(['db' => $this->dbConfig()], new Request([], [], ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/admin.php', 'HTTP_HOST' => 'localhost', 'SCRIPT_NAME' => '/admin.php']), null, $direct);
             $app->settings()->get('site_name');
 
             $view = Dashboard::load($app, [
@@ -407,11 +419,14 @@ final class DashboardFiguresQueryTest extends DatabaseTestCase
             $added = (string) file_get_contents($logFile, false, null, $beforeSize);
             $this->assertStringContainsString('PDOException', $added, 'caught section failure is written to the error log');
         } finally {
-            // Recreate table via fresh migration state or clean drop handled by TestCase tearDown
+            $direct->run($renameSql[1]);
             if (is_file($logFile) && $beforeSize === 0) {
                 @unlink($logFile);
             } elseif (is_file($logFile)) {
                 @file_put_contents($logFile, (string) file_get_contents($logFile, false, null, 0, $beforeSize));
+            }
+            if ($inTx) {
+                $db->pdo()->beginTransaction();
             }
         }
     }
