@@ -29,22 +29,22 @@ $moves = Requests::TRANSITIONS[$r['status']] ?? [];
 	<dt><?= e(t('Text')) ?></dt><dd><?= nl2br(e((string) $r['text'])) ?></dd>
 <?php if ($attachments !== []): ?>
 	<dt><?= e(t('Attachments')) ?></dt><dd><?php foreach ($attachments as $a): ?><a href="<?= e($a['url']) ?>" target="_blank" rel="noopener"><?= e($a['name']) ?></a> <span class="small-text">(<?= e($a['size']) ?>)</span><br><?php endforeach ?>
-	<span class="help"><?= e(t('Saved in Media – Claude places them on the site from there.')) ?></span></dd>
+	<span class="help"><?= e(t('Saved in Media – the AI places them on the site from there.')) ?></span></dd>
 <?php endif ?>
 </dl>
 <h2><?= e(t('Conversation')) ?></h2>
 <?php if ($messages === []): ?>
-<p class="small-text"><?= e(t('No notes yet. Claude writes here what it did and where the drafts are; you can reply below.')) ?></p>
+<p class="small-text"><?= e(t('No notes yet. The AI writes here what it did and where the drafts are; you can reply below.')) ?></p>
 <?php else: ?>
 <?php foreach ($messages as $m): ?>
-<p><strong><?= e($m['sender'] === 'claude' ? ($m['sender_name'] !== '' ? t('Claude (%s)', $m['sender_name']) : 'Claude') : ($m['sender_name'] !== '' ? $m['sender_name'] : t('Colleague'))) ?></strong> · <span class="small-text"><?= e(format_date($m['created_at'], true)) ?></span><?= $m['text'] !== '' ? '<br>' . nl2br(e($m['text'])) : '' ?>
+<p><strong><?= e($m['sender'] === 'claude' ? ($m['sender_name'] !== '' ? t('AI (%s)', $m['sender_name']) : t('AI')) : ($m['sender_name'] !== '' ? $m['sender_name'] : t('Colleague'))) ?></strong> · <span class="small-text"><?= e(format_date($m['created_at'], true)) ?></span><?= $m['text'] !== '' ? '<br>' . nl2br(e($m['text'])) : '' ?>
 <?php if ($m['links'] !== []): ?><br><span class="small-text"><?= e(t('Drafts:')) ?></span> <?php foreach ($m['links'] as $i => $l): ?><?= $i > 0 ? ' · ' : '' ?><?= $l['url'] !== '' ? '<a href="' . e($l['url']) . '" target="_blank" rel="noopener">' . e($l['label'] !== '' ? $l['label'] : $l['url']) . '</a>' : e($l['label']) ?><?php endforeach ?><?php endif ?></p>
 <?php endforeach ?>
 <?php endif ?>
 <form method="post" action="<?= e($module->url('reply')) ?>" data-keep-text="request:<?= e($r['public_id']) ?>" data-keep-fields="text">
 	<?= $csrf ?><input type="hidden" name="id" value="<?= e($r['public_id']) ?>">
 	<div class="row"><label for="req-reply"><?= e(t('Reply')) ?></label><div><textarea class="textbox low" id="req-reply" name="text" rows="4" maxlength="<?= Requests::MAX_MESSAGE ?>" required></textarea>
-		<span class="help"><?= e(t('Claude reads the reply with the request the next time it works on the site.')) ?></span></div></div>
+		<span class="help"><?= e(t('The AI reads the reply with the request the next time it works on the site.')) ?></span></div></div>
 	<p class="buttons"><button class="btn" type="submit"><?= e(t('Add the reply')) ?></button></p>
 </form>
 <?php if ($moves !== []): ?>

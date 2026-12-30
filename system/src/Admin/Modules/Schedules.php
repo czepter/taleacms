@@ -56,7 +56,7 @@ final class Schedules extends Module
         }
         AgentSchedules::save($this->app, $id, $data);
 
-        return $this->back('The schedule is saved. The site hands the run to the routine in Claude when its time comes – set the routine up below if you have not yet.');
+        return $this->back('The schedule is saved. The site hands the run to your AI routine when its time comes – set the routine up below if you have not yet.');
     }
 
     protected function actionDelete(): Response

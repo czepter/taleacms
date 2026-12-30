@@ -144,7 +144,9 @@ final class DialectTest extends DatabaseTestCase
         gc_collect_cycles();
 
         $other = Db::fromConfig($this->dbConfig());
-        $this->assertTrue($other->lock('talea-dialect-gone', 0), 'a connection that is gone holds nothing');
+        // Closing a client socket (COM_QUIT / Terminate) has no server reply, so the server may finish tearing down the
+        // dropped session a few milliseconds later under load; waiting briefly avoids that race while still failing if the lock is held.
+        $this->assertTrue($other->lock('talea-dialect-gone', 5), 'a connection that is gone holds nothing');
         $other->unlock('talea-dialect-gone');
     }
 

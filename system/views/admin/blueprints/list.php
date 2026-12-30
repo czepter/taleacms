@@ -13,7 +13,7 @@
 use Talea\Core\Blueprint;
 
 ?>
-<p class="notice"><?= e(t('A blueprint sets the site up for a kind of business: the ready-made collections it needs, the facts to fill in, questions for the owner, checks in the site audit and instructions for Claude.')) ?></p>
+<p class="notice"><?= e(t('A blueprint sets the site up for a kind of business: the ready-made collections it needs, the facts to fill in, questions for the owner, checks in the site audit and instructions for the AI.')) ?></p>
 <?php if ($applied !== []): ?>
 <h2><?= e(t('Applied')) ?></h2>
 <div class="tab-wrap"><table class="listing">
@@ -76,11 +76,11 @@ $groups = array_filter(array_replace(array_fill_keys(array_keys(Blueprint::GROUP
 </form>
 <?php endif ?>
 <h3><?= e(t('None of them fits?')) ?></h3>
-<p><?= e(t('Ask Claude to make a blueprint for your kind of business: it asks you what it needs to know, shows you the draft and applies it only when you agree. In the Claude app, the prompt is called draft_blueprint.')) ?></p>
+<p><?= e(t('Ask the AI to make a blueprint for your kind of business: it asks you what it needs to know, shows you the draft and applies it only when you agree (the prompt is called draft_blueprint).')) ?></p>
 <form class="form" method="post" action="<?= e($app->url('admin.php?module=requests&action=save')) ?>"><?= $csrf ?>
 <input type="hidden" name="quick" value="1">
-<div class="row"><label for="blueprint-request"><?= e(t('Request for Claude')) ?></label><div><textarea class="textfield wide" id="blueprint-request" name="text" rows="3" required><?= e(t('Make a blueprint for our kind of business. We are … (what we do and for whom). Ask me what you need to know.')) ?></textarea></div></div>
-<p><button class="navigation" type="submit"><?= e(t('Send to Claude')) ?></button></p>
+<div class="row"><label for="blueprint-request"><?= e(t('Request for the AI')) ?></label><div><textarea class="textfield wide" id="blueprint-request" name="text" rows="3" required><?= e(t('Make a blueprint for our kind of business. We are … (what we do and for whom). Ask me what you need to know.')) ?></textarea></div></div>
+<p><button class="navigation" type="submit"><?= e(t('Send to AI')) ?></button></p>
 </form>
 <h3><?= e(t('From a file')) ?></h3>
 <form class="form" method="post" action="<?= e($module->url('apply')) ?>" enctype="multipart/form-data"><?= $csrf ?>

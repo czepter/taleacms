@@ -23,17 +23,17 @@ echo $app->view->render('admin/list/head', ['count' => t('%d open', $open), 'pri
 <?php if ($ask !== null): ?>
 <?= $app->view->render('admin/ask_claude', ['app' => $app, 'ask' => $ask]) ?>
 <?php else: ?>
-<p class="notice"><?= e(t('Write what should change on the site – "change the opening hours on Monday", "add this PDF to the price list" – and Claude does it as drafts the next time it works on the site. Its notes and the links to the drafts appear in the request; a person reviews and publishes them.')) ?></p>
+<p class="notice"><?= e(t('Write what should change on the site – "change the opening hours on Monday", "add this PDF to the price list" – and the AI does it as drafts the next time it works on the site. Its notes and the links to the drafts appear in the request; a person reviews and publishes them.')) ?></p>
 <?php endif ?>
 <?php if (!$claudeOn): ?>
-<p class="notice error"><?= e(t('The Claude connection is switched off (Features) – requests are saved, but nobody reads them until it is on.')) ?></p>
+<p class="notice error"><?= e(t('The AI connection is switched off (Features) – requests are saved, but nobody reads them until it is on.')) ?></p>
 <?php endif ?>
 <?= $app->view->render('admin/list/toolbar', ['tabsLabel' => t('Request status'), 'tabs' => array_map(fn (string $key, string $name): array => ['label' => $name, 'url' => $module->url('', array_filter(['status' => $key])), 'active' => $status === $key],
     array_keys(['' => t('All')] + array_map('t', Requests::STATUSES)), ['' => t('All')] + array_map('t', Requests::STATUSES))]) ?>
 <?php if ($requests === [] && $status !== ''): ?>
 <?= $app->view->render('admin/empty', ['icon' => 'comments', 'heading' => t('No request has this status.'), 'text' => '', 'action' => [$module->url(), t('Clear filter')]]) ?>
 <?php elseif ($requests === []): ?>
-<?= $app->view->render('admin/empty', ['icon' => 'comments', 'heading' => t('No requests yet.'), 'text' => t('Write the first one: what should change, on which page, with the files Claude needs.'), 'action' => [$module->url('new'), t('New request')]]) ?>
+<?= $app->view->render('admin/empty', ['icon' => 'comments', 'heading' => t('No requests yet.'), 'text' => t('Write the first one: what should change, on which page, with the files the AI needs.'), 'action' => [$module->url('new'), t('New request')]]) ?>
 <?php else: ?>
 <div class="tab-wrap"><table class="listing">
 <thead><tr><th scope="col"><?= e(t('Request')) ?></th><th scope="col"><?= e(t('Author')) ?></th><th scope="col"><?= e(t('Status')) ?></th><th scope="col"><?= e(t('Written')) ?></th><th scope="col"><?= e(t('Last change')) ?></th><th scope="col"><span class="visually-hidden"><?= e(t('Actions')) ?></span></th></tr></thead>

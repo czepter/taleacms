@@ -10,7 +10,7 @@
  */
 ?>
 <p class="navigation-row"><a class="navigation" href="<?= e($module->url()) ?>">← <?= e(t('Change log')) ?></a></p>
-<p><?= e(t('Changes one Claude connection makes in a row (with less than %d minutes between them) form a session. Undo puts back everything the session changed – pages, builds and drafts, news, collection items, menus, settings, the look – as it was before. Sessions are kept %d days.', Talea\Core\AgentJournal::SESSION_GAP, Talea\Core\AgentJournal::JOURNAL_DAYS)) ?></p>
+<p><?= e(t('Changes one AI connection makes in a row (with less than %d minutes between them) form a session. Undo puts back everything the session changed – pages, builds and drafts, news, collection items, menus, settings, the look – as it was before. Sessions are kept %d days.', Talea\Core\AgentJournal::SESSION_GAP, Talea\Core\AgentJournal::JOURNAL_DAYS)) ?></p>
 <?php if ($result !== null && ($result['conflicts'] !== [] || $result['untracked'] !== [])): ?>
 <div class="notice error" role="alert">
 <?php foreach ([Talea\Core\AgentJournal::CHANGED, Talea\Core\AgentJournal::IN_USE, Talea\Core\AgentJournal::ADDRESS_TAKEN, Talea\Core\AgentJournal::REFUSED, Talea\Core\AgentJournal::CHANGED_SINCE_UNDO] as $reason): ?>
@@ -30,7 +30,7 @@
 </div>
 <?php endif ?>
 <?php if ($sessions === []): ?>
-<p><?= e(t('No Claude session yet.')) ?></p>
+<p><?= e(t('No AI session yet.')) ?></p>
 <?php else: ?>
 <table class="listing">
 <thead><tr><th scope="col"><?= e(t('Connection')) ?></th><th scope="col"><?= e(t('When')) ?></th><th scope="col"><?= e(t('Changes')) ?></th><th scope="col"><?= e(t('Tools')) ?></th><th scope="col"></th></tr></thead>

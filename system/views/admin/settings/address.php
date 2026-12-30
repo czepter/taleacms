@@ -45,7 +45,7 @@ $siteEditUrl = $canManageSites && $siteRow !== null && (string) ($siteRow['publi
 </fieldset>
 <fieldset>
 <legend><?= e(t('Redirect')) ?></legend>
-<?php $field('redirect_to_site_url', 'Redirect other addresses to the site address', 'flag', 'Redirects other addresses (with or without www, an old domain) to the site address. The administration, the Claude connection and preview links are excluded.'); ?>
+<?php $field('redirect_to_site_url', 'Redirect other addresses to the site address', 'flag', 'Redirects other addresses (with or without www, an old domain) to the site address. The administration, the AI connection and preview links are excluded.'); ?>
 </fieldset>
 <?php if (Talea\Core\Extensions::isEnabled($app->settings(), 'short_links')): ?>
 <?php $storedDomain = Talea\Core\ShortLinks::normalizeDomain($app->settings()->get('short_link_domain'), $app->settings()->get('site_url'));

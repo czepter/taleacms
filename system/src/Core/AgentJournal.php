@@ -356,7 +356,7 @@ final class AgentJournal
         array_diff(array_column($rows, 'prefix'), [$host]) === [] ? \Talea\Front\Cache::clear() : \Talea\Front\Cache::clearAll(); // rows of another site: its pages go too
         ClaudeInstructions::changed($app, $instructionsBefore, $instructions());
         \Talea\Admin\ChangeLog::write($app, 'changelog', 'undo_session', '#' . $sessionId . ' ' . $session['connection'] . ': ' . $result['restored'] . '/' . $result['removed'] . '/' . count($result['conflicts']));
-        Events::record($db, 'claude.session_undone', 'info', t('A Claude session was undone: %d rows restored, %d removed, %d left as they are.', $result['restored'], $result['removed'], count($result['conflicts'])),
+        Events::record($db, 'claude.session_undone', 'info', t('An AI session was undone: %d rows restored, %d removed, %d left as they are.', $result['restored'], $result['removed'], count($result['conflicts'])),
             ['session' => $sessionId, 'restored' => $result['restored'], 'removed' => $result['removed'], 'conflicts' => count($result['conflicts'])]);
 
         return $result;

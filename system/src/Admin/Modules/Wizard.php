@@ -179,7 +179,7 @@ final class Wizard extends Module
             $result = null;
         }
         if ($result === null) {
-            return $this->back($error . ' ' . t('What was made until then can be undone in the change log (Claude sessions).'), 'ai', $this->answers(), 'error');
+            return $this->back($error . ' ' . t('What was made until then can be undone in the change log (AI sessions).'), 'ai', $this->answers(), 'error');
         }
         $features = Onboarding::features($_POST['features'] ?? []);
         if ($features !== []) {
