@@ -4119,3 +4119,302 @@ textarea.pages-panel-input {
 	}
 	.pages-panel-input { font-size: 16px; }
 }
+
+/* ---------- Enquiries inbox & reply panel (views/admin/enquiries/list.php, image/enquiries.js, TALEA-205) ---------- */
+.enquiries-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 12px 24px;
+	margin: 0 0 16px;
+}
+.enquiries-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 24px;
+	border-bottom: 1px solid var(--line);
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.enquiries-tabs a {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 44px;
+	padding: 8px 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--text-weak);
+	font-size: 15px;
+	font-weight: 500;
+	text-decoration: none;
+	white-space: nowrap;
+}
+.enquiries-tabs a:hover { color: var(--text); text-decoration: none; }
+.enquiries-tabs a[aria-current="page"] {
+	color: var(--text);
+	font-weight: 700;
+	box-shadow: inset 0 -3px var(--text);
+}
+.enquiries-tabs a:focus-visible {
+	outline: 2px solid var(--signal, var(--accent));
+	outline-offset: 2px;
+	border-radius: 2px;
+}
+.enquiries-empty {
+	padding: 40px 0;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 12px;
+}
+.enquiries-empty-title {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 600;
+	color: var(--text);
+}
+.enquiries-table tbody tr[data-enquiry-row] { cursor: pointer; }
+.enquiries-row-main {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+.enquiries-row-head {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px 8px;
+	min-width: 0;
+}
+.enquiries-sender {
+	font-weight: 700;
+	color: var(--text);
+	text-decoration: none;
+	overflow-wrap: anywhere;
+}
+a.enquiries-sender:hover { text-decoration: underline; text-underline-offset: 3px; }
+.enquiries-row-summary {
+	color: var(--text-weak);
+	font-size: 14px;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+.enquiries-row-tags {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 10px;
+	margin-top: 2px;
+}
+.enquiries-row-meta {
+	font-size: 13px;
+	color: var(--text-weak);
+	overflow-wrap: anywhere;
+}
+.enquiries-col-time {
+	white-space: nowrap;
+	vertical-align: top;
+}
+.enquiries-wait {
+	font-weight: 600;
+	color: var(--text);
+	font-variant-numeric: tabular-nums;
+}
+.enquiries-wait-urgent {
+	color: var(--warning-text);
+	font-weight: 700;
+}
+.enquiries-time {
+	color: var(--text-weak);
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+}
+.enquiry-from-meta,
+.enquiry-origin-line {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 12px;
+}
+.enquiry-mailto-hint[hidden],
+.enquiry-offline-hint[hidden] { display: none; }
+
+/* Enquiry reply panel body inside shared .side-panel */
+.enquiry-panel-form {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+.enquiry-panel-quote {
+	margin: 0;
+	padding-inline-start: 14px;
+	border-inline-start: 3px solid var(--line);
+	color: var(--text);
+	font-size: 15px;
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+.enquiry-panel-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 16px;
+	font-size: 13px;
+	color: var(--text-weak);
+}
+.enquiry-panel-details {
+	border-top: 1px solid var(--line);
+	padding-top: 10px;
+}
+.enquiry-panel-details summary {
+	cursor: pointer;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text-weak);
+	min-height: 36px;
+	display: flex;
+	align-items: center;
+}
+.enquiry-panel-dl {
+	display: grid;
+	grid-template-columns: minmax(5.5rem, 8rem) minmax(0, 1fr);
+	gap: 6px 12px;
+	margin: 8px 0 0;
+	font-size: 13px;
+}
+.enquiry-panel-dl dt { color: var(--text-weak); font-weight: 500; }
+.enquiry-panel-dl dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.enquiry-panel-field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.enquiry-panel-field label {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 700;
+	color: var(--text);
+}
+.enquiry-panel-field-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+}
+.enquiry-panel-saved {
+	font-size: 12px;
+	color: var(--text-weak);
+}
+.enquiry-panel-field select,
+.enquiry-panel-textarea {
+	width: 100%;
+	box-sizing: border-box;
+}
+.enquiry-panel-textarea {
+	min-height: 180px;
+	resize: vertical;
+	font-size: 15px;
+	line-height: 1.5;
+}
+.enquiry-panel-help {
+	margin: 0;
+	font-size: 13px;
+	color: var(--text-weak);
+}
+.enquiry-panel-no-templates {
+	margin: 0;
+	font-size: 13px;
+}
+.enquiry-panel-secondary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.enquiry-panel-secondary .navigation {
+	min-height: 44px;
+}
+.enquiry-panel-hint {
+	margin: 0;
+	padding: 10px 12px;
+	border-radius: var(--radius);
+	background: var(--accent-light);
+	color: var(--text);
+	font-size: 13px;
+	line-height: 1.45;
+}
+.enquiry-panel-hint[hidden] { display: none; }
+
+/* Mobile stacked block layout for Enquiries list (390px and narrow screens) */
+@media (max-width: 760px) {
+	.enquiries-toolbar { gap: 12px; }
+	.enquiries-tabs {
+		gap: 0 18px;
+		overflow-x: auto;
+		flex-wrap: nowrap;
+		-webkit-overflow-scrolling: touch;
+	}
+	.enquiries-tabs a { min-height: 48px; }
+	.enquiries-inbox .tab-wrap { overflow: visible; border: 0; }
+	.enquiries-table,
+	.enquiries-table tbody { display: block; width: 100%; }
+	.enquiries-table thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
+	}
+	.enquiries-table tbody tr {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		grid-template-areas:
+			"select main actions"
+			"select time actions";
+		gap: 6px 10px;
+		padding: 14px 4px;
+		border-top: 1px solid var(--line);
+		align-items: start;
+	}
+	.enquiries-table tbody tr td {
+		border: 0;
+		padding: 0;
+		background: transparent;
+	}
+	.enquiries-table tbody tr.is-selected {
+		background: var(--accent-light);
+		border-radius: var(--radius);
+	}
+	.enquiries-table tbody tr .cell-select {
+		grid-area: select;
+		padding-top: 2px;
+	}
+	.enquiries-table tbody tr .cell-main {
+		grid-area: main;
+		min-width: 0;
+	}
+	.enquiries-table tbody tr .enquiries-col-time {
+		grid-area: time;
+		white-space: normal;
+	}
+	.enquiries-table tbody tr .cell-actions {
+		grid-area: actions;
+	}
+	.enquiries-sender {
+		display: inline-block;
+		min-height: 32px;
+		line-height: 1.35;
+	}
+	.enquiry-panel-secondary .navigation {
+		min-height: 48px;
+		flex: 1 1 auto;
+		justify-content: center;
+	}
+}

@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Talea\Admin\Modules;
 
+use Talea\Admin\EnquiryInbox;
 use Talea\Admin\Module;
+use Talea\Core\EnquiryStatus;
+use Talea\Core\ErrorReport;
 use Talea\Core\Response;
 
 /**
@@ -31,10 +34,10 @@ final class Enquiries extends Module
 
     protected function actionList(): Response
     {
-        $filter = $this->request->get('status');
+        $filter = EnquiryInbox::normalizeFilter($this->request->get('status'));
         $trash = $filter === 'trash';
         $conditions = match ($filter) {
-            'open' => ['status <> 2'], // waiting for the customer is still open work
+            'open' => ['status IN (0, 1)'], // waiting for us to reply
             'waiting' => ['status = 3'],
             'resolved' => ['status = 2'],
             'mine' => ['assigned_to = ' . (int) $this->app->auth()->id()],
@@ -68,38 +71,117 @@ final class Enquiries extends Module
         $whereParts = 'WHERE ' . $whereCond;
         $pageNumber = max(1, $this->request->getInt('page', 1));
         $columns = 'enquiry_id, public_id, created_at, form, page, topic, email, status, waiting_since, category, priority, data, assigned_to, deleted_at, seat_state';
-        $order = ($trash ? 'deleted_at DESC, ' : '') . 'created_at DESC, enquiry_id DESC';
+        $order = match ($filter) {
+            'open' => 'created_at ASC, enquiry_id ASC', // longest waiting first
+            'waiting' => 'COALESCE(waiting_since, created_at) ASC, enquiry_id ASC',
+            'trash' => 'deleted_at DESC, created_at DESC, enquiry_id DESC',
+            default => 'created_at DESC, enquiry_id DESC',
+        };
         $paging = ' LIMIT ' . self::PER_PAGE . ' OFFSET ' . (($pageNumber - 1) * self::PER_PAGE);
         $countSelect = 'SELECT COALESCE(SUM(CASE WHEN ' . $whereCond . ' THEN 1 ELSE 0 END), 0) AS total,'
-            . " COALESCE(SUM(CASE WHEN category = 'spam' AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS spam,"
+            . " COALESCE(SUM(CASE WHEN status IN (0, 1) AND category <> 'spam' AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS todo,"
             . " COALESCE(SUM(CASE WHEN status = 3 AND category <> 'spam' AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS waiting,"
+            . " COALESCE(SUM(CASE WHEN status = 2 AND category <> 'spam' AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS resolved,"
+            . " COALESCE(SUM(CASE WHEN category = 'spam' AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS spam,"
             . ' COALESCE(SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS in_trash';
         // multisite: "all sites" is the enquiries of every set-up site, one list (UNION ALL), each row with its site; the other numbers are sums
         $sites = $this->request->get('sites') === 'all' ? Sites::inboxSites($this->app) : [];
         $all = $sites !== [];
-        if ($all) {
-            $tables = array_map(fn (array $s): string => $this->db->dialect()->quote($this->db->forSite($s['prefix'])->table('enquiries')), $sites);
-            $siteParams = array_merge(...array_fill(0, count($sites), $params));
-            $union = implode(' UNION ALL ', array_map(fn (array $s, string $table): string => 'SELECT ' . (int) $s['site_id'] . ' AS site_id, ' . $columns . ' FROM ' . $table . ' ' . $whereParts, $sites, $tables));
-            $rows = $this->db->all('SELECT * FROM (' . $union . ') u ORDER BY ' . $order . $paging, $siteParams);
-            $countUnion = implode(' UNION ALL ', array_map(fn (string $table): string => $countSelect . ' FROM ' . $table, $tables));
-            $counts = $this->db->one(
-                'SELECT COALESCE(SUM(total), 0) AS total, COALESCE(SUM(spam), 0) AS spam, COALESCE(SUM(waiting), 0) AS waiting, COALESCE(SUM(in_trash), 0) AS in_trash FROM (' . $countUnion . ') c',
-                $siteParams,
-            ) ?? [];
-        } else {
-            $rows = $this->db->all('SELECT ' . $columns . ' FROM {enquiries} ' . $whereParts . ' ORDER BY ' . ($trash ? 'deleted_at DESC, ' : '') . 'enquiry_id DESC' . $paging, $params);
-            $counts = $this->db->one($countSelect . ' FROM {enquiries}', $params) ?? [];
+        $rows = [];
+        $counts = [];
+        $users = [];
+        $loadError = false;
+        try {
+            if ($all) {
+                $tables = array_map(fn (array $s): string => $this->db->dialect()->quote($this->db->forSite($s['prefix'])->table('enquiries')), $sites);
+                $siteParams = array_merge(...array_fill(0, count($sites), $params));
+                $union = implode(' UNION ALL ', array_map(fn (array $s, string $table): string => 'SELECT ' . (int) $s['site_id'] . ' AS site_id, ' . $columns . ' FROM ' . $table . ' ' . $whereParts, $sites, $tables));
+                $rows = $this->db->all('SELECT * FROM (' . $union . ') u ORDER BY ' . $order . $paging, $siteParams);
+                $countUnion = implode(' UNION ALL ', array_map(fn (string $table): string => $countSelect . ' FROM ' . $table, $tables));
+                $counts = $this->db->one(
+                    'SELECT COALESCE(SUM(total), 0) AS total, COALESCE(SUM(todo), 0) AS todo, COALESCE(SUM(waiting), 0) AS waiting, COALESCE(SUM(resolved), 0) AS resolved, COALESCE(SUM(spam), 0) AS spam, COALESCE(SUM(in_trash), 0) AS in_trash FROM (' . $countUnion . ') c',
+                    $siteParams,
+                ) ?? [];
+            } else {
+                $rows = $this->db->all('SELECT ' . $columns . ' FROM {enquiries} ' . $whereParts . ' ORDER BY ' . $order . $paging, $params);
+                $counts = $this->db->one($countSelect . ' FROM {enquiries}', $params) ?? [];
+            }
+            $users = $this->db->pairs("SELECT user_id, CASE WHEN name = '' THEN username ELSE name END FROM {users} WHERE blocked = FALSE ORDER BY 2");
+        } catch (\Throwable $e) {
+            ErrorReport::log($e, ErrorReport::capture($e, 'error', ['tags' => ['enquiries' => 'list']]));
+            $loadError = true;
         }
 
-        return $this->view('list', 'Enquiries', [
-            'enquiries' => $rows, 'total' => (int) ($counts['total'] ?? 0),
+        $todo = (int) ($counts['todo'] ?? 0);
+        $heading = $loadError ? 'Enquiries' : EnquiryInbox::headline($todo);
+
+        return $this->view('list', $heading, [
+            'enquiries' => $rows, 'total' => (int) ($counts['total'] ?? 0), 'todo' => $todo,
             'filter' => $filter, 'kind' => $kind, 'spam' => (int) ($counts['spam'] ?? 0),
-            'waiting' => (int) ($counts['waiting'] ?? 0),
+            'waiting' => (int) ($counts['waiting'] ?? 0), 'resolved' => (int) ($counts['resolved'] ?? 0),
             'inTrash' => (int) ($counts['in_trash'] ?? 0), 'search' => $search, 'pageNumber' => $pageNumber, 'perPage' => self::PER_PAGE,
-            'users' => $this->db->pairs("SELECT user_id, CASE WHEN name = '' THEN username ELSE name END FROM {users} WHERE blocked = FALSE ORDER BY 2"),
+            'users' => $users, 'loadError' => $loadError,
+            'openId' => trim($this->request->get('open')),
             'sites' => $all ? array_column($sites, null, 'site_id') : [], 'sitesFilter' => Sites::inboxFilter($this->app, $all),
         ]);
+    }
+
+    /**
+     * Read-only JSON payload for the Enquiries right-side panel (TALEA-205).
+     * Never changes enquiry status: only explicit human action ("Mark as answered" / status controls) updates status.
+     */
+    protected function actionPanel(): Response
+    {
+        $p = $this->db->one('SELECT * FROM {enquiries} WHERE enquiry_id = ? AND deleted_at IS NULL', [$this->idParam()]);
+        if ($p === null) {
+            return Response::json(['error' => t('The enquiry does not exist.')], 404)->withHeader('Cache-Control', 'no-store');
+        }
+        $settings = $this->app->settings();
+        $extracted = EnquiryInbox::extractData($p, $settings);
+        $subject = EnquiryInbox::subjectFor($p);
+        $draft = (string) ($p['suggested_reply'] ?? '');
+        $mailto = EnquiryInbox::mailto($extracted['email'], $subject, $draft);
+        $waiting = EnquiryInbox::waitingDuration(EnquiryInbox::waitingSince($p));
+        $status = (int) $p['status'];
+        $anonymised = ($p['anonymised_at'] ?? null) !== null;
+        $details = [];
+        foreach ($extracted['details'] as $detail) {
+            $details[] = [
+                'label' => $detail['label'],
+                'value' => $detail['value'],
+                'attachment_url' => $detail['attachment'] !== null ? $this->url('attachment', ['id' => $p['public_id'], 'field' => $detail['field']]) : null,
+            ];
+        }
+
+        return Response::json([
+            'id' => (string) $p['public_id'],
+            'sender' => $extracted['sender'],
+            'email' => $extracted['email'],
+            'summary' => $extracted['summary'],
+            'message' => $extracted['message'],
+            'details' => $details,
+            'form' => (string) ($p['form'] ?? ''),
+            'topic' => (string) ($p['topic'] ?? ''),
+            'page' => (string) ($p['page'] ?? ''),
+            'created_at' => (string) ($p['created_at'] ?? ''),
+            'created_label' => format_date((string) ($p['created_at'] ?? ''), true),
+            'waiting_text' => $waiting['text'],
+            'waiting_urgent' => $waiting['urgent'],
+            'status' => $status,
+            'status_label' => t(self::STATUSES[$status] ?? ''),
+            'is_spam' => (string) ($p['category'] ?? '') === 'spam',
+            'anonymised' => $anonymised,
+            'subject' => $subject,
+            'mailto' => $mailto,
+            'suggested_reply' => $draft,
+            'templates' => $anonymised ? [] : EnquiryInbox::templatesFor($this->db, $settings, $p, $this->request->basePath()),
+            'can_write_replies' => $this->canWriteReplies(),
+            'replies_url' => $this->url('replies'),
+            'detail_url' => $this->url('detail', ['id' => $p['public_id']]),
+            'triage_url' => $this->url('triage'),
+            'status_url' => $this->url('status'),
+            'csrf' => $this->app->session->csrfToken(),
+        ])->withHeader('Cache-Control', 'no-store');
     }
 
     protected function actionDetail(): Response
@@ -164,7 +246,8 @@ final class Enquiries extends Module
     protected function actionTriage(): Response
     {
         $id = $this->idParam();
-        if ($this->request->isPost() && $this->db->value('SELECT 1 FROM {enquiries} WHERE enquiry_id = ?', [$id]) !== null) {
+        $exists = $this->request->isPost() && $this->db->value('SELECT 1 FROM {enquiries} WHERE enquiry_id = ? AND deleted_at IS NULL', [$id]) !== null;
+        if ($exists) {
             $by = $this->person();
             $before = \Talea\Core\Triage::categories($this->db, [$id]);
             \Talea\Core\Triage::save($this->db, $id, \Talea\Core\Triage::clean($this->request->post('category'), $this->request->postInt('priority'),
@@ -182,6 +265,13 @@ final class Enquiries extends Module
                     $this->app->session->noteKept('saved', 'enquiry:' . $this->publicId($id));
                 }
             }
+        }
+        if ($this->wantsJson()) {
+            if (!$exists) {
+                return Response::json(['error' => t('The enquiry does not exist.')], 404)->withHeader('Cache-Control', 'no-store');
+            }
+
+            return Response::json(['ok' => true, 'saved' => true])->withHeader('Cache-Control', 'no-store');
         }
 
         return $this->back('Saved.', 'detail', ['id' => $this->publicId($id)]);
@@ -317,17 +407,68 @@ final class Enquiries extends Module
 
     protected function actionStatus(): Response
     {
-        if ($this->request->isPost()) {
-            $state = $this->request->postInt('status');
-            \Talea\Core\EnquiryStatus::set($this->db, [$this->idParam('enquiry_id')], isset(self::STATUSES[$state]) ? $state : 1);
+        $id = $this->idParam('enquiry_id');
+        $state = $this->request->postInt('status');
+        $target = isset(self::STATUSES[$state]) ? $state : EnquiryStatus::READ;
+        $updated = false;
+        if ($this->request->isPost() && $id > 0 && $this->db->value('SELECT 1 FROM {enquiries} WHERE enquiry_id = ? AND deleted_at IS NULL', [$id]) !== null) {
+            EnquiryStatus::set($this->db, [$id], $target);
+            $updated = true;
+        }
+
+        $message = match ($target) {
+            EnquiryStatus::RESOLVED => 'The enquiry is resolved.',
+            EnquiryStatus::WAITING => 'The enquiry waits for the customer. It comes back when you mark that the customer answered, or when a new enquiry from the same address arrives.',
+            default => 'The enquiry is open again.',
+        };
+
+        if ($this->wantsJson()) {
+            if (!$updated) {
+                return Response::json(['error' => t('The enquiry does not exist.')], 404)->withHeader('Cache-Control', 'no-store');
+            }
+            $counts = $this->tabCounts();
+
+            return Response::json([
+                'ok' => true,
+                'id' => $this->publicId($id),
+                'status' => $target,
+                'status_label' => t(self::STATUSES[$target]),
+                'message' => t($message),
+                'counts' => $counts,
+                'headline' => EnquiryInbox::headline($counts['todo']),
+            ])->withHeader('Cache-Control', 'no-store');
         }
 
         // "After replying" under the drafted reply: resolved, waiting for the customer, or still open
-        return $this->back(match ($this->request->postInt('status')) {
-            2 => 'The enquiry is resolved.',
-            3 => 'The enquiry waits for the customer. It comes back when you mark that the customer answered, or when a new enquiry from the same address arrives.',
-            default => 'The enquiry is open again.',
-        });
+        return $this->back($message);
+    }
+
+    private function wantsJson(): bool
+    {
+        $accept = strtolower((string) ($this->request->serverValues()['HTTP_ACCEPT'] ?? ''));
+
+        return str_contains($accept, 'application/json') && !str_contains($accept, 'text/html');
+    }
+
+    /** @return array{todo: int, waiting: int, resolved: int, spam: int, trash: int} */
+    private function tabCounts(): array
+    {
+        $row = $this->db->one(
+            "SELECT COALESCE(SUM(CASE WHEN status IN (0, 1) AND category <> 'spam' AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS todo,"
+            . " COALESCE(SUM(CASE WHEN status = 3 AND category <> 'spam' AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS waiting,"
+            . " COALESCE(SUM(CASE WHEN status = 2 AND category <> 'spam' AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS resolved,"
+            . " COALESCE(SUM(CASE WHEN category = 'spam' AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS spam,"
+            . ' COALESCE(SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS in_trash'
+            . ' FROM {enquiries}',
+        ) ?? [];
+
+        return [
+            'todo' => (int) ($row['todo'] ?? 0),
+            'waiting' => (int) ($row['waiting'] ?? 0),
+            'resolved' => (int) ($row['resolved'] ?? 0),
+            'spam' => (int) ($row['spam'] ?? 0),
+            'trash' => (int) ($row['in_trash'] ?? 0),
+        ];
     }
 
     protected function actionDelete(): Response
