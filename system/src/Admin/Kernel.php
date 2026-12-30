@@ -503,9 +503,19 @@ final class Kernel
         if ($class === null) {
             // a mistyped section is not a matter of access
             $known = array_filter(self::MODULES, fn (string $c): bool => $c::IDENT === $ident) !== [];
+            if ($known) {
+                $text = $ident === Modules\Enquiries::IDENT
+                    ? 'You do not have access to Enquiries.'
+                    : 'You do not have access to this module.';
+                $accept = strtolower((string) ($request->serverValues()['HTTP_ACCEPT'] ?? ''));
+                if (str_contains($accept, 'application/json') && !str_contains($accept, 'text/html')) {
+                    return Response::json(['error' => t($text)], 403);
+                }
 
-            return $known ? $this->page('Error', $app->view->render('admin/error', ['app' => $app, 'text' => 'You do not have access to this module.']), 403)
-                : $this->page('Error', $app->view->render('admin/error', ['app' => $app, 'text' => 'This page does not exist.']), 404);
+                return $this->page('Error', $app->view->render('admin/error', ['app' => $app, 'text' => $text]), 403);
+            }
+
+            return $this->page('Error', $app->view->render('admin/error', ['app' => $app, 'text' => 'This page does not exist.']), 404);
         }
 
         $response = (new $class($this))->handle($action === '' ? 'list' : $action);

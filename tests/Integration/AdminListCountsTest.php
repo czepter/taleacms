@@ -170,10 +170,10 @@ final class AdminListCountsTest extends DatabaseTestCase
         return ['status' => $response->status, 'body' => $response->body, 'queries' => $db->queryCount];
     }
 
-    /** Extracts `<a ...>Label <span class="list-tab-count">N</span></a>` from rendered HTML. */
+    /** Extracts `<a ...>Label <span class="list-tab-count"...>N</span></a>` from rendered HTML. */
     private function tabCount(string $html, string $label): ?int
     {
-        if (preg_match('~>' . preg_quote($label, '~') . ' <span class="list-tab-count">(\d+)</span></a>~', $html, $m) === 1) {
+        if (preg_match('~>' . preg_quote($label, '~') . ' <span class="list-tab-count"[^>]*>(\d+)</span></a>~', $html, $m) === 1) {
             return (int) $m[1];
         }
 
@@ -210,7 +210,7 @@ final class AdminListCountsTest extends DatabaseTestCase
         // 1. Empty table: COALESCE(SUM(...), 0) must return 0 for every count
         $empty = $this->runModule(Enquiries::class, 'list', ['module' => 'enquiries'], $admin);
         $this->assertSame(200, $empty['status']);
-        $this->assertSame(0, $this->headCount($empty['body']));
+        $this->assertSame(0, $this->tabCount($empty['body'], 'To do'));
         $this->assertSame(0, $this->tabCount($empty['body'], 'Waiting for the customer'));
         $this->assertSame(0, $this->tabCount($empty['body'], 'Spam'));
         $this->assertSame(0, $this->tabCount($empty['body'], 'Trash'));
@@ -238,49 +238,49 @@ final class AdminListCountsTest extends DatabaseTestCase
         $insert(['email' => 'trashed@example.test', 'status' => 3, 'deleted_at' => $now]);
         $insert(['email' => 'trashed-spam@example.test', 'status' => 0, 'category' => 'spam', 'deleted_at' => $now]);
 
-        // All non-spam active = 5 (new-assigned, read-needle, waiting1, waiting2, resolved)
-        // Waiting (non-spam, non-trashed) = 2
-        // Spam (non-trashed) = 2
-        // Trash (all trashed, including spam) = 2
-        $allRes = $this->runModule(Enquiries::class, 'list', ['module' => 'enquiries'], $admin);
-        $this->assertSame(200, $allRes['status']);
-        $this->assertSame(5, $this->headCount($allRes['body']));
-        $this->assertSame(2, $this->tabCount($allRes['body'], 'Waiting for the customer'));
-        $this->assertSame(2, $this->tabCount($allRes['body'], 'Spam'));
-        $this->assertSame(2, $this->tabCount($allRes['body'], 'Trash'));
-        $this->assertStringContainsString('new-assigned@example.test', $allRes['body']);
-        $this->assertStringNotContainsString('spam1@example.test', $allRes['body']);
-        $this->assertStringNotContainsString('trashed@example.test', $allRes['body']);
+        // Default To do tab (status IN (0, 1), non-spam, non-trashed) = 2 (new-assigned, read-needle)
+        // Waiting (non-spam, non-trashed) = 2; Spam (non-trashed) = 2; Trash (all trashed, including spam) = 2
+        $todoRes = $this->runModule(Enquiries::class, 'list', ['module' => 'enquiries'], $admin);
+        $this->assertSame(200, $todoRes['status']);
+        $this->assertSame(2, $this->tabCount($todoRes['body'], 'To do'));
+        $this->assertSame(2, $this->tabCount($todoRes['body'], 'Waiting for the customer'));
+        $this->assertSame(2, $this->tabCount($todoRes['body'], 'Spam'));
+        $this->assertSame(2, $this->tabCount($todoRes['body'], 'Trash'));
+        $this->assertStringContainsString('new-assigned@example.test', $todoRes['body']);
+        $this->assertStringContainsString('read-needle@example.test', $todoRes['body']);
+        $this->assertStringNotContainsString('waiting1@example.test', $todoRes['body']);
+        $this->assertStringNotContainsString('resolved@example.test', $todoRes['body']);
+        $this->assertStringNotContainsString('spam1@example.test', $todoRes['body']);
+        $this->assertStringNotContainsString('trashed@example.test', $todoRes['body']);
 
-        // Open tab (status <> 2, non-spam, non-trashed) = 4
-        $openRes = $this->runModule(Enquiries::class, 'list', ['module' => 'enquiries', 'status' => 'open'], $admin);
-        $this->assertSame(200, $openRes['status']);
-        $this->assertSame(4, $this->headCount($openRes['body']));
-        $this->assertSame(2, $this->tabCount($openRes['body'], 'Waiting for the customer'));
-        $this->assertStringContainsString('waiting1@example.test', $openRes['body']);
-        $this->assertStringNotContainsString('resolved@example.test', $openRes['body']);
+        // Waiting tab (status = 3, non-spam, non-trashed) = 2
+        $waitingRes = $this->runModule(Enquiries::class, 'list', ['module' => 'enquiries', 'status' => 'waiting'], $admin);
+        $this->assertSame(200, $waitingRes['status']);
+        $this->assertSame(2, $this->tabCount($waitingRes['body'], 'Waiting for the customer'));
+        $this->assertStringContainsString('waiting1@example.test', $waitingRes['body']);
+        $this->assertStringNotContainsString('resolved@example.test', $waitingRes['body']);
 
-        // Mine tab (assigned_to = admin) = 2
+        // Mine filter (assigned_to = admin) = 2
         $mineRes = $this->runModule(Enquiries::class, 'list', ['module' => 'enquiries', 'status' => 'mine'], $admin);
-        $this->assertSame(2, $this->headCount($mineRes['body']));
+        $this->assertSame(200, $mineRes['status']);
         $this->assertStringContainsString('new-assigned@example.test', $mineRes['body']);
         $this->assertStringContainsString('waiting2@example.test', $mineRes['body']);
         $this->assertStringNotContainsString('waiting1@example.test', $mineRes['body']);
 
-        // Search filter narrows total while preserving global tab counts (waiting=2, spam=2, trash=2)
+        // Search filter narrows rows while preserving global tab counts (todo=2, waiting=2, spam=2, trash=2)
         $searchRes = $this->runModule(Enquiries::class, 'list', ['module' => 'enquiries', 'search' => 'special-needle'], $admin);
         $this->assertSame(200, $searchRes['status']);
-        $this->assertSame(1, $this->headCount($searchRes['body']));
         $this->assertStringContainsString('read-needle@example.test', $searchRes['body']);
         $this->assertStringNotContainsString('new-assigned@example.test', $searchRes['body']);
+        $this->assertSame(2, $this->tabCount($searchRes['body'], 'To do'));
         $this->assertSame(2, $this->tabCount($searchRes['body'], 'Waiting for the customer'));
         $this->assertSame(2, $this->tabCount($searchRes['body'], 'Spam'));
         $this->assertSame(2, $this->tabCount($searchRes['body'], 'Trash'));
 
         // Verify query count is identical between empty and populated and stays tightly bounded
         // (1 list query + 1 consolidated count query + 1 users query + layout queries)
-        $this->assertSame($empty['queries'], $allRes['queries']);
-        $this->assertLessThanOrEqual(12, $allRes['queries'], 'Single-site Enquiries list uses 1 consolidated count query');
+        $this->assertSame($empty['queries'], $todoRes['queries']);
+        $this->assertLessThanOrEqual(12, $todoRes['queries'], 'Single-site Enquiries list uses 1 consolidated count query');
     }
 
     public function testEnquiriesMultisiteCountsAndQueryCount(): void
@@ -303,7 +303,7 @@ final class AdminListCountsTest extends DatabaseTestCase
         // 1. Empty tables across both sites: UNION ALL with COALESCE returns 0s
         $emptyAll = $this->runModule(Enquiries::class, 'list', ['module' => 'enquiries', 'sites' => 'all'], $admin, $site1);
         $this->assertSame(200, $emptyAll['status']);
-        $this->assertSame(0, $this->headCount($emptyAll['body']));
+        $this->assertSame(0, $this->tabCount($emptyAll['body'], 'To do'));
         $this->assertSame(0, $this->tabCount($emptyAll['body'], 'Waiting for the customer'));
         $this->assertSame(0, $this->tabCount($emptyAll['body'], 'Spam'));
         $this->assertSame(0, $this->tabCount($emptyAll['body'], 'Trash'));
@@ -325,10 +325,10 @@ final class AdminListCountsTest extends DatabaseTestCase
         $site2->insert('enquiries', ['email' => 's2-trash1@example.test', 'status' => 0, 'category' => '', 'deleted_at' => $now] + $base);
         $site2->insert('enquiries', ['email' => 's2-trash2@example.test', 'status' => 0, 'category' => 'spam', 'deleted_at' => $now] + $base);
 
-        // Combined across sites: total active non-spam = 2 + 3 = 5, waiting = 1 + 2 = 3, spam = 1 + 1 = 2, trash = 1 + 2 = 3
+        // Combined across sites: todo = 1 + 1 = 2, waiting = 1 + 2 = 3, spam = 1 + 1 = 2, trash = 1 + 2 = 3
         $popAll = $this->runModule(Enquiries::class, 'list', ['module' => 'enquiries', 'sites' => 'all'], $admin, $site1);
         $this->assertSame(200, $popAll['status']);
-        $this->assertSame(5, $this->headCount($popAll['body']));
+        $this->assertSame(2, $this->tabCount($popAll['body'], 'To do'));
         $this->assertSame(3, $this->tabCount($popAll['body'], 'Waiting for the customer'));
         $this->assertSame(2, $this->tabCount($popAll['body'], 'Spam'));
         $this->assertSame(3, $this->tabCount($popAll['body'], 'Trash'));
@@ -338,9 +338,9 @@ final class AdminListCountsTest extends DatabaseTestCase
         // Search across sites binds parameters cleanly per UNION branch while preserving global tab sums
         $searchAll = $this->runModule(Enquiries::class, 'list', ['module' => 'enquiries', 'sites' => 'all', 'search' => 'multi-needle'], $admin, $site1);
         $this->assertSame(200, $searchAll['status']);
-        $this->assertSame(1, $this->headCount($searchAll['body']));
         $this->assertStringContainsString('s2-open@example.test', $searchAll['body']);
         $this->assertStringNotContainsString('s1-open@example.test', $searchAll['body']);
+        $this->assertSame(2, $this->tabCount($searchAll['body'], 'To do'));
         $this->assertSame(3, $this->tabCount($searchAll['body'], 'Waiting for the customer'));
         $this->assertSame(2, $this->tabCount($searchAll['body'], 'Spam'));
         $this->assertSame(3, $this->tabCount($searchAll['body'], 'Trash'));
