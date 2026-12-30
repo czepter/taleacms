@@ -287,18 +287,20 @@ final class Language
     }
 
     /**
-     * Form of address of the administration: the signed-in user's own choice, or when logged out (sign-in, password reset)
-     * the site's german_register setting.
+     * Form of address of the administration: an explicit user choice (formal or informal) always wins;
+     * accounts without a choice of their own (register = '', including invited accounts) and logged-out
+     * pages follow the site's german_register setting.
      *
      * @param array<string, mixed>|null $user
      */
     public static function adminRegister(?array $user, Settings $s): string
     {
-        if ($user === null) {
-            return self::normalizeRegister($s->get('german_register'));
+        $own = (string) ($user['register'] ?? '');
+        if (in_array($own, self::REGISTERS, true)) {
+            return $own;
         }
 
-        return self::normalizeRegister((string) ($user['register'] ?? ''));
+        return self::normalizeRegister($s->get('german_register'));
     }
 
     /**

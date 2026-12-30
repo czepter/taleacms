@@ -229,19 +229,100 @@ final class AntispamTest extends TestCase
         $hash = substr(hash('sha256', $key), 0, 24);
         $folder = Antispam::limitsFolder();
         try {
-            // 7 requests right before a 10s boundary + 3 requests right after it = 10 requests in 0.3s
+            // 7 requests right before a 10s boundary + 4 requests right after it = 11 requests in 0.4s
             for ($i = 0; $i < 7; $i++) {
                 $this->assertSame($i + 1, Antispam::tally($key, 'view', 10, true, 1009.8));
             }
-            $this->assertSame(8, Antispam::tally($key, 'view', 10, true, 1010.05));
-            $this->assertSame(9, Antispam::tally($key, 'view', 10, true, 1010.10));
-            $this->assertGreaterThanOrEqual(10, Antispam::tally($key, 'view', 10, true, 1010.15), '10th request in 0.35s across a 10s boundary must reach 10');
+            $this->assertSame(7, Antispam::tally($key, 'view', 10, true, 1010.05));
+            $this->assertSame(8, Antispam::tally($key, 'view', 10, true, 1010.10));
+            $this->assertSame(9, Antispam::tally($key, 'view', 10, true, 1010.15));
+            $this->assertGreaterThanOrEqual(10, Antispam::tally($key, 'view', 10, true, 1010.20), 'burst across a 10s boundary must reach 10');
 
             // After a full window elapses with no activity in the intervening bucket, old bursts no longer count
             $this->assertSame(1, Antispam::tally($key, 'view', 10, true, 1030.5));
         } finally {
             foreach (glob($folder . '/view-*-' . $hash) ?: [] as $file) {
                 @unlink($file);
+            }
+        }
+    }
+
+    /** Sliding window weighting must not round up and lock keys out longer than the window itself (TALEA-236). */
+    public function testTallyDoesNotExtendLockoutBeyondWindowByRoundingUp(): void
+    {
+        $errKey = 'err-' . bin2hex(random_bytes(8));
+        $errHash = substr(hash('sha256', $errKey), 0, 24);
+        $resetKey = 'rst-' . bin2hex(random_bytes(8));
+        $resetHash = substr(hash('sha256', $resetKey), 0, 24);
+        $folder = Antispam::limitsFolder();
+        try {
+            // 1-per-60s limit (ErrorReport): 1 request at start of bucket 10 must not still block at 61s
+            $this->assertSame(1, Antispam::tally($errKey, 'error-report', 60, true, 600.0));
+            $this->assertSame(1, Antispam::tally($errKey, 'error-report', 60, true, 661.0), '1/60s limit must be free again after 61s, not blocked for ~119s');
+
+            // 3-per-hour limit (PasswordReset / Reservation): 3 requests at start of hour 1 must be free after 65 min
+            for ($i = 0; $i < 3; $i++) {
+                $this->assertSame($i + 1, Antispam::tally($resetKey, 'reset-account', 3600, true, 3600.0));
+            }
+            $this->assertLessThanOrEqual(3, Antispam::tally($resetKey, 'reset-account', 3600, true, 7500.0), '3/h limit must not still block after 65 minutes');
+        } finally {
+            foreach (glob($folder . '/error-report-*-' . $errHash) ?: [] as $file) {
+                @unlink($file);
+            }
+            foreach (glob($folder . '/reset-account-*-' . $resetHash) ?: [] as $file) {
+                @unlink($file);
+            }
+        }
+    }
+
+    /** Retry-After for a sliding window guarantees that retrying after the advertised delay succeeds (TALEA-234). */
+    public function testRetryAfterMatchesSlidingWindowDecay(): void
+    {
+        $folder = Antispam::limitsFolder();
+        $keys = [
+            'boundary' => 'oa-b-' . bin2hex(random_bytes(8)),
+            'overfull' => 'oa-o-' . bin2hex(random_bytes(8)),
+            'mid' => 'oa-m-' . bin2hex(random_bytes(8)),
+        ];
+        try {
+            // 1. 30 refreshes shortly before an hour boundary (t=3590), 31st refused at t=3595 -> untallied
+            for ($i = 0; $i < 30; $i++) {
+                $this->assertLessThanOrEqual(30, Antispam::tally($keys['boundary'], 'oauth-refresh', 3600, true, 3590.0));
+            }
+            $this->assertGreaterThan(30, Antispam::tally($keys['boundary'], 'oauth-refresh', 3600, true, 3595.0));
+            Antispam::untally($keys['boundary'], 'oauth-refresh', 3600, 3595.0);
+            $wait = Antispam::retryAfter($keys['boundary'], 'oauth-refresh', 3600, 30, 3595.0);
+            $this->assertGreaterThanOrEqual(6, $wait, 'at exact boundary (t=3600) weight is still 1.0, so retry needs > 5s');
+            $this->assertLessThanOrEqual(3600, $wait);
+            $this->assertLessThanOrEqual(30, Antispam::tally($keys['boundary'], 'oauth-refresh', 3600, true, 3595.0 + $wait), 'retrying after Retry-After must succeed');
+
+            // 2. Overfull previous bucket (>30 attempts without untally before boundary): Retry-After waits for decay in next hour
+            for ($i = 0; $i < 35; $i++) {
+                Antispam::tally($keys['overfull'], 'oauth-refresh', 3600, true, 3590.0);
+            }
+            $waitOver = Antispam::retryAfter($keys['overfull'], 'oauth-refresh', 3600, 30, 3595.0);
+            $this->assertGreaterThan(5, $waitOver, 'must wait past the hour boundary for the previous bucket weight to decay');
+            $this->assertLessThanOrEqual(30, Antispam::tally($keys['overfull'], 'oauth-refresh', 3600, true, 3595.0 + $waitOver), 'retrying after Retry-After succeeds even for an overfull bucket');
+
+            // 3. Mid-window sliding overflow (20 in previous hour + 14 allowed in current hour, 15th refused at elapsed=600s)
+            for ($i = 0; $i < 20; $i++) {
+                Antispam::tally($keys['mid'], 'oauth-refresh', 3600, true, 1800.0);
+            }
+            for ($i = 0; $i < 14; $i++) {
+                $this->assertLessThanOrEqual(30, Antispam::tally($keys['mid'], 'oauth-refresh', 3600, true, 4200.0));
+            }
+            $this->assertGreaterThan(30, Antispam::tally($keys['mid'], 'oauth-refresh', 3600, true, 4200.0));
+            Antispam::untally($keys['mid'], 'oauth-refresh', 3600, 4200.0);
+            $waitMid = Antispam::retryAfter($keys['mid'], 'oauth-refresh', 3600, 30, 4200.0);
+            $this->assertGreaterThanOrEqual(1, $waitMid);
+            $this->assertLessThan(300, $waitMid, 'mid-window wait reflects sliding decay (~121s), not the full remaining 3000s');
+            $this->assertLessThanOrEqual(30, Antispam::tally($keys['mid'], 'oauth-refresh', 3600, true, 4200.0 + $waitMid), 'retrying after mid-window Retry-After must succeed');
+        } finally {
+            foreach ($keys as $key) {
+                $hash = substr(hash('sha256', $key), 0, 24);
+                foreach (glob($folder . '/oauth-refresh-*-' . $hash) ?: [] as $file) {
+                    @unlink($file);
+                }
             }
         }
     }

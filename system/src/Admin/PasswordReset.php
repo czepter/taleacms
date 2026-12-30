@@ -159,6 +159,8 @@ final class PasswordReset
         if ($signedIn !== null && (int) $signedIn['user_id'] !== (int) $user['user_id']) {
             $app->auth()->logout();
         }
+        Language::setAdminRegister(Language::adminRegister($user, $app->settings()));
+        Language::set(Language::adminCode($user, $app->settings()), 'admin-');
         $error = null;
         if ($app->request->isPost()) {
             $password = (string) ($_POST['password'] ?? '');

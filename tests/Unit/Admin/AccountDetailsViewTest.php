@@ -34,7 +34,7 @@ final class AccountDetailsViewTest extends TestCase
         }
     }
 
-    private function renderDetailsTab(string $lang, string $register): string
+    private function renderDetailsTab(string $lang, string $register, string $siteRegister = 'informal'): string
     {
         $request = new Request([], [], ['HTTP_HOST' => 'example.test', 'REQUEST_URI' => '/admin.php']);
         $view = new View([$this->stubDir, TALEA_SYSTEM . '/views']);
@@ -43,23 +43,25 @@ final class AccountDetailsViewTest extends TestCase
         $ref->getProperty('config')->setValue($app, ['db' => ['prefix' => 'tl_']]);
         $ref->getProperty('request')->setValue($app, $request);
         $ref->getProperty('view')->setValue($app, $view);
-        $ref->getProperty('settings')->setValue($app, FakeSettings::site(['site_url' => 'https://example.test', 'site_language' => $lang]));
+        $settings = FakeSettings::site(['site_url' => 'https://example.test', 'site_language' => $lang, 'german_register' => $siteRegister]);
+        $ref->getProperty('settings')->setValue($app, $settings);
+        $user = [
+            'username' => 'admin',
+            'name' => 'Admin',
+            'email' => 'admin@example.test',
+            'url' => '',
+            'position' => '',
+            'photo' => '',
+            'bio' => '',
+            'language' => $lang,
+            'register' => $register,
+            'admin' => 2,
+            'totp_secret' => '',
+        ];
 
         return Language::runWith($lang, fn (): string => $view->render('admin/account', [
             'app' => $app,
-            'username' => [
-                'username' => 'admin',
-                'name' => 'Admin',
-                'email' => 'admin@example.test',
-                'url' => '',
-                'position' => '',
-                'photo' => '',
-                'bio' => '',
-                'language' => $lang,
-                'register' => $register,
-                'admin' => 2,
-                'totp_secret' => '',
-            ],
+            'username' => $user,
             'csrf' => '<input type="hidden" name="_csrf" value="tok">',
             'tab' => 'details',
             'backupCodes' => [],
@@ -76,7 +78,7 @@ final class AccountDetailsViewTest extends TestCase
             'apps' => [],
             'newToken' => '',
             'mcpUrl' => 'https://example.test/mcp',
-        ]), 'admin-', $register);
+        ]), 'admin-', Language::adminRegister($user, $settings));
     }
 
     public function testAdministrationLanguageHelpShowsOnlyEnglishCue(): void
@@ -93,5 +95,26 @@ final class AccountDetailsViewTest extends TestCase
             $this->assertStringContainsString('</select><span class="help">Language</span></div></div>', $html, "{$localeName}: administration language help text is 'Language'");
             $this->assertStringNotContainsString('Jazyk', $html, "{$localeName}: Czech suffix is absent");
         }
+    }
+
+    public function testRegisterSelectorShowsEffectiveChoiceForEmptyAndExplicitUserRegister(): void
+    {
+        // No own choice (register = '') follows the website's register
+        $emptyOnFormal = $this->renderDetailsTab('de', '', 'formal');
+        $this->assertStringContainsString('<option value="formal" selected>', $emptyOnFormal, 'empty user register on formal site selects formal');
+        $this->assertStringNotContainsString('<option value="informal" selected>', $emptyOnFormal);
+
+        $emptyOnInformal = $this->renderDetailsTab('de', '', 'informal');
+        $this->assertStringContainsString('<option value="informal" selected>', $emptyOnInformal, 'empty user register on informal site selects informal');
+        $this->assertStringNotContainsString('<option value="formal" selected>', $emptyOnInformal);
+
+        // Explicit choice always overrides the website's register
+        $duOnFormal = $this->renderDetailsTab('de', 'informal', 'formal');
+        $this->assertStringContainsString('<option value="informal" selected>', $duOnFormal, 'explicit informal on formal site selects informal');
+        $this->assertStringNotContainsString('<option value="formal" selected>', $duOnFormal);
+
+        $sieOnInformal = $this->renderDetailsTab('de', 'formal', 'informal');
+        $this->assertStringContainsString('<option value="formal" selected>', $sieOnInformal, 'explicit formal on informal site selects formal');
+        $this->assertStringNotContainsString('<option value="informal" selected>', $sieOnInformal);
     }
 }
