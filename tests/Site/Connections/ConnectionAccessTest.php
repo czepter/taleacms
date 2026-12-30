@@ -150,7 +150,7 @@ final class ConnectionAccessTest extends SiteTestCase
         $this->assertSame('1', (string) $site->value("SELECT COUNT(*) > 0 FROM tl_change_log WHERE via = 'Claude drafts' AND module = 'claude'"), 'the change log names the Claude connection');
         $text = $this->toolText('list_changes', ['by' => 'claude', 'limit' => 5]);
         $this->assertStringContainsString('"claude_connection":"Claude drafts"', $text, "list_changes tells Claude's changes and their connection");
-        $this->assertPage('/admin.php?module=changelog&by=claude', 200, 'Claude: Claude drafts', message: "the change log in the admin filters Claude's changes");
+        $this->assertPage('/admin.php?module=changelog&by=claude', 200, 'AI: Claude drafts', message: "the change log in the admin filters Claude's changes");
     }
 
     #[Depends('testDraftsOnlyConnectionSavesDraftsButNeverPublishesOrChangesSettings')]

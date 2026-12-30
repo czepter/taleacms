@@ -186,7 +186,7 @@ $error = fn (string $field): string => isset($errors[$field]) ? '<span class="er
 <input type="hidden" name="quick" value="1">
 <input type="hidden" name="about" value="page:<?= e($app->db()->publicId('pages', (int) $page['translation_of'])) ?>">
 <input type="hidden" name="text" value="<?= e(t('Translate the page “%s” into %s: start the translation as a copy of the original build, translate all its texts and leave it as a draft for me to check.', $translationOf, $languageName)) ?>">
-<p class="navigation-row"><span class="help"><?= e(t('Or let Claude do it: it creates the translation as a draft for you to check.')) ?></span> <button class="navigation" type="submit"><?= e(t('Ask Claude to translate it')) ?></button></p>
+<p class="navigation-row"><span class="help"><?= e(t('Or let the AI do it: it creates the translation as a draft for you to check.')) ?></span> <button class="navigation" type="submit"><?= e(t('Ask the AI to translate it')) ?></button></p>
 </form>
 <?php endif ?>
 <?php if ($versions !== []): ?>

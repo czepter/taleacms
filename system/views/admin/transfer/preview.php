@@ -42,7 +42,7 @@ $converts = fn (array $counts): int => array_sum(array_intersect_key($counts, ['
 <?php else: ?>
 <p><?= e(t('Custom post type “%s”: %s items become a collection with item pages at /%s/…, with the fields %s.', $type, (int) $t['count'], $address,
     $t['fields'] === [] ? t('none') : implode(', ', array_map(fn (string $key, array $votes): string => $key . ' (' . t(Talea\Builder\Collections::FIELD_TYPES[Talea\Core\WpTypes::fieldType($votes)] ?? 'text') . ')', array_keys($t['fields']), $t['fields'])))) ?>
-<?php if ($t['left_out'] !== []): ?> <?= e(t('Left out (repeaters, galleries or relationships – Claude can move them by hand): %s.', implode(', ', array_keys($t['left_out'])))) ?><?php endif ?></p>
+<?php if ($t['left_out'] !== []): ?> <?= e(t('Left out (repeaters, galleries or relationships – the AI can move them by hand): %s.', implode(', ', array_keys($t['left_out'])))) ?><?php endif ?></p>
 <?php endif ?>
 <?php endforeach ?>
 <?php if (Talea\Core\WpLanguages::isMultilingual($state)): // Polylang or WPML ?>

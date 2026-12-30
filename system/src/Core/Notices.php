@@ -152,7 +152,7 @@ final class Notices
     public static function actor(App $app): string
     {
         if ($app->auth()->connection() !== null) {
-            return 'Claude';
+            return t('AI');
         }
         $user = $app->auth()->user();
         $name = (string) ($user['name'] ?? '') ?: (string) ($user['username'] ?? '');

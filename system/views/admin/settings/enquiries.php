@@ -14,7 +14,7 @@ $rows = array_values(array_map(fn (string $key, array $kind): array => ['key' =>
 ?>
 <fieldset id="kinds">
 <legend><?= e(t('Kinds')) ?></legend>
-<p class="help kinds-intro"><?= e(t('Describe how to recognise each kind. The writing assistant and Claude then sort by it.')) ?></p>
+<p class="help kinds-intro"><?= e(t('Describe how to recognise each kind. The writing assistant and the AI then sort by it.')) ?></p>
 <div class="kinds">
 	<div class="kinds-row kinds-head" aria-hidden="true"><span></span><span><?= e(t('Name')) ?></span><span><?= e(t('How to recognise it')) ?></span><span class="number"><?= e(t('Enquiries')) ?></span><span></span></div>
 <?php foreach ([...$rows, ['key' => '', 'name' => '', 'description' => '', 'default' => '', 'fixed' => false]] as $i => $kind): $new = $kind['key'] === ''; ?>

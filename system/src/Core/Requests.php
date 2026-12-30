@@ -164,7 +164,7 @@ final class Requests
         $id = $db->insert('requests', ['created_at' => $now, 'updated_at' => $now, 'author_id' => $authorId, 'title' => $title, 'text' => mb_substr($text, 0, self::MAX_TEXT),
             'about' => self::cleanAbout($about), 'attachments' => (string) json_encode(array_slice($ids, 0, self::MAX_ATTACHMENTS)), 'status' => 'new']);
         // the event and the e-mail carry the id and the title – the text waits in the administration
-        Events::record($db, 'request.created', 'info', t('A new request for Claude: %s', $title), ['id' => $id, 'title' => $title]);
+        Events::record($db, 'request.created', 'info', t('A new request for the AI: %s', $title), ['id' => $id, 'title' => $title]);
         self::notifyAdministrators($app, $id, $title, $authorId);
 
         return $id;
@@ -390,7 +390,7 @@ final class Requests
         $url = self::adminUrl($app, $id);
         foreach ($app->db()->all("SELECT email, language, register FROM {users} WHERE admin = ? AND blocked = FALSE AND email <> '' AND user_id <> ?", [Auth::ADMIN, $authorId]) as $admin) {
             Language::runWith((string) $admin['language'] ?: Language::defaults($s), function () use ($s, $admin, $title, $url): void {
-                Mail::send($s, (string) $admin['email'], t('New request for Claude: %s', $title), t('A colleague wrote a new request for Claude: %s', $title) . "\n\n" . $url . "\n");
+                Mail::send($s, (string) $admin['email'], t('New request for the AI: %s', $title), t('A colleague wrote a new request for the AI: %s', $title) . "\n\n" . $url . "\n");
             }, 'admin-', Language::normalizeRegister((string) $admin['register']));
         }
     }

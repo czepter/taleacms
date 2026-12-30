@@ -57,7 +57,7 @@ $field('cookies_log_months', 'Keep consent records (months)', 'number', 'Older r
 <div class="row">
 	<label for="captcha_secret"><?= e(t('Secret key')) ?></label>
 	<div><input class="textfield wide" type="password" id="captcha_secret" name="captcha_secret" value="" autocomplete="new-password" placeholder="<?= $values['captcha_secret'] !== '' ? e(t('the key is saved – enter a new one only to change it')) : '' ?>">
-	<span class="help"><?= e(t('Stays on your site; Claude cannot read it.')) ?></span>
+	<span class="help"><?= e(t('Stays on your site; the AI cannot read it.')) ?></span>
 <?php if ($values['captcha_secret'] !== ''): ?>
 	<label><input type="checkbox" name="captcha_secret_delete" value="1"> <?= e(t('Remove the saved key')) ?></label>
 <?php endif ?>

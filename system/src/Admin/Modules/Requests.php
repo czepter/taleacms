@@ -86,10 +86,10 @@ final class Requests extends Module
         // #154: the message says when Claude sees the request – nothing is "sent" while nothing picks it up
         $claude = $this->claude();
         $message = match (true) {
-            !\Talea\Core\ClaudeConnection::reachable($claude) => 'The request is saved – it waits until Claude is connected to the site; you will read its notes here.',
-            $claude['pickup'] === 'stalled' => 'The request is saved – it waits: the scheduled run that picks up requests has stopped. You will read Claude’s notes here.',
-            $claude['pickup'] === 'manual' => 'The request is saved. Claude picks it up the next time someone asks it; you will read its notes here.',
-            default => 'The request is saved. Claude will see it the next time it works on the site; you will read its notes here.',
+            !\Talea\Core\ClaudeConnection::reachable($claude) => 'The request is saved – it waits until an AI tool is connected to the site; you will read its notes here.',
+            $claude['pickup'] === 'stalled' => 'The request is saved – it waits: the scheduled run that picks up requests has stopped. You will read the AI’s notes here.',
+            $claude['pickup'] === 'manual' => 'The request is saved. The AI picks it up the next time someone asks it; you will read its notes here.',
+            default => 'The request is saved. The AI will see it the next time it works on the site; you will read its notes here.',
         };
         $type = \Talea\Core\ClaudeConnection::blocked($claude) ? 'warning' : 'ok';
 
@@ -141,7 +141,7 @@ final class Requests extends Module
 
         $this->app->session->noteKept('saved', 'request:' . $this->publicId($id));
 
-        return $this->back('The reply is added – Claude reads it with the request.', 'detail', ['id' => $this->publicId($id)]);
+        return $this->back('The reply is added – the AI reads it with the request.', 'detail', ['id' => $this->publicId($id)]);
     }
 
     /** A person changes the status: closes a request, declines it, or reopens a done one. */

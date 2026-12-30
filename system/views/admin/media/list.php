@@ -76,7 +76,7 @@ $formats = t('JPG, PNG, WebP and GIF images as well as downloadable attachments 
 <p class="notice"><?= e(t('Images used in the news item “%s”.', $newsItem)) ?> <a href="<?= e($module->url()) ?>"><?= e(t('Show all media')) ?></a></p>
 <?php endif ?>
 <?php if ($filter['waiting']): ?>
-<p class="notice"><?= e(t('Files Claude uploaded over a connection limited to drafts. They are not public yet: signed-in users and draft previews see them. A file goes public with the content that uses it when that is published, or here with Publish file. Files nobody approves are deleted after %d days.', Talea\Core\MediaStaging::DAYS)) ?></p>
+<p class="notice"><?= e(t('Files the AI uploaded over a connection limited to drafts. They are not public yet: signed-in users and draft previews see them. A file goes public with the content that uses it when that is published, or here with Publish file. Files nobody approves are deleted after %d days.', Talea\Core\MediaStaging::DAYS)) ?></p>
 <?php endif ?>
 
 <div class="media-crumbs">

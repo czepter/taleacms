@@ -10,7 +10,7 @@ $monthName = static fn (string $month): string => Talea\Core\ReportPage::monthNa
 $firstAvailable = (string) ($reports['firstAvailable'] ?? '');
 $hasPrevious = (bool) ($reports['hasPrevious'] ?? true);
 ?>
-<p class="help"><?= e(t('Once a month ends, the site keeps a report of what happened to it: requests to Claude, changes by people and by Claude, pages and news published, backups, security, the site audit, traffic, enquiries, bookings and the newsletter. It is a summary for you or your client – counts, titles and page addresses only, never personal data, hours or prices. Print it or save it as PDF, download it, or send it by e-mail.')) ?></p>
+<p class="help"><?= e(t('Once a month ends, the site keeps a report of what happened to it: requests to the AI, changes by people and by AI, pages and news published, backups, security, the site audit, traffic, enquiries, bookings and the newsletter. It is a summary for you or your client – counts, titles and page addresses only, never personal data, hours or prices. Print it or save it as PDF, download it, or send it by e-mail.')) ?></p>
 <h2><?= e(t('Archived reports')) ?></h2>
 <?php if ($months === []): ?>
 <?= $app->view->render('admin/empty', ['icon' => 'stats', 'heading' => t('No report is stored yet'),
@@ -35,7 +35,7 @@ $hasPrevious = (bool) ($reports['hasPrevious'] ?? true);
 <?php endif ?>
 <fieldset>
 <legend><?= e(t('Monthly report by e-mail')) ?></legend>
-<p class="help"><?= e(t('In the first days of each month the site e-mails a short report about the previous month: traffic, enquiries and sign-ups, updates, backups, changes made by people and by Claude, the problems right now and what needs your decision. Counts and page addresses only – never names, e-mail addresses or the contents of enquiries, so the report can be forwarded. With the agency details from the General tab it carries the agency’s branding.')) ?></p>
+<p class="help"><?= e(t('In the first days of each month the site e-mails a short report about the previous month: traffic, enquiries and sign-ups, updates, backups, changes made by people and by AI, the problems right now and what needs your decision. Counts and page addresses only – never names, e-mail addresses or the contents of enquiries, so the report can be forwarded. With the agency details from the General tab it carries the agency’s branding.')) ?></p>
 <?php
 $field('report_monthly', 'Send a monthly report by e-mail', 'flag', '');
 if (Talea\Core\AllSitesReport::available($app)) {

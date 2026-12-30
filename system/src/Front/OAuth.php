@@ -69,7 +69,7 @@ final class OAuth
             return null;
         }
         if (!\Talea\Core\Extensions::isEnabled($this->app->settings(), 'claude')) {
-            return Response::json(['error' => 'not_found', 'error_description' => 'The connection to Claude is turned off on this site.'], 404);
+            return Response::json(['error' => 'not_found', 'error_description' => 'The AI connection is turned off on this site.'], 404);
         }
         $isLocal = in_array((string) parse_url($r->origin(), PHP_URL_HOST), ['localhost', '127.0.0.1'], true);
         if (!$r->isHttps() && !$isLocal) {

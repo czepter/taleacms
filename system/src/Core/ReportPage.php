@@ -16,7 +16,7 @@ namespace Talea\Core;
 final class ReportPage
 {
     /** What waits at the end of the month (MonthlyReport 'waiting', the kinds of Core\PendingReview) => label. */
-    private const array WAITING = ['booking_requests' => 'Booking requests waiting for your answer', 'requests_done' => 'Requests Claude finished – review the drafts', 'page_drafts' => 'Pages with unpublished changes', 'draft_comments' => 'Unresolved comments on drafts',
+    private const array WAITING = ['booking_requests' => 'Booking requests waiting for your answer', 'requests_done' => 'Requests the AI finished – review the drafts', 'page_drafts' => 'Pages with unpublished changes', 'draft_comments' => 'Unresolved comments on drafts',
         'news_drafts' => 'News drafts to publish', 'hidden_items' => 'Hidden collection items changed in the last 30 days', 'proposed_hours' => 'Proposed exceptions to the opening hours',
         'part_drafts' => 'Site parts with unpublished changes', 'look_draft' => 'Unpublished changes of the look'];
 
@@ -148,7 +148,7 @@ final class ReportPage
         // requests to Claude
         if ($requests !== null) {
             $status = static fn (string $s): string => t(Requests::STATUSES[$s] ?? $s);
-            $add('requests', t('Requests to Claude'), [
+            $add('requests', t('Requests to the AI'), [
                 $pairs([[t('Written this month'), $n($requests['created'] ?? 0)], [t('Handled this month'), $n($requests['done_count'] ?? 0)], [t('Still open'), $n($requests['open_count'] ?? 0)]]),
                 $table(t('Handled this month'), [t('Request'), t('Status'), t('Written'), t('Done')], array_map(static fn (array $r): array => [(string) $r['title'], $status((string) $r['status']), $date($r['created']), $date($r['done'])], (array) ($requests['done'] ?? []))),
                 $more((int) ($requests['done_count'] ?? 0), count((array) ($requests['done'] ?? []))),
@@ -161,8 +161,8 @@ final class ReportPage
         $pages = (array) ($published['pages'] ?? []);
         $news = (array) ($published['news'] ?? []);
         $add('changes', t('Changes to the site'), [
-            $pairs([[t('Changes by people'), $n($changes['people'] ?? 0)], [t('Changes by Claude'), $n($changes['claude'] ?? 0)]]),
-            $table(t('Pages published'), [t('Page'), t('Date'), t('Published by')], array_map(static fn (array $p): array => [(string) $p['title'], $date($p['date']), $p['by'] === 'claude' ? 'Claude' : t('a person')], $pages)),
+            $pairs([[t('Changes by people'), $n($changes['people'] ?? 0)], [t('Changes by AI'), $n($changes['claude'] ?? 0)]]),
+            $table(t('Pages published'), [t('Page'), t('Date'), t('Published by')], array_map(static fn (array $p): array => [(string) $p['title'], $date($p['date']), $p['by'] === 'claude' ? t('AI') : t('a person')], $pages)),
             $more((int) ($published['pages_count'] ?? 0), count($pages)),
             $table(t('News published'), [t('Title'), t('Date')], array_map(static fn (array $p): array => [(string) $p['title'], $date($p['date'])], $news)),
             $more((int) ($published['news_count'] ?? 0), count($news)),
@@ -170,15 +170,15 @@ final class ReportPage
 
         // Claude: sessions and scheduled runs, counts only
         if ($claude !== null && ((int) ($claude['sessions'] ?? 0) > 0 || (int) ($claude['runs'] ?? 0) > 0)) {
-            $rows = [[t('Claude sessions'), $n($claude['sessions'] ?? 0)], [t('Changes made in them'), $n($claude['calls'] ?? 0)]];
+            $rows = [[t('AI sessions'), $n($claude['sessions'] ?? 0)], [t('Changes made in them'), $n($claude['calls'] ?? 0)]];
             if ((int) ($claude['undone'] ?? 0) > 0) {
                 $rows[] = [t('Sessions undone'), $n($claude['undone'])];
             }
-            $rows[] = [t('Scheduled Claude runs'), $n($claude['runs'] ?? 0)];
+            $rows[] = [t('Scheduled AI runs'), $n($claude['runs'] ?? 0)];
             foreach ((array) ($claude['run_statuses'] ?? []) as $runStatus => $count) {
                 $rows[] = [t(AgentSchedules::STATUSES[$runStatus] ?? (string) $runStatus), $n($count), true]; // indented under the runs
             }
-            $add('claude', t('Claude sessions and scheduled runs'), [
+            $add('claude', t('AI sessions and scheduled runs'), [
                 $pairs($rows),
                 $table(t('Scheduled runs by task'), [t('Task'), t('Scheduled runs')], array_map(static fn (string $task, mixed $count): array => [t(AgentSchedules::TASKS[$task][0] ?? 'Custom instructions'), $n($count)],
                     array_keys((array) ($claude['run_tasks'] ?? [])), (array) ($claude['run_tasks'] ?? [])), [1]),

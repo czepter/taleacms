@@ -13,15 +13,15 @@ $requestsUrl = fn (string $action = '', array $params = []): string => $app->url
 ?>
 <section class="ask-claude" aria-labelledby="ask-claude-heading">
 	<h2 id="ask-claude-heading"><?= e(t('Ask AI')) ?></h2>
-	<p class="small-text"><?= e(t('Write what you need done on the site, as you would to a colleague. Claude does it as drafts and answers in Requests; a person reviews and publishes.')) ?></p>
+	<p class="small-text"><?= e(t('Write what you need done on the site, as you would to a colleague. The AI does it as drafts and answers in Requests; a person reviews and publishes.')) ?></p>
 	<form method="post" action="<?= e($requestsUrl('save')) ?>" enctype="multipart/form-data">
 		<?= $app->session->csrfField() ?>
 		<input type="hidden" name="quick" value="1">
 		<input type="hidden" name="from" value="<?= e($ask['from'] ?? 'dashboard') ?>">
-		<label class="guide-hidden" for="ask-claude-text"><?= e(t('What should Claude do?')) ?></label>
+		<label class="guide-hidden" for="ask-claude-text"><?= e(t('What should the AI do?')) ?></label>
 		<textarea class="textbox" id="ask-claude-text" name="text" rows="3" required maxlength="<?= Requests::MAX_TEXT ?>" placeholder="<?= e(t('e.g. Add the new opening hours to the contact page')) ?>"></textarea>
 		<div class="ask-claude-buttons">
-			<input class="btn" type="submit" value="<?= e(Talea\Core\ClaudeConnection::blocked($ask['status']) ? t('Save the request') : t('Send to Claude')) ?>">
+			<input class="btn" type="submit" value="<?= e(Talea\Core\ClaudeConnection::blocked($ask['status']) ? t('Save the request') : t('Send to AI')) ?>">
 			<label class="ask-claude-files"><span><?= e(t('Attach files')) ?></span> <input type="file" name="attachments[]" multiple></label>
 <?php if ($ask['connected']): ?>
 			<a class="navigation" href="https://claude.ai/new" target="_blank" rel="noopener" data-ask-claude-copy data-prompt="<?= e($ask['prompt']) ?>" data-copied="<?= e(t('Copied – paste it into Claude')) ?>"><?= e(t('Copy for the Claude app')) ?></a>

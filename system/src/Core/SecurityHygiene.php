@@ -92,7 +92,7 @@ final class SecurityHygiene
                     \Talea\Front\OAuth::revokeClient($db, (int) $c['user_id'], (string) $c['id']);
                 }
                 ChangeLog::write($app, 'claude', 'auto_revoke', sprintf('%s (%s) – not used for %d days (last activity %s)', (string) $c['name'], (string) $c['username'], self::CONNECTION_DAYS, (string) $c['last']));
-                Events::record($db, 'security.connection_revoked', 'warning', t('A Claude connection not used for %d days was revoked (%s).', self::CONNECTION_DAYS, (string) $c['username']), ['username' => (string) $c['username'], 'kind' => (string) $c['kind']]);
+                Events::record($db, 'security.connection_revoked', 'warning', t('An AI connection not used for %d days was revoked (%s).', self::CONNECTION_DAYS, (string) $c['username']), ['username' => (string) $c['username'], 'kind' => (string) $c['kind']]);
                 $done['revoked'][] = $c['name'] . ' (' . $c['username'] . ')';
             }
         }

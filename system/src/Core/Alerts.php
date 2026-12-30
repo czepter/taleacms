@@ -20,7 +20,7 @@ final class Alerts
         'backups' => ['Backups', ['backup']],
         'mail' => ['E-mails that could not be sent', ['mail']],
         'deliveries' => ['Webhooks and connected services', ['webhook', 'connector']],
-        'jobs' => ['Background jobs, scheduled Claude runs and add-ons', ['task', 'agent_run', 'addon']],
+        'jobs' => ['Background jobs, scheduled AI runs and add-ons', ['task', 'agent_run', 'addon']],
         'content' => ['Content that expired or asks for a review', ['content']],
         'notfound' => ['Missing pages requested often', ['notfound']],
         'security' => ['Suspended accounts and revoked connections', ['security']],

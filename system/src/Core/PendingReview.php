@@ -15,14 +15,14 @@ final class PendingReview
     /** kind => [label, the admin section that opens it (Module::IDENT)] – in the order the dashboard shows them */
     public const array KINDS = [
         'booking_requests' => ['Booking requests waiting for your answer', 'bookings'],
-        'requests_done' => ['Requests Claude finished – review the drafts', 'requests'],
+        'requests_done' => ['Requests the AI finished – review the drafts', 'requests'],
         'page_drafts' => ['Pages with unpublished changes', 'pages'],
         'draft_comments' => ['Unresolved comments on drafts', 'pages'],
         'news_drafts' => ['News drafts to publish', 'news'],
         'hidden_items' => ['Hidden collection items changed in the last 30 days', 'collections'],
-        'waiting_files' => ['Files from Claude waiting for approval', 'media'],
+        'waiting_files' => ['Files from the AI waiting for approval', 'media'],
         'proposed_hours' => ['Proposed exceptions to the opening hours', 'business'],
-        'notebook_proposals' => ['Notebook notes Claude proposed', 'notebook'],
+        'notebook_proposals' => ['Notebook notes the AI proposed', 'notebook'],
         'part_drafts' => ['Site parts with unpublished changes', 'parts'],
         'look_draft' => ['Unpublished changes of the look', 'appearance'],
         'fleet_expiry' => ['Certificates and domains of the fleet that expire soon', 'fleet'],
