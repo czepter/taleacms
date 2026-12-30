@@ -187,8 +187,9 @@ final class SiteWizard
         $settings = $app->settings();
         $assistant = new Assistant($settings);
         $user = $app->auth()->user();
-        $db->journal = AgentJournal::start($db, mb_substr('Assistant: ' . ((string) ($user['name'] ?? '') ?: (string) ($user['username'] ?? '')) . ' – setup wizard retry', 0, 100), 'wizard', true, (int) $app->auth()->id());
-        $result = ['session' => (int) ($db->journal?->session ?? 0), 'pages' => [], 'failed_pages' => []];
+        $journal = AgentJournal::start($db, mb_substr('Assistant: ' . ((string) ($user['name'] ?? '') ?: (string) ($user['username'] ?? '')) . ' – setup wizard retry', 0, 100), 'wizard', true, (int) $app->auth()->id());
+        $db->journal = $journal;
+        $result = ['session' => $journal->session, 'pages' => [], 'failed_pages' => []];
         try {
             if ($assistant->isReady() && $pages !== []) {
                 $known = array_keys(array_filter(Facts::all($app, $answers['language'] === Language::defaults($settings) ? '' : $answers['language']), fn (array $f): bool => $f['value'] !== ''));
