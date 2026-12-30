@@ -276,7 +276,33 @@ final class DialectTest extends DatabaseTestCase
         $db->insert('pages', ['slug' => 'ph-text', 'title' => 'Text PH', 'text' => '<p>[Company name]</p>', 'build' => null, 'build_draft' => null]);
         $db->insert('pages', ['slug' => 'ph-cleared', 'title' => 'Cleared in Draft', 'text' => '<p>[old]</p>', 'build' => $draftWithPlaceholder, 'build_draft' => $cleanDraft]);
 
-        $matched = array_column($db->all('SELECT slug FROM {pages} WHERE ' . $expr . ' ORDER BY slug'), 'slug');
-        $this->assertSame(['ph-draft', 'ph-text'], $matched);
+        $jsonPrimitivesDraft = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'flags' => [true, false],
+                'only_true' => [true],
+                'only_false' => [false],
+                'only_null' => [null],
+                'mixed' => [1, null, true, false, -2.5],
+                'children' => [['id' => 't1', 'type' => 'text', 'content' => ['html' => '<p>Complete page without placeholders.</p>']]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $jsonPrimitivesPlusPlaceholder = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'flags' => [true, false],
+                'empty' => [null],
+                'children' => [['id' => 't1', 'type' => 'text', 'content' => ['html' => '<p>See [true story] here.</p>']]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $db->insert('pages', ['slug' => 'ph-json-primitives', 'title' => 'JSON Primitives', 'text' => '', 'build' => null, 'build_draft' => $jsonPrimitivesDraft]);
+        $db->insert('pages', ['slug' => 'ph-json-plus-real', 'title' => 'JSON Primitives Plus Real', 'text' => '', 'build' => null, 'build_draft' => $jsonPrimitivesPlusPlaceholder]);
+
+        $matched = array_column($db->all('SELECT slug FROM {pages} WHERE slug LIKE ? AND ' . $expr . ' ORDER BY slug', ['ph-%']), 'slug');
+        $this->assertSame(['ph-draft', 'ph-json-plus-real', 'ph-text'], $matched);
     }
 }

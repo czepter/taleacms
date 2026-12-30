@@ -131,8 +131,10 @@ final class Sqlite extends Dialect
         $define('LOWER', fn (mixed $text): ?string => $text === null ? null : mb_strtolower((string) $text), 1, $deterministic);
         $define('UPPER', fn (mixed $text): ?string => $text === null ? null : mb_strtoupper((string) $text), 1, $deterministic);
         $define('talea_match', self::match(...), -1, $deterministic);
+        $primitive = '(?:true|false|null|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)';
+        $placeholderRegex = '/\[(?!\s*' . $primitive . '(?:\s*,\s*' . $primitive . ')*\s*\])[^\[\]{}<>"\r\n]{0,60}\p{L}[^\[\]{}<>"\r\n]{0,60}\]/u';
         $define('talea_has_placeholder', static fn (mixed $text): int => $text !== null && $text !== ''
-            && preg_match('/\[[^\[\]{}<>"\r\n]{0,60}\p{L}[^\[\]{}<>"\r\n]{0,60}\]/u', (string) $text) === 1 ? 1 : 0, 1, $deterministic);
+            && preg_match($placeholderRegex, (string) $text) === 1 ? 1 : 0, 1, $deterministic);
         // CONCAT is NULL when an argument is (MySQL); SQLite only has them from 3.44 on, and its CONCAT skips NULL
         $define('CONCAT', fn (mixed ...$parts): ?string => in_array(null, $parts, true) ? null : implode('', array_map(fn (mixed $p): string => (string) $p, $parts)), -1, $deterministic);
         $define('CONCAT_WS', fn (mixed $separator, mixed ...$parts): ?string => $separator === null ? null : implode((string) $separator, array_map(fn (mixed $p): string => (string) $p, array_filter($parts, fn (mixed $p): bool => $p !== null))), -1, $deterministic);

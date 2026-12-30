@@ -462,6 +462,50 @@ final class PagesPanelTest extends DatabaseTestCase
         $this->assertStringContainsString('data-page-title="Updated Contact" data-page-has-gaps="0"', $allResp->body);
     }
 
+    public function testListIgnoresJsonBooleanAndNullArraysInBuilderDrafts(): void
+    {
+        $db = $this->db();
+        $admin = $this->createUser('json_prim_admin', Auth::ADMIN);
+
+        $draftWithJsonArrays = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'flags' => [true, false],
+                'nullable' => [null],
+                'children' => [[
+                    'id' => 't1',
+                    'type' => 'text',
+                    'content' => ['html' => '<p>Complete page content without placeholders.</p>'],
+                ]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        $pageId = $db->insert('pages', [
+            'title' => 'Boolean Array Draft',
+            'slug' => 'boolean-array-draft',
+            'description' => 'Complete description.',
+            'focus_keywords' => 'complete keyword',
+            'text' => '',
+            'build' => null,
+            'build_draft' => $draftWithJsonArrays,
+            'visible' => 0,
+        ]);
+        $publicId = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$pageId]);
+
+        $panel = json_decode($this->dispatch('panel', ['module' => 'pages', 'action' => 'panel', 'id' => $publicId], [], $admin, ['HTTP_ACCEPT' => 'application/json'])->body, true);
+        $this->assertSame([], $panel['page']['gaps']);
+
+        $allResp = $this->dispatch('list', ['module' => 'pages'], [], $admin);
+        $this->assertSame(200, $allResp->status);
+        $this->assertStringContainsString('data-page-title="Boolean Array Draft" data-page-has-gaps="0"', $allResp->body);
+
+        $gapsResp = $this->dispatch('list', ['module' => 'pages', 'status' => 'gaps'], [], $admin);
+        $this->assertSame(200, $gapsResp->status);
+        $this->assertStringNotContainsString('data-page-title="Boolean Array Draft"', $gapsResp->body);
+    }
+
     public function testUnknownPageIdReturns404Json(): void
     {
         $admin = $this->createUser('notfound_admin', Auth::ADMIN);

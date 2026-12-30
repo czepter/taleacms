@@ -138,7 +138,10 @@ final class Postgres extends Dialect
 
     public function hasPlaceholder(string $expression): string
     {
-        return '(' . $expression . ") ~ '\\[[^\\[\\]{}<>\"\\r\\n]{0,60}[[:alpha:]][^\\[\\]{}<>\"\\r\\n]{0,60}\\]'";
+        $primitive = '(?:true|false|null|-?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)';
+        $pattern = '\\[(?!\\s*' . $primitive . '(?:\\s*,\\s*' . $primitive . ')*\\s*\\])[^\\[\\]{}<>"\\r\\n]{0,60}[[:alpha:]][^\\[\\]{}<>"\\r\\n]{0,60}\\]';
+
+        return '(' . $expression . ") ~ '" . $pattern . "'";
     }
 
     /** pg_advisory_lock has no timeout, so the try-version is repeated until the time is up. */
