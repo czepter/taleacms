@@ -147,16 +147,19 @@ final class CollectionSchema
         $node = ['@type' => $schema['type'], 'name' => $name, 'url' => $url, 'description' => $description, 'image' => $image];
 
         $language = (string) ($item['language'] ?? '') ?: $language;
+        $emailKey = $schema['fields']['email'] ?? '';
+        $rawEmail = $emailKey === '' ? '' : (string) ($item['data'][$emailKey] ?? '');
+        $validEmail = \Talea\Core\Mail::isValidAddress($rawEmail) ? $rawEmail : '';
 
         return array_filter($node + match ($schema['type']) {
             'Service' => ['serviceType' => $value('serviceType'), 'areaServed' => $value('areaServed'), 'provider' => ['@id' => $issuerId], 'offers' => $offer],
-            'Person' => ['jobTitle' => $value('jobTitle'), 'email' => $value('email'), 'telephone' => $value('telephone'),
+            'Person' => ['jobTitle' => $value('jobTitle'), 'email' => $validEmail, 'telephone' => $value('telephone'),
                 'sameAs' => preg_match('#^https?://#', $value('sameAs')) ? $value('sameAs') : '', 'worksFor' => $organization ? ['@id' => $issuerId] : null],
             'Product' => ['brand' => $value('brand') !== '' ? ['@type' => 'Brand', 'name' => $value('brand')] : null, 'sku' => $value('sku'), 'offers' => $offer],
             'Event' => ['startDate' => self::date($value('startDate')), 'endDate' => self::date($value('endDate')), 'eventStatus' => 'https://schema.org/EventScheduled'] + self::eventPlace($value('location'), $value('address'), $value('online'))
                 + ['organizer' => ['@id' => $issuerId], 'offers' => $offer],
             // the branch belongs to the company; hours that do not parse are left out rather than guessed
-            'LocalBusiness' => ['address' => $value('address'), 'telephone' => $value('telephone'), 'email' => $value('email'), 'geo' => self::geo($value('geo')),
+            'LocalBusiness' => ['address' => $value('address'), 'telephone' => $value('telephone'), 'email' => $validEmail, 'geo' => self::geo($value('geo')),
                 'openingHoursSpecification' => \Talea\Core\Hours::specification($value('openingHours'), $language) ?: null, 'parentOrganization' => $organization ? ['@id' => $issuerId] : null],
         }, fn (mixed $v): bool => $v !== '' && $v !== null);
     }

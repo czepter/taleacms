@@ -5,18 +5,26 @@ declare(strict_types=1);
 namespace Talea\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\Group;
+use Talea\Builder\Build;
+use Talea\Builder\Collections;
 use Talea\Builder\Context;
+use Talea\Builder\Elements\CompanyDetails;
 use Talea\Builder\Elements\StoreLocator;
+use Talea\Builder\Renderer;
 use Talea\Core\Antispam;
 use Talea\Core\App;
 use Talea\Core\CollectionSubmission;
 use Talea\Core\Extensions;
+use Talea\Core\Facts;
+use Talea\Core\FormLinks;
 use Talea\Core\Language;
 use Talea\Core\Request;
 use Talea\Core\Response;
 use Talea\Core\Settings;
 use Talea\Front\Cache;
+use Talea\Front\Company;
 use Talea\Front\Forms as FrontForms;
+use Talea\Mcp\Tools as McpTools;
 use Talea\Tests\Support\DatabaseTestCase;
 
 /**
@@ -272,5 +280,311 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
             $storedData = json_decode((string) $row['data'], true, 512, JSON_THROW_ON_ERROR);
             $this->assertSame($valid, (string) ($storedData['email'] ?? ''), 'stored email matches ' . $label);
         }
+    }
+
+    public function testCollectionFormRejectsTextareaAndCompositeEmailEdgeCharactersAndTryFormReportsRefused(): void
+    {
+        $db = $this->db();
+        $collectionId = $this->createBranchesCollection('branches-composite');
+        $collectionPid = $db->publicId('collections', $collectionId);
+
+        // Case A: Textarea mapped to email field; Case B: Composite {Part1}{Part2} mapped to email field
+        $textareaForm = [
+            'name' => 'Textarea branch',
+            'recipient' => '',
+            'destination' => 'collection',
+            'collection' => $collectionPid,
+            'item_name' => '{Branch name}',
+            'mapping' => [
+                ['target' => 'email', 'template' => '{Email}'],
+            ],
+            'fields' => [
+                ['key' => 'kname', 'label' => 'Branch name', 'type' => 'text', 'required' => true],
+                ['key' => 'kmail', 'label' => 'Email', 'type' => 'textarea', 'required' => false],
+            ],
+        ];
+        $compositeForm = [
+            'name' => 'Composite branch',
+            'recipient' => '',
+            'destination' => 'collection',
+            'collection' => $collectionPid,
+            'item_name' => '{Branch name}',
+            'mapping' => [
+                ['target' => 'email', 'template' => '{Part1}{Part2}'],
+            ],
+            'fields' => [
+                ['key' => 'kname', 'label' => 'Branch name', 'type' => 'text', 'required' => true],
+                ['key' => 'kone', 'label' => 'Part1', 'type' => 'text', 'required' => false],
+                ['key' => 'ktwo', 'label' => 'Part2', 'type' => 'text', 'required' => false],
+            ],
+        ];
+
+        $build = [
+            'v' => 1,
+            'children' => [[
+                'id' => 'sec1',
+                'type' => 'section',
+                'children' => [
+                    ['id' => 'ftxt1', 'type' => 'form', 'content' => $textareaForm],
+                    ['id' => 'fcmp1', 'type' => 'form', 'content' => $compositeForm],
+                ],
+            ]],
+        ];
+        $pageId = $db->insert('pages', [
+            'slug' => 'composite-branch',
+            'title' => 'Composite branch',
+            'text' => '',
+            'visible' => 1,
+            'build' => json_encode($build, JSON_UNESCAPED_UNICODE),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $source = 'page:' . $db->publicId('pages', $pageId);
+
+        $antispam = new Antispam($db, new Settings($db));
+        $signedTime = (string) (time() - 10);
+        $sigTxt = hash_hmac('sha256', 'form|' . $source . '|ftxt1|' . $signedTime, $antispam->key());
+        $sigCmp = hash_hmac('sha256', 'form|' . $source . '|fcmp1|' . $signedTime, $antispam->key());
+
+        $edgeBad = [' max@example.de ', ',max@example.de,', "max@example.de\n", 'alice&bob@example.test'];
+        $seq = 120;
+        foreach ($edgeBad as $bad) {
+            $seq++;
+            $res = (new FrontForms($this->makeApp([
+                'source' => $source,
+                'element' => 'ftxt1',
+                'back' => '/composite-branch',
+                'as_time' => $signedTime,
+                'as_signature' => $sigTxt,
+                'website' => '',
+                'kname' => 'Bad Txt ' . $seq,
+                'kmail' => $bad,
+            ], ['REMOTE_ADDR' => '203.0.113.' . $seq])))->process();
+            $this->assertStringContainsString('result=field&field=1', (string) ($res->headers['Location'] ?? ''), 'textarea rejects ' . json_encode($bad));
+
+            $previewTxt = CollectionSubmission::preview($db, $textareaForm, ['kname' => 'Bad Txt', 'kmail' => $bad]);
+            $this->assertNotNull($previewTxt);
+            $this->assertContains('email', $previewTxt['refused'], 'try_form preview refuses textarea email ' . json_encode($bad));
+        }
+
+        $compositeBad = [
+            [' max@', 'example.de '],
+            [',max@', 'example.de,'],
+            ['alice&', 'bob@example.test'],
+            ['max@', "example.de\n"],
+        ];
+        foreach ($compositeBad as [$p1, $p2]) {
+            $seq++;
+            $res = (new FrontForms($this->makeApp([
+                'source' => $source,
+                'element' => 'fcmp1',
+                'back' => '/composite-branch',
+                'as_time' => $signedTime,
+                'as_signature' => $sigCmp,
+                'website' => '',
+                'kname' => 'Bad Cmp ' . $seq,
+                'kone' => $p1,
+                'ktwo' => $p2,
+            ], ['REMOTE_ADDR' => '203.0.113.' . $seq])))->process();
+            $this->assertStringContainsString('result=field&field=1', (string) ($res->headers['Location'] ?? ''), 'composite rejects ' . json_encode($p1 . $p2));
+
+            $previewCmp = CollectionSubmission::preview($db, $compositeForm, ['kname' => 'Bad Cmp', 'kone' => $p1, 'ktwo' => $p2]);
+            $this->assertNotNull($previewCmp);
+            $this->assertContains('email', $previewCmp['refused'], 'try_form preview refuses composite email ' . json_encode($p1 . $p2));
+        }
+        $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE collection_id = ?', [$collectionId]));
+
+        // Valid composite & valid textarea succeed and try_form reports empty refused list
+        $previewOk = CollectionSubmission::preview($db, $compositeForm, ['kname' => 'Good Cmp', 'kone' => 'max.muster+tag', 'ktwo' => '@example.de']);
+        $this->assertNotNull($previewOk);
+        $this->assertSame([], $previewOk['refused']);
+        $this->assertSame('max.muster+tag@example.de', $previewOk['values']['email'] ?? null);
+
+        $seq++;
+        $resOk = (new FrontForms($this->makeApp([
+            'source' => $source,
+            'element' => 'fcmp1',
+            'back' => '/composite-branch',
+            'as_time' => $signedTime,
+            'as_signature' => $sigCmp,
+            'website' => '',
+            'kname' => 'Good Cmp',
+            'kone' => 'max.muster+tag',
+            'ktwo' => '@example.de',
+        ], ['REMOTE_ADDR' => '203.0.113.' . $seq])))->process();
+        $this->assertStringContainsString('result=ok', (string) ($resOk->headers['Location'] ?? ''));
+
+        // Personal form link fixed value also rejects invalid email on collection email field
+        $formId = $db->insert('forms', [
+            'name' => 'Branch Form',
+            'build' => json_encode($build, JSON_UNESCAPED_UNICODE),
+            'created_at' => date('Y-m-d H:i:s'),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $formRow = $db->one('SELECT * FROM {forms} WHERE form_id = ?', [$formId]);
+        $this->assertIsArray($formRow);
+        try {
+            FormLinks::create($this->makeApp(), $formRow, 0, false, 'Branch Contact', '', [], ['email' => 'alice&bob@example.test']);
+            $this->fail('FormLinks::create must reject invalid fixed email value');
+        } catch (\DomainException $e) {
+            $this->assertStringContainsString('fixed:', $e->getMessage());
+        }
+    }
+
+    public function testRendererTextAndCustomHtmlMailtoAndCompanyEmailOutputs(): void
+    {
+        $app = $this->makeApp();
+        $s = $app->settings();
+
+        // Full builder render: Text + Custom HTML with mailto:{{email}}?subject={{note}}&body={{role}}
+        $templateBuild = Build::sanitize([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'children' => [
+                    ['id' => 't1', 'type' => 'text', 'content' => ['html' => '<p><a href="mailto:{{email}}?subject={{note}}&amp;body={{role}}">Text mail</a></p>']],
+                    ['id' => 'c1', 'type' => 'custom_html', 'content' => ['code' => '<a href="mailto:{{email}}?subject={{note}}&body={{role}}">Code mail</a>']],
+                ],
+            ]],
+        ])[0];
+
+        $ctxValid = new Context($app, false);
+        $ctxValid->item = [
+            'email' => ['max.muster+tag@example.de', 'text'],
+            'note' => ['Angebot & Frage?', 'text'],
+            'role' => ['Leitung&bcc=copy@example.org', 'text'],
+        ];
+        $htmlValid = Renderer::html($templateBuild, $ctxValid);
+        $expectedHref = 'href="mailto:max.muster%2Btag@example.de?subject=Angebot%20%26%20Frage%3F&amp;body=Leitung%26bcc%3Dcopy%40example.org"';
+        $this->assertSame(2, substr_count($htmlValid, $expectedHref), 'Text and Custom HTML both encode mailto address and query values: ' . $htmlValid);
+
+        $ctxInvalid = new Context($app, false);
+        $ctxInvalid->item = [
+            'email' => ['info?subject=Test&cc=copy%40example.org&x=@example.com', 'text'],
+            'note' => ['Note', 'text'],
+            'role' => ['Role', 'text'],
+        ];
+        $htmlInvalid = Renderer::html($templateBuild, $ctxInvalid);
+        $this->assertStringNotContainsString('href="mailto:', $htmlInvalid, 'Text and Custom HTML omit invalid mailto links: ' . $htmlInvalid);
+
+        // Company JSON-LD, CompanyDetails element, and Facts::fill with invalid vs valid company_email
+        $s->set('company_email', 'alice&bob@example.test');
+        $badSchema = Company::schema($s, 'https://example.test/', static fn (string $u): string => $u);
+        $this->assertArrayNotHasKey('email', $badSchema, 'Company JSON-LD omits invalid legacy company_email');
+
+        $badDetail = CompanyDetails::render(['tag' => 'p', 'content' => ['detail' => 'email']], '', '', new Context($app, false));
+        $this->assertStringNotContainsString('href="mailto:', $badDetail, 'CompanyDetails omits mailto link for invalid company_email');
+        $this->assertStringContainsString('alice&amp;bob@example.test', $badDetail);
+
+        $clearFactsCache = static function (): void {
+            (new \ReflectionProperty(Facts::class, 'cache'))->setValue(null, []);
+        };
+        $clearFactsCache();
+        $badFactHtml = Facts::fill('<a href="mailto:{{fact.company_email}}">Mail</a>', $app);
+        $this->assertStringNotContainsString('href="mailto:', $badFactHtml, 'Facts::fill rejects invalid company_email in mailto href');
+
+        $s->set('company_email', 'max.muster+tag@example.de');
+        $clearFactsCache();
+        $appFresh = $this->makeApp();
+        $okSchema = Company::schema($appFresh->settings(), 'https://example.test/', static fn (string $u): string => $u);
+        $this->assertSame('max.muster+tag@example.de', $okSchema['email'] ?? null);
+
+        $okDetail = CompanyDetails::render(['tag' => 'p', 'content' => ['detail' => 'email']], '', '', new Context($appFresh, false));
+        $this->assertStringContainsString('href="mailto:max.muster%2Btag@example.de"', $okDetail);
+
+        $okFactHtml = Facts::fill('<a href="mailto:{{fact.company_email}}?subject=Anfrage">Mail</a>', $appFresh);
+        $this->assertStringContainsString('href="mailto:max.muster%2Btag@example.de?subject=Anfrage"', $okFactHtml);
+        $clearFactsCache();
+    }
+
+    public function testMcpSaveCollectionItemAndTryFormRejectInvalidEmails(): void
+    {
+        $db = $this->db();
+        $collectionId = $this->createBranchesCollection('branches-mcp');
+        $collectionPid = $db->publicId('collections', $collectionId);
+
+        $userId = $db->insert('users', [
+            'username' => 'mcpadmin',
+            'email' => 'mcpadmin@example.test',
+            'password' => password_hash('secret', PASSWORD_DEFAULT),
+            'admin' => 2,
+            'name' => 'MCP Admin',
+        ]);
+        $user = $db->one('SELECT * FROM {users} WHERE user_id = ?', [$userId]);
+        $this->assertIsArray($user);
+
+        $app = $this->makeApp();
+        $app->auth()->signInAs($user);
+        $app->auth()->useConnection('Test', 'full', 'all');
+        $tools = new McpTools($app);
+
+        // save_collection_item with invalid email reports invalid_fields: ['email'] and does not store the invalid address
+        $savedBad = $tools->call('save_collection_item', [
+            'collection' => 'branches-mcp',
+            'name' => 'Bad MCP Branch',
+            'values' => ['address' => 'Main 1', 'email' => 'alice&bob@example.test'],
+        ]);
+        $this->assertIsArray($savedBad);
+        $this->assertSame(['email'], $savedBad['invalid_fields'] ?? null, 'MCP save_collection_item reports invalid email in invalid_fields');
+        $storedBad = json_decode((string) $db->value('SELECT data FROM {collection_items} WHERE item_id = ?', [(int) $savedBad['id']]), true);
+        $this->assertSame('', $storedBad['email'] ?? null, 'MCP save_collection_item clears invalid email');
+
+        // save_collection_item with valid email stores it cleanly with invalid_fields: []
+        $savedOk = $tools->call('save_collection_item', [
+            'collection' => 'branches-mcp',
+            'name' => 'Good MCP Branch',
+            'values' => ['address' => 'Main 2', 'email' => 'max.muster+tag@example.de'],
+        ]);
+        $this->assertIsArray($savedOk);
+        $this->assertSame([], $savedOk['invalid_fields'] ?? null);
+        $storedOk = json_decode((string) $db->value('SELECT data FROM {collection_items} WHERE item_id = ?', [(int) $savedOk['id']]), true);
+        $this->assertSame('max.muster+tag@example.de', $storedOk['email'] ?? null);
+
+        // try_form reports invalid email in item.refused
+        $formBuild = [
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'children' => [[
+                    'id' => 'f1',
+                    'type' => 'form',
+                    'content' => [
+                        'name' => 'Branch Submit',
+                        'destination' => 'collection',
+                        'collection' => $collectionPid,
+                        'item_name' => '{Branch name}',
+                        'mapping' => [['target' => 'email', 'template' => '{Email}']],
+                        'fields' => [
+                            ['key' => 'kname', 'label' => 'Branch name', 'type' => 'text', 'required' => true],
+                            ['key' => 'kmail', 'label' => 'Email', 'type' => 'text', 'required' => false],
+                        ],
+                    ],
+                ]],
+            ]],
+        ];
+        $pageId = $db->insert('pages', [
+            'slug' => 'mcp-try-form',
+            'title' => 'Try Form',
+            'text' => '',
+            'visible' => 1,
+            'build' => json_encode($formBuild, JSON_UNESCAPED_UNICODE),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $tryBad = $tools->call('try_form', [
+            'id' => $pageId,
+            'element' => 'f1',
+            'answers' => ['kname' => 'Test', 'kmail' => 'alice&bob@example.test'],
+        ]);
+        $this->assertIsArray($tryBad);
+        $this->assertSame(['email'], $tryBad['item']['refused'] ?? null, 'MCP try_form reports invalid email in item.refused');
+
+        $tryOk = $tools->call('try_form', [
+            'id' => $pageId,
+            'element' => 'f1',
+            'answers' => ['kname' => 'Test', 'kmail' => 'info@müller.de'],
+        ]);
+        $this->assertIsArray($tryOk);
+        $this->assertSame([], $tryOk['item']['refused'] ?? null);
     }
 }

@@ -312,14 +312,22 @@ final class Forms
         $firstEstimate = array_search('estimate', array_column($fields, 'type'), true);
         $newsWording = ''; // the news box, when it was ticked
         $collectionEmailLabels = [];
+        $collectionRawLabels = [];
         if (($element['content']['destination'] ?? 'enquiry') === 'collection'
             && ($targetCollection = \Talea\Core\CollectionSubmission::collection($this->app->db(), $element['content'])) !== null) {
             $collectionByKey = array_column((array) $targetCollection['fields'], null, 'key');
             foreach ((array) ($element['content']['mapping'] ?? []) as $row) {
                 $colField = $collectionByKey[(string) ($row['target'] ?? '')] ?? null;
-                if (is_array($colField) && \Talea\Builder\Collections::isEmailField($targetCollection, $colField)
-                    && preg_match('/^\s*\{([^{}]{1,200})\}\s*$/u', (string) ($row['template'] ?? ''), $m) === 1) {
+                if (!is_array($colField) || !\Talea\Builder\Collections::isEmailField($targetCollection, $colField)) {
+                    continue;
+                }
+                $template = (string) ($row['template'] ?? '');
+                if (preg_match('/^\s*\{([^{}]{1,200})\}\s*$/u', $template, $m) === 1) {
                     $collectionEmailLabels[mb_strtolower(trim($m[1]))] = true;
+                } elseif (preg_match_all('/\{([^{}]{1,200})\}/u', $template, $all) > 0) {
+                    foreach ($all[1] as $label) {
+                        $collectionRawLabels[mb_strtolower(trim($label))] = true;
+                    }
                 }
             }
         }
@@ -399,9 +407,12 @@ final class Forms
                 $data[] = [$field['label'], implode(', ', $ticked), 'name' => $name];
                 continue;
             }
-            if ($field['type'] === 'email' || ($field['type'] === 'text' && isset($collectionEmailLabels[mb_strtolower(trim((string) ($field['label'] ?? '')))]))) {
+            $labelKey = mb_strtolower(trim((string) ($field['label'] ?? '')));
+            if ($field['type'] === 'email' || (in_array($field['type'], ['text', 'textarea'], true) && isset($collectionEmailLabels[$labelKey]))) {
                 $rawEmail = $r->postRaw($name);
                 $value = $rawEmail === '' ? '' : (Mail::isValidAddress($rawEmail) && mb_strlen($rawEmail) <= 190 ? $rawEmail : null);
+            } elseif (in_array($field['type'], ['text', 'textarea'], true) && isset($collectionRawLabels[$labelKey])) {
+                $value = mb_substr($r->postRaw($name), 0, $field['type'] === 'textarea' ? 5000 : 300);
             } else {
                 $value = trim(str_replace("\r\n", "\n", $r->post($name)));
                 $value = match ($field['type']) {

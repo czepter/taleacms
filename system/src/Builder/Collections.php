@@ -389,31 +389,38 @@ final class Collections
      *
      * @param list<array{key: string, label: string, type: string, collection?: string, options?: list<string>}> $field
      * @param array<string, string> $errors
+     * @param array<string, mixed>|null $collection optional collection row (with schema_org) so schema-mapped email fields are also recognized
      * @return array<string, string>
      */
-    public static function sanitizeData(array $field, array $input, array &$errors = []): array
+    public static function sanitizeData(array $field, array $input, array &$errors = [], ?array $collection = null): array
     {
+        $collectionMeta = $collection ?? ['fields' => $field];
         $data = [];
         foreach ($field as $p) {
-            $h = trim((string) (is_scalar($input[$p['key']] ?? null) ? $input[$p['key']] : ''));
-            $clean = match ($p['type']) {
-                'gallery' => self::cleanGallery($input[$p['key']] ?? ''), // a list of photos (from MCP or an import) or lines
-                'text' => mb_substr(strip_tags(str_replace(["\r", "\n"], ' ', $h)), 0, 500),
-                'lines' => mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000),
-                'html' => WpContent::safeHtml(mb_substr($h, 0, 100000)),
-                'image' => $h === '' || preg_match('#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300})$#', $h) ? $h : null,
-                'link' => $h === '' || (WpContent::isSafeUrl($h) && !preg_match('/[\s"<>]/', $h)) ? mb_substr($h, 0, 500) : null,
-                'number' => $h === '' || is_numeric(str_replace([' ', ','], ['', '.'], $h)) ? str_replace(' ', '', $h) : null,
-                'date' => $h === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $h) && strtotime($h) !== false) ? $h : null,
-                'datetime' => self::cleanDateTime($h),
-                'file' => $h === '' || (preg_match(self::MEDIA_PATTERN, $h) === 1 && !str_contains($h, '..')) ? $h : null,
-                'location' => self::cleanLocation($h),
-                'radio' => $h === '' || in_array($h, (array) ($p['options'] ?? []), true) ? $h : null,
-                'parameters' => \Talea\Builder\Products::cleanParameters($h),
-                'variants' => \Talea\Builder\Products::cleanVariants($h),
-                'item' => $h === '' || preg_match(self::ITEM_LINK_PATTERN, $h) === 1 ? $h : null,
-                default => '',
-            };
+            $raw = is_scalar($input[$p['key']] ?? null) ? (string) $input[$p['key']] : '';
+            $h = trim($raw);
+            if ($p['type'] === 'text' && self::isEmailField($collectionMeta, $p)) {
+                $clean = $raw === '' ? '' : (\Talea\Core\Mail::isValidAddress($raw) && mb_strlen($raw) <= 190 ? $raw : null);
+            } else {
+                $clean = match ($p['type']) {
+                    'gallery' => self::cleanGallery($input[$p['key']] ?? ''), // a list of photos (from MCP or an import) or lines
+                    'text' => mb_substr(strip_tags(str_replace(["\r", "\n"], ' ', $h)), 0, 500),
+                    'lines' => mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000),
+                    'html' => WpContent::safeHtml(mb_substr($h, 0, 100000)),
+                    'image' => $h === '' || preg_match('#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300})$#', $h) ? $h : null,
+                    'link' => self::cleanLink($raw, $h),
+                    'number' => $h === '' || is_numeric(str_replace([' ', ','], ['', '.'], $h)) ? str_replace(' ', '', $h) : null,
+                    'date' => $h === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $h) && strtotime($h) !== false) ? $h : null,
+                    'datetime' => self::cleanDateTime($h),
+                    'file' => $h === '' || (preg_match(self::MEDIA_PATTERN, $h) === 1 && !str_contains($h, '..')) ? $h : null,
+                    'location' => self::cleanLocation($h),
+                    'radio' => $h === '' || in_array($h, (array) ($p['options'] ?? []), true) ? $h : null,
+                    'parameters' => \Talea\Builder\Products::cleanParameters($h),
+                    'variants' => \Talea\Builder\Products::cleanVariants($h),
+                    'item' => $h === '' || preg_match(self::ITEM_LINK_PATTERN, $h) === 1 ? $h : null,
+                    default => '',
+                };
+            }
             if ($clean === null) {
                 $errors[$p['key']] = $p['label'];
                 $clean = '';
@@ -422,6 +429,22 @@ final class Collections
         }
 
         return $data;
+    }
+
+    /** Validates a collection link field value; mailto: values must match Mail::isValidAddress() without whitespace/control characters in the scheme or query parts. */
+    private static function cleanLink(string $raw, string $trimmed): ?string
+    {
+        if ($trimmed === '') {
+            return '';
+        }
+        $compact = (string) preg_replace('/[\x00-\x20]+/', '', $raw);
+        if (stripos($compact, 'mailto:') === 0) {
+            return stripos($raw, 'mailto:') === 0 && \Talea\Core\Mail::isValidAddress(substr($raw, 7)) && mb_strlen($raw) <= 500
+                ? $raw
+                : null;
+        }
+
+        return WpContent::isSafeUrl($trimmed) && !preg_match('/[\s"<>]/', $trimmed) ? mb_substr($trimmed, 0, 500) : null;
     }
 
     /** Columns of a collection item for public listings: omits the search_text blob and admin-only SEO/audit fields. */

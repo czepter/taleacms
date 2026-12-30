@@ -46,7 +46,7 @@ final class CollectionSubmission
      *
      * @param list<array<int|string, mixed>> $data [label, answer, …] per field as the form collected them
      */
-    public static function fill(string $template, array $data): string
+    public static function fill(string $template, array $data, bool $trim = true): string
     {
         $answers = [];
         foreach ($data as $entry) {
@@ -54,7 +54,7 @@ final class CollectionSubmission
         }
         $text = (string) preg_replace_callback('/\{([^{}]{1,200})\}/u', static fn (array $m): string => $answers[mb_strtolower(trim($m[1]))] ?? '', $template);
 
-        return trim((string) preg_replace('/^[\s,]+|[\s,]+$/u', '', $text));
+        return $trim ? trim((string) preg_replace('/^[\s,]+|[\s,]+$/u', '', $text)) : $text;
     }
 
     /**
@@ -79,22 +79,12 @@ final class CollectionSubmission
         if ($name === '') {
             return 'name';
         }
-        [$input, $files] = self::input($byKey, $content, $data, $uploads);
+        [$input, $files] = self::input($collection, $byKey, $content, $data, $uploads);
         // the link's fixed values (an image, the service) go over what the form maps; the person never saw them
         $errors = [];
-        $values = Collections::sanitizeData($fields, array_replace($input, array_intersect_key($fixed, $byKey)), $errors);
+        $values = Collections::sanitizeData($fields, array_replace($input, array_intersect_key($fixed, $byKey)), $errors, $collection);
         foreach (array_keys(array_diff_key($errors, $fixed)) as $key) {
             return self::refusedField($content, (string) $key);
-        }
-        foreach ($fields as $field) {
-            $key = (string) ($field['key'] ?? '');
-            if ($key === '' || isset($fixed[$key]) || !Collections::isEmailField($collection, $field)) {
-                continue;
-            }
-            $val = (string) ($values[$key] ?? '');
-            if ($val !== '' && !Mail::isValidAddress($val)) {
-                return self::refusedField($content, $key);
-            }
         }
         foreach ($files as $key => [$tmp, $fileName]) {
             if (($path = self::stage($db, $tmp, $fileName, (string) $byKey[$key]['type'])) !== '') {
@@ -122,13 +112,14 @@ final class CollectionSubmission
      * @param array<string, array{0: string, 1: string}> $uploads
      * @return array{0: array<string, string>, 1: array<string, array{0: string, 1: string}>}
      */
-    private static function input(array $byKey, array $content, array $data, array $uploads): array
+    private static function input(array $collection, array $byKey, array $content, array $data, array $uploads): array
     {
         $input = [];
         $files = [];
         foreach ((array) ($content['mapping'] ?? []) as $row) {
             $key = (string) ($row['target'] ?? '');
-            $type = (string) ($byKey[$key]['type'] ?? '');
+            $colField = $byKey[$key] ?? null;
+            $type = (string) ($colField['type'] ?? '');
             $template = trim((string) ($row['template'] ?? ''));
             if (in_array($type, self::UPLOADS, true)) {
                 // the form's own file (a media/… path without placeholders) is a fixed value: every item gets it
@@ -149,9 +140,10 @@ final class CollectionSubmission
             } elseif ($type === 'radio') {
                 // the collection's own option, whatever the case the form wrote it in
                 $answer = self::fill($template, $data);
-                $input[$key] = array_values(array_filter((array) ($byKey[$key]['options'] ?? []), static fn (mixed $o): bool => mb_strtolower(trim((string) $o)) === mb_strtolower($answer)))[0] ?? $answer;
+                $input[$key] = array_values(array_filter((array) ($colField['options'] ?? []), static fn (mixed $o): bool => mb_strtolower(trim((string) $o)) === mb_strtolower($answer)))[0] ?? $answer;
             } elseif (in_array($type, self::FILLABLE, true)) {
-                $input[$key] = self::fill($template, $data);
+                $keepEdge = is_array($colField) && (Collections::isEmailField($collection, $colField) || $type === 'link');
+                $input[$key] = self::fill($template, $data, !$keepEdge);
             }
         }
 
@@ -195,9 +187,9 @@ final class CollectionSubmission
         }
         $fields = (array) $collection['fields'];
         $byKey = array_column($fields, null, 'key');
-        [$input] = self::input($byKey, $content, $data, []);
+        [$input] = self::input($collection, $byKey, $content, $data, []);
         $errors = [];
-        $values = Collections::sanitizeData($fields, $input, $errors);
+        $values = Collections::sanitizeData($fields, $input, $errors, $collection);
         $mapped = array_values(array_unique(array_map(static fn (array $r): string => (string) ($r['target'] ?? ''), array_filter((array) ($content['mapping'] ?? []), 'is_array'))));
         $empty = array_values(array_filter($mapped, static fn (string $key): bool => isset($byKey[$key]) && !in_array($byKey[$key]['type'], self::UPLOADS, true) && ($values[$key] ?? '') === ''));
 

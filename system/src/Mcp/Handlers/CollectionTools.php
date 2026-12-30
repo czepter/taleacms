@@ -327,7 +327,7 @@ trait CollectionTools
             throw new \InvalidArgumentException('The data parameter must be an object {"key":"value"} with the collection fields.');
         }
         $errors = [];
-        $data = Collections::sanitizeData($collection['fields'], (is_array($a['values'] ?? null) ? $a['values'] : []) + (json_decode((string) ($previous['data'] ?? '{}'), true) ?: []), $errors);
+        $data = Collections::sanitizeData($collection['fields'], (is_array($a['values'] ?? null) ? $a['values'] : []) + (json_decode((string) ($previous['data'] ?? '{}'), true) ?: []), $errors, $collection);
         if (($missing = Collections::missingRequired($collection['fields'], $data)) !== []) {
             throw new \InvalidArgumentException('These required fields are empty: ' . implode(', ', $missing) . ' – send them in "values".');
         }

@@ -6,9 +6,13 @@ namespace Talea\Tests\Unit\Builder;
 
 use PHPUnit\Framework\TestCase;
 use Talea\Admin\EnquiryInbox;
+use Talea\Admin\SettingValues;
+use Talea\Builder\CollectionSchema;
 use Talea\Builder\Collections;
+use Talea\Builder\Elements\Reservation as ReservationElement;
 use Talea\Builder\EmailSignature;
 use Talea\Builder\FormRecords;
+use Talea\Core\Facts;
 use Talea\Core\Language;
 use Talea\Core\Mail;
 
@@ -350,5 +354,144 @@ final class CollectionEmailMailtoTest extends TestCase
         $customFields = array_column(FormRecords::definition($customBuild)['content']['fields'], 'type', 'label');
         $this->assertSame('email', $customFields['E-Mail-Adresse'] ?? null, 'Custom email text field becomes form type email');
         $this->assertSame('text', $customFields['Title'] ?? null);
+    }
+
+    public function testCollectionSchemaOmitsInvalidEmailsInPersonAndLocalBusiness(): void
+    {
+        $personCollection = [
+            'fields' => [
+                ['key' => 'role', 'label' => 'Role', 'type' => 'text'],
+                ['key' => 'contact', 'label' => 'Contact', 'type' => 'text'],
+            ],
+            'schema_org' => json_encode(['type' => 'Person', 'fields' => ['jobTitle' => 'role', 'email' => 'contact']]),
+        ];
+        $branchCollection = [
+            'fields' => [
+                ['key' => 'address', 'label' => 'Address', 'type' => 'text'],
+                ['key' => 'email', 'label' => 'Email', 'type' => 'text'],
+            ],
+            'schema_org' => json_encode(['type' => 'LocalBusiness', 'fields' => ['address' => 'address', 'email' => 'email']]),
+        ];
+
+        $invalidCases = [
+            'mailto:alice&bob@example.test',
+            'mailto:max@example.de',
+            ...self::INVALID_EMAILS,
+        ];
+        foreach ($invalidCases as $bad) {
+            $label = json_encode($bad, JSON_UNESCAPED_UNICODE);
+            $personNode = CollectionSchema::forItem(
+                $personCollection,
+                ['name' => 'Alex', 'data' => ['role' => 'Lead', 'contact' => $bad]],
+                'https://example.test/team/alex',
+                '',
+                '',
+                'https://example.test/#owner',
+            );
+            $this->assertIsArray($personNode);
+            $this->assertArrayNotHasKey('email', $personNode, 'Person JSON-LD omits invalid email ' . $label);
+
+            $branchNode = CollectionSchema::forItem(
+                $branchCollection,
+                ['name' => 'HQ', 'data' => ['address' => 'Main St 1', 'email' => $bad]],
+                'https://example.test/branches/hq',
+                '',
+                '',
+                'https://example.test/#owner',
+            );
+            $this->assertIsArray($branchNode);
+            $this->assertArrayNotHasKey('email', $branchNode, 'LocalBusiness JSON-LD omits invalid email ' . $label);
+        }
+
+        foreach (array_keys(self::VALID_EMAILS) as $valid) {
+            $personNode = CollectionSchema::forItem(
+                $personCollection,
+                ['name' => 'Alex', 'data' => ['role' => 'Lead', 'contact' => $valid]],
+                'https://example.test/team/alex',
+                '',
+                '',
+                'https://example.test/#owner',
+            );
+            $this->assertSame($valid, $personNode['email'] ?? null, 'Person JSON-LD keeps valid email ' . $valid);
+
+            $branchNode = CollectionSchema::forItem(
+                $branchCollection,
+                ['name' => 'HQ', 'data' => ['address' => 'Main St 1', 'email' => $valid]],
+                'https://example.test/branches/hq',
+                '',
+                '',
+                'https://example.test/#owner',
+            );
+            $this->assertSame($valid, $branchNode['email'] ?? null, 'LocalBusiness JSON-LD keeps valid email ' . $valid);
+        }
+    }
+
+    public function testSanitizeDataAndSharedValidatorsEnforceStrictEmailRule(): void
+    {
+        $collection = [
+            'fields' => [
+                ['key' => 'title', 'label' => 'Title', 'type' => 'text'],
+                ['key' => 'contact', 'label' => 'Contact', 'type' => 'text'],
+                ['key' => 'email', 'label' => 'Email', 'type' => 'text'],
+                ['key' => 'website', 'label' => 'Website', 'type' => 'link'],
+            ],
+            'schema_org' => json_encode(['type' => 'Person', 'fields' => ['email' => 'contact']]),
+        ];
+
+        foreach (self::INVALID_EMAILS as $bad) {
+            $label = json_encode($bad, JSON_UNESCAPED_UNICODE);
+            $errors = [];
+            $clean = Collections::sanitizeData(
+                $collection['fields'],
+                ['title' => 'Item', 'contact' => $bad, 'email' => $bad, 'website' => 'mailto:' . $bad],
+                $errors,
+                $collection,
+            );
+            $this->assertSame('', $clean['contact'], 'sanitizeData clears invalid schema-mapped email ' . $label);
+            $this->assertSame('', $clean['email'], 'sanitizeData clears invalid named email ' . $label);
+            $this->assertSame('', $clean['website'], 'sanitizeData clears invalid mailto link ' . $label);
+            $this->assertArrayHasKey('contact', $errors, 'sanitizeData reports invalid schema-mapped email ' . $label);
+            $this->assertArrayHasKey('email', $errors, 'sanitizeData reports invalid named email ' . $label);
+            $this->assertArrayHasKey('website', $errors, 'sanitizeData reports invalid mailto link ' . $label);
+
+            $this->assertNull(SettingValues::sanitize('email', $bad, false), 'SettingValues rejects invalid email ' . $label);
+            $this->assertNull(Facts::clean('email', $bad), 'Facts::clean rejects invalid email ' . $label);
+        }
+
+        // Link field with control characters in mailto scheme or query parameters is rejected
+        foreach (["mail\tto:max@example.de", 'mailto:alice@example.de?cc=copy@example.org'] as $badLink) {
+            $errors = [];
+            $clean = Collections::sanitizeData($collection['fields'], ['website' => $badLink], $errors, $collection);
+            $this->assertSame('', $clean['website']);
+            $this->assertArrayHasKey('website', $errors);
+        }
+
+        foreach (array_keys(self::VALID_EMAILS) as $valid) {
+            $errors = [];
+            $clean = Collections::sanitizeData(
+                $collection['fields'],
+                ['title' => 'Item', 'contact' => $valid, 'email' => $valid, 'website' => 'mailto:' . $valid],
+                $errors,
+                $collection,
+            );
+            $this->assertSame([], $errors, 'sanitizeData accepts valid email ' . $valid);
+            $this->assertSame($valid, $clean['contact']);
+            $this->assertSame($valid, $clean['email']);
+            $this->assertSame('mailto:' . $valid, $clean['website']);
+            $this->assertSame($valid, SettingValues::sanitize('email', $valid, false), 'SettingValues accepts valid email ' . $valid);
+            $this->assertSame($valid, Facts::clean('email', $valid), 'Facts::clean accepts valid email ' . $valid);
+        }
+    }
+
+    public function testReservationWithContactUsesMailMailtoAddress(): void
+    {
+        $this->assertSame(
+            'Call <a href="mailto:max.muster%2Btag@example.de">max.muster+tag@example.de</a>.',
+            ReservationElement::withContact('Call {{contact}}.', 'max.muster+tag@example.de'),
+        );
+        $this->assertSame(
+            'Call alice&amp;bob@example.test.',
+            ReservationElement::withContact('Call {{contact}}.', 'alice&bob@example.test'),
+        );
     }
 }

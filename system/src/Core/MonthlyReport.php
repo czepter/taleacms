@@ -520,9 +520,11 @@ final class MonthlyReport
                 . ($agency !== '' && $logo !== '' ? '<img src="' . e($siteUrl . '/' . ltrim($logo, '/')) . '" alt="" height="32" style="display:block;height:32px;margin:0 0 12px;">' : '')
                 . '<div style="font:600 18px/1.3 Arial,Helvetica,sans-serif;color:#121212;">' . e($title) . '</div>'
                 . '<div style="font:14px/1.5 Arial,Helvetica,sans-serif;color:#555;margin-top:4px;">' . e(t('Website report – %s', $monthName)) . ' · <a href="' . e($siteUrl) . '" style="color:#555;">' . e($siteName) . '</a></div></td></tr>';
+            $agencyEmail = $s->get('agency_email');
+            $agencyEmailHref = Mail::mailtoAddress($agencyEmail);
             $contacts = array_filter([
                 $s->get('agency_url') !== '' ? '<a href="' . e($s->get('agency_url')) . '" style="color:#555;">' . e(preg_replace('#^https?://#', '', $s->get('agency_url')) ?? '') . '</a>' : '',
-                $s->get('agency_email') !== '' ? '<a href="mailto:' . e($s->get('agency_email')) . '" style="color:#555;">' . e($s->get('agency_email')) . '</a>' : '',
+                $agencyEmail !== '' ? ($agencyEmailHref !== '' ? '<a href="mailto:' . e($agencyEmailHref) . '" style="color:#555;">' . e($agencyEmail) . '</a>' : e($agencyEmail)) : '',
                 $s->get('agency_phone') !== '' ? e($s->get('agency_phone')) : '',
             ]);
             $plainContacts = array_filter([$s->get('agency_url'), $s->get('agency_email'), $s->get('agency_phone')]);
