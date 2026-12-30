@@ -337,4 +337,124 @@ final class SiteAddressMultisiteTest extends SiteTestCase
             $site->exec("UPDATE tl_settings SET value = ? WHERE name = 'site_url'", ['http://127.0.0.1:' . $site->port]);
         }
     }
+
+    public function testEmptySiteUrlNeverSavesPreviewHostAndDerivesFromVerifiedPrimary(): void
+    {
+        $site = $this->site();
+        $previewHost = 'second.preview.test';
+
+        // Put site 2 into the newly-created state: only a preview host, 0 kind='domain' rows, and empty site_url
+        $site->exec("DELETE FROM tl_site_domains WHERE site_id = 2");
+        $site->exec("INSERT INTO tl_site_domains (site_id, host, is_primary, redirect_to_primary, kind, verified_at, created_at) VALUES (2, ?, FALSE, FALSE, 'preview', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", [$previewHost]);
+        $site->exec("UPDATE tl2_settings SET value = '' WHERE name = 'site_url'");
+
+        try {
+            // Opening admin on site 2 via its preview host while site_url is empty must NOT persist the preview host into site_url
+            $previewAdmin = $site->client('f03-preview');
+            $loginPage = $previewAdmin->get('/admin.php?local=1', $this->onHost($previewHost));
+            $this->assertSame(200, $loginPage->status);
+            $loginRes = $previewAdmin->post('/admin.php', [
+                '_csrf' => $loginPage->csrf(),
+                'username' => 'admin',
+                'password' => $site->password,
+                'local_login' => '1',
+            ], $this->onHost($previewHost));
+            $this->assertSame(302, $loginRes->status);
+
+            $addrPreview = $previewAdmin->get('/admin.php?module=settings&tab=address', $this->onHost($previewHost));
+            $this->assertSame(200, $addrPreview->status);
+            $this->assertSame('', (string) $site->value("SELECT value FROM tl2_settings WHERE name = 'site_url'"), 'F-03: opening admin over preview host must never save preview host into empty site_url');
+
+            // If site_url is empty while a verified primary kind='domain' DOES exist, opening admin on preview host derives site_url from that verified primary domain (never from preview host)
+            $site->exec("INSERT INTO tl_site_domains (site_id, host, is_primary, redirect_to_primary, kind, verified_at, created_at) VALUES (2, ?, TRUE, FALSE, 'domain', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", [self::SECOND_NEW]);
+            $previewAdmin->get('/admin.php?module=settings&tab=address', $this->onHost($previewHost));
+            $this->assertSame('http://' . self::SECOND_NEW . ':' . $site->port, (string) $site->value("SELECT value FROM tl2_settings WHERE name = 'site_url'"), 'F-03: empty site_url is derived from verified primary domain, never preview host');
+        } finally {
+            $site->exec('DELETE FROM tl_site_domains WHERE site_id = 2 AND host = ?', [$previewHost]);
+            if ($site->value('SELECT 1 FROM tl_site_domains WHERE site_id = 2 AND host = ?', [self::SECOND_NEW]) === null) {
+                $site->exec("INSERT INTO tl_site_domains (site_id, host, is_primary, redirect_to_primary, kind, verified_at, created_at) VALUES (2, ?, TRUE, FALSE, 'domain', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", [self::SECOND_NEW]);
+            }
+            $site->exec("UPDATE tl2_settings SET value = ? WHERE name = 'site_url'", ['http://' . self::SECOND_NEW . ':' . $site->port]);
+        }
+    }
+
+    public function testFirstVerifiedDomainAddRequiresFreshProofAndRendersReauthDialog(): void
+    {
+        $site = $this->site();
+        $site2Id = self::$secondId;
+        $previewHost = 'second.preview.test';
+
+        // Put site 2 into a 0-domain state (only preview host) with empty site_url
+        $site->exec("DELETE FROM tl_site_domains WHERE site_id = 2");
+        $site->exec("INSERT INTO tl_site_domains (site_id, host, is_primary, redirect_to_primary, kind, verified_at, created_at) VALUES (2, ?, FALSE, FALSE, 'preview', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", [$previewHost]);
+        $site->exec("UPDATE tl2_settings SET value = '' WHERE name = 'site_url'");
+
+        try {
+            $admin = $site->client('f01-stale-domain-add');
+            $loginPage = $admin->get('/admin.php?local=1', $this->onHost($previewHost));
+            $this->assertSame(200, $loginPage->status);
+            $loginRes = $admin->post('/admin.php', [
+                '_csrf' => $loginPage->csrf(),
+                'username' => 'admin',
+                'password' => $site->password,
+                'local_login' => '1',
+                'remember' => '1',
+            ], $this->onHost($previewHost));
+            $this->assertSame(302, $loginRes->status);
+
+            // Address form shows reauth_dialog (add-primary-host-dialog) when 0 kind='domain' rows exist
+            $addrBefore = $admin->get('/admin.php?module=settings&tab=address', $this->onHost($previewHost));
+            $this->assertSame(200, $addrBefore->status);
+            $this->assertStringContainsString('id="add-primary-host-dialog"', $addrBefore->body, 'F-01: address_hosts.php renders reauth_dialog for the first verified host name');
+
+            // Drop session cookie so remember-me restores a STALE session (freshSeconds === 0)
+            $admin->dropCookie('talea');
+            $addrStale = $admin->get('/admin.php?module=settings&tab=address', $this->onHost($previewHost));
+            $this->assertSame(200, $addrStale->status);
+
+            // Stale session POST to actionDomainAdd for the first verified domain MUST be refused
+            $staleAdd = $admin->post('/admin.php?module=sites&action=domain_add', [
+                '_csrf' => $addrStale->csrf(),
+                'id' => $site2Id,
+                'host' => self::SECOND_NEW,
+                'return' => 'address',
+                'reauth_dialog' => 'add-primary-host',
+            ], $this->onHost($previewHost));
+            $this->assertSame(302, $staleAdd->status);
+            $this->assertSame(0, (int) $site->value("SELECT COUNT(*) FROM tl_site_domains WHERE site_id = 2 AND kind = 'domain'"), 'F-01: stale session must not add first verified primary host');
+
+            // With fresh password proof, actionDomainAdd succeeds and derives site_url cleanly
+            $addrRetry = $admin->get('/admin.php?module=settings&tab=address', $this->onHost($previewHost));
+            $freshAdd = $admin->post('/admin.php?module=sites&action=domain_add', [
+                '_csrf' => $addrRetry->csrf(),
+                'id' => $site2Id,
+                'host' => self::SECOND_NEW,
+                'return' => 'address',
+                'reauth_dialog' => 'add-primary-host',
+                'current_password' => $site->password,
+            ], $this->onHost($previewHost));
+            $this->assertSame(302, $freshAdd->status);
+            $this->assertSame(self::SECOND_NEW, (string) $site->value("SELECT host FROM tl_site_domains WHERE site_id = 2 AND kind = 'domain' AND is_primary = TRUE"));
+            $this->assertSame('http://' . self::SECOND_NEW . ':' . $site->port, (string) $site->value("SELECT value FROM tl2_settings WHERE name = 'site_url'"), 'F-01: adding first verified host with fresh proof derives site_url cleanly');
+
+            // Once a kind='domain' exists, address_hosts.php does NOT show add-primary-host-dialog and a stale session can still add a secondary alias
+            $admin->dropCookie('talea');
+            $addrWithDomain = $admin->get('/admin.php?module=settings&tab=address', $this->onHost($previewHost));
+            $this->assertStringNotContainsString('id="add-primary-host-dialog"', $addrWithDomain->body);
+            $aliasAdd = $admin->post('/admin.php?module=sites&action=domain_add', [
+                '_csrf' => $addrWithDomain->csrf(),
+                'id' => $site2Id,
+                'host' => 'alias-stale.test',
+                'return' => 'address',
+            ], $this->onHost($previewHost));
+            $this->assertSame(302, $aliasAdd->status);
+            $this->assertSame(1, (int) $site->value("SELECT COUNT(*) FROM tl_site_domains WHERE site_id = 2 AND host = 'alias-stale.test'"), 'adding a secondary alias does not require fresh proof');
+        } finally {
+            $site->exec("DELETE FROM tl_site_domains WHERE site_id = 2 AND host IN (?, 'alias-stale.test')", [$previewHost]);
+            if ($site->value('SELECT 1 FROM tl_site_domains WHERE site_id = 2 AND host = ?', [self::SECOND_NEW]) === null) {
+                $site->exec("INSERT INTO tl_site_domains (site_id, host, is_primary, redirect_to_primary, kind, verified_at, created_at) VALUES (2, ?, TRUE, FALSE, 'domain', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", [self::SECOND_NEW]);
+            }
+            $site->exec("UPDATE tl2_settings SET value = ? WHERE name = 'site_url'", ['http://' . self::SECOND_NEW . ':' . $site->port]);
+        }
+    }
 }

@@ -347,4 +347,30 @@ final class DomainsTest extends DatabaseTestCase
         Domains::$txt = fn (): array => [Domains::txtValue((string) $d['token'])];
         $this->assertNull(Domains::check($this->db(), $d), 'DNS stays allowed');
     }
+
+    public function testSetSinglePrimaryHostRejectsHostVerifiedByAnotherOwnerAndDropsUnverifiedDuplicates(): void
+    {
+        putenv('TALEA_OWNERS=1');
+        $db = $this->db();
+        $beta = $db->forOwner('tlb_');
+        $db->upsert('settings', ['name' => 'site_url', 'value' => 'https://owner1-old.example'], ['name']);
+
+        // Case 1: owner 1 has an unverified row for taken.example while owner 2 (tlb_) holds taken.example VERIFIED.
+        $db->insert('site_domains', ['site_id' => 1, 'host' => 'taken.example', 'is_primary' => false, 'redirect_to_primary' => false, 'verified_at' => null, 'token' => 'tok1', 'created_at' => date('Y-m-d H:i:s')]);
+        $beta->insert('site_domains', ['site_id' => 1, 'host' => 'taken.example', 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'created_at' => date('Y-m-d H:i:s')]);
+
+        $err = Sites::setSinglePrimaryHost($db, 'taken.example');
+        $this->assertNotNull($err, 'F-05: setSinglePrimaryHost must refuse when another owner holds the host verified');
+        $this->assertNull($db->value('SELECT verified_at FROM {site_domains} WHERE site_id = 1 AND host = ?', ['taken.example']), 'F-05: owner 1 row must remain unverified');
+        $this->assertSame('https://owner1-old.example', $db->value("SELECT value FROM {settings} WHERE name = 'site_url'"));
+
+        // Case 2: owner 1 has an unverified row for claim.example and owner 2 holds an UNVERIFIED duplicate of claim.example.
+        $db->insert('site_domains', ['site_id' => 1, 'host' => 'claim.example', 'is_primary' => false, 'redirect_to_primary' => false, 'verified_at' => null, 'token' => 'tok2', 'created_at' => date('Y-m-d H:i:s')]);
+        $beta->insert('site_domains', ['site_id' => 1, 'host' => 'claim.example', 'is_primary' => false, 'redirect_to_primary' => false, 'verified_at' => null, 'token' => 'tok3', 'created_at' => date('Y-m-d H:i:s')]);
+
+        $this->assertNull(Sites::setSinglePrimaryHost($db, 'claim.example'));
+        $this->assertNotNull($db->value('SELECT verified_at FROM {site_domains} WHERE site_id = 1 AND host = ?', ['claim.example']));
+        $this->assertSame(0, (int) $beta->value('SELECT COUNT(*) FROM {site_domains} WHERE host = ?', ['claim.example']), 'F-05: unverified duplicate in another owner must be dropped');
+        $this->assertSame('https://claim.example', $db->value("SELECT value FROM {settings} WHERE name = 'site_url'"));
+    }
 }
