@@ -3,7 +3,7 @@
  * Colors only via variables from :root – each also has a dark value (both blocks below must stay in sync).
  */
 
-@import url("fonts.css");
+@import url("fonts.css?v=2");
 
 :root {
 	--base: #FDFDFD;        /* near white; the admin is neutral, colour only marks a state */
@@ -47,7 +47,7 @@
 	--ed-radius-small: var(--radius);
 	--ed-card-line: var(--card-line);
 	--ed-bar-top: 64px;
-	--font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	--font: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 	color-scheme: light dark;
 }
 /* dark mode: by the system, or manually with the switcher in the top bar (data-theme on <html>) */

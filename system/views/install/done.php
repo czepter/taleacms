@@ -21,6 +21,7 @@ $interactive = false;
 <link rel="icon" type="image/svg+xml" href="<?= e($base) ?>/image/talea-mark.svg">
 <link rel="alternate icon" type="image/png" sizes="32x32" href="<?= e($base) ?>/image/talea-mark-32.png">
 <link rel="apple-touch-icon" href="<?= e($base) ?>/image/talea-mark-180.png">
+<link rel="preload" href="<?= e($base) ?>/image/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="<?= e($base) ?>/image/install.css?v=<?= e(TALEA_VERSION) ?>">
 </head>
 <body>
