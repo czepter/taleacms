@@ -184,6 +184,23 @@ final class EnquiryInbox
     }
 
     /**
+     * Validates a stored local path (single leading slash, no whitespace or backslashes) and prepends
+     * the installation base path (e.g. "/sub") when the stored path does not already include it.
+     */
+    public static function localPageHref(string $path, string $basePath = ''): string
+    {
+        if (preg_match('#\A/(?!/)[^\s\\\\]*\z#', $path) !== 1) {
+            return '';
+        }
+        $base = rtrim($basePath, '/');
+        if ($base === '' || $path === $base || str_starts_with($path, $base . '/') || str_starts_with($path, $base . '?') || str_starts_with($path, $base . '#')) {
+            return $path;
+        }
+
+        return $base . $path;
+    }
+
+    /**
      * Builds a RFC 6068 mailto: URL with CRLF line endings and RFC 3986 percent-encoding (%20, %0D%0A).
      * When the full URL exceeds MAILTO_MAX_LENGTH (1800 chars), returns the bodyless URL in `href`
      * and sets `too_long = true` so the client copies the body text and shows a hint instead of truncating.

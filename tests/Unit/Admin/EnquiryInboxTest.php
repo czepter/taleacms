@@ -254,4 +254,35 @@ final class EnquiryInboxTest extends TestCase
             }
         }
     }
+
+    public function testLocalPageHrefChecksLocalPathsAndAppliesSubfolderBasePath(): void
+    {
+        // Root installation
+        $this->assertSame('/contact', EnquiryInbox::localPageHref('/contact', ''));
+        $this->assertSame('/', EnquiryInbox::localPageHref('/', ''));
+
+        // Subfolder installation (/sub): prefixes stored paths without prefix and avoids double-prefixing
+        $this->assertSame('/sub/contact', EnquiryInbox::localPageHref('/contact', '/sub'));
+        $this->assertSame('/sub/', EnquiryInbox::localPageHref('/', '/sub'));
+        $this->assertSame('/sub/contact', EnquiryInbox::localPageHref('/sub/contact', '/sub'));
+        $this->assertSame('/sub', EnquiryInbox::localPageHref('/sub', '/sub'));
+        $this->assertSame('/sub?tab=1', EnquiryInbox::localPageHref('/sub?tab=1', '/sub'));
+        $this->assertSame('/sub/sub2/contact', EnquiryInbox::localPageHref('/sub2/contact', '/sub'));
+
+        // Non-local paths and malformed paths are rejected
+        foreach ([
+            '',
+            'https://example.invalid/contact',
+            'http://example.invalid/contact',
+            '//example.invalid/contact',
+            'javascript:alert(1)',
+            'contact',
+            '/path with spaces',
+            '/path\\slash',
+            "/contact\n",
+        ] as $invalid) {
+            $this->assertSame('', EnquiryInbox::localPageHref($invalid, ''), 'root rejects ' . json_encode($invalid));
+            $this->assertSame('', EnquiryInbox::localPageHref($invalid, '/sub'), 'subfolder rejects ' . json_encode($invalid));
+        }
+    }
 }

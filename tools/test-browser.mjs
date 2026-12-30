@@ -134,6 +134,43 @@ for (const url of ADMIN_MODULES) {
   await step(`admin: open ${url}`, async () => { await visit(url); });
 }
 
+await step('admin: onboarding split-screen uses full desktop width and respects hidden containers', async () => {
+  await visit('/admin.php?module=wizard');
+  const stepLayout = await page.evaluate(() => {
+    const shell = document.querySelector('.ob-shell');
+    const card = document.querySelector('.ob-card');
+    const logoActive = document.querySelector('[data-ob-logo-active]');
+    return {
+      shellWidth: shell ? shell.getBoundingClientRect().width : 0,
+      cardWidth: card ? card.getBoundingClientRect().width : 0,
+      logoActiveDisplay: logoActive ? getComputedStyle(logoActive).display : 'missing',
+    };
+  });
+  expect(stepLayout.shellWidth >= 1000, `.ob-shell on /admin/wizard is squeezed (${stepLayout.shellWidth}px)`);
+  expect(stepLayout.cardWidth >= 900, `.ob-card on /admin/wizard is squeezed (${stepLayout.cardWidth}px)`);
+  expect(stepLayout.logoActiveDisplay === 'none', `hidden [data-ob-logo-active] must not be visible (display: ${stepLayout.logoActiveDisplay})`);
+
+  await visit('/admin.php?module=wizard&action=ai');
+  const aiLayout = await page.evaluate(() => {
+    const shell = document.querySelector('.ob-shell');
+    const card = document.querySelector('.ob-card');
+    const err = document.querySelector('[data-ob-ai-error]');
+    const loading = document.querySelector('[data-ob-ai-loading]');
+    return {
+      shellWidth: shell ? shell.getBoundingClientRect().width : 0,
+      cardWidth: card ? card.getBoundingClientRect().width : 0,
+      errorHidden: err ? err.hasAttribute('hidden') : false,
+      errorDisplay: err ? getComputedStyle(err).display : 'missing',
+      loadingHidden: loading ? loading.hasAttribute('hidden') : false,
+      loadingDisplay: loading ? getComputedStyle(loading).display : 'missing',
+    };
+  });
+  expect(aiLayout.shellWidth >= 1000, `.ob-shell on /admin/wizard/ai is squeezed (${aiLayout.shellWidth}px)`);
+  expect(aiLayout.cardWidth >= 900, `.ob-card on /admin/wizard/ai is squeezed (${aiLayout.cardWidth}px)`);
+  expect(aiLayout.errorHidden && aiLayout.errorDisplay === 'none', `hidden [data-ob-ai-error] must have display:none (got ${aiLayout.errorDisplay})`);
+  expect(aiLayout.loadingHidden && aiLayout.loadingDisplay === 'none', `hidden [data-ob-ai-loading] must have display:none (got ${aiLayout.loadingDisplay})`);
+});
+
 // ---------- 2. Visual builder: select, inspect, edit, save draft, publish ----------
 
 let editedPagePath = '';

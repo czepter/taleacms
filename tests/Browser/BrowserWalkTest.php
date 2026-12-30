@@ -28,14 +28,17 @@ final class BrowserWalkTest extends TestCase
                 'siteName' => 'Browser Test Ltd',
                 'language' => 'en',
                 'doneText' => 'Done, your website is running',
-                'extensions' => ['news', 'enquiries', 'bookings'],
-                'enabledExtensions' => 'news,enquiries,bookings',
+                'extensions' => ['news', 'enquiries', 'bookings', 'assistant'],
+                'enabledExtensions' => 'news,enquiries,bookings,assistant',
             ]);
         } catch (\PDOException $e) {
             $this->markTestSkipped('No database reachable: ' . $e->getMessage());
         }
 
         try {
+            // Configure a dummy AI key so /admin/wizard/ai renders the AI form with hidden loading/error containers (no request is sent on GET)
+            $site->exec("DELETE FROM tl_settings WHERE name IN ('ai_provider', 'ai_key')");
+            $site->exec("INSERT INTO tl_settings (name, value) VALUES ('ai_provider', 'anthropic'), ('ai_key', 'test-browser-dummy-key')");
             // A bookable service on a public page (/booking-test): the browser picks a day and time slot
             $site->exec("INSERT INTO tl_booking_services (id, name, duration_min) VALUES (900, 'Browser consultation', 60)");
             $site->exec("INSERT INTO tl_booking_staff (id, name) VALUES (900, 'Browser Staff')");

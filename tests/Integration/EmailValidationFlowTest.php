@@ -35,8 +35,11 @@ final class EmailValidationFlowTest extends DatabaseTestCase
     /** @var list<string> */
     private const array INVALID_CASES = [
         'alice&bob@example.test',
+        'alice&amp;bob@example.test',
         'user%20name@example.test',
         'user@ex&ample.test',
+        'user@ex&amp;ample.test',
+        'user@ex%20ample.test',
         'a?b@x.de',
         'a,b@x.de',
         ' max@example.de',
@@ -101,13 +104,13 @@ final class EmailValidationFlowTest extends DatabaseTestCase
      */
     private function makeApp(array $query, array $post, ?array $user = null, array $extraServer = []): App
     {
-        $server = [
+        $server = $extraServer + [
             'REQUEST_METHOD' => $post !== [] ? 'POST' : 'GET',
             'REQUEST_URI' => ($user !== null ? '/admin.php?' : '/?') . http_build_query($query),
             'HTTP_HOST' => 'example.test',
             'REMOTE_ADDR' => '203.0.113.10',
             'SCRIPT_NAME' => $user !== null ? '/admin.php' : '/index.php',
-        ] + $extraServer;
+        ];
         $app = new App(['db' => $this->dbConfig(), 'debug' => false], new Request($query, $post, $server), null, $this->db());
         $app->request->setOrigin('https://example.test');
         if ($user !== null) {
@@ -475,5 +478,102 @@ final class EmailValidationFlowTest extends DatabaseTestCase
             $db->run('DELETE FROM {mail}');
             $db->run("DELETE FROM {events} WHERE type = 'booking.created'");
         }
+    }
+
+    public function testOriginLinksRespectLocalPathCheckAndSubfolderBasePath(): void
+    {
+        $db = $this->db();
+        $admin = $this->createAdmin();
+        $subServer = [
+            'SCRIPT_NAME' => '/sub/admin.php',
+            'REQUEST_URI' => '/sub/admin.php?module=enquiries&action=detail',
+        ];
+
+        // 1. Enquiry detail on subfolder install (/sub): unprefixed stored path gets /sub prefix; prefixed path is not doubled; non-local is plain text
+        $enqUnprefixed = $db->insert('enquiries', [
+            'created_at' => date('Y-m-d H:i:s'),
+            'form' => 'Contact',
+            'page' => '/contact',
+            'topic' => 'Migrated enquiry',
+            'email' => 'max.muster+tag@example.de',
+            'status' => 0,
+            'category' => '',
+            'data' => json_encode([['Message', 'Hello from subfolder']]),
+            'note' => '',
+        ]);
+        $enqPrefixed = $db->insert('enquiries', [
+            'created_at' => date('Y-m-d H:i:s'),
+            'form' => 'Contact',
+            'page' => '/sub/contact',
+            'topic' => 'Current enquiry',
+            'email' => 'max.muster+tag@example.de',
+            'status' => 0,
+            'category' => '',
+            'data' => json_encode([['Message', 'Hello already prefixed']]),
+            'note' => '',
+        ]);
+
+        $resUnprefixed = $this->dispatchAdmin('enquiries', 'detail', $admin, ['id' => $db->publicId('enquiries', $enqUnprefixed)], $subServer);
+        $this->assertSame(200, $resUnprefixed->status);
+        $this->assertStringContainsString('<a href="/sub/contact" target="_blank" rel="noopener">/contact</a>', $resUnprefixed->body);
+        $this->assertStringContainsString('<a href="/sub/contact" target="_blank" rel="noopener">Migrated enquiry</a>', $resUnprefixed->body);
+        $this->assertStringNotContainsString('href="/contact"', $resUnprefixed->body);
+
+        $resPrefixed = $this->dispatchAdmin('enquiries', 'detail', $admin, ['id' => $db->publicId('enquiries', $enqPrefixed)], $subServer);
+        $this->assertSame(200, $resPrefixed->status);
+        $this->assertStringContainsString('<a href="/sub/contact" target="_blank" rel="noopener">/sub/contact</a>', $resPrefixed->body);
+        $this->assertStringNotContainsString('/sub/sub/contact', $resPrefixed->body);
+
+        // 2. Booking detail: rejects non-local source URLs and prefixes local paths on subfolder installs
+        $setupApp = $this->makeApp([], [], $admin);
+        $service = Booking::saveService($setupApp, ['name' => 'Origin Check', 'duration_min' => 30, 'active' => true]);
+        $this->assertIsArray($service);
+        $staff = Booking::saveStaff($setupApp, [
+            'name' => 'Robin',
+            'email' => 'robin@example.test',
+            'services' => [(int) $service['id']],
+            'hours' => [1 => '09:00-17:00'],
+        ]);
+        $this->assertIsArray($staff);
+
+        $insertBooking = fn (string $source, int $hour): string => $db->publicId('bookings', $db->insert('bookings', [
+            'service_id' => (int) $service['id'],
+            'staff_id' => (int) $staff['id'],
+            'starts_at' => '2030-07-01 ' . sprintf('%02d:00:00', $hour),
+            'ends_at' => '2030-07-01 ' . sprintf('%02d:30:00', $hour),
+            'status' => 'confirmed',
+            'name' => 'Origin Guest',
+            'email' => 'max.muster+tag@example.de',
+            'phone' => '',
+            'note' => '',
+            'source' => $source,
+            'language' => 'en',
+            'token_hash' => hash('sha256', bin2hex(random_bytes(16))),
+            'created_at' => date('Y-m-d H:i:s'),
+        ]));
+
+        foreach (['https://example.invalid/book', '//example.invalid/book', 'javascript:alert(1)'] as $idx => $badSource) {
+            $pid = $insertBooking($badSource, 9 + $idx);
+            $res = $this->dispatchAdmin('bookings', 'detail', $admin, ['id' => $pid]);
+            $this->assertSame(200, $res->status);
+            $this->assertStringNotContainsString('href="' . e($badSource) . '"', $res->body, 'booking detail does not link non-local source ' . $badSource);
+            $this->assertStringContainsString(e($badSource), $res->body, 'booking detail keeps non-local source as escaped text');
+        }
+
+        $subBookServer = [
+            'SCRIPT_NAME' => '/sub/admin.php',
+            'REQUEST_URI' => '/sub/admin.php?module=bookings&action=detail',
+        ];
+        $pidLocal = $insertBooking('/book', 13);
+        $resLocal = $this->dispatchAdmin('bookings', 'detail', $admin, ['id' => $pidLocal], $subBookServer);
+        $this->assertSame(200, $resLocal->status);
+        $this->assertStringContainsString('<a href="/sub/book" target="_blank" rel="noopener">/book</a>', $resLocal->body);
+        $this->assertStringNotContainsString('href="/book"', $resLocal->body);
+
+        $pidAlreadyPrefixed = $insertBooking('/sub/book', 14);
+        $resAlreadyPrefixed = $this->dispatchAdmin('bookings', 'detail', $admin, ['id' => $pidAlreadyPrefixed], $subBookServer);
+        $this->assertSame(200, $resAlreadyPrefixed->status);
+        $this->assertStringContainsString('<a href="/sub/book" target="_blank" rel="noopener">/sub/book</a>', $resAlreadyPrefixed->body);
+        $this->assertStringNotContainsString('/sub/sub/book', $resAlreadyPrefixed->body);
     }
 }
