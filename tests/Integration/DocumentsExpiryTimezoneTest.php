@@ -94,15 +94,19 @@ final class DocumentsExpiryTimezoneTest extends DatabaseTestCase
             'expired document (valid_until = site yesterday) must return 404 even when DB CURRENT_DATE lags behind site timezone',
         );
 
-        // Moving valid_until to site today must make the document available again
+        // Moving valid_until to site today must make the document available again and list it in the audit expiring window
         $db->update('collection_items', ['valid_until' => $siteToday], ['item_id' => $itemId]);
         $response = Documents::latest($app, 'documents', 'price-list');
         $this->assertNotNull($response);
         $this->assertSame(302, $response->status);
+        $documentFindings = static fn (): array => array_values(array_filter(
+            (new Audit($app))->run(),
+            static fn (array $finding): bool => ($finding['kind'] ?? '') === 'document',
+        ));
+        $this->assertCount(1, $documentFindings(), 'document expiring today in site timezone must appear in audit findings');
 
         // Audit expiring-document window must also follow site today (yesterday = already expired, not in upcoming window)
         $db->update('collection_items', ['valid_until' => $siteYesterday], ['item_id' => $itemId]);
-        $audit = (new Audit($app))->run('document');
-        $this->assertSame(0, count($audit['findings'] ?? []), 'expired document is not listed as expiring today when DB CURRENT_DATE lags');
+        $this->assertCount(0, $documentFindings(), 'expired document is not listed as expiring today when DB CURRENT_DATE lags');
     }
 }

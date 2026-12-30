@@ -48,9 +48,10 @@ foreach (Talea\Core\Language::ADMIN_LANGUAGES as $languageCode => $languageName)
 <?php endforeach ?>
 </select><span class="help">Language</span></div></div>
 <?php if ($adminLanguage === 'de'): ?>
+<?php $adminRegister = Talea\Core\Language::adminRegister($username, $app->settings()); ?>
 <div class="row"><label for="register"><?= e(t('Form of address in German')) ?></label><div><select id="register" name="register">
-	<option value="formal"<?= ($username['register'] ?? '') === 'formal' ? ' selected' : '' ?>><?= e(t('Formal (Sie)')) ?></option>
-	<option value="informal"<?= ($username['register'] ?? '') !== 'formal' ? ' selected' : '' ?>><?= e(t('Informal (du)')) ?></option>
+	<option value="formal"<?= $adminRegister === 'formal' ? ' selected' : '' ?>><?= e(t('Formal (Sie)')) ?></option>
+	<option value="informal"<?= $adminRegister === 'informal' ? ' selected' : '' ?>><?= e(t('Informal (du)')) ?></option>
 </select><span class="help"><?= e(t('How the German administration addresses you. The texts for visitors have their own setting in Settings.')) ?></span></div></div>
 <?php endif ?>
 </fieldset>

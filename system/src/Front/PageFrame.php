@@ -563,7 +563,7 @@ final class PageFrame
             'back' => $url . ($this->app->request->get('preview') === '1' ? '?preview=1' : ''),
             'action' => $this->app->url('admin.php?module=' . ($type === 'news' ? 'news' : 'pages') . '&action=save_text'),
             'error' => $this->app->request->get('error') === '1',
-        ]), 'admin-', Language::normalizeRegister((string) ($auth->user()['register'] ?? '')));
+        ]), 'admin-', Language::adminRegister($auth->user(), $this->app->settings()));
     }
 
     /**

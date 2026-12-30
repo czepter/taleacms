@@ -600,7 +600,7 @@ final class Kernel
             // request is never cached)
             if ($draft && !$k->editor && $this->app->request->get('seo_marks') === '1' && ($auth = $this->app->auth())->hasModule('pages')) {
                 $k->seoMarks = Language::runWith(Language::adminCode($auth->user(), $this->app->settings()), fn (): array => \Talea\Core\ContentCheck::marks($build, \Talea\Core\SeoFields::keywords((string) $page['focus_keywords'])),
-                    'admin-', Language::normalizeRegister((string) ($auth->user()['register'] ?? '')));
+                    'admin-', Language::adminRegister($auth->user(), $this->app->settings()));
                 $meta['seo_marks'] = true;
             }
             $k->source = 'page:' . $pagePublicId;

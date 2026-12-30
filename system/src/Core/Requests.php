@@ -391,7 +391,7 @@ final class Requests
         foreach ($app->db()->all("SELECT email, language, register FROM {users} WHERE admin = ? AND blocked = FALSE AND email <> '' AND user_id <> ?", [Auth::ADMIN, $authorId]) as $admin) {
             Language::runWith((string) $admin['language'] ?: Language::defaults($s), function () use ($s, $admin, $title, $url): void {
                 Mail::send($s, (string) $admin['email'], t('New request for Claude: %s', $title), t('A colleague wrote a new request for Claude: %s', $title) . "\n\n" . $url . "\n");
-            }, 'admin-', Language::normalizeRegister((string) $admin['register']));
+            }, 'admin-', Language::adminRegister($admin, $s));
         }
     }
 
@@ -411,6 +411,6 @@ final class Requests
         Language::runWith((string) ($request['author_language'] ?? '') ?: Language::defaults($s), function () use ($s, $email, $request, $note, $url): void {
             Mail::send($s, $email, t('Your request is done: %s', (string) $request['title']),
                 t('Your request “%s” is marked done.', (string) $request['title']) . ($note !== '' ? "\n\n" . $note : '') . "\n\n" . t('The drafts wait for your review in the administration – nothing was published by itself.') . "\n" . $url . "\n");
-        }, 'admin-', Language::normalizeRegister((string) ($request['author_register'] ?? '')));
+        }, 'admin-', Language::adminRegister(['register' => (string) ($request['author_register'] ?? '')], $s));
     }
 }
