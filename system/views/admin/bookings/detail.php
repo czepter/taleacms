@@ -17,7 +17,7 @@ $passed = $pending && Talea\Core\BookingRequests::timePassed($b); // too late to
 $id = '<input type="hidden" name="id" value="' . e($b['public_id']) . '">';
 $kinds = ['confirmed' => 'live', 'pending' => 'hidden', 'done' => 'draft', 'declined' => 'off', 'expired' => 'off', 'cancelled' => 'off', 'no_show' => 'error'];
 // an expired request was closed by nobody: the date stands alone
-$notes = $b['cancelled_at'] !== null ? [['text' => format_date((string) $b['cancelled_at'], true) . ($b['status'] === 'expired' ? '' : ' (' . t(match ((string) $b['cancelled_by']) { 'customer' => 'by the customer', 'claude' => 'by Claude', default => 'in the administration' }) . ')'), 'kind' => 'neutral']] : [];
+$notes = $b['cancelled_at'] !== null ? [['text' => format_date((string) $b['cancelled_at'], true) . ($b['status'] === 'expired' ? '' : ' (' . t(match ((string) $b['cancelled_by']) { 'customer' => 'by the customer', 'claude' => 'by AI', default => 'in the administration' }) . ')'), 'kind' => 'neutral']] : [];
 $days = [];
 foreach ($free as $slot) {
     $days[substr($slot, 0, 10)][] = $slot;

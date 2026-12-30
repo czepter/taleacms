@@ -114,7 +114,7 @@ final class SiteTransfer
             $warnings[] = 'People with no account, or with several accounts, of the same e-mail in the new owner are cleared from authors and revisions (the change log keeps their names).';
         }
         if ($sessions > 0) {
-            $warnings[] = 'Claude sessions on this site can no longer be undone after the move.';
+            $warnings[] = 'AI sessions on this site can no longer be undone after the move.';
         }
         if ($queued > 0) {
             $warnings[] = 'E-mails waiting to be sent are not moved.';

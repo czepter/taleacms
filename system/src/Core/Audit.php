@@ -489,7 +489,7 @@ final class Audit
     {
         $where = ['news' => 'News item “%s”', 'page' => 'Page “%s”', 'item' => 'Item “%s”'];
         foreach (InternalLinks::orphans($this->app) as $o) {
-            $this->add('orphan', t($where[$o['kind']], $o['title']), t('No published page, menu or text links here – visitors and search engines reach it only by its address. Add a link from a related page (Claude: suggest_internal_links).'),
+            $this->add('orphan', t($where[$o['kind']], $o['title']), t('No published page, menu or text links here – visitors and search engines reach it only by its address. Add a link from a related page (AI: suggest_internal_links).'),
                 $o['edit'], $o['path'], $o['target']);
         }
     }

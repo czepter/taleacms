@@ -60,9 +60,9 @@ final class ChangeLog
         // Sign-in, account & users
         'login' => 'sign-in',
         'failed_attempt' => 'failed attempt',
-        'claude_token' => 'Claude token created',
-        'claude_sites' => 'Claude sites changed',
-        'claude_tool_set' => 'Claude tool set changed',
+        'claude_token' => 'AI token created',
+        'claude_sites' => 'AI sites changed',
+        'claude_tool_set' => 'AI tool set changed',
         'email_change' => 'e-mail changed',
         'password_change' => 'password changed',
         'disconnect_app' => 'application disconnected',

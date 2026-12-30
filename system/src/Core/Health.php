@@ -125,19 +125,19 @@ final class Health
         // connection ends within ClaudeConnection::EXPIRY_DAYS
         $claude = ClaudeConnection::status($db, $siteSettings, true);
         $when = static fn (?string $moment): string => $moment !== null ? format_date($moment, true) : '–';
-        $add($group, t('Claude connection'), ($claude['waiting'] > 0 && $claude['state'] !== 'off' && ClaudeConnection::blocked($claude)) || $claude['expiring'] ? 'warning' : 'ok', match (true) {
+        $add($group, t('AI connection'), ($claude['waiting'] > 0 && $claude['state'] !== 'off' && ClaudeConnection::blocked($claude)) || $claude['expiring'] ? 'warning' : 'ok', match (true) {
             $claude['state'] === 'off' => t('switched off (Features)'),
-            $claude['state'] === 'none' => $claude['waiting'] > 0 ? t('%d request(s) wait, but Claude is not connected to the site', $claude['waiting']) : t('not connected'),
+            $claude['state'] === 'none' => $claude['waiting'] > 0 ? t('%d request(s) wait, but no AI tool is connected to the site', $claude['waiting']) : t('not connected'),
             $claude['pickup'] === 'stalled' && $claude['waiting'] > 0 => t('%d request(s) wait, but the scheduled run that picks them up has stopped (last missed or failed %s)', $claude['waiting'], $when($claude['stalled_since'])),
             default => ($claude['state'] === 'active' ? t('connected, last call %s', $when($claude['last_call']))
                 : ($claude['last_call'] !== null ? t('connected, no call in the last %d days (last call %s)', ClaudeConnection::ACTIVE_DAYS, $when($claude['last_call'])) : t('connected, no call yet')))
                 . '; ' . match ($claude['pickup']) {
                     'automatic' => t('requests are picked up by a scheduled run'),
                     'stalled' => t('the scheduled run that picks up requests has stopped'),
-                    default => t('requests are picked up only when someone asks Claude'),
+                    default => t('requests are picked up only when someone asks the AI'),
                 },
-        } . ($claude['expiring'] ? ' – ' . t('a connection ends %s, connect Claude again before then', $when($claude['expires'])) : ''),
-            $claude['state'] !== 'off' ? [['text' => t('Claude connection'), 'url' => $app->url('admin.php?module=claude')]] : []);
+        } . ($claude['expiring'] ? ' – ' . t('a connection ends %s, reconnect the AI before then', $when($claude['expires'])) : ''),
+            $claude['state'] !== 'off' ? [['text' => t('AI connection'), 'url' => $app->url('admin.php?module=claude')]] : []);
 
         // --- operation
         $counts = ['errors' => 0, 'deprecations' => 0];

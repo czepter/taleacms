@@ -12,7 +12,7 @@
  */
 use Talea\Core\Notebook;
 ?>
-<p class="notice"><?= e(t('Notes for whoever works on the site next – Claude in a new conversation, or a colleague: decisions, wording rules, photo credits, the history of the site, what the client is sensitive about. Claude reads them with read_notebook before larger changes and writes decisions down with write_notebook – a drafts-only connection too. Nothing here is shown on the site.')) ?></p>
+<p class="notice"><?= e(t('Notes for whoever works on the site next – an AI tool in a new conversation, or a colleague: decisions, wording rules, photo credits, the history of the site, what the client is sensitive about. The AI reads them with read_notebook before larger changes and writes decisions down with write_notebook – a drafts-only connection too. Nothing here is shown on the site.')) ?></p>
 <?php
 $tabs = [['label' => t('All topics'), 'url' => $module->url('', array_filter(['search' => $search])), 'active' => $topic === '']];
 foreach (Notebook::TOPICS as $key => $label) {
@@ -25,7 +25,7 @@ echo $app->view->render('admin/list/toolbar', ['tabsLabel' => t('Topic'), 'tabs'
 <?php if ($notes === [] && ($search !== '' || $topic !== '')): ?>
 <?= $app->view->render('admin/empty', ['icon' => 'log', 'heading' => t('No note matches the filter.'), 'text' => t('Try another word or topic.'), 'action' => [$module->url(), t('Clear filter')]]) ?>
 <?php elseif ($notes === []): ?>
-<?= $app->view->render('admin/empty', ['icon' => 'log', 'heading' => t('No notes yet.'), 'text' => t('Write down what the next person – or Claude – should know: a decision, a wording rule, who took the photos, why a page looks the way it does.'), 'action' => [$module->url('edit'), t('New note')]]) ?>
+<?= $app->view->render('admin/empty', ['icon' => 'log', 'heading' => t('No notes yet.'), 'text' => t('Write down what the next person – or the AI – should know: a decision, a wording rule, who took the photos, why a page looks the way it does.'), 'action' => [$module->url('edit'), t('New note')]]) ?>
 <?php else: ?>
 <div class="tab-wrap">
 <table class="listing">

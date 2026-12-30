@@ -87,7 +87,7 @@ final class Documents
             return;
         }
         $user = $app->auth()->user();
-        $who = $user === null ? '' : (string) (($user['name'] ?? '') !== '' ? $user['name'] : ($user['username'] ?? '')) . ($app->auth()->connection() !== null ? ' (Claude)' : '');
+        $who = $user === null ? '' : (string) (($user['name'] ?? '') !== '' ? $user['name'] : ($user['username'] ?? '')) . ($app->auth()->connection() !== null ? ' (AI)' : '');
         $db->insert('document_versions', ['item_id' => (int) $previous['item_id'], 'file' => mb_substr($replaced[0], 0, 500), 'version' => mb_substr($replaced[1], 0, 100),
             'replaced_at' => date('Y-m-d H:i:s'), 'replaced_by' => mb_substr(trim($who), 0, 100)]);
     }

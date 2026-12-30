@@ -23,14 +23,14 @@ $day = (int) ($s['day'] ?? 1);
 <div class="row"><label for="task"><?= e(t('What the run does')) ?></label><div><select id="task" name="task">
 <?php foreach (AgentSchedules::TASKS as $key => [$label]): ?><option value="<?= e($key) ?>"<?= $task === $key ? ' selected' : '' ?>><?= e(t($label)) ?></option><?php endforeach ?>
 </select>
-<span class="help"><?= e(t('The built-in tasks are instructions for Claude; every run ends with the rules: drafts only, never publish, never delete, stop and report anything that needs a person.')) ?></span>
+<span class="help"><?= e(t('The built-in tasks are instructions for the AI; every run ends with the rules: drafts only, never publish, never delete, stop and report anything that needs a person.')) ?></span>
 <dl class="small-text">
 <?php foreach (AgentSchedules::TASKS as $key => [$label, $text]): if ($text === '') { continue; } ?>
 	<dt><?= e(t($label)) ?></dt><dd><?= e(t($text)) ?></dd>
 <?php endforeach ?>
 </dl></div></div>
 <div class="row"><label for="text"><?= e(t('Instructions')) ?></label><div><textarea class="textbox" id="text" name="text" rows="6" maxlength="<?= AgentSchedules::MAX_TEXT ?>"><?= e((string) ($s['text'] ?? '')) ?></textarea>
-<span class="help"><?= e(t('For custom instructions this is the whole task; for a built-in task it is added to it (e.g. “only the pages in the Services section”). Claude reads it as the administrator’s instructions – it still works as drafts only.')) ?></span></div></div>
+<span class="help"><?= e(t('For custom instructions this is the whole task; for a built-in task it is added to it (e.g. “only the pages in the Services section”). The AI reads it as the administrator’s instructions – it still works as drafts only.')) ?></span></div></div>
 </fieldset>
 <fieldset>
 <legend><?= e(t('How often')) ?></legend>
@@ -43,7 +43,7 @@ $day = (int) ($s['day'] ?? 1);
 <div class="row" data-kadence="monthly"><label for="monthday"><?= e(t('Day of the month')) ?></label><div><input class="textfield short" type="number" id="monthday" name="monthday" min="1" max="28" value="<?= $cadence === 'monthly' ? $day : 1 ?>">
 <span class="help"><?= e(t('For a monthly schedule, 1–28 – so that every month has it.')) ?></span></div></div>
 <div class="row"><label for="time"><?= e(t('Time')) ?></label><div><input class="textfield short" type="time" id="time" name="time" required value="<?= e((string) ($s['time'] ?? '07:00')) ?>">
-<span class="help"><?= e(t('In the site’s time zone (%s). Set the routine in Claude to run a little later – it picks the run up when it is due.', $app->settings()->get('time_zone'))) ?></span></div></div>
+<span class="help"><?= e(t('In the site’s time zone (%s). Set the AI routine to run a little later – it picks the run up when it is due.', $app->settings()->get('time_zone'))) ?></span></div></div>
 <div class="row"><label for="active"><?= e(t('Active')) ?></label><div><label class="switch"><input type="checkbox" id="active" name="active" value="1"<?= $isNew || (int) $s['active'] === 1 ? ' checked' : '' ?>> <?= e(t('runs are handed out when due')) ?></label></div></div>
 </fieldset>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Save')) ?>">

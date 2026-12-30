@@ -14,10 +14,10 @@
  * @var int $total
  */
 // a few places outside modules (rows by Claude are 'claude', the module of the Claude connection too) and the names of the admin modules
-$names = ['claude_settings' => 'AI settings', 'assistant' => 'Writing assistant (your own key)', 'mcp' => 'Claude (MCP)', 'claude' => 'Claude (MCP)', 'signed_in' => 'Sign in', 'account' => 'My account']
+$names = ['claude_settings' => 'AI settings', 'assistant' => 'Writing assistant (your own key)', 'mcp' => 'AI (MCP)', 'claude' => 'AI (MCP)', 'signed_in' => 'Sign in', 'account' => 'My account']
     + array_map(fn (string $class): string => $class::NAME, array_combine(array_map(fn (string $class): string => $class::IDENT, Talea\Admin\Kernel::MODULES), Talea\Admin\Kernel::MODULES));
 ?>
-<p class="navigation-row"><a class="navigation" href="<?= e($module->url('sessions')) ?>"><?= e(t('AI sessions')) ?></a> – <?= e(t('undo everything one Claude session changed')) ?></p>
+<p class="navigation-row"><a class="navigation" href="<?= e($module->url('sessions')) ?>"><?= e(t('AI sessions')) ?></a> – <?= e(t('undo everything one AI session changed')) ?></p>
 <form method="get" action="<?= e($app->url('admin.php')) ?>" class="center small-text">
 	<input type="hidden" name="module" value="changelog">
 	<label><?= e(t('User:')) ?> <select name="username" data-submit-on-change><option value="0"><?= e(t('all')) ?></option>
@@ -25,9 +25,9 @@ $names = ['claude_settings' => 'AI settings', 'assistant' => 'Writing assistant 
 		<option value="<?= e((string) $userId) ?>"<?= $who === (string) $userId ? ' selected' : '' ?>><?= e($displayName) ?></option>
 <?php endforeach ?>
 	</select></label>
-	<label><?= e(t('Made by:')) ?> <select name="by" data-submit-on-change><option value=""><?= e(t('people and Claude')) ?></option>
+	<label><?= e(t('Made by:')) ?> <select name="by" data-submit-on-change><option value=""><?= e(t('people and AI')) ?></option>
 		<option value="people"<?= $by === 'people' ? ' selected' : '' ?>><?= e(t('people in the admin')) ?></option>
-		<option value="claude"<?= $by === 'claude' ? ' selected' : '' ?>><?= e(t('Claude')) ?></option>
+		<option value="claude"<?= $by === 'claude' ? ' selected' : '' ?>><?= e(t('AI')) ?></option>
 	</select></label>
 	<label><?= e(t('Where:')) ?> <select name="area" data-submit-on-change><option value=""><?= e(t('everywhere')) ?></option>
 <?php foreach ($modules as $m): ?>
@@ -44,7 +44,7 @@ $names = ['claude_settings' => 'AI settings', 'assistant' => 'Writing assistant 
 <?php foreach ($records as $z): ?>
 <tr<?= $z['action'] === 'failed_attempt' ? ' class="unpublished"' : '' ?>>
 	<td class="number"><?= e(format_date($z['created_at'], true)) ?></td>
-	<td><?= bdi($z['user_name'] !== '' ? $z['user_name'] : '–') ?><?php if (($z['via'] ?? '') !== ''): ?> <span class="badge" title="<?= e(t('Made by Claude through the connection %s', $z['via'])) ?>"><?= e(t('Claude: %s', $z['via'])) ?></span><?php endif ?></td>
+	<td><?= bdi($z['user_name'] !== '' ? $z['user_name'] : '–') ?><?php if (($z['via'] ?? '') !== ''): ?> <span class="badge" title="<?= e(t('Made by AI through the connection %s', $z['via'])) ?>"><?= e(t('AI: %s', $z['via'])) ?></span><?php endif ?></td>
 	<td><?= e(isset($names[$z['module']]) ? t($names[$z['module']]) : $z['module']) ?></td>
 	<td><?= e(Talea\Admin\ChangeLog::actionLabel((string) $z['action'])) ?></td>
 	<td><?= bdi(Talea\Admin\ChangeLog::detailLabel((string) $z['module'], (string) $z['action'], (string) $z['description'])) ?><?php if (($z['reason'] ?? '') !== ''): ?><br><span class="small-text"><?= e(t('Why: %s', $z['reason'])) ?></span><?php endif ?></td>

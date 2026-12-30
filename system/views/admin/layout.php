@@ -302,7 +302,7 @@ $userName = $username['name'] ?: $username['username'];
 <?php endif ?>
 <main class="content" id="main" tabindex="-1"<?= $username !== null ? ' data-screen="' . e($onDashboard ? t('Home') : $heading) . '"' : '' ?>>
 <?php if (Talea\Core\Demo::active()): ?>
-<p class="notice notice-warning" role="status"><?= e(t('Public demo: everything you change here is reset in %s minutes. E-mail, imports, updates, users and the Claude connection are switched off.', (string) max(1, (int) ceil(Talea\Core\Demo::secondsToReset() / 60)))) ?></p>
+<p class="notice notice-warning" role="status"><?= e(t('Public demo: everything you change here is reset in %s minutes. E-mail, imports, updates, users and the AI connection are switched off.', (string) max(1, (int) ceil(Talea\Core\Demo::secondsToReset() / 60)))) ?></p>
 <?php endif ?>
 <?php if ($heading !== ''): $guide = $username !== null ? Talea\Admin\Guide::forScreen($active === '' && $app->request->get('action') === 'account' ? 'account' : $active, '', (string) $app->request->get('tab'), Talea\Core\Language::code()) : null; ?>
 <div class="header-pages">

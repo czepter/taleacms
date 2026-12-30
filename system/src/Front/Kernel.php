@@ -355,7 +355,7 @@ final class Kernel
     private function demoGuard(): ?Response
     {
         if (\Talea\Core\Demo::active() && preg_match('#^/(mcp|oauth|\.well-known/oauth|\.well-known/openid)#', $this->app->request->path())) {
-            return new Response('{"error":"The Claude connection is switched off in the public demo."}', 403, ['Content-Type' => 'application/json']);
+            return new Response('{"error":"The AI connection is switched off in the public demo."}', 403, ['Content-Type' => 'application/json']);
         }
 
         return null;

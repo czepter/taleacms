@@ -467,8 +467,8 @@ final class MonthlyReport
                 }
             }
             if (is_array($claude)) {
-                $add(t('Claude sessions'), (int) $claude['sessions']);
-                $add(t('Scheduled Claude runs'), (int) $claude['runs']);
+                $add(t('AI sessions'), (int) $claude['sessions']);
+                $add(t('Scheduled AI runs'), (int) $claude['runs']);
             }
             if ($rows !== []) {
                 $section(t('Work on the site'), $table($rows), $plainRows($pairs));
@@ -492,7 +492,7 @@ final class MonthlyReport
             $rows[] = $row(e(t('Backups')), e($backupText));
             $pairs[] = [t('Backups'), $backupText];
             $changes = (array) ($data['changes'] ?? []);
-            $changesText = t('%d by people, %d by Claude', (int) ($changes['people'] ?? 0), (int) ($changes['claude'] ?? 0));
+            $changesText = t('%d by people, %d by AI', (int) ($changes['people'] ?? 0), (int) ($changes['claude'] ?? 0));
             $rows[] = $row(e(t('Changes in the administration')), e($changesText));
             $pairs[] = [t('Changes in the administration'), $changesText];
             $security = $data['security'] ?? null;
