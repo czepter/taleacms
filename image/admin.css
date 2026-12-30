@@ -697,6 +697,11 @@ table.listing button.navigation {
 	font-size: 12px;
 	font-weight: 500;
 }
+table.listing dialog.confirmation button.navigation {
+	padding: 10px 18px;
+	font: inherit;
+	font-weight: 600;
+}
 /* red belongs only to irreversible actions (deleting) - other buttons in a listing are neutral */
 button.danger,
 a.danger {
@@ -1311,7 +1316,8 @@ form.center.small-text .btn {
 /* a long address (a short link on a long domain) wraps instead of widening the page */
 .form .row code,
 .notice { overflow-wrap: anywhere; }
-.form .help {
+.form .help,
+dialog.reauth .help {
 	display: block;
 	margin-top: 4px;
 	font-size: 12px;
@@ -1319,13 +1325,15 @@ form.center.small-text .btn {
 	color: var(--text-weak);
 }
 /* the confirmation dialog of a protected change: the label above the field, the field as wide as the dialog, the reason under it */
-.form dialog.reauth .row { display: block; margin: 0 0 16px; padding: 0; }
-.form dialog.reauth .row > label { display: block; margin: 0 0 6px; padding: 0; }
-.form dialog.reauth .row > div { display: block; }
-.form dialog.reauth .reauth-detail { font-weight: 400; overflow-wrap: anywhere; }
-.form dialog.reauth .row .textfield { box-sizing: border-box; width: 100%; max-width: none; }
-.form dialog.reauth .row > div > * + * { margin-top: 8px; }
-.form .error-field {
+dialog.reauth .row { display: block; margin: 0 0 16px; padding: 0; }
+dialog.reauth .row > label,
+dialog.reauth .row > .caption { display: block; margin: 0 0 6px; padding: 0; font-weight: 600; }
+dialog.reauth .row > div { display: block; }
+dialog.reauth .reauth-detail { font-weight: 400; overflow-wrap: anywhere; }
+dialog.reauth .row .textfield { box-sizing: border-box; width: 100%; max-width: none; margin: 0; }
+dialog.reauth .row > div > * + * { margin-top: 8px; }
+.form .error-field,
+dialog.reauth .error-field {
 	display: block;
 	margin-top: 4px;
 	font-size: 12px;

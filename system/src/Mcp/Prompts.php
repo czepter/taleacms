@@ -159,9 +159,10 @@ final class Prompts
 
                 ## 9. Check before launch
 
-                - **Address and domain.** The site address (`site_url`, Settings → General) must be the final https address –
-                  links in e-mails and feeds are built from it. An administrator points the domain at the site; the address
-                  is then set with `update_settings` (`site_url`, full access), unless the server sets it (TALEA_SITE_URL).
+                - **Address and domain.** The site address (`site_url`, read-only) is derived from the primary host name and must be
+                  the final https address – links in e-mails and feeds are built from it. An administrator points the domain at the
+                  site and sets the primary host name in Settings → Address and visibility (or with `add_site_domain` /
+                  `update_site_domain` in multisite), unless the server sets it (TALEA_SITE_URL).
                 - **Old addresses.** If the site replaces an older one, every old address must keep working: `save_redirect`
                   for each, or the prompt migrate_site for a whole move.
                 - **Search engines.** Every page needs a title and a search engine description (`update_page` with

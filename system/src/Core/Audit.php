@@ -499,22 +499,23 @@ final class Audit
     {
         $db = $this->app->db();
         $home = (int) $this->app->settings()->get('home_page');
+        $today = date('Y-m-d');
         $message = fn (string $day): string => t('Asked for a review by %s.', format_date($day));
-        foreach ($db->all('SELECT page_id, public_id, title, slug, language, review_by FROM {pages} WHERE review_by IS NOT NULL AND review_by <= CURRENT_DATE AND deleted_at IS NULL ORDER BY review_by') as $p) {
+        foreach ($db->all('SELECT page_id, public_id, title, slug, language, review_by FROM {pages} WHERE review_by IS NOT NULL AND review_by <= ? AND deleted_at IS NULL ORDER BY review_by', [$today]) as $p) {
             $this->add('review', t('Page “%s”', $p['title']), $message((string) $p['review_by']), 'admin.php?module=pages&action=edit&id=' . $p['public_id'],
                 (int) $p['page_id'] === $home ? '' : ($p['language'] !== '' ? $p['language'] . '/' : '') . $p['slug'], ['page' => (int) $p['page_id']]);
         }
         if (Extensions::isEnabled($this->app->settings(), 'news')) {
-            foreach ($db->all('SELECT news_id, public_id, title, slug, language, review_by FROM {news} WHERE review_by IS NOT NULL AND review_by <= CURRENT_DATE AND deleted_at IS NULL ORDER BY review_by') as $c) {
+            foreach ($db->all('SELECT news_id, public_id, title, slug, language, review_by FROM {news} WHERE review_by IS NOT NULL AND review_by <= ? AND deleted_at IS NULL ORDER BY review_by', [$today]) as $c) {
                 $this->add('review', t('News item “%s”', $c['title']), $message((string) $c['review_by']), 'admin.php?module=news&action=edit&id=' . $c['public_id'],
                     $this->relative($this->app->newsItemUrl((string) $c['slug'], (string) $c['language'])), ['news' => (int) $c['news_id']]);
             }
         }
-        foreach ($db->all('SELECT p.item_id, p.public_id, p.collection_id, p.name, p.slug, p.language, p.review_by, k.public_id AS collection_public_id, k.slug AS collection, k.name AS collection_name, k.detail FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.review_by IS NOT NULL AND p.review_by <= CURRENT_DATE AND p.deleted_at IS NULL ORDER BY p.review_by') as $p) {
+        foreach ($db->all('SELECT p.item_id, p.public_id, p.collection_id, p.name, p.slug, p.language, p.review_by, k.public_id AS collection_public_id, k.slug AS collection, k.name AS collection_name, k.detail FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.review_by IS NOT NULL AND p.review_by <= ? AND p.deleted_at IS NULL ORDER BY p.review_by', [$today]) as $p) {
             $this->add('review', t('Item “%s” (%s)', $p['name'], $p['collection_name']), $message((string) $p['review_by']), 'admin.php?module=collections&action=item&id=' . $p['collection_public_id'] . '&item=' . $p['public_id'],
                 $p['detail'] ? ($p['language'] !== '' ? $p['language'] . '/' : '') . $p['collection'] . '/' . $p['slug'] : null, ['collection' => (string) $p['collection'], 'item' => (int) $p['item_id']]);
         }
-        foreach ($db->all('SELECT popup_id, public_id, name, review_by FROM {popups} WHERE review_by IS NOT NULL AND review_by <= CURRENT_DATE ORDER BY review_by') as $c) {
+        foreach ($db->all('SELECT popup_id, public_id, name, review_by FROM {popups} WHERE review_by IS NOT NULL AND review_by <= ? ORDER BY review_by', [$today]) as $c) {
             $this->add('review', t('Pop-up “%s”', $c['name']), $message((string) $c['review_by']), 'admin.php?module=popups&action=edit&id=' . $c['public_id'], null, ['popup' => (int) $c['popup_id']]);
         }
     }
@@ -544,8 +545,10 @@ final class Audit
     /** Document library (2.11, Core\Documents): visible documents whose true-until day comes within 30 days – a new edition is due, or the date needs moving. */
     private function documents(): void
     {
+        $today = date('Y-m-d');
+        $horizon = date('Y-m-d', strtotime('+' . Documents::EXPIRY_WARNING_DAYS . ' days'));
         foreach ($this->app->db()->all('SELECT p.item_id, p.public_id, p.collection_id, p.name, p.slug, p.language, p.valid_until, k.public_id AS collection_public_id, k.slug AS collection, k.name AS collection_name, k.detail FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id'
-            . ' WHERE k.preset = ? AND p.visible = TRUE AND p.deleted_at IS NULL AND p.valid_until IS NOT NULL AND p.valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL ? DAY ORDER BY p.valid_until', [Documents::PRESET, Documents::EXPIRY_WARNING_DAYS]) as $p) {
+            . ' WHERE k.preset = ? AND p.visible = TRUE AND p.deleted_at IS NULL AND p.valid_until IS NOT NULL AND p.valid_until BETWEEN ? AND ? ORDER BY p.valid_until', [Documents::PRESET, $today, $horizon]) as $p) {
             $this->add('document', t('Item “%s” (%s)', $p['name'], $p['collection_name']), t('The document is valid until %s – upload the new edition or move the date; the day after, it hides itself and its download address stops working.', format_date((string) $p['valid_until'])),
                 'admin.php?module=collections&action=item&id=' . $p['collection_public_id'] . '&item=' . $p['public_id'],
                 $p['detail'] ? ($p['language'] !== '' ? $p['language'] . '/' : '') . $p['collection'] . '/' . $p['slug'] : null, ['collection' => (string) $p['collection'], 'item' => (int) $p['item_id']]);

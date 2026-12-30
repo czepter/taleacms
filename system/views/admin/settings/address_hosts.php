@@ -158,6 +158,8 @@ $alignConfirm = $alignFallbacks > 0
     $primaryHostInput = $values['primary_host'] ?? ($primaryDomainHost ?? $storedUrlHost);
     $primaryHostInvalid = in_array('primary_host', $invalidFields, true);
     $primaryHostConfirm = in_array('primary_host_confirm', $invalidFields, true);
+    $primaryHostConfirmChecked = ($values['primary_host_confirm'] ?? '') === '1';
+    $primaryHostUnsaved = in_array('primary_host', $proofFields ?? [], true) || $primaryHostConfirm || $divergence !== null;
 ?>
 <?php if ($passkeyCount > 0): ?>
 <p class="notice notice-warning"><?= e(t('Passkeys are bound to the host name. %d account(s) have passkeys for the current host name that will stop working if you change it, until they register them again.', $passkeyCount)) ?></p>
@@ -169,9 +171,9 @@ $alignConfirm = $alignFallbacks > 0
 	<div><input class="textfield wide" type="text" id="primary_host" name="primary_host" value="<?= e($primaryHostInput) ?>" maxlength="253" placeholder="www.example.com" required autocapitalize="none" spellcheck="false"<?= $primaryHostInvalid ? ' aria-invalid="true"' : '' ?>><span class="help"><?= e(t('Only the name: no http://, no port, no path.')) ?></span></div>
 </div>
 <?php if ($primaryHostConfirm): ?>
-<div class="row"><span class="caption"></span><div><label><input type="checkbox" name="primary_host_confirm" value="1"> <?= e(t('Change the primary host name anyway')) ?></label></div></div>
+<div class="row"><span class="caption"></span><div><input type="hidden" name="primary_host_confirm_shown" value="1"><label><input type="checkbox" name="primary_host_confirm" value="1"<?= $primaryHostConfirmChecked ? ' checked' : '' ?>> <?= e(t('Change the primary host name anyway')) ?></label></div></div>
 <?php endif ?>
-<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'primary-host-single', 'action' => 'primary_host', 'watch' => ['primary_host'], 'unsaved' => in_array('primary_host', $proofFields ?? [], true) ? ['primary_host'] : [], 'title' => t('Change the primary host name'), 'text' => t('Changing the primary host name changes the site address.'), 'button' => t('Change primary host name')]) ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'primary-host-single', 'action' => 'primary_host', 'watch' => ['primary_host', 'primary_host_confirm'], 'unsaved' => $primaryHostUnsaved ? ['primary_host'] : [], 'title' => t('Change the primary host name'), 'text' => t('Changing the primary host name changes the site address.'), 'button' => t('Change primary host name')]) ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Change primary host name')) ?>"></p>
 </form>
 <?php endif ?>

@@ -294,9 +294,11 @@ final class Language
      */
     public static function adminRegister(?array $user, Settings $s): string
     {
-        $choice = (string) ($user['register'] ?? '');
+        if ($user === null) {
+            return self::normalizeRegister($s->get('german_register'));
+        }
 
-        return self::normalizeRegister($choice !== '' ? $choice : $s->get('german_register'));
+        return self::normalizeRegister((string) ($user['register'] ?? ''));
     }
 
     /**

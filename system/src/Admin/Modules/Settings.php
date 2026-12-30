@@ -494,13 +494,21 @@ class Settings extends Module
             return $this->back(t('The primary host name is already %s.', $host), '', ['tab' => 'address'], 'info');
         }
         if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
-            $this->retain('address', ['primary_host'], ['primary_host' => $host], forProof: true);
+            $keepFields = ['primary_host'];
+            $keepValues = ['primary_host' => $host];
+            if ($this->request->postBool('primary_host_confirm') || $this->request->postBool('primary_host_confirm_shown')) {
+                $keepFields[] = 'primary_host_confirm';
+                if ($this->request->postBool('primary_host_confirm')) {
+                    $keepValues['primary_host_confirm'] = '1';
+                }
+            }
+            $this->retain('address', $keepFields, $keepValues, forProof: true);
 
             return $this->back(t('The primary host name was not changed: %s', t($refusal)), '', ['tab' => 'address'], 'error');
         }
         $oldHosts = array_values(array_filter([$domainHost ?? '', $urlHost]));
         if (($fallbacks = \Talea\Core\SiteUrl::passkeyFallbacksForHosts($this->db, $oldHosts, $host)) > 0 && !$this->request->postBool('primary_host_confirm')) {
-            $this->retain('address', ['primary_host', 'primary_host_confirm'], ['primary_host' => $host]);
+            $this->retain('address', ['primary_host', 'primary_host_confirm'], ['primary_host' => $host], forProof: true);
 
             return $this->back(t('The new primary host name differs from the current one. Passkeys work only on the host name they were registered for: %d account(s) would sign in with the password and the second step until they add a passkey again. Tick “Change the primary host name anyway” and save again.', $fallbacks), '', ['tab' => 'address'], 'error');
         }

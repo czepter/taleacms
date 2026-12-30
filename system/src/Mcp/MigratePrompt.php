@@ -165,8 +165,9 @@ final class MigratePrompt
                 Give the user: what was moved, what was not and why (variations, orders, accounts, scripts), the remaining
                 warnings of the report, preview links of the main pages and `list_pending_review`. List what only an
                 administrator can do in the administration: mail, the time zone, analytics and code for the page head,
-                off-site backups and pointing the domain at the site. The site address (`site_url`) follows with `update_settings`
-                (full access) once the domain answers, unless the server sets it (TALEA_SITE_URL).
+                off-site backups and pointing the domain at the site. The site address (`site_url`, read-only) follows from the
+                primary host name in Settings → Address and visibility (or `add_site_domain` / `update_site_domain` in multisite)
+                once the domain answers, unless the server sets it (TALEA_SITE_URL).
 
                 Publishing is the user's call. On their explicit instruction, with full access and the publishing permission:
                 `publish_build` per page, `update_page` with `visible` true, `publish_look` for the look and the menus, and

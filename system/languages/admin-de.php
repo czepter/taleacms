@@ -6321,7 +6321,7 @@ return [
     'The primary host name is changed to %s. The site address is now %s.' => 'Der Haupt-Hostname wurde auf %s geändert. Die Website-Adresse lautet jetzt %s.',
     'The primary host name is changed.' => 'Der Haupt-Hostname wurde geändert.',
     'The primary host name of this website is used for signing in across all websites. Changing or removing it means existing passkeys stop working until users register them again.' => 'Der primäre Hostname dieser Website wird für die Anmeldung bei allen Websites verwendet. Beim Ändern oder Entfernen funktionieren bestehende Passkeys erst nach einer erneuten Registrierung wieder.',
-    'The primary host name was not changed: %s' => 'Der primäre Hostname wurde nicht geändert: %s',
+    'The primary host name was not changed: %s' => 'Der Haupt-Hostname wurde nicht geändert: %s',
     'The primary tag of a post is offered as its category, the other tags as tags; internal tags (#name) are skipped.' => 'Das Haupt-Tag eines Beitrags wird als Kategorie angeboten, die übrigen Tags als Tags; interne Tags (#name) werden übersprungen.',
     'The privacy policy is prepared as a hidden draft.' => 'Die Datenschutzerklärung liegt noch als verborgener Entwurf vor.',
     'The privacy policy template and the record of processing name %s.' => 'Die Vorlage der Datenschutzerklärung und das Verarbeitungsverzeichnis nennen %s.',

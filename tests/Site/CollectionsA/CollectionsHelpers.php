@@ -28,10 +28,10 @@ trait CollectionsHelpers
         return (string) $this->site()->value($sql, $params);
     }
 
-    /** A date on the site's clock (Europe/Prague set in bootstrap.php), like the old site_date. */
+    /** A date on the site's clock (Settings time_zone via App::applyTimezone), like the old site_date. */
     protected function siteDate(string $when): string
     {
-        return trim($this->site()->php('echo date("Y-m-d", strtotime(' . var_export($when, true) . '));'));
+        return trim($this->site()->php('Talea\\Core\\App::boot()->applyTimezone(); echo date("Y-m-d", strtotime(' . var_export($when, true) . '));'));
     }
 
     protected function visitor(): Http
