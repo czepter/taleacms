@@ -231,4 +231,44 @@ final class EnquiryInboxTest extends TestCase
             'Enquiries mobile table must reset table.listing-cards td.cell-select absolute positioning with higher specificity',
         );
     }
+
+    public function testMailtoRejectsUriDelimitersAndEncodesAddressParts(): void
+    {
+        // Standard address stays readable
+        $this->assertSame('marie.schulz@example.test', EnquiryInbox::mailtoAddress('marie.schulz@example.test'));
+
+        // Addresses with URI delimiters, separators, multiple @ or embedded control chars are rejected
+        foreach ([
+            'user?extra=1@example.test',
+            'user#section@example.test',
+            'one@example.test,two@example.test',
+            'one@example.test;two@example.test',
+            'a@b@example.test',
+            "user@example.test\nother@example.test",
+            'not-an-address',
+            '@example.test',
+            'user@',
+        ] as $invalid) {
+            $this->assertSame('', EnquiryInbox::mailtoAddress($invalid), 'mailtoAddress rejects ' . $invalid);
+            $built = EnquiryInbox::mailto($invalid, 'Re: Enquiry', 'Hello');
+            $this->assertSame('', $built['href'], 'mailto returns empty href for ' . $invalid);
+        }
+
+        // Local-part characters like %, &, = and + are percent-encoded so they stay inside the address
+        $encoded = EnquiryInbox::mailtoAddress('a%40b&c=1+tag@example.test');
+        $this->assertSame('a%2540b%26c%3D1%2Btag@example.test', $encoded);
+        $mailto = EnquiryInbox::mailto('a%40b&c=1+tag@example.test', 'Re: Test', 'Body');
+        $this->assertStringStartsWith('mailto:a%2540b%26c%3D1%2Btag@example.test?subject=', $mailto['href']);
+
+        // Client-side enquiries.js buildMailto encodes local and domain parts separately
+        $js = (string) file_get_contents(TALEA_ROOT . '/image/enquiries.js');
+        $this->assertStringContainsString('encodeURIComponent(parts[0])', $js);
+        $this->assertStringContainsString('encodeURIComponent(parts[1])', $js);
+    }
+
+    public function testBookingDetailViewSanitizesMailtoHref(): void
+    {
+        $template = (string) file_get_contents(TALEA_ROOT . '/system/views/admin/bookings/detail.php');
+        $this->assertStringContainsString('EnquiryInbox::mailtoAddress', $template);
+    }
 }

@@ -159,6 +159,12 @@ final class SiteWizard
                 foreach ($plan['pages'] as $page) {
                     try {
                         $result['pages'][] = self::page($app, $assistant, $answers, $page, $known);
+                    } catch (\PDOException $e) {
+                        if (!Db::isRefusedRow($e)) {
+                            throw $e;
+                        }
+                        ErrorReport::log($e, ErrorReport::capture($e, 'error', ['tags' => ['wizard' => 'apply']]));
+                        $result['failed_pages'][] = ['title' => $page['title'], 'brief' => $page['brief'], 'error' => t('The draft could not be saved.')];
                     } catch (\RuntimeException $e) {
                         $result['failed_pages'][] = ['title' => $page['title'], 'brief' => $page['brief'], 'error' => t($e->getMessage())];
                     }
@@ -196,6 +202,12 @@ final class SiteWizard
                 foreach ($pages as $page) {
                     try {
                         $result['pages'][] = self::page($app, $assistant, $answers, $page, $known);
+                    } catch (\PDOException $e) {
+                        if (!Db::isRefusedRow($e)) {
+                            throw $e;
+                        }
+                        ErrorReport::log($e, ErrorReport::capture($e, 'error', ['tags' => ['wizard' => 'retry_pages']]));
+                        $result['failed_pages'][] = ['title' => $page['title'], 'brief' => $page['brief'], 'error' => t('The draft could not be saved.')];
                     } catch (\RuntimeException $e) {
                         $result['failed_pages'][] = ['title' => $page['title'], 'brief' => $page['brief'], 'error' => t($e->getMessage())];
                     }

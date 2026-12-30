@@ -121,6 +121,8 @@ final class Wizard extends Module
         }
         try {
             $logo = OnboardingPreview::uploadLogo($this->app, $_FILES['logo'] ?? []);
+        } catch (\PDOException $e) {
+            throw $e;
         } catch (\RuntimeException $e) {
             $message = t($e->getMessage());
 
@@ -291,6 +293,8 @@ final class Wizard extends Module
         set_time_limit(180);
         try {
             $plan = SiteWizard::plan($this->app, $answers);
+        } catch (\PDOException $e) {
+            throw $e;
         } catch (\RuntimeException $e) {
             return $this->aiError(t($e->getMessage()), $answers, $onboarding, $json);
         }

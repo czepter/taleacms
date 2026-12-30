@@ -4004,6 +4004,13 @@ table.pages-table .pages-gap-cell {
 	color: var(--text);
 }
 .pages-error { border-color: var(--error); }
+.pages-error-body { min-width: 0; }
+.pages-error p {
+	margin: 6px 0 0;
+	font-size: 14px;
+	line-height: 1.5;
+	color: var(--text-weak);
+}
 
 /* Side panel content for Pages */
 .pages-panel-note {

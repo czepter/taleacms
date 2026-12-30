@@ -51,7 +51,10 @@ echo $app->view->render('admin/list/head', [
 <div class="pages-screen">
 <?php if ($loadError): ?>
 <div class="pages-error" role="alert">
-	<h2><?= e(t('The pages could not be loaded.')) ?></h2>
+	<div class="pages-error-body">
+		<h2><?= e(t('The pages could not be loaded.')) ?></h2>
+		<p><?= e(t('Your website is not affected. Please try again.')) ?></p>
+	</div>
 	<a class="btn" href="<?= e($module->url('', $listParams)) ?>"><?= e(t('Reload')) ?></a>
 </div>
 <?php else: ?>

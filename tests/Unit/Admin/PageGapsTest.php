@@ -124,7 +124,7 @@ final class PageGapsTest extends TestCase
         Language::set('de', 'admin-');
         $this->assertSame('Alle Seiten sind ausgefüllt', t('All pages are filled in'));
         $this->assertSame('Alle Seiten ansehen', t('View all pages'));
-        $this->assertSame('Die Seiten konnten nicht geladen werden', t('The pages could not be loaded.'));
+        $this->assertSame('Die Seiten konnten nicht geladen werden.', t('The pages could not be loaded.'));
         $this->assertSame('Erneut laden', t('Reload'));
         $this->assertSame('Bei 4 Seiten fehlt noch etwas', PageGaps::heading(4));
         $this->assertStringContainsString('können Sie nicht bearbeiten', t('View only – you cannot edit published pages.'));

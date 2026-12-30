@@ -6426,7 +6426,7 @@ return [
     'The page visitors see now (version A). It has to be published and made in the builder.' => 'Die Seite, die Besucher jetzt sehen (Version A). Sie muss veröffentlicht und im Builder erstellt sein.',
     'The page you are looking for is not here. It may have a different address.' => 'Die gesuchte Seite ist nicht hier. Möglicherweise hat sie eine andere Adresse.',
     'The pages are hidden. Replace the texts in square brackets, then publish each page in the builder.' => 'Die Seiten sind verborgen. Ersetzen Sie die Texte in eckigen Klammern und veröffentlichen Sie dann jede Seite im Builder.',
-    'The pages could not be loaded.' => 'Die Seiten konnten nicht geladen werden',
+    'The pages could not be loaded.' => 'Die Seiten konnten nicht geladen werden.',
     'The paragraphs are short.' => 'Die Absätze sind kurz.',
     'The part of the address after %s.' => 'Der Teil der Adresse nach %s.',
     'The part of the address after %s. If you change it after publishing, the old address redirects automatically.' => 'Der Teil der Adresse nach %s. Wenn Sie ihn nach der Veröffentlichung ändern, wird die alte Adresse automatisch weitergeleitet.',

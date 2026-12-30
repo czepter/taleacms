@@ -296,4 +296,87 @@ final class EnquiriesInboxPanelTest extends DatabaseTestCase
             'enquiries.js runs before side-panel.js in document order and must wait for DOMContentLoaded so window.TaleaSidePanel exists',
         );
     }
+
+    public function testDetailViewOmitsMailtoLinkWhenAddressHasDelimiters(): void
+    {
+        $db = $this->db();
+        $settings = new Settings($db);
+        Extensions::save($settings, ['enquiries']);
+        $admin = $this->createUser('enq_detail_mailto', Auth::ADMIN, 'en');
+
+        $id = $db->insert('enquiries', [
+            'created_at' => date('Y-m-d H:i:s'),
+            'form' => 'Contact',
+            'page' => '/contact',
+            'topic' => 'Question',
+            'email' => 'user?extra=1@example.test',
+            'status' => 0,
+            'category' => '',
+            'data' => json_encode([['Email', 'user?extra=1@example.test', 'name' => 'email'], ['Message', 'Hello']]),
+            'note' => '',
+        ]);
+        $pid = $db->publicId('enquiries', $id);
+
+        $res = $this->dispatch(['module' => 'enquiries', 'action' => 'detail', 'id' => $pid], $admin);
+        $this->assertSame(200, $res->status);
+        $this->assertStringNotContainsString('href="mailto:', $res->body);
+        $this->assertStringNotContainsString('data-mailto-open', $res->body);
+    }
+
+    public function testDetailViewLinksOnlyLocalPagePaths(): void
+    {
+        $db = $this->db();
+        $settings = new Settings($db);
+        Extensions::save($settings, ['enquiries']);
+        $admin = $this->createUser('enq_detail_page_link', Auth::ADMIN, 'en');
+
+        $externalId = $db->insert('enquiries', [
+            'created_at' => date('Y-m-d H:i:s'),
+            'form' => 'Contact',
+            'page' => 'https://example.invalid/landing',
+            'topic' => 'Spring offer',
+            'email' => 'visitor@example.test',
+            'status' => 0,
+            'category' => '',
+            'data' => json_encode([['Message', 'Details please']]),
+            'note' => '',
+        ]);
+        $protoRelId = $db->insert('enquiries', [
+            'created_at' => date('Y-m-d H:i:s'),
+            'form' => 'Contact',
+            'page' => '//example.invalid/landing',
+            'topic' => 'Autumn offer',
+            'email' => 'visitor2@example.test',
+            'status' => 0,
+            'category' => '',
+            'data' => json_encode([['Message', 'More details']]),
+            'note' => '',
+        ]);
+        $localId = $db->insert('enquiries', [
+            'created_at' => date('Y-m-d H:i:s'),
+            'form' => 'Contact',
+            'page' => '/contact',
+            'topic' => 'Direct question',
+            'email' => 'visitor3@example.test',
+            'status' => 0,
+            'category' => '',
+            'data' => json_encode([['Message', 'Hello']]),
+            'note' => '',
+        ]);
+
+        $extRes = $this->dispatch(['module' => 'enquiries', 'action' => 'detail', 'id' => $db->publicId('enquiries', $externalId)], $admin);
+        $this->assertSame(200, $extRes->status);
+        $this->assertStringNotContainsString('href="https://example.invalid/landing"', $extRes->body);
+        $this->assertStringContainsString('https://example.invalid/landing', $extRes->body);
+        $this->assertStringContainsString('Spring offer', $extRes->body);
+
+        $relRes = $this->dispatch(['module' => 'enquiries', 'action' => 'detail', 'id' => $db->publicId('enquiries', $protoRelId)], $admin);
+        $this->assertSame(200, $relRes->status);
+        $this->assertStringNotContainsString('href="//example.invalid/landing"', $relRes->body);
+
+        $locRes = $this->dispatch(['module' => 'enquiries', 'action' => 'detail', 'id' => $db->publicId('enquiries', $localId)], $admin);
+        $this->assertSame(200, $locRes->status);
+        $this->assertStringContainsString('<a href="/contact" target="_blank" rel="noopener">/contact</a>', $locRes->body);
+        $this->assertStringContainsString('<a href="/contact" target="_blank" rel="noopener">Direct question</a>', $locRes->body);
+    }
 }

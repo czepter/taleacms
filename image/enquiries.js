@@ -10,11 +10,27 @@
 	var replaceDialog = null;
 
 	/**
+	 * Normalizes a single email address for the path of a RFC 6068 mailto: URI.
+	 * Rejects URI delimiters and control/whitespace characters and percent-encodes both parts.
+	 */
+	function mailtoAddress(email) {
+		var trimmed = String(email || '').trim();
+		if (!trimmed || /[\x00-\x20\x7F?#,;<>]/.test(trimmed)) {
+			return '';
+		}
+		var parts = trimmed.split('@');
+		if (parts.length !== 2 || !parts[0] || !parts[1]) {
+			return '';
+		}
+		return encodeURIComponent(parts[0]) + '@' + encodeURIComponent(parts[1]);
+	}
+
+	/**
 	 * Builds a RFC 6068 mailto: URL using CRLF (%0D%0A) and encodeURIComponent (%20, never +).
 	 * Above maxLength (default 1800), returns the bodyless URL in href and marks tooLong = true.
 	 */
 	function buildMailto(email, subject, body, maxLength) {
-		var cleanEmail = String(email || '').trim().replace(/[\r\n\s]+/g, '');
+		var cleanEmail = mailtoAddress(email);
 		if (!cleanEmail) {
 			return { href: '', full: '', base: '', tooLong: false, length: 0 };
 		}
@@ -510,7 +526,9 @@
 			var footEnd = '';
 			if (data.email && !data.anonymised) {
 				var initialMailto = buildMailto(data.email, data.subject, data.suggested_reply || '', mailtoLimit);
-				footEnd = '<a class="btn" href="' + escapeHtml(initialMailto.href) + '" data-mailto-open>' + escapeHtml(T('Open in email')) + '</a>';
+				if (initialMailto.href !== '') {
+					footEnd = '<a class="btn" href="' + escapeHtml(initialMailto.href) + '" data-mailto-open>' + escapeHtml(T('Open in email')) + '</a>';
+				}
 			}
 
 			panel.setBody(html);
