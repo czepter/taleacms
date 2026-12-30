@@ -68,7 +68,15 @@ if ($username !== null) {
     // single settings by the name their form gives them ("Time zone", "Sender address"): the link jumps to the field
     array_push($statements, ...Talea\Admin\Kernel::settingsSearch($modules, $app->settings(), $adminUrl));
     // site pages can be found in the palette by name (news is searched on the server, there are more of them)
-    foreach (isset($modules['pages']) ? $app->db()->all('SELECT public_id, title FROM {pages} WHERE deleted_at IS NULL ORDER BY sort_order, title LIMIT 300') : [] as $pageRow) {
+    $palettePages = [];
+    if (isset($modules['pages'])) {
+        try {
+            $palettePages = $app->db()->all('SELECT public_id, title FROM {pages} WHERE deleted_at IS NULL ORDER BY sort_order, title LIMIT 300');
+        } catch (\Throwable $e) {
+            Talea\Core\ErrorReport::log($e, Talea\Core\ErrorReport::capture($e, 'error', ['tags' => ['admin' => 'palette_pages']]));
+        }
+    }
+    foreach ($palettePages as $pageRow) {
         $statements[] = ['n' => $pageRow['title'], 'u' => $adminUrl('module=pages&action=edit&id=' . $pageRow['public_id']), 's' => t('Page')];
     }
     foreach ($collections as $collection) {

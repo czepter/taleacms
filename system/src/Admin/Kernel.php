@@ -285,7 +285,13 @@ final class Kernel
         if ($counts === []) {
             return [];
         }
-        $row = (array) $app->db()->one('SELECT ' . implode(', ', array_map(fn (string $ident, string $count): string => $count . ' AS ' . $ident, array_keys($counts), $counts)));
+        try {
+            $row = (array) $app->db()->one('SELECT ' . implode(', ', array_map(fn (string $ident, string $count): string => $count . ' AS ' . $ident, array_keys($counts), $counts)));
+        } catch (\Throwable $e) {
+            \Talea\Core\ErrorReport::log($e, \Talea\Core\ErrorReport::capture($e, 'error', ['tags' => ['admin' => 'waiting']]));
+
+            return [];
+        }
 
         return array_filter(array_map(intval(...), $row));
     }

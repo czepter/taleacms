@@ -212,4 +212,23 @@ final class EnquiryInboxTest extends TestCase
             'when the last enquiry leaves the active tab, focus moves to the empty-state container instead of falling back to body',
         );
     }
+
+    public function testEnquiriesTableMobileCssResetsListingCardsCaptionAndSelectPositioning(): void
+    {
+        $css = (string) file_get_contents(TALEA_ROOT . '/image/admin.css');
+        $pos = strpos($css, '/* Mobile stacked block layout for Enquiries list');
+        $this->assertIsInt($pos, 'Enquiries mobile CSS section must exist');
+        $mobileCss = substr($css, $pos);
+
+        $this->assertMatchesRegularExpression(
+            '/table\.enquiries-table\b[^{]*td::before\s*\{[^}]*display:\s*none/s',
+            $mobileCss,
+            'Enquiries mobile table must suppress table.listing-cards td::before captions with higher specificity',
+        );
+        $this->assertMatchesRegularExpression(
+            '/table\.enquiries-table\b[^{]*td\.cell-select\s*\{[^}]*position:\s*static/s',
+            $mobileCss,
+            'Enquiries mobile table must reset table.listing-cards td.cell-select absolute positioning with higher specificity',
+        );
+    }
 }

@@ -155,7 +155,10 @@ final class MySql extends Dialect
 
     public function hasPlaceholder(string $expression): string
     {
-        return '(' . $expression . ') REGEXP \'\\\\[[^\\\\[\\\\]{}<>"\\\\r\\\\n]{0,60}[[:alpha:]][^\\\\[\\\\]{}<>"\\\\r\\\\n]{0,60}\\\\]\'';
+        $primitive = '(?:true|false|null|-?[0-9]+(?:\\\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)';
+        $pattern = '\\\\[(?!\\\\s*' . $primitive . '(?:\\\\s*,\\\\s*' . $primitive . ')*\\\\s*\\\\])[^\\\\[\\\\]{}<>"\\\\r\\\\n]{0,60}[[:alpha:]][^\\\\[\\\\]{}<>"\\\\r\\\\n]{0,60}\\\\]';
+
+        return '(' . $expression . ') REGEXP \'' . $pattern . '\'';
     }
 
     public function lock(PDO $pdo, string $name, int $timeout): bool
