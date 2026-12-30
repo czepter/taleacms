@@ -51,6 +51,7 @@ final class NeutralAiWordingTest extends TestCase
             TALEA_SYSTEM . '/views/install',
             TALEA_SYSTEM . '/src/Admin',
             TALEA_SYSTEM . '/src/Core',
+            TALEA_SYSTEM . '/src/Mcp',
             TALEA_ROOT . '/extensions',
         ];
         $extraFiles = [
@@ -74,14 +75,18 @@ final class NeutralAiWordingTest extends TestCase
             $rel = substr($path, strlen(TALEA_ROOT) + 1);
             $code = (string) file_get_contents($path);
             foreach (token_get_all($code) as $token) {
-                if (!is_array($token) || $token[0] !== T_CONSTANT_ENCAPSED_STRING) {
+                if (!is_array($token) || !in_array($token[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], true)) {
                     continue;
                 }
-                $raw = $token[1];
-                $quote = $raw[0];
-                $value = $quote === "'"
-                    ? str_replace(["\\'", '\\\\'], ["'", '\\'], substr($raw, 1, -1))
-                    : stripcslashes(substr($raw, 1, -1));
+                if ($token[0] === T_CONSTANT_ENCAPSED_STRING) {
+                    $raw = $token[1];
+                    $quote = $raw[0];
+                    $value = $quote === "'"
+                        ? str_replace(["\\'", '\\\\'], ["'", '\\'], substr($raw, 1, -1))
+                        : stripcslashes(substr($raw, 1, -1));
+                } else {
+                    $value = $token[1];
+                }
                 if (!str_contains($value, 'Claude')) {
                     continue;
                 }
@@ -239,5 +244,57 @@ final class NeutralAiWordingTest extends TestCase
         }
 
         $this->assertSame([], $offenders, 'German dictionaries must use "AI" consistently instead of "KI"');
+    }
+
+    /** TALEA-242: unambiguous AI subject after colon, consistent Connector(s) and plural Tokens in German dictionaries. */
+    public function testGermanAiTextPolishAndConsistentTerms(): void
+    {
+        $formal = static fn (string $en): string => Language::runWith('de', static fn (): string => t($en), 'admin-', 'formal');
+        $informal = static fn (string $en): string => Language::runWith('de', static fn (): string => t($en), 'admin-', 'informal');
+
+        $blueprintEn = 'Ask the AI to make a blueprint for your kind of business: it asks you what it needs to know, shows you the draft and applies it only when you agree (the prompt is called draft_blueprint).';
+        $this->assertStringContainsString(': Die AI fragt', $formal($blueprintEn));
+        $this->assertStringNotContainsString(': Sie fragt', $formal($blueprintEn));
+        $this->assertStringContainsString(': Die AI fragt', $informal($blueprintEn));
+        $this->assertStringNotContainsString(': Sie fragt', $informal($blueprintEn));
+
+        $translateEn = 'Or let the AI do it: it creates the translation as a draft for you to check.';
+        $this->assertStringContainsString(': Die AI legt', $formal($translateEn));
+        $this->assertStringNotContainsString(': Sie legt', $formal($translateEn));
+        $this->assertStringContainsString(': Die AI legt', $informal($translateEn));
+        $this->assertStringNotContainsString(': Sie legt', $informal($translateEn));
+
+        // Consistent English term "Connector(s)" instead of mixed "Konnektor(en)" across all German dictionaries
+        $konnektorOffenders = [];
+        foreach ([
+            TALEA_SYSTEM . '/languages/admin-de.php',
+            TALEA_SYSTEM . '/languages/admin-de-du.php',
+            TALEA_SYSTEM . '/languages/install-de.php',
+            TALEA_SYSTEM . '/languages/install-de-du.php',
+            TALEA_SYSTEM . '/languages/de.php',
+            TALEA_SYSTEM . '/languages/de-du.php',
+            TALEA_ROOT . '/image/languages/admin-de.js',
+            TALEA_ROOT . '/image/languages/admin-de-du.js',
+        ] as $path) {
+            $rel = substr($path, strlen(TALEA_ROOT) + 1);
+            foreach (file($path, FILE_IGNORE_NEW_LINES) ?: [] as $idx => $line) {
+                if (stripos($line, 'konnektor') !== false) {
+                    $konnektorOffenders[] = $rel . ':' . ($idx + 1);
+                }
+            }
+        }
+        $this->assertSame([], $konnektorOffenders, 'German dictionaries must use Connector(s) consistently instead of Konnektor(en)');
+
+        // Consistent plural "Tokens" in German admin texts
+        $personalTokensEn = 'Personal tokens and connected applications of this account. A connection nobody has used for %d days is reported in System status; revoke what is not needed any more.';
+        $this->assertStringStartsWith('Persönliche Tokens', $formal($personalTokensEn));
+        $this->assertStringStartsWith('Persönliche Tokens', $informal($personalTokensEn));
+
+        $schedulesEn = 'The AI never runs on the site: the site holds no AI sign-in and creates no tokens here – the routine lives in your AI tool and connects with the token you give it.';
+        $this->assertStringContainsString('erstellt hier keine Tokens', $formal($schedulesEn));
+        $this->assertStringContainsString('erstellt hier keine Tokens', $informal($schedulesEn));
+
+        $this->assertSame('%d Anbindungs-Tokens widerrufen', $formal('%d connection tokens revoked'));
+        $this->assertStringContainsString('Anbindungs-Tokens widerrufen', $formal('The password has been changed, other sign-ins ended and connection tokens revoked.'));
     }
 }

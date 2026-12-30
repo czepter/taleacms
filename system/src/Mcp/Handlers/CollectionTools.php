@@ -305,7 +305,7 @@ trait CollectionTools
         if ($hiddenOnly) {
             $who = $auth->draftsOnly() ? 'This connection' : 'This account (its role does not publish)';
             $proposeInstead = $auth->draftsOnly()
-                ? ' Write the change you propose (the item and its values) into the note of the request or the summary of the run for a person to apply – or the user connects Claude with full access.'
+                ? ' Write the change you propose (the item and its values) into the note of the request or the summary of the run for a person to apply – or the user connects an AI tool with full access.'
                 : ' Write the change you propose (the item and its values) into the note of the request for an editor or an administrator to apply.';
             if (($refusal = CollectionsModule::publishedRefusal($auth, $previous)) !== null) {
                 throw new \DomainException($who . ' can only save drafts, and this item is on the site (or scheduled to be published), so it cannot be changed here.' . ($auth->draftsOnly() ? '' : ' ' . $refusal) . $proposeInstead);

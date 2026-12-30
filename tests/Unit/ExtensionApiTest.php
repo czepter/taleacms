@@ -166,4 +166,32 @@ final class ExtensionApiTest extends TestCase
         $this->assertSame(0, $touched, 'no extension manifests are opened or stat-checked when zero add-ons are enabled');
         $this->assertSame($first, $second);
     }
+
+    /** TALEA-241: declared add-on settings render admin input classes so narrow viewports (390 px) do not overflow. */
+    public function testSettingsSchemaRendersResponsiveAdminInputClasses(): void
+    {
+        $request = new \Talea\Core\Request([], [], []);
+        $app = new \Talea\Core\App(['db' => []], $request);
+        (new \ReflectionProperty(\Talea\Core\App::class, 'settings'))->setValue($app, \Talea\Tests\Support\FakeSettings::site([]));
+        $api = new \Talea\Extension\Api(\Talea\Extension\Registry::get(), 'firewall', $app, 2);
+
+        $schema = \Talea\Extension\SettingsSchema::normalize([
+            'ips' => ['label' => 'Blocked addresses', 'type' => 'lines'],
+            'rate' => ['label' => 'Requests per minute', 'type' => 'number:0:10000', 'default' => '0'],
+            'countries' => ['label' => 'Blocked countries', 'type' => 'text'],
+            'contact' => ['label' => 'Contact', 'type' => 'email'],
+            'endpoint' => ['label' => 'Endpoint', 'type' => 'url'],
+        ]);
+
+        $html = \Talea\Extension\SettingsSchema::page($api, $schema, $request, null);
+
+        $this->assertStringContainsString('<textarea class="textbox" name="ips"', $html);
+        $this->assertStringContainsString('<input class="textfield" type="number" name="rate"', $html);
+        $this->assertStringContainsString('<input class="textfield" type="text" name="countries"', $html);
+        $this->assertStringContainsString('<input class="textfield" type="email" name="contact"', $html);
+        $this->assertStringContainsString('<input class="textfield" type="url" name="endpoint"', $html);
+
+        $css = (string) file_get_contents(TALEA_ROOT . '/image/admin.css');
+        $this->assertStringContainsString('.addon-page', $css, 'admin.css must constrain add-on page form controls to the viewport width');
+    }
 }

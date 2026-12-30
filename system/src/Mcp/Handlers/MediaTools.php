@@ -273,7 +273,7 @@ trait MediaTools
     {
         $tokenId = (int) ($this->app->auth()->user()['token_id'] ?? 0);
         if ($tokenId === 0) {
-            throw new \DomainException('Upload links are given to Claude connections only.');
+            throw new \DomainException('Upload links are given to AI connections only.');
         }
         $files = array_values(array_filter((array) ($a['files'] ?? []), 'is_array'));
         if ($files === [] || count($files) > 50) {

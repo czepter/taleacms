@@ -3498,3 +3498,11 @@ html:has(.page-texts-save) { scroll-padding-block: 80px 120px; } /* a focused fi
 	.res-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 	.res-actions { justify-content: flex-end; }
 }
+
+/* Add-on pages (views/admin/addons/page.php, Extension\SettingsSchema): keep form controls inside narrow viewports */
+.addon-page { min-width: 0; }
+.addon-page :is(textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"])) {
+	box-sizing: border-box;
+	max-width: 100%;
+}
+.addon-page textarea { width: 100%; }

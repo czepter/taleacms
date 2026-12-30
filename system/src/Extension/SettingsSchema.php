@@ -90,10 +90,10 @@ final class SettingsSchema
         $value = e($value);
 
         return match ($kind) {
-            'lines' => '<textarea name="' . $name . '" rows="4" cols="60">' . $value . '</textarea>',
+            'lines' => '<textarea class="textbox" name="' . $name . '" rows="4" cols="60">' . $value . '</textarea>',
             'choice' => '<select name="' . $name . '">' . implode('', array_map(fn (string $option): string => '<option value="' . e($option) . '"' . ($option === html_entity_decode($value, ENT_QUOTES) ? ' selected' : '') . '>' . e($option === '' ? '–' : $option) . '</option>', explode('|', $parameter))) . '</select>',
-            'number' => '<input type="number" name="' . $name . '" value="' . $value . '" min="' . e(explode(':', $parameter)[0]) . '" max="' . e(explode(':', $parameter)[1]) . '">',
-            default => '<input type="' . ($kind === 'email' ? 'email' : ($kind === 'url' ? 'url' : 'text')) . '" name="' . $name . '" value="' . $value . '" size="40">',
+            'number' => '<input class="textfield" type="number" name="' . $name . '" value="' . $value . '" min="' . e(explode(':', $parameter)[0]) . '" max="' . e(explode(':', $parameter)[1]) . '">',
+            default => '<input class="textfield" type="' . ($kind === 'email' ? 'email' : ($kind === 'url' ? 'url' : 'text')) . '" name="' . $name . '" value="' . $value . '" size="40">',
         };
     }
 }

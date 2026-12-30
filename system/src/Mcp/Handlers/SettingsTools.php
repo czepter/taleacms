@@ -61,7 +61,7 @@ trait SettingsTools
                     $unknown = array_diff($list, array_keys(\Talea\Core\Extensions::CATALOG));
                     if ($unknown !== [] || !in_array('claude', $list, true)) {
                         $errors[$key] = $unknown !== [] ? 'Unknown extensions: ' . implode(', ', $unknown) . '. Known: ' . implode(', ', array_keys(\Talea\Core\Extensions::CATALOG)) . '.'
-                            : 'The Claude connection cannot switch itself off – keep "claude" in the list (the user can switch it off in the admin).';
+                            : 'The AI connection cannot switch itself off – keep "claude" in the list (the user can switch it off in the admin).';
                         continue;
                     }
                     \Talea\Core\Extensions::save($siteSettings, $list);
@@ -175,12 +175,12 @@ trait SettingsTools
                 continue;
             }
             if (in_array($key, ['head_code', 'marketing_code', 'cookies_external_code'], true)) {
-                $errors[$key] = 'Code that runs on the site is set only in the administration (Settings), not through a Claude connection.';
+                $errors[$key] = 'Code that runs on the site is set only in the administration (Settings), not through an AI connection.';
                 continue;
             }
             if (in_array($key, ['gtm_id', 'matomo_url', 'matomo_id'], true)) {
                 // 3.3.2: a GTM container or a Matomo host runs whatever script its owner configures – the administrator sets them
-                $errors[$key] = 'Google Tag Manager and Matomo load script chosen by whoever runs them, so they are set only in the administration (Settings → Analytics), not through a Claude connection. ga4_id and plausible_domain can be set here.';
+                $errors[$key] = 'Google Tag Manager and Matomo load script chosen by whoever runs them, so they are set only in the administration (Settings → Analytics), not through an AI connection. ga4_id and plausible_domain can be set here.';
                 continue;
             }
             if ($clean === null) {
@@ -424,7 +424,7 @@ trait SettingsTools
     {
         $auth = $this->app->auth();
         if (!$auth->isAdmin()) {
-            throw new \DomainException('Claude sessions are for administrators.');
+            throw new \DomainException('AI sessions are for administrators.');
         }
         $db = $this->app->db();
         $allowedPrefixes = \Talea\Core\ClaudeConnection::allowedJournalPrefixes($db, $auth->user(), $auth->connectionAllowedSites());
@@ -439,7 +439,7 @@ trait SettingsTools
     {
         $auth = $this->app->auth();
         if (!$auth->isAdmin()) {
-            throw new \DomainException('Only an administrator can undo a Claude session.');
+            throw new \DomainException('Only an administrator can undo an AI session.');
         }
         if (($a['confirm'] ?? false) !== true) {
             throw new \InvalidArgumentException('Undoing needs confirm=true – only when the user asked for it.');

@@ -26,7 +26,7 @@ final class MigratePrompt
 
                 Ask what the old site runs on (WordPress and its page builder, another platform, another Talea site), whether
                 a WordPress export is available, which languages it has (Polylang, WPML) and whether it is a shop
-                (WooCommerce). Ask whether the user has also connected the old site to Claude (for example its own WordPress
+                (WooCommerce). Ask whether the user has also connected the old site to an AI tool (for example its own WordPress
                 or page builder connection): use it only to read pages and their element trees, global colours and fonts, the
                 header, the footer, pop-ups, forms and form entries, SEO titles and redirects – never change the old site.
 

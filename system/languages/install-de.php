@@ -60,7 +60,7 @@ return [
     'Hotel, guesthouse or holiday rental' => 'Hotel, Pension oder Ferienunterkunft',
     'IT services and support' => 'IT-Dienstleistungen und Support',
     'Import' => 'Importieren',
-    'In Claude, open Settings → Connectors, add a custom connector with this address and sign in with the account you have just created:' => 'Öffnen Sie in Claude Einstellungen → Konnektoren, fügen Sie einen eigenen Konnektor mit dieser Adresse hinzu und melden Sie sich mit dem Konto an, das Sie gerade angelegt haben:',
+    'In Claude, open Settings → Connectors, add a custom connector with this address and sign in with the account you have just created:' => 'Öffnen Sie in Claude Einstellungen → Connectors, fügen Sie einen eigenen Connector mit dieser Adresse hinzu und melden Sie sich mit dem Konto an, das Sie gerade angelegt haben:',
     'In the builder, new sections from a description and text rewrites; in news, headlines, intro, SEO description, tags, proofreading, image descriptions and translation. Needs your own Claude, OpenAI, Google or Mistral key (AI settings); text is sent only when you click an assistant button.' => 'Im Builder neue Abschnitte nach Beschreibung und Umformulierungen von Texten; bei News Überschriften, Teaser, SEO-Beschreibung, Schlagwörter, Korrekturlesen, Bildbeschreibungen und Übersetzung. Benötigt Ihren eigenen Schlüssel von Claude, OpenAI, Google oder Mistral (AI-Einstellungen); Text wird nur gesendet, wenn Sie auf eine Assistenten-Schaltfläche klicken.',
     'Informal (du)' => 'Locker (du)',
     'Install Talea' => 'Talea installieren',
