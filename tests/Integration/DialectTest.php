@@ -246,4 +246,37 @@ final class DialectTest extends DatabaseTestCase
         $db->syncSequences('categories');
         $this->assertGreaterThan(500, $db->insert('categories', ['name' => 'Y', 'slug' => 'y501', 'description' => '']));
     }
+
+    public function testHasPlaceholderMatchesSquareBracketPlaceholdersAndIgnoresJsonArrays(): void
+    {
+        $db = $this->db();
+        $expr = $db->dialect()->hasPlaceholder("COALESCE(build_draft, build, text, '')");
+
+        $draftWithPlaceholder = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'classes' => ['hero'],
+                'children' => [['id' => 't1', 'type' => 'text', 'content' => ['html' => '<p>Open [Öffnungszeiten]</p>']]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $cleanDraft = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'classes' => ['hero', 'wide'],
+                'children' => [['id' => 't1', 'type' => 'text', 'content' => ['html' => '<p>No placeholders [123] here.</p>']]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        $db->insert('pages', ['slug' => 'ph-draft', 'title' => 'Draft PH', 'text' => '', 'build' => null, 'build_draft' => $draftWithPlaceholder]);
+        $db->insert('pages', ['slug' => 'ph-clean', 'title' => 'Clean Draft', 'text' => '', 'build' => null, 'build_draft' => $cleanDraft]);
+        $db->insert('pages', ['slug' => 'ph-text', 'title' => 'Text PH', 'text' => '<p>[Company name]</p>', 'build' => null, 'build_draft' => null]);
+        $db->insert('pages', ['slug' => 'ph-cleared', 'title' => 'Cleared in Draft', 'text' => '<p>[old]</p>', 'build' => $draftWithPlaceholder, 'build_draft' => $cleanDraft]);
+
+        $matched = array_column($db->all('SELECT slug FROM {pages} WHERE ' . $expr . ' ORDER BY slug'), 'slug');
+        $this->assertSame(['ph-draft', 'ph-text'], $matched);
+    }
 }

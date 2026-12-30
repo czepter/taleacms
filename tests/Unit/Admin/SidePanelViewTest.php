@@ -84,4 +84,15 @@ final class SidePanelViewTest extends TestCase
         $informal = $this->view->render('admin/side_panel', ['id' => 'p2']);
         $this->assertStringContainsString('Du bist offline. Speichern ist gesperrt, bis die Verbindung wieder besteht.', $informal);
     }
+
+    public function testConfirmationDialogKeepsSideMarginsOnNarrowViewports(): void
+    {
+        $css = (string) file_get_contents(TALEA_ROOT . '/image/editor.css');
+        $this->assertMatchesRegularExpression('/^\.confirmation\s*\{([^}]*)\}/m', $css);
+        preg_match('/^\.confirmation\s*\{([^}]*)\}/m', $css, $m);
+        $rule = $m[1] ?? '';
+
+        $this->assertStringContainsString('box-sizing: border-box', $rule, 'confirmation dialog must include padding and border in its width');
+        $this->assertMatchesRegularExpression('/(?:max-width|width)\s*:\s*min\(420px,\s*calc\(100vw\s*-\s*32px\)\)/', $rule, 'confirmation dialog must leave 16px margins on narrow viewports');
+    }
 }

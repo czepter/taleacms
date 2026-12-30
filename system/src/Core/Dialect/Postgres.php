@@ -136,6 +136,11 @@ final class Postgres extends Dialect
         return $column . ' COLLATE ' . $this->quote(self::COLLATION) . ' LIKE ' . $placeholder; // nondeterministic collations support LIKE since PostgreSQL 18
     }
 
+    public function hasPlaceholder(string $expression): string
+    {
+        return '(' . $expression . ") ~ '\\[[^\\[\\]{}<>\"\\r\\n]{0,60}[[:alpha:]][^\\[\\]{}<>\"\\r\\n]{0,60}\\]'";
+    }
+
     /** pg_advisory_lock has no timeout, so the try-version is repeated until the time is up. */
     public function lock(PDO $pdo, string $name, int $timeout): bool
     {

@@ -203,6 +203,7 @@ final class Wizard extends Module
             return $this->back();
         }
         $isFamilyChild = LookFamily::parent($this->db) !== null;
+        $totalSteps = $isFamilyChild ? 2 : 3;
         $current = OnboardingPreview::state($this->app);
         $posted = [];
         if ($this->request->hasPost('name')) {
@@ -234,6 +235,11 @@ final class Wizard extends Module
             }
         }
         $state = OnboardingPreview::save($this->app, $posted + $current);
+        if ($this->request->post('go') === 'back') {
+            $fromStep = max(1, min($totalSteps, $this->request->postInt('step', $totalSteps)));
+
+            return Response::redirect($this->url('', ['step' => max(1, $fromStep - 1)]));
+        }
         if ($state['name'] === '') {
             return $this->renderStep(1, $state, $isFamilyChild, t('Enter a name for your website.'));
         }

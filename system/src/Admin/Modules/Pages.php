@@ -32,7 +32,7 @@ final class Pages extends Module
     public const int TRASH_DAYS = 30;
 
     /** Columns read by the pages overview: omits large text, build, build_draft, search_text, head_code and password_hash blobs. */
-    private const string LIST_COLUMNS = "page_id, public_id, title, slug, language, visible, in_menu, parent_id, sort_order, deleted_at, updated_at, publish_at, valid_until, review_by, noindex, seo_score, focus_keywords, layout_pending, seo_title, description, key_page, translation_of, CASE WHEN build IS NOT NULL THEN 1 ELSE NULL END AS build, CASE WHEN build_draft IS NOT NULL THEN 1 ELSE NULL END AS build_draft, CASE WHEN COALESCE(text, '') LIKE '%[_%]%' THEN 1 ELSE 0 END AS has_placeholders";
+    private const string LIST_COLUMNS = 'page_id, public_id, title, slug, language, visible, in_menu, parent_id, sort_order, deleted_at, updated_at, publish_at, valid_until, review_by, noindex, seo_score, focus_keywords, layout_pending, seo_title, description, key_page, translation_of, CASE WHEN build IS NOT NULL THEN 1 ELSE NULL END AS build, CASE WHEN build_draft IS NOT NULL THEN 1 ELSE NULL END AS build_draft';
 
     protected function actionList(): Response
     {
@@ -63,7 +63,9 @@ final class Pages extends Module
                 $params[] = $column;
             }
             // the status tabs count within the language filter, before the search (docs/specs/admin-lists.md); inTrash always counts all languages
-            $gapSql = PageGaps::sqlCondition($this->scored());
+            $dialect = $this->db->dialect();
+            $placeholderSql = PageGaps::placeholderSql($dialect);
+            $gapSql = PageGaps::sqlCondition($this->scored(), $dialect);
             $countRow = $this->db->one(
                 'SELECT COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS total,'
                 . ' COALESCE(SUM(CASE WHEN deleted_at IS NULL AND ' . $gapSql . ' THEN 1 ELSE 0 END), 0) AS gaps,'
@@ -106,7 +108,7 @@ final class Pages extends Module
                 array_push($params, $pattern, $pattern);
             }
 
-            $pages = $this->db->all('SELECT ' . self::LIST_COLUMNS . ' FROM {pages} WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . ($trash ? 'deleted_at DESC' : 'language, sort_order, title'), $params);
+            $pages = $this->db->all('SELECT ' . self::LIST_COLUMNS . ', CASE WHEN ' . $placeholderSql . ' THEN 1 ELSE 0 END AS has_placeholders FROM {pages} WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . ($trash ? 'deleted_at DESC' : 'language, sort_order, title'), $params);
 
             // "In navigation" column: with a custom menu by its items (the page or a link to its URL), otherwise the in_menu flag
             if ($pages !== []) {

@@ -153,6 +153,11 @@ final class MySql extends Dialect
         return $column . ' LIKE ' . $placeholder; // the default collation is accent- and case-insensitive
     }
 
+    public function hasPlaceholder(string $expression): string
+    {
+        return '(' . $expression . ') REGEXP \'\\\\[[^\\\\[\\\\]{}<>"\\\\r\\\\n]{0,60}[[:alpha:]][^\\\\[\\\\]{}<>"\\\\r\\\\n]{0,60}\\\\]\'';
+    }
+
     public function lock(PDO $pdo, string $name, int $timeout): bool
     {
         $stmt = $pdo->prepare('SELECT GET_LOCK(?, ?)');

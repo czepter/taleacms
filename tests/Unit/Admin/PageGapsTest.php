@@ -108,10 +108,14 @@ final class PageGapsTest extends TestCase
         $scoredSql = PageGaps::sqlCondition(true);
         $this->assertStringContainsString('description', $scoredSql);
         $this->assertStringContainsString('focus_keywords', $scoredSql);
-        $this->assertStringContainsString("LIKE '%[_%]%'", $scoredSql);
+        $this->assertStringContainsString("COALESCE(build_draft, build, text, '')", $scoredSql);
 
         $unscoredSql = PageGaps::sqlCondition(false);
         $this->assertStringNotContainsString('focus_keywords', $unscoredSql);
+
+        $this->assertStringContainsString('REGEXP', PageGaps::sqlCondition(true, new \Talea\Core\Dialect\MySql()));
+        $this->assertStringContainsString(' ~ ', PageGaps::sqlCondition(true, new \Talea\Core\Dialect\Postgres()));
+        $this->assertStringContainsString('talea_has_placeholder(', PageGaps::sqlCondition(true, new \Talea\Core\Dialect\Sqlite()));
     }
 
     public function testGermanTranslationsCoverFormalAndInformalStates(): void

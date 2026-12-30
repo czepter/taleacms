@@ -272,4 +272,28 @@ final class EnquiriesInboxPanelTest extends DatabaseTestCase
         // Sanity check: second enquiry is still untouched
         $this->assertSame('0', (string) $db->value('SELECT status FROM {enquiries} WHERE enquiry_id = ?', [$newerId]));
     }
+
+    public function testEnquiriesScriptInitializesAfterSidePanelIsAvailable(): void
+    {
+        $settings = new Settings($this->db());
+        Extensions::save($settings, ['enquiries']);
+
+        $admin = $this->createUser('enq_script_order', Auth::ADMIN, 'en');
+        $res = $this->dispatch(['module' => 'enquiries'], $admin);
+        $this->assertSame(200, $res->status);
+
+        $enquiriesPos = strpos($res->body, 'image/enquiries.js');
+        $sidePanelPos = strpos($res->body, 'image/side-panel.js');
+        $this->assertIsInt($enquiriesPos, 'enquiries.js is included on the enquiries list');
+        $this->assertIsInt($sidePanelPos, 'side-panel.js is included in the admin layout');
+
+        $js = (string) file_get_contents(TALEA_ROOT . '/image/enquiries.js');
+        $loadsAfterSidePanel = $enquiriesPos > $sidePanelPos;
+        $defersUntilDomReady = str_contains($js, "addEventListener('DOMContentLoaded'") || str_contains($js, 'addEventListener("DOMContentLoaded"');
+
+        $this->assertTrue(
+            $loadsAfterSidePanel || $defersUntilDomReady,
+            'enquiries.js runs before side-panel.js in document order and must wait for DOMContentLoaded so window.TaleaSidePanel exists',
+        );
+    }
 }
