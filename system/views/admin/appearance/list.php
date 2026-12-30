@@ -249,6 +249,23 @@ $pairings = array_filter(DesignSystem::PAIRINGS, fn (array $p): bool => isset($l
 </div>
 <p class="help"><?= e(t('Buttons, cards, images and form fields across the site get this radius.')) ?></p>
 </fieldset>
+<fieldset>
+<legend><?= e(t('Button corners')) ?></legend>
+<div class="appearance-radius">
+	<label><input type="radio" name="ds[button_radius]" value=""<?= ($ds['button_radius'] ?? '') === '' ? ' checked' : '' ?>><i style="border-radius:<?= e(DesignSystem::RADII[$ds['radius']]) ?>"></i><?= e(t('As site')) ?></label>
+<?php foreach (['0' => 'sharp', 's' => 'subtle', 'm' => 'medium', 'l' => 'large', 'full' => 'round'] as $key => $name): ?>
+	<label><input type="radio" name="ds[button_radius]" value="<?= e($key) ?>"<?= ($ds['button_radius'] ?? '') === $key ? ' checked' : '' ?>><i style="border-radius:<?= e($key === 'full' ? '999px' : DesignSystem::RADII[$key]) ?>"></i><?= e(t($name)) ?></label>
+<?php endforeach ?>
+</div>
+</fieldset>
+<fieldset>
+<legend><?= e(t('Button style')) ?></legend>
+<div class="options">
+<?php foreach (DesignSystem::BUTTON_STYLES as $key => $name): ?>
+	<label><input type="radio" name="ds[button_style]" value="<?= e($key) ?>"<?= ($ds['button_style'] ?? 'filled') === $key ? ' checked' : '' ?>> <?= e(t($name)) ?></label><br>
+<?php endforeach ?>
+</div>
+</fieldset>
 </div>
 
 <div role="tabpanel" id="panel-brand" aria-labelledby="tab-brand">

@@ -73,6 +73,9 @@ if ($task === 'plan') {
     return $answer(json_encode(['blueprint' => 'craftsman', 'look' => 'atelier', 'pages' => [['title' => 'Home', 'brief' => 'A welcome with the main services.'], ['title' => 'About us', 'brief' => 'Who we are.'], ['title' => 'Contact', 'brief' => 'How to reach us.']]]));
 }
 if ($task === 'page') {
+    if (str_contains($said, 'FAILPAGE')) {
+        return $reply(502, ['error' => ['message' => 'Simulated page failure']]);
+    }
     if ($hostile) {
         return $answer('<section onclick="alert(1)"><h2>Welcome</h2><script>alert(1)</script><p style="color:red">Text <a href="javascript:alert(1)">link</a></p></section>');
     }

@@ -276,6 +276,34 @@ final class LookFamiliesTest extends DatabaseTestCase
         $this->assertSame(2, (int) $this->site('tl3_')->value("SELECT COUNT(*) FROM {change_log} WHERE action = 'leave look family'"));
     }
 
+    public function testLookFamilyChildOnboardingSkipsLookAndIsolatesPreviewSession(): void
+    {
+        $this->join('tl3_');
+        $this->publishDesign('#112233');
+        $childApp = $this->app('tl3_');
+        $parentApp = $this->app('tl2_');
+        $sessionProp = new \ReflectionProperty(\Talea\Core\Session::class, 'started');
+        $sessionProp->setValue($childApp->session, true);
+        $sessionProp->setValue($parentApp->session, true);
+        foreach ([$childApp, $parentApp] as $a) {
+            (new \ReflectionProperty(\Talea\Core\Auth::class, 'user'))->setValue($a->auth(), ['user_id' => 1, 'admin' => 2, 'username' => 'admin']);
+        }
+        $_SESSION = [];
+
+        // Preview state on parent (tl2_) must never bleed into child (tl3_)
+        \Talea\Core\OnboardingPreview::save($parentApp, ['name' => 'Parent Preview', 'look' => 'noir']);
+        $this->assertNull(\Talea\Core\OnboardingPreview::read($childApp), 'child site never reads parent preview session');
+
+        // Applying onboarding on look-family child skips Look::apply and keeps parent's design system
+        $result = \Talea\Core\Onboarding::apply($childApp, '', 0, 0, ['services'], [], 'Child Branch', null);
+        $this->assertNotNull($result);
+        $this->assertSame('', $result['look'], 'look-family child applies no look of its own');
+        $this->assertSame('Child Branch', $childApp->settings()->get('site_name'));
+        $this->assertSame('#112233', DesignSystem::load($childApp->settings())['colors']['primary'], 'parent look stays untouched');
+        $this->assertFalse(Look::hasDraft($childApp->settings()), 'no look draft created on child');
+        $_SESSION = [];
+    }
+
     public function testOutsideMultisiteNothingIsLocked(): void
     {
         $this->join('tl3_');

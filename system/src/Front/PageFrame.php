@@ -52,6 +52,9 @@ final class PageFrame
     /** Restricted content or a member page is being answered (Core\Members): private, no-store, noindex, never cached. */
     public bool $gated = false;
 
+    /** In-memory onboarding preview state (administrators only): overrides main menu, disables popups/cache/tracking. */
+    public ?array $onboardingPreview = null;
+
     public function __construct(private readonly App $app, private readonly Kernel $kernel, private readonly bool $sitePreview)
     {
         // themeless: the front templates are the system's own, the look comes from the design system and the builder
@@ -124,8 +127,12 @@ final class PageFrame
             $meta['description'] = $rendered !== $title || $title === '' ? $rendered : $meta['description'];
         }
         $meta['title_vars']['page'] = $listPageNumber > 1 ? (string) $listPageNumber : '';
-        if ($this->sitePreview) {
-            $meta['noindex'] = true; // the preview of drafts is never indexed nor cached
+        if ($this->sitePreview || $this->onboardingPreview !== null) {
+            $meta['noindex'] = true; // the preview of drafts or onboarding is never indexed nor cached
+        }
+        if ($this->onboardingPreview !== null) {
+            $this->context()->withoutCache = true;
+            $this->editHereUrl = '';
         }
         [$content, $parts, $meta] = $this->siteParts($content, $meta, $languageSwitcher, (string) parse_url($canonicalUrl, PHP_URL_PATH));
         $popups = (string) ($meta['popups'] ?? '');
@@ -318,7 +325,8 @@ final class PageFrame
             $meta['css'] = \Talea\Builder\Renderer::css($db, $k)
                 // the builder canvas reloads after every change – a page transition would only flicker and report an abort in
                 // the browser
-                . ($editor ? '@view-transition{navigation:none}' : '');
+                . ($editor || $this->onboardingPreview !== null ? '@view-transition{navigation:none}' : '')
+                . ($this->onboardingPreview !== null ? 'a,button,input,select,textarea,form{pointer-events:none}' : '');
             if ($k->faq !== [] && !isset($meta['faq'])) {
                 $meta['faq'] = $k->faq;
             }
@@ -340,8 +348,8 @@ final class PageFrame
     private function popups(\Talea\Builder\Context $k, bool $news): string
     {
         $r = $this->app->request;
-        if ($r->get('preview') === 'vzhled' || ($r->get('editor') === '1' && !$this->previewPopup)) {
-            return ''; // the preview in Appearance and the builder canvas (outside the popup builder) show the page without popups
+        if ($this->onboardingPreview !== null || $r->get('preview') === 'vzhled' || ($r->get('editor') === '1' && !$this->previewPopup)) {
+            return ''; // the preview in Appearance, onboarding and the builder canvas (outside the popup builder) show the page without popups
         }
         $db = $this->app->db();
         $queryPopup = $r->get('build') === 'draft' ? $db->internalId('popups', $r->get('popup')) : 0;
@@ -509,6 +517,9 @@ final class PageFrame
     /** @return list<array<string, mixed>> */
     private function menu(string $location): array
     {
+        if ($this->onboardingPreview !== null) {
+            return $location === 'main' ? \Talea\Core\OnboardingPreview::previewMenu($this->app, $this->onboardingPreview) : [];
+        }
         if (!isset($this->menu[$location])) {
             $this->menu += \Talea\Core\Menu::itemsByLocations($this->app, array_keys(\Talea\Core\Menu::LOCATIONS), Language::siteColumn(), $this->homePageId());
             $this->menu[$location] ??= \Talea\Core\Menu::items($this->app, $location, Language::siteColumn(), $this->homePageId());

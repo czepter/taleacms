@@ -35,6 +35,12 @@ final class Kernel
     /** A preview of the whole site with all drafts and the draft look (signed link, target "web"). */
     private bool $sitePreview = false;
 
+    /** In-memory onboarding preview state for this request (administrators only, never persisted or cached). */
+    private ?array $onboardingPreview = null;
+
+    /** Non-admin requested ?onboarding_preview=1: refuse with 403, noindex and no-store. */
+    private bool $onboardingForbidden = false;
+
     /** The answer of an add-on's early request hook (a refusal), null = the request goes on. */
     private ?Response $early = null;
 
@@ -74,6 +80,7 @@ final class Kernel
         $app->request->setPath(\Talea\Core\Routes::pageLike($internal) ? (string) preg_replace('#\.html$#', '', $internal) : $internal);
         $this->startSitePreview();
         $this->frame = new PageFrame($app, $this, $this->sitePreview);
+        $this->frame->onboardingPreview = $this->onboardingPreview;
         $news = new NewsRepository($app->db(), $app->settings(), $app->request->basePath());
         $this->newsPages = new NewsPages($app, $this->frame, $news, $this);
         $this->collectionPages = new CollectionPages($app, $this->frame, $this);
@@ -208,6 +215,7 @@ final class Kernel
         $request = $this->app->request;
 
         return $this->previewPolicy($this->early // an add-on's early request hook refused the request
+            ?? ($this->onboardingForbidden ? new Response('Forbidden', 403, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'private, no-store', 'X-Robots-Tag' => 'noindex, nofollow']) : null)
             ?? $this->siteLifecycle()
             ?? (new ShortLinkHost($this->app, $this->endpoints))->handle(fn (): ?Response => $this->importGuard() ?? $this->maintenanceGuard())
             ?? $this->hostRedirect()
@@ -235,6 +243,13 @@ final class Kernel
      */
     private function previewPolicy(Response $response): Response
     {
+        if ($this->onboardingPreview !== null) {
+            return new Response($response->body, $response->status, array_merge($response->headers, [
+                'Cache-Control' => 'private, no-store',
+                'X-Robots-Tag' => 'noindex, nofollow',
+                'Content-Security-Policy' => self::PREVIEW_POLICY . "; frame-ancestors 'self'",
+            ]));
+        }
         if ($this->app->request->get('build') !== 'draft' || isset($response->headers['Content-Security-Policy']) || !str_starts_with($response->headers['Content-Type'] ?? '', 'text/html')) {
             return $response;
         }
@@ -521,6 +536,15 @@ final class Kernel
 
     public function home(): Response
     {
+        if ($this->onboardingPreview !== null) {
+            $k = $this->frame->context();
+            $k->withoutCache = true;
+            $build = \Talea\Core\OnboardingPreview::previewHomeBuild($this->onboardingPreview, Language::code());
+            $html = \Talea\Builder\Renderer::html($build, $k);
+            $this->frame->isHome = true;
+
+            return $this->frame->page('', $this->frame->view->render('page', ['page' => ['title' => ''], 'intro' => true, 'build' => $html]), ['main' => true, 'build' => true, 'noindex' => true]);
+        }
         $page = ($id = $this->frame->homePageId()) > 0 ? $this->app->db()->one('SELECT * FROM {pages} WHERE page_id = ? AND visible = TRUE', [$id]) : null;
 
         if ($page === null && !Extensions::isEnabled($this->app->settings(), 'news')) {
@@ -763,9 +787,19 @@ final class Kernel
         if ($this->sitePreview || ($r->get('build') === 'draft' && $this->app->auth()->isAdmin())) {
             \Talea\Core\Look::activate($this->app->settings());
         }
+        // TALEA-205: live onboarding preview from unsaved admin-session state (administrators only, never persisted or cached)
+        if ($r->has('onboarding_preview')) {
+            if ($this->app->auth()->isAdmin()) {
+                $this->onboardingPreview = \Talea\Core\OnboardingPreview::applyToRequest($this->app);
+            } else {
+                $this->onboardingForbidden = true;
+            }
+
+            return;
+        }
         // #46: the onboarding tries a look from the gallery on (?look=<key>&palette=<n>&fonts=<n>) before it is applied – only for
         // administrators, nothing is stored
-        $tried = $r->get('look') !== '' && $this->app->auth()->isAdmin() ? \Talea\Builder\Looks::get($r->get('look')) : null;
+        $tried = $r->get('look') !== '' && $this->app->auth()->isAdmin() && \Talea\Core\LookFamily::parent($this->app->db()) === null ? \Talea\Builder\Looks::get($r->get('look')) : null;
         $ds = $tried !== null ? \Talea\Builder\Looks::variant($tried['key'], $r->getInt('palette'), $r->getInt('fonts')) : null;
         if ($tried !== null && $ds !== null) {
             \Talea\Core\Look::tryOn($ds, ['header' => $tried['header'], 'footer' => $tried['footer']]);

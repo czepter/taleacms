@@ -31,6 +31,7 @@ final class DesignSystem
     public const array SPACES = ['2xs' => 0.25, 'xs' => 0.5, 's' => 0.75, 'm' => 1, 'l' => 1.5, 'xl' => 2.5, '2xl' => 4, '3xl' => 6];
     public const array STEPS = ['-1', '0', '1', '2', '3', '4', '5'];
     public const array RADII = ['0' => '0', 's' => '0.375rem', 'm' => '0.75rem', 'l' => '1.25rem', 'full' => '999px'];
+    public const array BUTTON_STYLES = ['filled' => 'Filled', 'outline' => 'Outline'];
     public const array SHADOWS = [
         's' => '0 1px 2px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.1)',
         'm' => '0 4px 12px rgb(0 0 0 / 0.08), 0 2px 4px rgb(0 0 0 / 0.06)',
@@ -69,7 +70,7 @@ final class DesignSystem
         'colors_dark' => ['text' => '#eceef2', 'background' => '#121418', 'surface' => '#1b1e24'],
         'font_heading' => 'modern', 'font_body' => 'modern',
         'base_min' => 1.0, 'base_max' => 1.125, 'ratio_min' => 1.2, 'ratio_max' => 1.25,
-        'width' => 72, 'text_width' => 44, 'radius' => 'm',
+        'width' => 72, 'text_width' => 44, 'radius' => 'm', 'button_radius' => '', 'button_style' => 'filled',
     ];
 
     /** Typographic scale ratios (step n = base × ratio^n): the larger, the more the headings differ from the text. */
@@ -189,6 +190,8 @@ final class DesignSystem
             'width' => $number($ds['width'] ?? null, 40, 120, $v['width']),
             'text_width' => $number($ds['text_width'] ?? null, 28, 60, $v['text_width']),
             'radius' => isset(self::RADII[$ds['radius'] ?? '']) ? $ds['radius'] : $v['radius'],
+            'button_radius' => is_string($ds['button_radius'] ?? null) && ($ds['button_radius'] === '' || isset(self::RADII[$ds['button_radius']])) ? $ds['button_radius'] : $v['button_radius'],
+            'button_style' => is_string($ds['button_style'] ?? null) && isset(self::BUTTON_STYLES[$ds['button_style']]) ? $ds['button_style'] : $v['button_style'],
             'typography' => [],
         ];
         // typography styles: only what differs from the default is saved (step and weight)
@@ -537,6 +540,12 @@ final class DesignSystem
             '--tl-font-heading' => self::fontFamily($ds, $ds['font_heading'], true),
             '--tl-width' => $ds['width'] . 'rem', '--tl-text-width' => $ds['text_width'] . 'rem',
             '--tl-radius' => 'var(--tl-radius-' . $ds['radius'] . ')',
+            '--tl-button-radius' => ($ds['button_radius'] ?? '') !== '' ? 'var(--tl-radius-' . $ds['button_radius'] . ')' : 'var(--tl-radius)',
+            '--tl-button-background' => ($ds['button_style'] ?? 'filled') === 'outline' ? 'transparent' : 'var(--tl-color-primary)',
+            '--tl-button-color' => ($ds['button_style'] ?? 'filled') === 'outline' ? 'var(--tl-color-primary)' : 'var(--tl-color-on-primary)',
+            '--tl-button-border' => ($ds['button_style'] ?? 'filled') === 'outline' ? 'var(--tl-color-primary)' : 'transparent',
+            '--tl-button-hover-background' => ($ds['button_style'] ?? 'filled') === 'outline' ? 'var(--tl-color-primary)' : 'color-mix(in oklch, var(--tl-color-primary) 85%, black)',
+            '--tl-button-hover-color' => 'var(--tl-color-on-primary)',
         ];
         // typographic scale: step n = base × ratio^n, a smaller base and ratio on a phone, larger on a large monitor
         foreach (self::STEPS as $n) {

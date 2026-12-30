@@ -39,7 +39,7 @@ final class DesignSystemTest extends TestCase
         // 2.1: the design system tokens are English custom properties – color, font, width, text-width, radius, step, space, shadow, type
         $dsCss = DesignSystem::css(DesignSystem::DEFAULTS);
         preg_match_all('/^\t(--tl-[a-z0-9-]+):/m', substr($dsCss, 0, (int) strpos($dsCss, '@media')), $dsStored);
-        $this->assertSame([[], true, true, true], [array_values(array_filter($dsStored[1], fn (string $name): bool => !preg_match('/^--tl-(color|font|radius|step|space|shadow|type)-|^--tl-(width|text-width|radius|accent)$/', $name))),
+        $this->assertSame([[], true, true, true], [array_values(array_filter($dsStored[1], fn (string $name): bool => !preg_match('/^--tl-(color|font|radius|button|step|space|shadow|type)-|^--tl-(width|text-width|radius|accent)$/', $name))),
             str_contains($dsCss, '--tl-color-primary: #2b5be3;'), str_contains($dsCss, '@layer tokens {'), str_contains($dsCss, '--tl-type-lead: 400 var(--tl-step-1)/1.55 var(--tl-font-body);')], '2.1: the design system tokens are English');
     }
 
@@ -151,5 +151,31 @@ final class DesignSystemTest extends TestCase
         $settings->db()->run('UPDATE {settings} SET value = ? WHERE name = ?', [(string) json_encode(['colors' => ['primary' => '#778899']]), 'design_system']);
         $settings->reload();
         $this->assertSame('#778899', DesignSystem::load($settings)['colors']['primary']);
+    }
+
+    public function testOptionalButtonTokensDefaultToExistingLookAndOverrideCleanly(): void
+    {
+        $defaultDs = DesignSystem::sanitize([]);
+        $this->assertSame('', $defaultDs['button_radius']);
+        $this->assertSame('filled', $defaultDs['button_style']);
+        $defaultCss = DesignSystem::css($defaultDs);
+        $this->assertStringContainsString('--tl-button-radius: var(--tl-radius);', $defaultCss);
+        $this->assertStringContainsString('--tl-button-background: var(--tl-color-primary);', $defaultCss);
+        $this->assertStringContainsString('--tl-button-color: var(--tl-color-on-primary);', $defaultCss);
+        $this->assertStringContainsString('--tl-button-border: transparent;', $defaultCss);
+
+        $outlinePill = DesignSystem::sanitize(['button_radius' => 'full', 'button_style' => 'outline']);
+        $this->assertSame('full', $outlinePill['button_radius']);
+        $this->assertSame('outline', $outlinePill['button_style']);
+        $outlineCss = DesignSystem::css($outlinePill);
+        $this->assertStringContainsString('--tl-button-radius: var(--tl-radius-full);', $outlineCss);
+        $this->assertStringContainsString('--tl-button-background: transparent;', $outlineCss);
+        $this->assertStringContainsString('--tl-button-color: var(--tl-color-primary);', $outlineCss);
+        $this->assertStringContainsString('--tl-button-border: var(--tl-color-primary);', $outlineCss);
+        $this->assertStringContainsString('--tl-button-hover-background: var(--tl-color-primary);', $outlineCss);
+
+        $invalid = DesignSystem::sanitize(['button_radius' => '999px;color:red', 'button_style' => 'ghost']);
+        $this->assertSame('', $invalid['button_radius']);
+        $this->assertSame('filled', $invalid['button_style']);
     }
 }

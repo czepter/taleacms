@@ -1,5 +1,11 @@
 [
     "--tl-accent",
+    "--tl-button-background",
+    "--tl-button-border",
+    "--tl-button-color",
+    "--tl-button-hover-background",
+    "--tl-button-hover-color",
+    "--tl-button-radius",
     "--tl-color-background",
     "--tl-color-black",
     "--tl-color-line",

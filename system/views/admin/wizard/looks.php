@@ -1,26 +1,38 @@
 <?php
 /**
- * The onboarding's looks gallery (#46): every look, the best fits of the topic first. A card opens the look on the site.
+ * Full 14-looks gallery view (direct URL and no-JS fallback for "View all 14 looks").
  *
+ * @var Talea\Core\App $app
  * @var Talea\Admin\Modules\Wizard $module
- * @var array{topic: string, features: list<string>} $answers
- * @var array<string, array<string, mixed>> $looks in the order of the topic
- * @var array<string, array{name: string}> $library
+ * @var array<string, mixed> $state
+ * @var array<string, array<string, mixed>> $looks
  */
-use Talea\Builder\Looks;
+use Talea\Builder\DesignSystem;
 
-$fontName = fn (string $value): string => $library[substr($value, 4)]['name'] ?? $value;
+$fontSlugs = [];
+foreach ($looks as $l) {
+    if (($font = DesignSystem::libraryFont((string) $l['design_system']['font_heading'])) !== null) {
+        $fontSlugs[] = $font['slug'];
+    }
+}
 ?>
-<p class="help"><?= e(isset(Looks::TOPICS[$answers['topic']]) && $answers['topic'] !== 'other' ? t('All looks – the ones that fit %s best come first. Open one to try its colours and fonts on your site.', t(Looks::TOPICS[$answers['topic']]))
-	: t('Open a look to try its colours and fonts on your site.')) ?>
-	<a href="<?= e($module->url('start', $answers)) ?>"><?= e(t('Back')) ?></a></p>
-<div class="looks-gallery">
-<?php foreach ($looks as $key => $look): $ds = $look['design_system']; ?>
-	<a class="look-card" href="<?= e($module->url('look', ['key' => $key] + $answers)) ?>">
-		<span class="appearance-swatches"><?php foreach (['primary', 'secondary', 'text', 'surface'] as $b): ?><i style="background:<?= e($ds['colors'][$b]) ?>"></i><?php endforeach ?></span>
+<style><?= DesignSystem::libraryFontFaces($fontSlugs, $app->request->basePath()) ?></style>
+<div class="ob-form">
+<h1><?= e(t('All %d looks', count($looks))) ?></h1>
+<div class="ob-gallery-grid ob-gallery-inline">
+<?php foreach ($looks as $key => $look):
+    $ds = $look['design_system'];
+    $fontCss = DesignSystem::fontFamily($ds, (string) $ds['font_heading'], true);
+    $isOn = $key === ($state['look'] ?? '');
+?>
+	<a class="ob-gallery-card<?= $isOn ? ' on' : '' ?>" href="<?= e($module->url('look', ['key' => $key])) ?>"<?= $isOn ? ' aria-current="true"' : '' ?>>
+		<span class="ob-look-sample" style="background:<?= e($ds['colors']['background']) ?>;color:<?= e($ds['colors']['text']) ?>;font-family:<?= e($fontCss) ?>">Aa</span>
 		<strong><?= e($look['name']) ?></strong>
 		<small><?= e(t($look['description'])) ?></small>
-		<small><?= e($fontName($ds['font_heading']) . ' + ' . $fontName($ds['font_body'])) ?></small>
 	</a>
 <?php endforeach ?>
+</div>
+<div class="ob-acts">
+	<a class="ob-link ob-link-center" href="<?= e($module->url('', ['step' => 3])) ?>"><?= e(t('Back')) ?></a>
+</div>
 </div>

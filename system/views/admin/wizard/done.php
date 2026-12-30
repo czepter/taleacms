@@ -1,38 +1,95 @@
 <?php
 /**
- * What the wizard made, and what the owner still has to confirm (#31).
+ * AI onboarding result (TALEA-205): lists created draft pages (never published) and, on partial failure,
+ * keeps created pages intact while offering a targeted retry for only the missing page(s).
  *
+ * @var Talea\Core\App $app
  * @var Talea\Admin\Modules\Wizard $module
- * @var array{session: int, blueprint: string, look: string, pages: list<array{id: string, title: string, url: string, placeholders: int, unknown_facts: list<string>}>, text: bool, saved: list<string>} $result
+ * @var string $csrf
+ * @var array{session: int, blueprint: string, look: string, pages: list<array{id: string, title: string, url: string, placeholders: int, unknown_facts: list<string>}>, failed_pages?: list<array{title: string, brief: string, error: string}>, text: bool, saved: list<string>} $result
+ * @var array<string, string> $answers
+ * @var array{topic: string, features: list<string>} $onboarding
  * @var string $undo
  */
+use Talea\Core\SiteWizard;
+
+$failed = (array) ($result['failed_pages'] ?? []);
 ?>
-<p class="notice"><?= e(t('Done. Everything is a draft: nothing on your public site has changed yet.')) ?></p>
-<ul>
+<div class="ob-form ob-ai-pane">
+<h1><?= e($failed === [] ? t('Your drafts are ready.') : t('Some drafts could not be created.')) ?></h1>
+<p class="ob-field-hint"><?= e(t('Nothing is published yet.')) ?></p>
+
+<?php if ($result['blueprint'] !== '' || $result['look'] !== '' || !$result['text']): ?>
+<ul class="ob-meta-list">
 <?php if ($result['blueprint'] !== ''): ?>
-	<li><?= e(t('Blueprint applied: %s. Answer its questions under Blueprints.', $result['blueprint'])) ?> <a href="<?= e($app->url('admin.php?module=blueprints')) ?>"><?= e(t('Blueprints')) ?></a></li>
+	<li><?= e(t('Blueprint: %s', $result['blueprint'])) ?></li>
 <?php endif ?>
 <?php if ($result['look'] !== ''): ?>
-	<li><?= e(t('Look in the draft: %s. Preview the whole site, then publish it.', $result['look'])) ?> <a href="<?= e($app->url('admin.php?module=appearance&action=looks')) ?>"><?= e(t('Looks')) ?></a></li>
+	<li><?= e(t('Look in draft: %s', $result['look'])) ?></li>
 <?php endif ?>
 <?php if (!$result['text']): ?>
-	<li><?= e(t('No text was written. Add an AI key under AI settings and run the wizard again to get the pages.')) ?></li>
+	<li><?= e(t('No text was written.')) ?></li>
 <?php endif ?>
 </ul>
-<?php if ($result['pages'] !== []): ?>
-<h2><?= e(t('Draft pages')) ?></h2>
-<div class="tab-wrap"><table class="listing">
-<thead><tr><th scope="col"><?= e(t('Page')) ?></th><th scope="col"><?= e(t('To confirm')) ?></th><th scope="col"><?= e(t('Actions')) ?></th></tr></thead>
-<tbody>
-<?php foreach ($result['pages'] as $page): ?>
-<tr><td><strong><?= e($page['title']) ?></strong></td>
-	<td><?php if ($page['placeholders'] > 0): ?><?= e(t('%d placeholders in square brackets to fill in', $page['placeholders'])) ?><?php endif ?>
-	<?php if ($page['unknown_facts'] !== []): ?> <?= e(t('Facts without a value: %s', implode(', ', $page['unknown_facts']))) ?><?php endif ?>
-	<?php if ($page['placeholders'] === 0 && $page['unknown_facts'] === []): ?>–<?php endif ?></td>
-	<td class="actions"><a href="<?= e($page['url']) ?>"><?= e(t('Open in the builder')) ?></a></td></tr>
-<?php endforeach ?>
-</tbody></table></div>
-<p class="help"><?= e(t('Check every page: the assistant writes no prices, names or opening hours it was not given. Publish a page in the builder when it is right.')) ?></p>
 <?php endif ?>
-<p class="help"><?= e(t('Not what you wanted? The whole run can be taken back in one step.')) ?> <a href="<?= e($undo) ?>"><?= e(t('AI sessions')) ?></a></p>
-<p><a class="btn" href="<?= e($app->url('admin.php?module=pages')) ?>"><?= e(t('Pages')) ?></a></p>
+
+<?php if ($result['pages'] !== []): ?>
+<ul class="ob-done">
+<?php foreach ($result['pages'] as $page): ?>
+	<li>
+		<div class="ob-done-info">
+			<strong><?= e($page['title']) ?></strong>
+<?php if (($page['placeholders'] ?? 0) > 0): ?>
+			<small><?= e(t('%d placeholders to fill in', (int) $page['placeholders'])) ?></small>
+<?php endif ?>
+<?php if (($page['unknown_facts'] ?? []) !== []): ?>
+			<small><?= e(t('Open facts: %s', implode(', ', $page['unknown_facts']))) ?></small>
+<?php endif ?>
+		</div>
+		<a class="ob-link" href="<?= e($page['url']) ?>"><?= e(t('Edit')) ?></a>
+	</li>
+<?php endforeach ?>
+</ul>
+<?php endif ?>
+
+<?php if ($failed !== []): ?>
+<div class="ob-ai-error" role="alert" data-ob-ai-error>
+	<p data-ob-ai-error-text><?= e(t('Created pages were kept as drafts. Retry only the missing pages below.')) ?></p>
+	<ul class="ob-failed-list">
+<?php foreach ($failed as $item): ?>
+		<li><strong><?= e($item['title']) ?></strong><span><?= e($item['error']) ?></span></li>
+<?php endforeach ?>
+	</ul>
+</div>
+
+<div class="ob-ai-loading" role="status" aria-live="polite" data-ob-ai-loading hidden>
+	<h2><?= e(t('Creating missing pages')) ?></h2>
+	<p class="ob-field-hint"><?= e(t('This can take up to 3 minutes.')) ?> <span data-ob-ai-elapsed>0:00</span></p>
+	<button type="button" class="ob-btn-secondary" data-ob-ai-cancel><?= e(t('Cancel')) ?></button>
+</div>
+
+<form class="ob-ai-form" method="post" action="<?= e($module->url('retry_pages')) ?>" data-ob-ai-form data-ob-ai-timeout="605">
+<?= $csrf ?>
+<?php foreach ($answers ?? [] as $key => $value): ?>
+<input type="hidden" name="<?= e($key) ?>" value="<?= e($key === 'tone' ? (array_search($value, SiteWizard::TONES, true) ?: 'friendly') : $value) ?>">
+<?php endforeach ?>
+<?= $module->carry($onboarding ?? ['topic' => '', 'features' => []]) ?>
+<input type="hidden" name="done_blueprint" value="<?= e($result['blueprint']) ?>">
+<input type="hidden" name="done_look" value="<?= e($result['look']) ?>">
+<?php foreach ($result['pages'] as $i => $created): ?>
+<input type="hidden" name="created_pages[<?= $i ?>][id]" value="<?= e($created['id']) ?>">
+<input type="hidden" name="created_pages[<?= $i ?>][placeholders]" value="<?= (int) ($created['placeholders'] ?? 0) ?>">
+<?php endforeach ?>
+<?php foreach ($failed as $i => $item): ?>
+<input type="hidden" name="pages[<?= $i ?>][title]" value="<?= e($item['title']) ?>">
+<input type="hidden" name="pages[<?= $i ?>][brief]" value="<?= e($item['brief']) ?>">
+<?php endforeach ?>
+<button type="submit" class="ob-btn-secondary"><?= e(count($failed) === 1 ? t('Create "%s" again', $failed[0]['title']) : t('Create missing pages again')) ?></button>
+</form>
+<?php endif ?>
+
+<div class="ob-acts">
+	<a class="ob-btn-primary" href="<?= e($app->url('admin.php')) ?>"><?= e(t('Go to overview')) ?></a>
+	<a class="ob-link ob-link-center" href="<?= e($undo) ?>"><?= e(t('Undo in AI sessions')) ?></a>
+</div>
+</div>

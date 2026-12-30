@@ -41,6 +41,7 @@ final class ScriptsTest extends TestCase
             'image/passkeys.js' => ['system/views/admin'],
             'image/handoff.js' => ['system/views/admin'],
             'image/admin-account.js' => ['system/views/admin'],
+            'image/onboarding.js' => ['system/views/admin/wizard'],
             'image/print.js' => ['system/views/admin/settings'],
         ];
         foreach ($whereCreated as $script => $folders) {

@@ -22,7 +22,7 @@ final class Kernel
      * The editors' ongoing requests (unsaved state, assistant, build draft, the SEO tab's live check): they do not change the site, so they neither clear the
      * page cache (it would be cold all the time during work) nor publish files waiting for approval (Core\MediaStaging).
      */
-    public const array DRAFT_ACTIONS = ['draft', 'assistant', 'build_save', 'preview', 'build_ai_text', 'build_ask', 'seo_check', 'proof', 'handoff', 'passkey_setup'];
+    public const array DRAFT_ACTIONS = ['draft', 'assistant', 'build_save', 'preview', 'preview_state', 'upload_logo', 'remove_logo', 'logo', 'build_ai_text', 'build_ask', 'seo_check', 'proof', 'handoff', 'passkey_setup'];
 
     /** Session key caching that no migrations are pending for the current prefix, version and migrations directory mtime. */
     public const string MIGRATIONS_CLEAN_SESSION_KEY = '_migrations_clean';
