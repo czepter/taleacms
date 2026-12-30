@@ -258,9 +258,12 @@ final class OAuth
             if ($initial === null || $initial['client_id'] !== $clientId || (string) $initial['expires_at'] < $now) {
                 return $this->error('invalid_grant', 'The refresh token is invalid or expired – connect the application again.');
             }
-            if (Antispam::tally(Antispam::scopedKey($db, $clientId . '|' . $initial['user_id']), 'oauth-refresh', self::REFRESH_WINDOW) > self::REFRESH_LIMIT) {
+            $refreshLimitKey = Antispam::scopedKey($db, $clientId . '|' . $initial['user_id']);
+            if (Antispam::tally($refreshLimitKey, 'oauth-refresh', self::REFRESH_WINDOW) > self::REFRESH_LIMIT) {
+                Antispam::untally($refreshLimitKey, 'oauth-refresh', self::REFRESH_WINDOW);
+
                 return $this->json(['error' => 'slow_down', 'error_description' => 'Too many token refreshes for this connection – try again later.'], 429,
-                    ['Retry-After' => (string) (self::REFRESH_WINDOW - time() % self::REFRESH_WINDOW)]); // the counter starts again with the next window
+                    ['Retry-After' => (string) Antispam::retryAfter($refreshLimitKey, 'oauth-refresh', self::REFRESH_WINDOW, self::REFRESH_LIMIT)]);
             }
             $response = \Talea\Core\ClaudeConnection::withConnectionLock($db, (int) $initial['user_id'], $clientId, function () use ($db, $tokenHash, $clientId, $client, $now): Response {
                 $run = function () use ($db, $tokenHash, $clientId, $client, $now): Response {

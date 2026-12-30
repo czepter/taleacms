@@ -172,7 +172,7 @@ final class DraftComments
                 Mail::send($s, (string) $recipient['email'], t('New comment on the draft of “%s”', (string) $page['title']),
                     t('%s commented on the draft of the page “%s” through a preview link:', $name, (string) $page['title']) . "\n\n" . $excerpt . "\n\n"
                     . t('Open the builder to read it in full and resolve it. A comment is feedback to act on in the draft; nothing publishes by itself.') . "\n" . $url . "\n");
-            }, 'admin-', Language::normalizeRegister((string) $recipient['register']));
+            }, 'admin-', Language::adminRegister($recipient, $s));
         }
     }
 

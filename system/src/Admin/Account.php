@@ -75,8 +75,8 @@ final class Account
                     $db->update('users', ['name' => mb_substr($r->post('name'), 0, 100), 'email' => $email, 'url' => mb_substr($r->post('url'), 0, 255), 'position' => mb_substr($r->post('position'), 0, 100), 'photo' => mb_substr($r->post('photo'), 0, 255), 'bio' => mb_substr($r->post('bio'), 0, 1200),
                         // admin language, Czech explicitly too – an empty value would mean the site language
                         'language' => isset(\Talea\Core\Language::ADMIN_LANGUAGES[$r->post('language')]) ? $r->post('language') : '',
-                        // form of address in the German administration: '' = informal (du), only an explicit choice is formal
-                        'register' => $r->post('register') === 'formal' ? 'formal' : 'informal'], ['user_id' => $user['user_id']]);
+                        // form of address in the German administration: explicit choice when posted; keep existing value when the selector was hidden (non-German admin)
+                        'register' => in_array($r->post('register'), \Talea\Core\Language::REGISTERS, true) ? $r->post('register') : (string) ($user['register'] ?? '')], ['user_id' => $user['user_id']]);
                     if ($emailChanged) {
                         PasswordReset::clearLink($db, (int) $user['user_id']); // a link sent to the old address (an invitation to a wrong one) must not outlive it
                         ChangeLog::write($app, 'account', 'email_change');
@@ -477,7 +477,7 @@ final class Account
             t('The e-mail address of your account was changed') . ' – ' . $site,
             t('Hello,') . "\n\n" . t('the e-mail address of the account %s in the administration of %s was changed to %s.', (string) $user['username'], $site, $newEmail !== '' ? $newEmail : '–')
                 . "\n\n" . t('If you did not change it, tell the administrator of the site at once – someone else may be using your account.'),
-        ], 'admin-');
+        ], 'admin-', \Talea\Core\Language::adminRegister($user, $app->settings()));
         \Talea\Core\Mail::send($app->settings(), $old, $subject, $text);
     }
 

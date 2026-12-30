@@ -635,6 +635,7 @@ final class CentralAuth
             $app->session->set('central_proof_token', $token);
             $user = $pending['user'];
             $target = $pending['target'];
+            $this->useAccountLanguage($user, $target);
             $targetOrigin = Sites::confirmedOrigin($db, $target['site_id'], $target['host']);
             $accountLabel = (string) ($user['name'] !== '' ? $user['name'] . ' (' . $user['username'] . ')' : $user['username']);
 
@@ -663,6 +664,7 @@ final class CentralAuth
         }
         $user = $pending['user'];
         $target = $pending['target'];
+        $this->useAccountLanguage($user, $target);
         $targetFlowHash = (string) ($pending['context']['target_flow_hash'] ?? '');
         $primaryOrigin = Sites::confirmedOrigin($db, 1, $primaryHost);
         $targetOrigin = Sites::confirmedOrigin($db, $target['site_id'], $target['host']);
@@ -754,6 +756,7 @@ final class CentralAuth
             $app->session->set('central_passkey_setup_token', $token);
             $user = $pending['user'];
             $target = $pending['target'];
+            $this->useAccountLanguage($user, $target);
             $targetOrigin = Sites::confirmedOrigin($db, $target['site_id'], $target['host']);
             $returnUrl = $targetOrigin . $r->basePath() . '/admin/account?tab=sign-in';
             $accountLabel = (string) ($user['name'] !== '' ? $user['name'] . ' (' . $user['username'] . ')' : $user['username']);
@@ -785,6 +788,7 @@ final class CentralAuth
         }
         $user = $pending['user'];
         $target = $pending['target'];
+        $this->useAccountLanguage($user, $target);
         $primaryOrigin = Sites::confirmedOrigin($db, 1, $primaryHost);
         $targetOrigin = Sites::confirmedOrigin($db, $target['site_id'], $target['host']);
         $returnUrl = $targetOrigin . $r->basePath() . '/admin/account?tab=sign-in';
@@ -856,6 +860,20 @@ final class CentralAuth
         }
 
         return Response::json(['error' => t('Invalid request')], 400);
+    }
+
+    /**
+     * Switches the admin dictionary to the pending ceremony account's language and form of address, falling back
+     * to the originating site's settings when the account has no own choice.
+     *
+     * @param array<string, mixed> $user
+     * @param array{prefix: string} $target
+     */
+    private function useAccountLanguage(array $user, array $target): void
+    {
+        $originSettings = new \Talea\Core\Settings($this->kernel->app->db()->forSite($target['prefix']));
+        \Talea\Core\Language::setAdminRegister(\Talea\Core\Language::adminRegister($user, $originSettings));
+        \Talea\Core\Language::set(\Talea\Core\Language::adminCode($user, $originSettings), 'admin-');
     }
 
     /** Extracts a safe relative admin landing query from the current request, or null. */
