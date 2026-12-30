@@ -691,10 +691,47 @@ final class Sites extends Module
         if (!$this->request->isPost() || $site === null) {
             return $this->back();
         }
+        $siteId = (int) $site['site_id'];
         $verify = Domains::needsVerification($this->db, $this->app->auth()->user());
-        $error = SiteRegistry::addDomain($this->db, (int) $site['site_id'], $this->request->post('host'), $verify, $this->app);
+        $raw = trim($this->request->post('host'));
+        $host = SiteRegistry::normalizeHost($raw, $verify);
+        $first = $this->db->value("SELECT 1 FROM {site_domains} WHERE site_id = ? AND kind = 'domain'", [$siteId]) === null;
+        if ($first && \Talea\Core\SiteUrl::lockedForSite($this->db, $siteId) && $host !== \Talea\Core\SiteUrl::hostOf(\Talea\Core\SiteUrl::fromEnvironment())) {
+            return $this->domainBack(\Talea\Core\SiteUrl::LOCKED_MESSAGE, (string) $site['public_id'], 'error');
+        }
+        if ($host === null) {
+            $this->retainAddressHost(mb_substr($raw, 0, 253));
 
-        return $error === null ? $this->domainBack($verify ? 'The host name is added. It answers once it is verified: follow the steps next to it, then choose Check now.' : 'The host name is added.', $site['public_id']) : $this->domainBack($error, $site['public_id'], 'error');
+            return $this->domainBack('Enter a host name such as www.example.com – no http://, no port, no path.', (string) $site['public_id'], 'error');
+        }
+        $willVerify = !$verify || (OwnerRegistry::isFirst($this->db) && Domains::envVerified($host));
+        if ($first && $willVerify && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            $this->retainAddressHost($host, forProof: true);
+
+            return $this->domainBack(t('The host name was not added: %s', t($refusal)), (string) $site['public_id'], 'error');
+        }
+        $error = SiteRegistry::addDomain($this->db, $siteId, $host, $verify, $this->app);
+        if ($error !== null) {
+            $this->retainAddressHost($host);
+
+            return $this->domainBack($error, (string) $site['public_id'], 'error');
+        }
+
+        return $this->domainBack($verify ? 'The host name is added. It answers once it is verified: follow the steps next to it, then choose Check now.' : 'The host name is added.', (string) $site['public_id']);
+    }
+
+    /** Retains the typed host input for the Address and visibility tab so a refused confirmation or format error preserves it. */
+    private function retainAddressHost(string $host, bool $forProof = false): void
+    {
+        if ($this->request->post('return') !== 'address') {
+            return;
+        }
+        $this->app->session->set('settings_invalid', [
+            'tab' => 'address',
+            'fields' => ['host'],
+            'values' => ['host' => $host],
+            'proof' => $forProof ? ['host'] : [],
+        ]);
     }
 
     /** Checks a host that is not verified yet (the token file over HTTP, else the DNS record); the request leaves through the safe outbound path. */
@@ -704,6 +741,14 @@ final class Sites extends Module
         $domain = $site === null ? null : $this->domain((int) $site['site_id']);
         if (!$this->request->isPost() || $site === null || $domain === null) {
             return $this->back();
+        }
+        if (!empty($domain['is_primary']) && !Domains::isVerified($this->db, $domain)) {
+            if (\Talea\Core\SiteUrl::lockedForSite($this->db, (int) $site['site_id']) && (string) $domain['host'] !== \Talea\Core\SiteUrl::hostOf(\Talea\Core\SiteUrl::fromEnvironment())) {
+                return $this->domainBack(\Talea\Core\SiteUrl::LOCKED_MESSAGE, (string) $site['public_id'], 'error');
+            }
+            if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+                return $this->domainBack(t('The host name was not verified: %s', t($refusal)), (string) $site['public_id'], 'error');
+            }
         }
         $error = Domains::check($this->db, $domain);
 

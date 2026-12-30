@@ -64,20 +64,22 @@ $first = $sites[0] ?? null;
 <?php foreach ($pending as $d): ?>
 <tr>
 	<td class="cell-main"><span class="cell-title"><?= bdi($d['host']) ?></span></td>
-	<td class="cell-actions"><form class="inline" method="post" action="<?= e($module->url('domain_verify')) ?>" data-confirm="<?= e(t('Mark this host name as verified without a check?')) ?>"><?= $csrf . $hidden ?><input type="hidden" name="host" value="<?= e($d['host']) ?>"><button class="navigation" type="submit"><?= e(t('Mark as verified')) ?></button></form></td>
+	<td class="cell-actions"><form class="inline" method="post" action="<?= e($module->url('domain_verify')) ?>" data-confirm="<?= e(t('Mark this host name as verified without a check?')) ?>"><?= $csrf . $hidden ?><input type="hidden" name="host" value="<?= e($d['host']) ?>"><button class="navigation" type="submit"><?= e(t('Mark as verified')) ?></button><?php if (!empty($d['is_primary'])): ?><?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'owner-verify-primary-' . (int) $d['domain_id'], 'action' => 'domain_verify', 'watch' => [], 'title' => t('Verify the primary host name'), 'text' => t('Mark this host name as verified without a check?'), 'button' => t('Mark as verified')]) ?><?php endif ?></form></td>
 </tr>
 <?php endforeach ?>
 </tbody>
 </table></div>
 <?php endif ?>
 
-<?php if ($first !== null && $first['domains'] === []): ?>
+<?php $firstDomains = $first === null ? [] : array_values(array_filter($first['domains'], static fn (array $d): bool => $d['kind'] === 'domain')); ?>
+<?php if ($first !== null && $firstDomains === []): ?>
 <form class="form" method="post" action="<?= e($module->url('domain_add')) ?>">
 <?= $csrf . $hidden ?>
 <div class="row">
 	<label for="host"><?= e(t('Add a host name')) ?></label>
-	<div><input class="textfield" type="text" id="host" name="host" maxlength="253" placeholder="www.example.com" required autocapitalize="none" spellcheck="false"><span class="help"><?= e(t('The first host name of the owner’s first site. Further host names and sites are managed by the owner.')) ?></span></div>
+	<div><input class="textfield" type="text" id="host" name="host" value="<?= e($domainInput ?? '') ?>" maxlength="253" placeholder="www.example.com" required autocapitalize="none" spellcheck="false"<?= !empty($domainInvalid) ? ' aria-invalid="true"' : '' ?>><span class="help"><?= e(t('The first host name of the owner’s first site. Further host names and sites are managed by the owner.')) ?></span></div>
 </div>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'owner-add-primary-host', 'action' => 'domain_add', 'watch' => ['host'], 'unsaved' => !empty($domainProof) ? ['host'] : [], 'title' => t('Set the primary host name'), 'text' => t('The first host name becomes the primary host name and sets the site address.'), 'button' => t('Add')]) ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Add')) ?>"></p>
 </form>
 <?php endif ?>

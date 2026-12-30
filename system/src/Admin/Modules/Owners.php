@@ -142,9 +142,25 @@ final class Owners extends Module
         if (!$this->request->isPost() || $owner === null || $owner['ready_at'] === null || $owner['prefix'] === $this->db->installPrefix) {
             return $this->back();
         }
-        $error = SiteRegistry::addDomain($this->db->forOwner((string) $owner['prefix']), 1, $this->request->post('host'));
+        $ownerDb = $this->db->forOwner((string) $owner['prefix']);
+        $raw = trim($this->request->post('host'));
+        $host = SiteRegistry::normalizeHost($raw);
+        if ($host === null) {
+            $this->app->session->set('owners_domain_invalid', ['owner' => (string) $owner['public_id'], 'host' => mb_substr($raw, 0, 253), 'proof' => false]);
+
+            return $this->back('Enter a host name such as www.example.com – no http://, no port, no path.', 'edit', ['id' => $owner['public_id']], 'error');
+        }
+        $first = $ownerDb->value("SELECT 1 FROM {site_domains} WHERE site_id = 1 AND kind = 'domain'") === null;
+        if ($first && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            $this->app->session->set('owners_domain_invalid', ['owner' => (string) $owner['public_id'], 'host' => $host, 'proof' => true]);
+
+            return $this->back(t('The host name was not added: %s', t($refusal)), 'edit', ['id' => $owner['public_id']], 'error');
+        }
+        $error = SiteRegistry::addDomain($ownerDb, 1, $host);
         if ($error === null) {
-            ChangeLog::write($this->app, 'owners', 'domain', $owner['name'] . ': ' . SiteRegistry::normalizeHost($this->request->post('host')));
+            ChangeLog::write($this->app, 'owners', 'domain', $owner['name'] . ': ' . $host);
+        } else {
+            $this->app->session->set('owners_domain_invalid', ['owner' => (string) $owner['public_id'], 'host' => $host, 'proof' => false]);
         }
 
         return $error === null ? $this->back('The host name is added.', 'edit', ['id' => $owner['public_id']]) : $this->back($error, 'edit', ['id' => $owner['public_id']], 'error');
@@ -315,6 +331,9 @@ final class Owners extends Module
         if ($domain === null) {
             return $this->back('The host name does not exist.', 'edit', ['id' => $owner['public_id']], 'error');
         }
+        if (!empty($domain['is_primary']) && $domain['verified_at'] === null && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('The host name was not verified: %s', t($refusal)), 'edit', ['id' => $owner['public_id']], 'error');
+        }
         $error = \Talea\Core\Domains::markVerified($ownerDb, (int) $domain['site_id'], (int) $domain['domain_id']);
         if ($error === null) {
             ChangeLog::write($this->app, 'owners', 'domain', $owner['name'] . ': ' . $domain['host'] . ' verified by an operator');
@@ -396,6 +415,17 @@ final class Owners extends Module
             }
         }
 
-        return $this->view('edit', (string) ($owner['name'] !== '' ? $owner['name'] : $owner['prefix']), ['owner' => $owner, 'sites' => $sites, 'users' => $users]);
+        $invalid = $this->app->session->get('owners_domain_invalid');
+        $this->app->session->set('owners_domain_invalid', null);
+        $invalid = is_array($invalid) && ($invalid['owner'] ?? '') === (string) $owner['public_id'] ? $invalid : null;
+
+        return $this->view('edit', (string) ($owner['name'] !== '' ? $owner['name'] : $owner['prefix']), [
+            'owner' => $owner,
+            'sites' => $sites,
+            'users' => $users,
+            'domainInput' => (string) ($invalid['host'] ?? ''),
+            'domainInvalid' => $invalid !== null,
+            'domainProof' => !empty($invalid['proof']),
+        ]);
     }
 }

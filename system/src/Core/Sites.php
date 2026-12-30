@@ -1113,31 +1113,70 @@ final class Sites
             return 'This host name belongs to the installation\'s preview addresses. Use your own domain.';
         }
         $existing = $db->one("SELECT domain_id, verified_at FROM {site_domains} WHERE site_id = 1 AND host = ? AND kind = 'domain'", [$host]);
+        if ($existing === null || $existing['verified_at'] === null) {
+            if (self::hostHeldElsewhere($db, $host)) {
+                return 'This host name is already used by a site.';
+            }
+        }
         if ($existing !== null) {
             if ($existing['verified_at'] === null) {
                 $db->update('site_domains', ['verified_at' => date('Y-m-d H:i:s'), 'token' => null], ['domain_id' => (int) $existing['domain_id']]);
+                self::dropUnverifiedInOtherOwners($db, $host);
             }
             self::makePrimary($db, 1, (int) $existing['domain_id'], $app);
 
             return null;
         }
-        if (Owners::hostTaken($db, $host)) {
-            return 'This host name is already used by a site.';
-        }
         $domains = $db->all("SELECT domain_id, is_primary FROM {site_domains} WHERE site_id = 1 AND kind = 'domain' ORDER BY is_primary DESC, domain_id");
         if (count($domains) === 1) {
             $db->update('site_domains', ['host' => $host, 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null], ['domain_id' => (int) $domains[0]['domain_id']]);
+            self::dropUnverifiedInOtherOwners($db, $host);
             SiteUrl::syncForSite($db, 1, $host, $app, 'primary host');
         } elseif ($domains === []) {
             $db->insert('site_domains', ['site_id' => 1, 'host' => $host, 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null, 'created_at' => date('Y-m-d H:i:s')]);
+            self::dropUnverifiedInOtherOwners($db, $host);
             SiteUrl::syncForSite($db, 1, $host, $app, 'primary host');
         } else {
             $newId = $db->insert('site_domains', ['site_id' => 1, 'host' => $host, 'is_primary' => false, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null, 'created_at' => date('Y-m-d H:i:s')]);
+            self::dropUnverifiedInOtherOwners($db, $host);
             self::makePrimary($db, 1, $newId, $app);
         }
         \Talea\Front\Cache::clearAll();
 
         return null;
+    }
+
+    /** Whether $host is already held by another site of this owner or held verified by any other ready owner. */
+    private static function hostHeldElsewhere(Db $db, string $host): bool
+    {
+        if ($db->value('SELECT 1 FROM {site_domains} WHERE host = ? AND site_id <> 1', [$host]) !== null) {
+            return true;
+        }
+        foreach ($db->tableExists('owners') ? Owners::readyPrefixes($db) : [] as $prefix) {
+            if ($prefix === $db->ownerPrefix) {
+                continue;
+            }
+            $other = $db->forOwner($prefix);
+            if ($other->tableExists('site_domains') && $other->value('SELECT 1 FROM {site_domains} WHERE host = ? AND verified_at IS NOT NULL', [$host]) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Removes unverified rows for $host in every other ready owner once site 1 holds $host verified. */
+    private static function dropUnverifiedInOtherOwners(Db $db, string $host): void
+    {
+        foreach ($db->tableExists('owners') ? Owners::readyPrefixes($db) : [] as $prefix) {
+            if ($prefix === $db->ownerPrefix) {
+                continue;
+            }
+            $other = $db->forOwner($prefix);
+            if ($other->tableExists('site_domains')) {
+                $other->run('DELETE FROM {site_domains} WHERE host = ? AND verified_at IS NULL', [$host]);
+            }
+        }
     }
 
     /** Whether a secondary host answers with a 301 to the primary one (the primary host never does). */
