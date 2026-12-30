@@ -771,38 +771,59 @@ final class Collections
         $isolate = in_array($target, ['html', 'inline_text'], true) && \Talea\Core\Language::isRtl(\Talea\Core\Language::code())
             ? static fn (string $html): string => $html === '' ? '' : '<bdi>' . $html . '</bdi>'
             : static fn (string $html): string => $html;
-        $result = (string) preg_replace_callback($pattern, function (array $m) use ($target, $values, $isolate, $knownOnly): string {
-            $key = ($m[1] ?? '') !== '' ? $m[1] : $m[2];
-            if ($knownOnly && !isset($values[$key])) {
-                return $m[0];
-            }
-            [$h, $type] = $values[$key] ?? ['', 'text'];
-            if ($target === 'html' && ($m[1] ?? '') !== '') {
-                // a paragraph with only a tag of formatted or longer text is replaced whole (otherwise <p><p>…</p></p> would result)
-                return match ($type) {
-                    'html' => $h,
-                    'gallery' => self::galleryHtml($h),
-                    'lines' => $h === '' ? '' : '<p>' . nl2br(e($h), false) . '</p>',
-                    default => $h === '' ? '' : '<p>' . e($h) . '</p>',
-                };
-            }
-            $plain = $type === 'html' ? trim(html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)) : $h;
-            if ($type === 'gallery') {
-                // figures in formatted text and Custom HTML; a Gallery element shows the photos by itself (itemGallery)
-                return in_array($target, ['html', 'code'], true) ? self::galleryHtml($h) : '';
-            }
+        $replace = static function (string $source, bool $encodeQuery = false) use ($pattern, $target, $values, $isolate, $knownOnly): string {
+            return (string) preg_replace_callback($pattern, function (array $m) use ($target, $values, $isolate, $knownOnly, $encodeQuery): string {
+                $key = ($m[1] ?? '') !== '' ? $m[1] : $m[2];
+                if ($knownOnly && !isset($values[$key])) {
+                    return $m[0];
+                }
+                [$h, $type] = $values[$key] ?? ['', 'text'];
+                if ($target === 'html' && ($m[1] ?? '') !== '') {
+                    // a paragraph with only a tag of formatted or longer text is replaced whole (otherwise <p><p>…</p></p> would result)
+                    return match ($type) {
+                        'html' => $h,
+                        'gallery' => self::galleryHtml($h),
+                        'lines' => $h === '' ? '' : '<p>' . nl2br(e($h), false) . '</p>',
+                        default => $h === '' ? '' : '<p>' . e($h) . '</p>',
+                    };
+                }
+                $plain = $type === 'html' ? trim(html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)) : $h;
+                if ($type === 'gallery') {
+                    // figures in formatted text and Custom HTML; a Gallery element shows the photos by itself (itemGallery)
+                    return in_array($target, ['html', 'code'], true) ? self::galleryHtml($h) : '';
+                }
+                if ($encodeQuery) {
+                    return rawurlencode($plain);
+                }
 
-            return match ($target) {
-                'html' => $type === 'html' ? $h : $isolate($type === 'lines' ? nl2br(e($h), false) : e($h)),
-                'inline_text' => $isolate($type === 'lines' ? nl2br(e($h), false) : e($plain)),
-                // Custom HTML is output as it is (the code filter ran on save, the filling only now): the value must not bring tags
-                'code' => $type === 'html' ? \Talea\Core\Html::safe($h) : ($type === 'lines' ? nl2br(e($h), false) : e($h)),
-                default => $plain,
-            };
-        }, $text);
+                return match ($target) {
+                    'html' => $type === 'html' ? $h : $isolate($type === 'lines' ? nl2br(e($h), false) : e($h)),
+                    'inline_text' => $isolate($type === 'lines' ? nl2br(e($h), false) : e($plain)),
+                    // Custom HTML is output as it is (the code filter ran on save, the filling only now): the value must not bring tags
+                    'code' => $type === 'html' ? \Talea\Core\Html::safe($h) : ($type === 'lines' ? nl2br(e($h), false) : e($h)),
+                    default => $plain,
+                };
+            }, $source);
+        };
+        if ($target === 'link' && stripos($text, 'mailto:') === 0) {
+            $qPos = strpos($text, '?');
+            $address = $replace($qPos === false ? substr($text, 7) : substr($text, 7, $qPos - 7));
+            $encoded = \Talea\Core\Mail::mailtoAddress($address);
+            if ($encoded === '') {
+                return '';
+            }
+            if ($qPos === false) {
+                return 'mailto:' . $encoded;
+            }
+            $query = $replace(substr($text, $qPos + 1), true);
+
+            return $query === '' ? 'mailto:' . $encoded : 'mailto:' . $encoded . '?' . $query;
+        }
+        $result = $replace($text);
         if ($target === 'link' && $result !== '') {
-            if (stripos($result, 'mailto:') === 0) {
-                $encoded = \Talea\Core\Mail::mailtoAddress(substr($result, 7));
+            $trimmed = ltrim($result, "\x00..\x20");
+            if (stripos($trimmed, 'mailto:') === 0) {
+                $encoded = $trimmed === $result ? \Talea\Core\Mail::mailtoAddress(substr($result, 7)) : '';
 
                 return $encoded === '' ? '' : 'mailto:' . $encoded;
             }

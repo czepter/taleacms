@@ -117,6 +117,61 @@ final class CollectionEmailMailtoTest extends TestCase
         $this->assertSame('/contact', Collections::fill('{{url}}', 'link', ['url' => ['/contact', 'link']]));
     }
 
+    public function testCollectionsFillPreservesTemplateMailtoQueryAndEncodesInsertedValues(): void
+    {
+        // Template query with valid address is preserved and address is encoded via Mail::mailtoAddress()
+        foreach (self::VALID_EMAILS as $valid => $encoded) {
+            $label = json_encode($valid, JSON_UNESCAPED_UNICODE);
+            $this->assertSame(
+                'mailto:' . $encoded . '?subject=Anfrage',
+                Collections::fill('mailto:{{email}}?subject=Anfrage', 'link', ['email' => [$valid, 'text']]),
+                'Template mailto query preserved for ' . $label,
+            );
+            $this->assertSame(
+                'mailto:' . $encoded . '?subject=Anfrage',
+                Collections::fill('MAILTO:{{email}}?subject=Anfrage', 'link', ['email' => [$valid, 'text']]),
+                'Template MAILTO scheme normalized with query for ' . $label,
+            );
+        }
+
+        // Inserted values inside the template query are percent-encoded
+        $this->assertSame(
+            'mailto:max.muster%2Btag@example.de?subject=Angebot%20%26%20Frage%3F%20%C3%9Cberblick&body=Hallo%26bcc%3Dcopy%40example.org%0AZeile%202',
+            Collections::fill(
+                'mailto:{{email}}?subject={{title}}&body={{note}}',
+                'link',
+                [
+                    'email' => ['max.muster+tag@example.de', 'text'],
+                    'title' => ['Angebot & Frage? Überblick', 'text'],
+                    'note' => ["Hallo&bcc=copy@example.org\nZeile 2", 'text'],
+                ],
+            ),
+        );
+
+        // Static valid address in template with placeholder in query
+        $this->assertSame(
+            'mailto:info@example.de?subject=Termin%20f%C3%BCr%20M%C3%BCller',
+            Collections::fill('mailto:info@example.de?subject={{title}}', 'link', ['title' => ['Termin für Müller', 'text']]),
+        );
+
+        // A query part must never originate from a substituted value (?cc=, ?bcc=, ?subject=)
+        foreach ([
+            'alice@example.de?cc=copy@example.org',
+            'alice@example.de?bcc=copy@example.org',
+            'alice@example.de?subject=Injected',
+            ...self::INVALID_EMAILS,
+        ] as $bad) {
+            $label = json_encode($bad, JSON_UNESCAPED_UNICODE);
+            $this->assertSame('', Collections::fill('mailto:{{email}}?subject=Anfrage', 'link', ['email' => [$bad, 'text']]), 'Template query rejects invalid address ' . $label);
+            $this->assertSame('', Collections::fill('mailto:{{email}}', 'link', ['email' => [$bad, 'text']]), 'mailto:{{email}} rejects value with query/invalid chars ' . $label);
+            $this->assertSame('', Collections::fill('{{contact}}', 'link', ['contact' => ['mailto:' . $bad, 'link']]), 'Link field rejects mailto value with query/invalid chars ' . $label);
+        }
+
+        // Valid plain mailto link stored in a link field (without query) stays valid; leading-space invalid mailto is rejected
+        $this->assertSame('mailto:max.muster%2Btag@example.de', Collections::fill('{{contact}}', 'link', ['contact' => ['mailto:max.muster+tag@example.de', 'link']]));
+        $this->assertSame('', Collections::fill('{{contact}}', 'link', ['contact' => [' mailto:alice&bob@example.test', 'link']]));
+    }
+
     public function testCollectionStarterUsesEmailFieldTypeForCollectionEmailFields(): void
     {
         $people = [
