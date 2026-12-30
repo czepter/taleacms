@@ -72,11 +72,21 @@ final class Account
                         $message = ['error', 'Another account already uses this e-mail address. Nothing was saved.'];
                         break;
                     }
+                    $postedRegister = $r->post('register');
+                    $currentRegister = (string) ($user['register'] ?? '');
+                    $siteRegister = \Talea\Core\Language::normalizeRegister($app->settings()->get('german_register'));
+                    // form of address in the German administration: keep '' when an account without an own choice saves
+                    // without deviating from the site's register, so it keeps following the site; store deliberate choices
+                    // and keep existing explicit choices (also when the selector was hidden on a non-German admin)
+                    $nextRegister = match (true) {
+                        !in_array($postedRegister, \Talea\Core\Language::REGISTERS, true) => $currentRegister,
+                        $currentRegister === '' && $postedRegister === $siteRegister => '',
+                        default => $postedRegister,
+                    };
                     $db->update('users', ['name' => mb_substr($r->post('name'), 0, 100), 'email' => $email, 'url' => mb_substr($r->post('url'), 0, 255), 'position' => mb_substr($r->post('position'), 0, 100), 'photo' => mb_substr($r->post('photo'), 0, 255), 'bio' => mb_substr($r->post('bio'), 0, 1200),
                         // admin language, Czech explicitly too – an empty value would mean the site language
                         'language' => isset(\Talea\Core\Language::ADMIN_LANGUAGES[$r->post('language')]) ? $r->post('language') : '',
-                        // form of address in the German administration: explicit choice when posted; keep existing value when the selector was hidden (non-German admin)
-                        'register' => in_array($r->post('register'), \Talea\Core\Language::REGISTERS, true) ? $r->post('register') : (string) ($user['register'] ?? '')], ['user_id' => $user['user_id']]);
+                        'register' => $nextRegister], ['user_id' => $user['user_id']]);
                     if ($emailChanged) {
                         PasswordReset::clearLink($db, (int) $user['user_id']); // a link sent to the old address (an invitation to a wrong one) must not outlive it
                         ChangeLog::write($app, 'account', 'email_change');

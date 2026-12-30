@@ -30,6 +30,7 @@ final class NeutralAiWordingTest extends TestCase
         'Copy for the Claude app',
         'Claude app and Claude Code',
         'In the Claude app open Settings → Connectors → Add custom connector.',
+        'In Claude, open Settings → Connectors, add a custom connector with this address and sign in with the account you have just created:',
         'The site cannot run an AI tool by itself. It keeps the schedules below, tells a scheduled AI routine what is due, records each run and notices runs nobody picked up. The run itself happens in your AI tool – for example a scheduled task in the Claude app or a Claude Code routine – connected to this site with drafts-only access, so a run never publishes, deletes or sends anything.',
         'In your AI tool (such as a scheduled task in the Claude app or a Claude Code routine), create a run a little after the earliest time in your schedules – for example every day at 07:15 – with this prompt:',
         'disallow – ChatGPT, Claude, Perplexity, Gemini and others',
@@ -47,8 +48,10 @@ final class NeutralAiWordingTest extends TestCase
         $allowed = array_fill_keys(self::ALLOWED_PRODUCT_CLAUDE_STRINGS, true);
         $roots = [
             TALEA_SYSTEM . '/views/admin',
+            TALEA_SYSTEM . '/views/install',
             TALEA_SYSTEM . '/src/Admin',
             TALEA_SYSTEM . '/src/Core',
+            TALEA_ROOT . '/extensions',
         ];
         $extraFiles = [
             TALEA_SYSTEM . '/src/Front/Kernel.php',
@@ -125,6 +128,8 @@ final class NeutralAiWordingTest extends TestCase
             '%d by people, %d by AI',
             'Requests to the AI',
             'Changes by AI',
+            // Firewall add-on
+            'The firewall guards the public site and the AI connection – never the administration, so you cannot lock yourself out. Addresses of your local network are never blocked.',
             // Audit, Appearance, Blueprints
             'Found %d things to fix. Each one links to where you fix it; the AI can go through them too (site_audit).',
             'You do not have to put a look for your brand together by hand: connect an AI tool and write, for example, “Set the look of the site to our brand – primary colour #0E6E6E, serif headings, subtle rounding”. It saves the colours and fonts to the design system, and you see the result here.',
@@ -152,5 +157,87 @@ final class NeutralAiWordingTest extends TestCase
         $this->assertStringContainsString('Bitte die AI', $informal($blueprintEn));
         $this->assertStringContainsString('dein Geschäft', $informal($blueprintEn));
         $this->assertStringNotContainsString('Ihr Geschäft', $informal($blueprintEn));
+
+        // Firewall add-on formal vs informal register
+        $firewallEn = 'The firewall guards the public site and the AI connection – never the administration, so you cannot lock yourself out. Addresses of your local network are never blocked.';
+        $this->assertStringContainsString('Sie können sich', $formal($firewallEn));
+        $this->assertStringContainsString('du kannst dich', $informal($firewallEn));
+
+        // TALEA-238: German grammar (articles and unambiguous subject in schedules)
+        $this->assertSame('Die AI hat diese Anfrage als Spam eingeordnet.', $formal('The AI sorted this enquiry as spam.'));
+        $this->assertSame('Die AI hat diese Anfrage als Spam eingeordnet.', $informal('The AI sorted this enquiry as spam.'));
+        $this->assertSame('Sortiert von der AI', $formal('Sorted by the AI'));
+        $this->assertSame('Sortiert von der AI', $informal('Sorted by the AI'));
+        $this->assertSame('An die AI senden', $formal('Send to AI'));
+        $this->assertSame('An die AI senden', $informal('Send to AI'));
+
+        $schedulesEn = 'The AI never runs on the site: the site holds no AI sign-in and creates no tokens here – the routine lives in your AI tool and connects with the token you give it.';
+        $this->assertStringContainsString('Die Website hält keine AI-Anmeldung', $formal($schedulesEn));
+        $this->assertStringNotContainsString(': Sie hält', $formal($schedulesEn));
+        $this->assertStringContainsString('Die Website hält keine AI-Anmeldung', $informal($schedulesEn));
+        $this->assertStringNotContainsString(': Sie hält', $informal($schedulesEn));
+    }
+
+    public function testInstallerDoneAndFeaturesUseNeutralAiWordingExceptClaudeAppInstruction(): void
+    {
+        $formal = static fn (string $en): string => Language::runWith('de', static fn (): string => t($en), 'install-', 'formal');
+        $informal = static fn (string $en): string => Language::runWith('de', static fn (): string => t($en), 'install-', 'informal');
+
+        $this->assertSame('Mit AI aufbauen', $formal('Build it with AI'));
+        $this->assertSame('Mit AI aufbauen', $informal('Build it with AI'));
+        $this->assertSame('Erzählen Sie der AI dann von Ihrem Unternehmen, zum Beispiel:', $formal('Then tell the AI about your business, for example:'));
+        $this->assertSame('Erzähle der AI dann von deinem Unternehmen, zum Beispiel:', $informal('Then tell the AI about your business, for example:'));
+        $this->assertSame('Anleitung: AI-Tool verbinden', $formal('Guide: connect an AI tool'));
+        $this->assertSame('Anleitung: AI-Tool verbinden', $informal('Guide: connect an AI tool'));
+
+        // Explicit Claude-app instruction stays product-specific
+        $claudeStep = 'In Claude, open Settings → Connectors, add a custom connector with this address and sign in with the account you have just created:';
+        $this->assertStringContainsString('Öffnen Sie in Claude', $formal($claudeStep));
+        $this->assertStringContainsString('Öffne in Claude', $informal($claudeStep));
+
+        // Installer features description for AI connections
+        $this->assertSame('AI-Verbindungen', $formal('AI connections'));
+        $mcpDesc = 'MCP server at /mcp: an AI tool builds pages in the builder with your account\'s permissions, edits the header, footer, collections and look, and writes news. Pages and news are saved as drafts that you publish, the menu and look go into the draft look; settings apply straight away. Everyone manages their own connections under AI connections and My account.';
+        $this->assertStringContainsString('Ein AI-Tool baut Seiten im Builder mit den Rechten Ihres Kontos', $formal($mcpDesc));
+        $this->assertStringContainsString('Ein AI-Tool baut Seiten im Builder mit den Rechten deines Kontos', $informal($mcpDesc));
+    }
+
+    /** TALEA-237: German texts across all dictionaries (PHP + JS, formal + informal) use "AI" consistently instead of "KI". */
+    public function testGermanDictionariesUseAiInsteadOfKi(): void
+    {
+        $pattern = '/(?<![A-Za-zÄÖÜäöüß])KI(?![A-Za-zÄÖÜäöüß])/u';
+        $offenders = [];
+
+        foreach ([
+            TALEA_SYSTEM . '/languages/admin-de.php',
+            TALEA_SYSTEM . '/languages/admin-de-du.php',
+            TALEA_SYSTEM . '/languages/install-de.php',
+            TALEA_SYSTEM . '/languages/install-de-du.php',
+            TALEA_SYSTEM . '/languages/de.php',
+            TALEA_SYSTEM . '/languages/de-du.php',
+        ] as $path) {
+            $rel = substr($path, strlen(TALEA_ROOT) + 1);
+            /** @var array<string, string> $dict */
+            $dict = require $path;
+            foreach ($dict as $key => $value) {
+                if (preg_match($pattern, $value) === 1) {
+                    $offenders[] = $rel . ': ' . mb_substr($key, 0, 70) . ' => ' . mb_substr($value, 0, 90);
+                }
+            }
+        }
+
+        foreach ([
+            TALEA_ROOT . '/image/languages/admin-de.js',
+            TALEA_ROOT . '/image/languages/admin-de-du.js',
+        ] as $path) {
+            $rel = substr($path, strlen(TALEA_ROOT) + 1);
+            foreach (file($path, FILE_IGNORE_NEW_LINES) ?: [] as $idx => $line) {
+                if (preg_match($pattern, $line) === 1) {
+                    $offenders[] = $rel . ':' . ($idx + 1) . ': ' . mb_substr(trim($line), 0, 120);
+                }
+            }
+        }
+
+        $this->assertSame([], $offenders, 'German dictionaries must use "AI" consistently instead of "KI"');
     }
 }

@@ -231,6 +231,72 @@ final class RegisterAndCentralAuthLanguageTest extends DatabaseTestCase
         $this->assertSame('formal', (string) $db->value('SELECT register FROM {users} WHERE user_id = ?', [$userId]), 'omitted register field must keep existing choice');
     }
 
+    public function testAccountProfileSaveKeepsEmptyRegisterWhenUnchangedAndStoresDeliberateChoice(): void
+    {
+        $db = $this->db();
+        $settings = new Settings($db);
+        $settings->set('site_name', 'Atelier Nord');
+        $settings->set('site_url', 'https://example.test');
+        $settings->set('site_language', 'de');
+
+        $userId = $db->insert('users', [
+            'username' => 'inherit_save_user', 'password' => password_hash('SecretPass123!', PASSWORD_DEFAULT),
+            'name' => 'Initial', 'email' => 'inherit-save@example.test', 'admin' => Auth::ADMIN, 'language' => 'de', 'register' => '',
+        ]);
+
+        $saveProfile = function (array $extra) use ($userId): void {
+            $post = $extra + [
+                'op' => 'profile', 'name' => 'Updated', 'email' => 'inherit-save@example.test',
+                'url' => '', 'position' => '', 'photo' => '', 'bio' => '',
+                'language' => 'de',
+            ];
+            $_POST = $post;
+            $_COOKIE[Session::COOKIE] = 'test-session';
+            $app = $this->makeApp(['action' => 'account', 'tab' => 'details'], $post, ['REQUEST_METHOD' => 'POST']);
+            $app->session->set('user_id', $userId);
+            $resp = (new Account(new AdminKernel($app)))->handle();
+            $this->assertSame(302, $resp->status);
+        };
+        $storedRegister = fn (): string => (string) $db->value('SELECT register FROM {users} WHERE user_id = ?', [$userId]);
+
+        // 1. No own choice ('') on a formal (Sie) site: saving without changing the preselected 'formal' keeps ''
+        $settings->set('german_register', 'formal');
+        $saveProfile(['name' => 'Renamed on Sie', 'register' => 'formal']);
+        $this->assertSame('', $storedRegister(), 'saving My account without changing register on a formal site must keep empty register');
+        // Switching the site to informal later makes this account follow automatically
+        $settings->set('german_register', 'informal');
+        $this->assertSame('informal', Language::adminRegister((array) $db->one('SELECT * FROM {users} WHERE user_id = ?', [$userId]), $settings));
+
+        // 2. No own choice ('') on an informal (du) site: saving without changing the preselected 'informal' keeps ''
+        $saveProfile(['name' => 'Renamed on du', 'register' => 'informal']);
+        $this->assertSame('', $storedRegister(), 'saving My account without changing register on an informal site must keep empty register');
+        $settings->set('german_register', 'formal');
+        $this->assertSame('formal', Language::adminRegister((array) $db->one('SELECT * FROM {users} WHERE user_id = ?', [$userId]), $settings));
+
+        // 3. Deliberate change IS saved: choosing du ('informal') on a formal (Sie) site persists 'informal' (TALEA-232)
+        $saveProfile(['register' => 'informal']);
+        $this->assertSame('informal', $storedRegister(), 'deliberately choosing informal on a formal site must persist informal');
+        $this->assertSame('informal', Language::adminRegister((array) $db->one('SELECT * FROM {users} WHERE user_id = ?', [$userId]), $settings));
+
+        // 4. Existing explicit choice stays persisted even if the site later matches it and user saves unchanged
+        $settings->set('german_register', 'informal');
+        $saveProfile(['name' => 'Kept explicit du', 'register' => 'informal']);
+        $this->assertSame('informal', $storedRegister(), 'existing explicit informal choice stays stored on unchanged save');
+        $settings->set('german_register', 'formal');
+        $this->assertSame('informal', Language::adminRegister((array) $db->one('SELECT * FROM {users} WHERE user_id = ?', [$userId]), $settings));
+
+        // 5. Deliberate switch from explicit informal to formal on a formal site also persists 'formal'
+        $saveProfile(['register' => 'formal']);
+        $this->assertSame('formal', $storedRegister(), 'switching an explicit choice to formal persists formal');
+        $settings->set('german_register', 'informal');
+        $this->assertSame('formal', Language::adminRegister((array) $db->one('SELECT * FROM {users} WHERE user_id = ?', [$userId]), $settings));
+
+        // 6. Deliberate choice from '' to formal on an informal site persists 'formal'
+        $db->update('users', ['register' => ''], ['user_id' => $userId]);
+        $saveProfile(['register' => 'formal']);
+        $this->assertSame('formal', $storedRegister(), 'deliberately choosing formal on an informal site persists formal');
+    }
+
     public function testCentralAuthProofAndPasskeySetupUseWaitingAccountLanguageOnEnglishPrimarySite(): void
     {
         putenv('TALEA_MULTISITE=1');
