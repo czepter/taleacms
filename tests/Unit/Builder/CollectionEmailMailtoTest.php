@@ -172,6 +172,138 @@ final class CollectionEmailMailtoTest extends TestCase
         $this->assertSame('', Collections::fill('{{contact}}', 'link', ['contact' => [' mailto:alice&bob@example.test', 'link']]));
     }
 
+    public function testCollectionsFillNormalizesMailtoSchemeDetectionInLinkTarget(): void
+    {
+        $withControls = [
+            "mail\tto:alice&bob@example.test",
+            "ma\nilto:alice&bob@example.test",
+            "mail\r\nto:alice@example.de?cc=copy@example.org",
+            "mail\x00to:alice&bob@example.test",
+            "mail\x0bto:alice&bob@example.test",
+            'mail to:alice&bob@example.test',
+            "mail\tto:max@example.de",
+            "ma\nilto:max@example.de",
+            "\tmailto:max@example.de",
+            "\nmailto:max@example.de",
+            ' mailto:max@example.de',
+        ];
+        foreach ($withControls as $raw) {
+            $label = json_encode($raw, JSON_UNESCAPED_UNICODE);
+            $this->assertSame('', Collections::fill('{{contact}}', 'link', ['contact' => [$raw, 'link']]), 'Link placeholder rejects mailto with whitespace/control characters ' . $label);
+        }
+
+        $this->assertSame('', Collections::fill('{{scheme}}:{{email}}', 'link', ['scheme' => ["mail\tto", 'text'], 'email' => ['alice&bob@example.test', 'text']]));
+        $this->assertSame('', Collections::fill('{{scheme}}:{{email}}', 'link', ['scheme' => ['mailto', 'text'], 'email' => ['alice@example.de?cc=copy@example.org', 'text']]));
+    }
+
+    public function testCollectionsFillValidatesAndEncodesMailtoLinksInHtmlTargets(): void
+    {
+        // Valid emails in html, inline_text and code targets
+        foreach (self::VALID_EMAILS as $valid => $encoded) {
+            $label = json_encode($valid, JSON_UNESCAPED_UNICODE);
+            $this->assertSame(
+                '<p>Kontakt: <a href="mailto:' . $encoded . '">' . e($valid) . '</a></p>',
+                Collections::fill('<p>Kontakt: <a href="mailto:{{email}}">{{email}}</a></p>', 'html', ['email' => [$valid, 'text']]),
+                'html target encodes mailto href for ' . $label,
+            );
+            $this->assertSame(
+                '<p><a href="mailto:' . $encoded . '?subject=Anfrage">Schreiben</a></p>',
+                Collections::fill('<p><a href="mailto:{{email}}?subject=Anfrage">Schreiben</a></p>', 'html', ['email' => [$valid, 'text']]),
+                'html target preserves template query for ' . $label,
+            );
+            $this->assertSame(
+                'Kontakt: <a href="mailto:' . $encoded . '?subject=Anfrage">' . e($valid) . '</a>',
+                Collections::fill('Kontakt: <a href="mailto:{{email}}?subject=Anfrage">{{email}}</a>', 'inline_text', ['email' => [$valid, 'text']]),
+                'inline_text target encodes mailto href for ' . $label,
+            );
+            $this->assertSame(
+                '<a href="mailto:' . $encoded . '?subject=Anfrage">' . e($valid) . '</a>',
+                Collections::fill('<a href="mailto:{{email}}?subject=Anfrage">{{email}}</a>', 'code', ['email' => [$valid, 'text']]),
+                'code target encodes mailto href for ' . $label,
+            );
+        }
+
+        // Template query with placeholders in html and code targets: values are percent-encoded and & is HTML-escaped
+        $this->assertSame(
+            '<p><a href="mailto:max.muster%2Btag@example.de?subject=Angebot%20%26%20Frage%3F%20%C3%9Cberblick&amp;body=Hallo%26bcc%3Dcopy%40example.org%0AZeile%202">Schreiben</a></p>',
+            Collections::fill(
+                '<p><a href="mailto:{{email}}?subject={{title}}&amp;body={{note}}">Schreiben</a></p>',
+                'html',
+                [
+                    'email' => ['max.muster+tag@example.de', 'text'],
+                    'title' => ['Angebot & Frage? Überblick', 'text'],
+                    'note' => ["Hallo&bcc=copy@example.org\nZeile 2", 'text'],
+                ],
+            ),
+        );
+        $this->assertSame(
+            '<p><a href="mailto:info@example.de?subject=Termin%20f%C3%BCr%20M%C3%BCller">Schreiben</a></p>',
+            Collections::fill('<p><a href="mailto:info@example.de?subject={{title}}">Schreiben</a></p>', 'html', ['title' => ['Termin für Müller', 'text']]),
+        );
+
+        // Invalid emails or query-carrying values produce no link; inner text remains escaped
+        foreach ([
+            'alice@example.de?cc=copy@example.org',
+            'alice@example.de?bcc=copy@example.org',
+            'alice@example.de?subject=Injected',
+            ...self::INVALID_EMAILS,
+        ] as $bad) {
+            $label = json_encode($bad, JSON_UNESCAPED_UNICODE);
+            $htmlOut = Collections::fill('<p>Kontakt: <a href="mailto:{{email}}">{{email}}</a></p>', 'html', ['email' => [$bad, 'text']]);
+            $this->assertStringNotContainsString('href=', $htmlOut, 'html target drops invalid mailto link for ' . $label);
+            $this->assertSame('<p>Kontakt: ' . e($bad) . '</p>', $htmlOut, 'html target keeps escaped display text for ' . $label);
+
+            $queryOut = Collections::fill('<p><a href="mailto:{{email}}?subject=Anfrage">Schreiben</a></p>', 'html', ['email' => [$bad, 'text']]);
+            $this->assertSame('<p>Schreiben</p>', $queryOut, 'html target with template query drops invalid mailto link for ' . $label);
+
+            $inlineOut = Collections::fill('Kontakt: <a href="mailto:{{email}}">{{email}}</a>', 'inline_text', ['email' => [$bad, 'text']]);
+            $this->assertSame('Kontakt: ' . e($bad), $inlineOut, 'inline_text target drops invalid mailto link for ' . $label);
+
+            $codeOut = Collections::fill('<div class="box"><a href="mailto:{{email}}?subject=Anfrage">{{email}}</a></div>', 'code', ['email' => [$bad, 'text']]);
+            $this->assertSame('<div class="box">' . e($bad) . '</div>', $codeOut, 'code target drops invalid mailto link for ' . $label);
+        }
+
+        // Character references, whitespace/control characters, and placeholder hrefs inside HTML
+        $this->assertSame(
+            '<p><a href="mailto:max.muster%2Btag@example.de">Mail</a></p>',
+            Collections::fill('<p><a href="&#109;ailto:{{email}}">Mail</a></p>', 'html', ['email' => ['max.muster+tag@example.de', 'text']]),
+        );
+        $this->assertSame(
+            '<p>Mail</p>',
+            Collections::fill('<p><a href="&#109;ailto:{{email}}">Mail</a></p>', 'html', ['email' => ['alice&bob@example.test', 'text']]),
+        );
+        $this->assertSame(
+            '<p>Mail</p>',
+            Collections::fill('<p><a href="mail&#9;to:{{email}}">Mail</a></p>', 'html', ['email' => ['max@example.de', 'text']]),
+        );
+        $this->assertSame(
+            '<p><a href="mailto:max.muster%2Btag@example.de">Kontakt</a></p>',
+            Collections::fill('<p><a href="{{contact}}">Kontakt</a></p>', 'html', ['contact' => ['mailto:max.muster+tag@example.de', 'link']]),
+        );
+        $this->assertSame(
+            '<p>Kontakt</p>',
+            Collections::fill('<p><a href="{{contact}}">Kontakt</a></p>', 'html', ['contact' => ["mail\tto:alice&bob@example.test", 'link']]),
+        );
+        $this->assertSame(
+            '<p>Kontakt</p>',
+            Collections::fill('<p><a href="{{contact}}">Kontakt</a></p>', 'html', ['contact' => ['mailto:alice@example.de?cc=copy@example.org', 'link']]),
+        );
+        $this->assertSame(
+            '<p><a href="https://example.test/page">Web</a></p>',
+            Collections::fill('<p><a href="{{url}}">Web</a></p>', 'html', ['url' => ['https://example.test/page', 'link']]),
+        );
+
+        // RTL mode does not corrupt href with <bdi> or HTML entities while keeping <bdi> in display text
+        $rtlHtml = Language::runWith('ar', static fn (): string => Collections::fill('<p><a href="mailto:{{email}}">{{email}}</a></p>', 'html', ['email' => ["o'brien@example.test", 'text']]));
+        $this->assertSame('<p><a href="mailto:o%27brien@example.test"><bdi>o&#039;brien@example.test</bdi></a></p>', $rtlHtml);
+
+        // $knownOnly keeps unknown mailto placeholders untouched
+        $this->assertSame(
+            '<p><a href="mailto:{{email}}">Mail</a></p>',
+            Collections::fill('<p><a href="mailto:{{email}}">Mail</a></p>', 'html', ['other' => ['x', 'text']], true),
+        );
+    }
+
     public function testCollectionStarterUsesEmailFieldTypeForCollectionEmailFields(): void
     {
         $people = [

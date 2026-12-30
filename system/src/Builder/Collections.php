@@ -819,11 +819,14 @@ final class Collections
 
             return $query === '' ? 'mailto:' . $encoded : 'mailto:' . $encoded . '?' . $query;
         }
+        if (in_array($target, ['html', 'inline_text', 'code'], true) && stripos($text, 'href') !== false) {
+            $text = self::fillHtmlMailtoHrefs($text, $values, $knownOnly);
+        }
         $result = $replace($text);
         if ($target === 'link' && $result !== '') {
-            $trimmed = ltrim($result, "\x00..\x20");
-            if (stripos($trimmed, 'mailto:') === 0) {
-                $encoded = $trimmed === $result ? \Talea\Core\Mail::mailtoAddress(substr($result, 7)) : '';
+            $compact = (string) preg_replace('/[\x00-\x20]+/', '', $result);
+            if (stripos($compact, 'mailto:') === 0) {
+                $encoded = stripos($result, 'mailto:') === 0 ? \Talea\Core\Mail::mailtoAddress(substr($result, 7)) : '';
 
                 return $encoded === '' ? '' : 'mailto:' . $encoded;
             }
@@ -836,6 +839,48 @@ final class Collections
         }
 
         return $result;
+    }
+
+    /**
+     * Validates and encodes mailto: href attributes in HTML, inline_text and code templates before the remaining placeholders run.
+     *
+     * @param array<string, array{0: string, 1: string}> $values
+     */
+    private static function fillHtmlMailtoHrefs(string $html, array $values, bool $knownOnly): string
+    {
+        $changed = false;
+        $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($values, $knownOnly, &$changed): void {
+            foreach (iterator_to_array($body->querySelectorAll('[href]')) as $el) {
+                $rawHref = (string) $el->getAttribute('href');
+                if (!str_contains($rawHref, '{{')) {
+                    continue;
+                }
+                if ($knownOnly && !(preg_match_all(self::PLACEHOLDER_PATTERN, $rawHref, $used) && array_intersect($used[1], array_keys($values)) !== [])) {
+                    continue;
+                }
+                $compactRaw = (string) preg_replace('/[\x00-\x20]+/', '', $rawHref);
+                $compactFilled = (string) preg_replace('/[\x00-\x20]+/', '', self::fill($rawHref, 'text', $values, $knownOnly));
+                if (stripos($compactRaw, 'mailto:') !== 0 && stripos($compactFilled, 'mailto:') !== 0) {
+                    continue;
+                }
+                $changed = true;
+                $safeHref = self::fill($rawHref, 'link', $values, $knownOnly);
+                if ($safeHref !== '') {
+                    $el->setAttribute('href', $safeHref);
+                    continue;
+                }
+                if ($el->localName === 'a' && $el->parentNode !== null) {
+                    while ($el->firstChild !== null) {
+                        $el->parentNode->insertBefore($el->firstChild, $el);
+                    }
+                    $el->remove();
+                } else {
+                    $el->removeAttribute('href');
+                }
+            }
+        });
+
+        return $changed ? $output : $html;
     }
 
     /**
