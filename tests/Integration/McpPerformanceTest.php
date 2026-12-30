@@ -249,11 +249,12 @@ final class McpPerformanceTest extends DatabaseTestCase
         [$app, $server, $process, $userId] = $this->bootServer();
         $db = $app->db();
         $now = date('Y-m-d H:i:s');
+        $publishedAt = date('Y-m-d H:i:s', time() - 5);
 
         $catId = $db->insert('categories', ['name' => 'Blog', 'slug' => 'blog', 'description' => '']);
         $livePage = $db->insert('pages', ['title' => 'Live', 'slug' => 'live', 'text' => '', 'visible' => 1]);
         $trashedPage = $db->insert('pages', ['title' => 'Gone', 'slug' => 'gone', 'text' => '', 'visible' => 1, 'deleted_at' => $now]);
-        $liveNews = $db->insert('news', ['title' => 'Post', 'slug' => 'post', 'intro' => '', 'text' => '', 'category_id' => $catId, 'author_id' => $userId, 'published_at' => $now, 'visible' => 1]);
+        $liveNews = $db->insert('news', ['title' => 'Post', 'slug' => 'post', 'intro' => '', 'text' => '', 'category_id' => $catId, 'author_id' => $userId, 'published_at' => $publishedAt, 'visible' => 1]);
         $colId = $db->insert('collections', ['name' => 'Items', 'slug' => 'items', 'fields' => '[]', 'detail' => 1]);
         $liveItem = $db->insert('collection_items', ['collection_id' => $colId, 'name' => 'One', 'slug' => 'one', 'data' => '{}', 'visible' => 1, 'created_at' => $now]);
 

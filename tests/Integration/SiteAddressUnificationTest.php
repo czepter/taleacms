@@ -392,4 +392,317 @@ final class SiteAddressUnificationTest extends DatabaseTestCase
             }
         }
     }
+
+    public function testNonPrimaryAliasNeverBecomesPrimaryLoginHostAcrossAdminOwnersMcpAndRemoval(): void
+    {
+        $db = $this->db();
+        $savedTxt = Domains::$txt;
+        putenv('TALEA_MULTISITE=1');
+        putenv('TALEA_OWNERS=1');
+        putenv('TALEA_PREVIEW_DOMAIN=preview.example.com');
+        try {
+            $db->delete('site_domains', ['site_id' => 1]);
+            $db->upsert('settings', ['name' => 'site_url', 'value' => ''], ['name']);
+            $db->upsert('settings', ['name' => 'extensions', 'value' => 'claude'], ['name']);
+
+            // Provision a client-like state on site 1: verified preview host + passkey registered on the preview host
+            $previewHost = 'main.preview.example.com';
+            $db->insert('site_domains', ['site_id' => 1, 'host' => $previewHost, 'is_primary' => false, 'redirect_to_primary' => false, 'kind' => 'preview', 'verified_at' => date('Y-m-d H:i:s')]);
+            $adminId = $db->insert('users', [
+                'username' => 'n01_admin',
+                'email' => 'n01_admin@example.com',
+                'password' => password_hash('secret-pass', PASSWORD_DEFAULT),
+                'admin' => 2,
+            ]);
+            $db->insert('user_passkeys', [
+                'user_id' => $adminId, 'name' => 'Preview Key', 'credential_hash' => hash('sha256', 'n01-cred'),
+                'credential_id' => 'n01-cred', 'public_key' => 'pem', 'alg' => -7, 'rp_id' => $previewHost,
+                'sign_count' => 1, 'created_at' => date('Y-m-d H:i:s'),
+            ]);
+            $this->assertSame($previewHost, Sites::primaryLoginHost($db));
+
+            // 1. Unverified primary domain exists on site 1 (added without requireFresh because verification is pending)
+            $this->assertNull(Sites::addDomain($db, 1, 'pending-primary.example.com', true));
+            $this->assertSame($previewHost, Sites::primaryLoginHost($db));
+
+            // 2. Adding and verifying a non-primary alias via Admin (stale session), Operators (markVerified) or MCP MUST NOT take over primaryLoginHost
+            $this->assertNull(Sites::addDomain($db, 1, 'verified-alias.example.com', true));
+            $aliasRow = (array) $db->one('SELECT * FROM {site_domains} WHERE site_id = 1 AND host = ?', ['verified-alias.example.com']);
+            $this->assertEmpty($aliasRow['is_primary']);
+            Domains::$txt = static fn (string $name): array => $name === '_talea.verified-alias.example.com'
+                ? [Domains::txtValue((string) $aliasRow['token'])]
+                : [];
+
+            $site1PublicId = (string) $db->value('SELECT public_id FROM {sites} WHERE site_id = 1');
+            [$staleApp] = $this->makeAdminApp($db, $adminId, false, ['module' => 'sites', 'action' => 'domain_check'], [
+                'id' => $site1PublicId,
+                'host' => 'verified-alias.example.com',
+            ], $previewHost);
+            (new \Talea\Admin\Modules\Sites(new \Talea\Admin\Kernel($staleApp)))->handle('domain_check');
+            $this->assertNotNull($db->value('SELECT verified_at FROM {site_domains} WHERE site_id = 1 AND host = ?', ['verified-alias.example.com']));
+            $this->assertSame($previewHost, Sites::primaryLoginHost($db), 'verified non-primary alias must NOT become primaryLoginHost without makePrimary');
+
+            // Operator markVerified on another non-primary alias also keeps primaryLoginHost on previewHost
+            $this->assertNull(Sites::addDomain($db, 1, 'operator-alias.example.com', true));
+            $opAliasId = (int) $db->value('SELECT domain_id FROM {site_domains} WHERE site_id = 1 AND host = ?', ['operator-alias.example.com']);
+            $this->assertNull(Domains::markVerified($db, 1, $opAliasId));
+            $this->assertSame($previewHost, Sites::primaryLoginHost($db), 'operator-verified non-primary alias must NOT become primaryLoginHost');
+
+            // 3. Removing the unverified primary (`pending-primary.example.com`) would promote `verified-alias.example.com` to primary:
+            //    - Stale Admin session is refused by requireFresh
+            [$staleRemoveApp] = $this->makeAdminApp($db, $adminId, false, ['module' => 'sites', 'action' => 'domain_remove'], [
+                'id' => $site1PublicId,
+                'host' => 'pending-primary.example.com',
+            ], $previewHost);
+            (new \Talea\Admin\Modules\Sites(new \Talea\Admin\Kernel($staleRemoveApp)))->handle('domain_remove');
+            $this->assertNotNull($db->value('SELECT 1 FROM {site_domains} WHERE site_id = 1 AND host = ?', ['pending-primary.example.com']), 'stale Admin session cannot remove unverified primary');
+            $this->assertSame($previewHost, Sites::primaryLoginHost($db));
+
+            //    - MCP remove_site_domain on `pending-primary.example.com` MUST ALSO refuse because promoting `verified-alias.example.com` breaks the passkey on $previewHost!
+            $mcpRemove = $this->callMcpSiteTool($db, $adminId, 'remove_site_domain', [
+                'id' => $site1PublicId,
+                'host' => 'pending-primary.example.com',
+            ], $previewHost);
+            $this->assertTrue(($mcpRemove['result']['isError'] ?? false) === true, 'MCP remove_site_domain must refuse removing unverified primary when promoted alias would break preview passkeys');
+            $this->assertStringContainsString('passkeys', (string) ($mcpRemove['result']['content'][0]['text'] ?? ''));
+            $this->assertNotNull($db->value('SELECT 1 FROM {site_domains} WHERE site_id = 1 AND host = ?', ['pending-primary.example.com']));
+            $this->assertSame($previewHost, Sites::primaryLoginHost($db));
+
+            //    - Once no verified alias is waiting (only the unverified primary + verified preview host), MCP CAN remove the unverified typo primary because primaryLoginHost stays on $previewHost
+            $db->delete('site_domains', ['host' => 'verified-alias.example.com']);
+            $db->delete('site_domains', ['host' => 'operator-alias.example.com']);
+            $mcpRemoveTypo = $this->callMcpSiteTool($db, $adminId, 'remove_site_domain', [
+                'id' => $site1PublicId,
+                'host' => 'pending-primary.example.com',
+            ], $previewHost);
+            $this->assertFalse(($mcpRemoveTypo['result']['isError'] ?? false) === true, 'MCP can remove unverified primary when fallback stays on preview host with intact passkey');
+            $this->assertSame($previewHost, Sites::primaryLoginHost($db));
+        } finally {
+            Domains::$txt = $savedTxt;
+            putenv('TALEA_PREVIEW_DOMAIN');
+            putenv('TALEA_OWNERS');
+            putenv('TALEA_MULTISITE');
+        }
+    }
+
+    public function testMigrationPreservesExistingVerifiedAliasServingAsSiteOneLoginHost(): void
+    {
+        $db = $this->db();
+        $inTx = $db->pdo()->inTransaction();
+        if ($inTx) {
+            $db->pdo()->rollBack();
+        }
+        try {
+            putenv('TALEA_MULTISITE=1');
+            $direct = \Talea\Core\Db::fromConfig($this->dbConfig());
+            $direct->delete('site_domains', ['site_id' => 1]);
+            $direct->insert('site_domains', ['site_id' => 1, 'host' => 'never-verified.example.com', 'is_primary' => true, 'redirect_to_primary' => false, 'kind' => 'domain', 'verified_at' => null, 'token' => Domains::newToken()]);
+            $direct->insert('site_domains', ['site_id' => 1, 'host' => 'active-login.example.com', 'is_primary' => false, 'redirect_to_primary' => true, 'kind' => 'domain', 'verified_at' => date('Y-m-d H:i:s')]);
+            $direct->insert('site_domains', ['site_id' => 1, 'host' => 'org.preview.example.com', 'is_primary' => false, 'redirect_to_primary' => false, 'kind' => 'preview', 'verified_at' => date('Y-m-d H:i:s')]);
+
+            // Simulate upgrading an installation from v4.5.3 where active-login.example.com was already serving as primaryLoginHost
+            $direct->run("DELETE FROM {migrations} WHERE version = 20261230120000");
+            Migrator::migrate($this->dbConfig());
+
+            $this->assertSame('active-login.example.com', Sites::primaryLoginHost($direct), 'upgrade preserves existing verified login host by promoting it to is_primary');
+            $this->assertSame('active-login.example.com', Sites::primaryDomainHost($direct, 1));
+            $promoted = (array) $direct->one('SELECT is_primary, redirect_to_primary FROM {site_domains} WHERE site_id = 1 AND host = ?', ['active-login.example.com']);
+            $this->assertTrue((bool) $promoted['is_primary']);
+            $this->assertFalse((bool) $promoted['redirect_to_primary']);
+        } finally {
+            putenv('TALEA_MULTISITE');
+            try {
+                $cleanup = \Talea\Core\Db::fromConfig($this->dbConfig());
+                $cleanup->delete('site_domains', ['site_id' => 1]);
+            } catch (\Throwable) {
+            }
+            if ($inTx) {
+                $db->pdo()->beginTransaction();
+            }
+        }
+    }
+
+    public function testMcpCheckAndAddSiteDomainEnforceSiteUrlLockAndCompletePasskeyChecks(): void
+    {
+        $db = $this->db();
+        $savedTxt = Domains::$txt;
+        putenv('TALEA_MULTISITE=1');
+        try {
+            $db->delete('site_domains', ['site_id' => 1]);
+            $db->upsert('settings', ['name' => 'extensions', 'value' => 'claude'], ['name']);
+            $adminId = $db->insert('users', [
+                'username' => 'n02_admin',
+                'email' => 'n02_admin@example.com',
+                'password' => password_hash('secret-pass', PASSWORD_DEFAULT),
+                'admin' => 2,
+            ]);
+            $site1PublicId = (string) $db->value('SELECT public_id FROM {sites} WHERE site_id = 1');
+
+            // 1. TALEA-246 / N-02a: TALEA_SITE_URL locks Owner 1's Site 1; unverified primary domain with different host MUST be refused by check_site_domain even with valid DNS TXT proof
+            putenv('TALEA_SITE_URL=https://locked.example.com');
+            $divToken = Domains::newToken();
+            $db->insert('site_domains', ['site_id' => 1, 'host' => 'diverging-primary.example.com', 'is_primary' => true, 'redirect_to_primary' => false, 'kind' => 'domain', 'verified_at' => null, 'token' => $divToken]);
+            Domains::$txt = static fn (string $name): array => [
+                '_talea.diverging-primary.example.com' => [Domains::txtValue($divToken)],
+            ][$name] ?? [];
+
+            $lockedRes = $this->callMcpSiteTool($db, $adminId, 'check_site_domain', [
+                'id' => $site1PublicId,
+                'host' => 'diverging-primary.example.com',
+            ], 'locked.example.com');
+            $this->assertTrue(($lockedRes['result']['isError'] ?? false) === true, 'check_site_domain must refuse verifying diverging primary host on TALEA_SITE_URL-locked site 1');
+            $this->assertSame(SiteUrl::LOCKED_MESSAGE, (string) ($lockedRes['result']['content'][0]['text'] ?? ''));
+            $this->assertNull($db->value('SELECT verified_at FROM {site_domains} WHERE site_id = 1 AND host = ?', ['diverging-primary.example.com']));
+
+            // Matching TALEA_SITE_URL host on site 1 IS allowed by check_site_domain
+            $db->delete('site_domains', ['site_id' => 1]);
+            $matchToken = Domains::newToken();
+            $db->insert('site_domains', ['site_id' => 1, 'host' => 'locked.example.com', 'is_primary' => true, 'redirect_to_primary' => false, 'kind' => 'domain', 'verified_at' => null, 'token' => $matchToken]);
+            Domains::$txt = static fn (string $name): array => $name === '_talea.locked.example.com' ? [Domains::txtValue($matchToken)] : [];
+            $matchRes = $this->callMcpSiteTool($db, $adminId, 'check_site_domain', [
+                'id' => $site1PublicId,
+                'host' => 'locked.example.com',
+            ], 'locked.example.com');
+            $this->assertFalse(($matchRes['result']['isError'] ?? false) === true, (string) ($matchRes['result']['content'][0]['text'] ?? ''));
+            $this->assertNotNull($db->value('SELECT verified_at FROM {site_domains} WHERE site_id = 1 AND host = ?', ['locked.example.com']));
+            putenv('TALEA_SITE_URL');
+
+            // 2. N-02b: toolAddSiteDomain without primary:true ($first && $willBeVerified) must refuse when stored site_url holds passkeys
+            $db->delete('site_domains', ['site_id' => 1]);
+            $db->upsert('settings', ['name' => 'site_url', 'value' => 'https://stored-passkey.example.com'], ['name']);
+            $db->insert('user_passkeys', [
+                'user_id' => $adminId, 'name' => 'Stored URL Key', 'credential_hash' => hash('sha256', 'n02-url-cred'),
+                'credential_id' => 'n02-url-cred', 'public_key' => 'pem', 'alg' => -7, 'rp_id' => 'stored-passkey.example.com',
+                'sign_count' => 1, 'created_at' => date('Y-m-d H:i:s'),
+            ]);
+            $addFirstRefused = $this->callMcpSiteTool($db, $adminId, 'add_site_domain', [
+                'id' => $site1PublicId,
+                'host' => 'new-first.example.com',
+            ], 'stored-passkey.example.com');
+            $this->assertTrue(($addFirstRefused['result']['isError'] ?? false) === true, 'add_site_domain without primary:true must check passkeys on stored site_url');
+            $this->assertStringContainsString('stored-passkey.example.com', (string) ($addFirstRefused['result']['content'][0]['text'] ?? ''));
+            $this->assertNull($db->value('SELECT 1 FROM {site_domains} WHERE site_id = 1 AND host = ?', ['new-first.example.com']));
+
+            // 3. N-02c: toolCheckSiteDomain on Site 2 must check stored site_url / verified preview passkeys (not compare unverified host to itself) and must NOT say "site 1"
+            $db->delete('user_passkeys', ['user_id' => $adminId]);
+            $db->insert('site_domains', ['site_id' => 1, 'host' => 'site1.example.com', 'is_primary' => true, 'redirect_to_primary' => false, 'kind' => 'domain', 'verified_at' => date('Y-m-d H:i:s')]);
+            $site2Prefix = Sites::add($db, 'Site Two', 'site-two');
+            $site2Id = (int) $db->value('SELECT site_id FROM {sites} WHERE prefix = ?', [$site2Prefix]);
+            $site2PublicId = (string) $db->value('SELECT public_id FROM {sites} WHERE site_id = ?', [$site2Id]);
+            $db->update('sites', ['ready_at' => date('Y-m-d H:i:s'), 'status' => 'live'], ['site_id' => $site2Id]);
+            $site2SettingsTable = $db->dialect()->quote($site2Prefix . 'settings');
+            $db->run("CREATE TABLE {$site2SettingsTable} (name VARCHAR(100) PRIMARY KEY, value TEXT NOT NULL)");
+            $db->forSite($site2Prefix)->insert('settings', ['name' => 'site_url', 'value' => 'https://old-site2.example.com']);
+            $db->insert('user_passkeys', [
+                'user_id' => $adminId, 'name' => 'Site 2 Key', 'credential_hash' => hash('sha256', 'n02-s2-cred'),
+                'credential_id' => 'n02-s2-cred', 'public_key' => 'pem', 'alg' => -7, 'rp_id' => 'old-site2.example.com',
+                'sign_count' => 1, 'created_at' => date('Y-m-d H:i:s'),
+            ]);
+            $s2Token = Domains::newToken();
+            $db->insert('site_domains', ['site_id' => $site2Id, 'host' => 'new-site2.example.com', 'is_primary' => true, 'redirect_to_primary' => false, 'kind' => 'domain', 'verified_at' => null, 'token' => $s2Token]);
+            Domains::$txt = static fn (string $name): array => $name === '_talea.new-site2.example.com' ? [Domains::txtValue($s2Token)] : [];
+
+            try {
+                $s2CheckRefused = $this->callMcpSiteTool($db, $adminId, 'check_site_domain', [
+                    'id' => $site2PublicId,
+                    'host' => 'new-site2.example.com',
+                ], 'site1.example.com');
+                $this->assertTrue(($s2CheckRefused['result']['isError'] ?? false) === true, 'check_site_domain on site 2 must refuse when passkeys exist on site 2 stored site_url');
+                $refusalText = (string) ($s2CheckRefused['result']['content'][0]['text'] ?? '');
+                $this->assertStringContainsString('changes the site address', $refusalText);
+                $this->assertStringNotContainsString('site 1', $refusalText, 'site 2 refusal message must not hardcode site 1');
+                $this->assertNull($db->value('SELECT verified_at FROM {site_domains} WHERE site_id = ? AND host = ?', [$site2Id, 'new-site2.example.com']));
+            } finally {
+                $db->run("DROP TABLE IF EXISTS {$site2SettingsTable}");
+            }
+        } finally {
+            Domains::$txt = $savedTxt;
+            putenv('TALEA_SITE_URL');
+            putenv('TALEA_MULTISITE');
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $get
+     * @param array<string, mixed> $post
+     * @return array{0: \Talea\Core\App, 1: \Talea\Core\Session}
+     */
+    private function makeAdminApp(\Talea\Core\Db $db, int $userId, bool $fresh, array $get, array $post, string $host): array
+    {
+        $user = (array) $db->one('SELECT * FROM {users} WHERE user_id = ?', [$userId]);
+        $session = new \Talea\Core\Session(false);
+        (new \ReflectionProperty(\Talea\Core\Session::class, 'started'))->setValue($session, true);
+        $csrf = $session->csrfToken();
+        $request = new \Talea\Core\Request($get, ['_csrf' => $csrf] + $post, [
+            'HTTP_HOST' => $host,
+            'HTTPS' => 'on',
+            'REQUEST_METHOD' => 'POST',
+            'REQUEST_URI' => '/admin.php',
+            'SCRIPT_NAME' => '/admin.php',
+            'REMOTE_ADDR' => '198.51.100.10',
+        ]);
+        $ref = new \ReflectionClass(\Talea\Core\App::class);
+        $app = $ref->newInstanceWithoutConstructor();
+        $ref->getProperty('config')->setValue($app, ['db' => $this->dbConfig()]);
+        $ref->getProperty('request')->setValue($app, $request);
+        $ref->getProperty('db')->setValue($app, $db);
+        $ref->getProperty('settings')->setValue($app, new \Talea\Core\Settings($db));
+        $ref->getProperty('view')->setValue($app, new \Talea\Core\View([TALEA_SYSTEM . '/views']));
+        $ref->getProperty('session')->setValue($app, $session);
+        $ref->getProperty('site')->setValue($app, ['site_id' => 1, 'public_id' => (string) $db->value('SELECT public_id FROM {sites} WHERE site_id = 1'), 'prefix' => $db->ownerPrefix, 'host' => $host]);
+        $app->auth()->signInAs($user);
+        if (!$fresh) {
+            $session->set('auth_fresh', time() - 3600);
+        }
+
+        return [$app, $session];
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     * @return array<string, mixed>
+     */
+    private function callMcpSiteTool(\Talea\Core\Db $db, int $userId, string $tool, array $arguments, string $host): array
+    {
+        $user = (array) $db->one('SELECT * FROM {users} WHERE user_id = ?', [$userId]);
+        $request = new \Talea\Core\Request([], [], [
+            'HTTPS' => 'on',
+            'HTTP_HOST' => $host,
+            'REQUEST_METHOD' => 'POST',
+            'REQUEST_URI' => '/mcp',
+            'SCRIPT_NAME' => '/index.php',
+            'REMOTE_ADDR' => '198.51.100.10',
+        ]);
+        $session = new \Talea\Core\Session(false);
+        (new \ReflectionProperty(\Talea\Core\Session::class, 'started'))->setValue($session, true);
+        $ref = new \ReflectionClass(\Talea\Core\App::class);
+        $app = $ref->newInstanceWithoutConstructor();
+        $ref->getProperty('config')->setValue($app, ['db' => $this->dbConfig()]);
+        $ref->getProperty('request')->setValue($app, $request);
+        $ref->getProperty('db')->setValue($app, $db);
+        $ref->getProperty('settings')->setValue($app, new \Talea\Core\Settings($db));
+        $ref->getProperty('view')->setValue($app, new \Talea\Core\View([TALEA_SYSTEM . '/views']));
+        $ref->getProperty('session')->setValue($app, $session);
+        $ref->getProperty('site')->setValue($app, [
+            'site_id' => 1,
+            'public_id' => (string) $db->value('SELECT public_id FROM {sites} WHERE site_id = 1'),
+            'prefix' => $db->ownerPrefix,
+            'host' => $host,
+        ]);
+        $app->settings()->get('site_url');
+        $app->auth()->signInAs($user);
+        $app->auth()->useConnection('Test', 'full', 'all');
+
+        $server = new \Talea\Mcp\Server($app);
+        $process = new \ReflectionMethod(\Talea\Mcp\Server::class, 'process');
+        /** @var array<string, mixed> $res */
+        $res = $process->invoke($server, [
+            'jsonrpc' => '2.0',
+            'id' => 1,
+            'method' => 'tools/call',
+            'params' => ['name' => $tool, 'arguments' => $arguments],
+        ]);
+
+        return $res;
+    }
 }

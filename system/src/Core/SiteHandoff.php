@@ -111,15 +111,17 @@ trait SiteHandoff
     }
 
     /**
-     * The confirmed primary host of site 1 for centralized sign-in (only in multisite mode): a verified host of site 1,
-     * preferring real primary domains over preview addresses, or null if site 1 has no verified host yet.
+     * The confirmed primary host of site 1 for centralized sign-in (only in multisite mode): site 1's verified primary
+     * domain (is_primary = TRUE), falling back to site 1's verified preview address (kind = 'preview'), or null if site 1
+     * has no verified primary or preview host yet. Non-primary alias domains never become the centralized sign-in host
+     * without an explicit primary promotion.
      */
     public static function primaryLoginHost(Db $db): ?string
     {
         if (!self::enabled() || !$db->tableExists('site_domains')) {
             return null;
         }
-        $rows = $db->all('SELECT host, is_primary, verified_at, kind FROM {site_domains} WHERE site_id = 1 ORDER BY is_primary DESC, CASE WHEN kind = \'domain\' THEN 0 ELSE 1 END, domain_id');
+        $rows = $db->all("SELECT host, is_primary, verified_at, kind FROM {site_domains} WHERE site_id = 1 AND (is_primary = TRUE OR kind = 'preview') ORDER BY is_primary DESC, CASE WHEN kind = 'domain' THEN 0 ELSE 1 END, domain_id");
         foreach ($rows as $row) {
             $host = (string) $row['host'];
             if ($row['verified_at'] !== null || (Owners::isFirst($db) && Domains::envVerified($host))) {

@@ -303,22 +303,24 @@ final class SiteAddressMultisiteTest extends SiteTestCase
             $this->assertStringContainsString('diverged-site1.test', (string) ($mcpAlignRefused['result']['content'][0]['text'] ?? ''));
             $this->assertSame($divergedUrl, (string) $site->value("SELECT value FROM tl_settings WHERE name = 'site_url'"));
 
-            // 3. MCP add_site_domain WITHOUT primary on site 1 with 0 domains and diverging site_url MUST NOT overwrite site_url
+            // 3. MCP add_site_domain (both with and without primary: true) while passkeys depend on diverged site_url MUST refuse BEFORE inserting
             $site->exec("DELETE FROM tl_site_domains WHERE site_id = 1 AND kind = 'domain'");
-            $mcpAddNoPrimary = $this->mcpOnHost(self::SECOND_NEW, 'add_site_domain', ['id' => $site1Id, 'host' => '127.0.0.1']);
-            $this->assertFalse(($mcpAddNoPrimary['result']['isError'] ?? false) === true);
-            $this->assertSame($divergedUrl, (string) $site->value("SELECT value FROM tl_settings WHERE name = 'site_url'"), 'MCP add_site_domain without primary must never overwrite existing non-empty site_url');
+            $mcpAddNoPrimaryWithKey = $this->mcpOnHost(self::SECOND_NEW, 'add_site_domain', ['id' => $site1Id, 'host' => '127.0.0.1']);
+            $this->assertTrue(($mcpAddNoPrimaryWithKey['result']['isError'] ?? false) === true, 'MCP add_site_domain without primary:true refuses when passkeys depend on diverged site_url');
+            $this->assertSame(0, (int) $site->value("SELECT COUNT(*) FROM tl_site_domains WHERE site_id = 1 AND kind = 'domain'"));
 
-            // 4. MCP add_site_domain WITH primary: true while passkeys depend on diverged site_url MUST refuse BEFORE inserting
-            $site->exec("DELETE FROM tl_site_domains WHERE site_id = 1 AND kind = 'domain'");
             $mcpAddPrimary = $this->mcpOnHost(self::SECOND_NEW, 'add_site_domain', ['id' => $site1Id, 'host' => '127.0.0.1', 'primary' => true]);
             $this->assertTrue(($mcpAddPrimary['result']['isError'] ?? false) === true, 'MCP add_site_domain with primary:true refuses when passkeys depend on diverged site_url');
             $this->assertSame(0, (int) $site->value("SELECT COUNT(*) FROM tl_site_domains WHERE site_id = 1 AND kind = 'domain'"), 'refused primary add must not leave host inserted');
             $this->assertSame($divergedUrl, (string) $site->value("SELECT value FROM tl_settings WHERE name = 'site_url'"));
 
-            // 5. Restore 127.0.0.1 without primary, then explicit fresh Admin confirmation aligns site_url
+            // 4. Without blocking passkeys, MCP add_site_domain WITHOUT primary on site 1 with 0 domains MUST NOT overwrite existing non-empty site_url
             $site->exec('DELETE FROM tl_user_passkeys');
-            $this->mcpOnHost(self::SECOND_NEW, 'add_site_domain', ['id' => $site1Id, 'host' => '127.0.0.1']);
+            $mcpAddNoPrimary = $this->mcpOnHost(self::SECOND_NEW, 'add_site_domain', ['id' => $site1Id, 'host' => '127.0.0.1']);
+            $this->assertFalse(($mcpAddNoPrimary['result']['isError'] ?? false) === true);
+            $this->assertSame($divergedUrl, (string) $site->value("SELECT value FROM tl_settings WHERE name = 'site_url'"), 'MCP add_site_domain without primary must never overwrite existing non-empty site_url');
+
+            // 5. Explicit fresh Admin confirmation aligns site_url
             $freshAdmin = $site->client('site1-fresh-align');
             $site->signIn($freshAdmin);
             $freshCsrf = $freshAdmin->get('/admin.php?module=settings&tab=address')->csrf();

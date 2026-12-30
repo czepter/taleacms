@@ -169,6 +169,10 @@ final class Domains
         if ($host === '') {
             return 'The host name does not exist.';
         }
+        if (!empty($row['is_primary']) && (string) ($row['kind'] ?? 'domain') === 'domain'
+            && SiteUrl::lockedForSite($owner, $siteId) && $host !== SiteUrl::hostOf(SiteUrl::fromEnvironment())) {
+            return SiteUrl::LOCKED_MESSAGE;
+        }
         foreach (Owners::enabled() ? Owners::readyPrefixes($owner) : [] as $prefix) {
             if ($prefix !== $owner->ownerPrefix && $owner->forOwner($prefix)->value('SELECT 1 FROM {site_domains} WHERE host = ? AND verified_at IS NOT NULL', [$host]) !== null) {
                 return 'This host name is already used by a site.';
