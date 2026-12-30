@@ -112,7 +112,7 @@ trait ExperimentTools
         if ($verdict['state'] !== 'winner' && empty($a['force'])) {
             throw new \DomainException('The result is not trustworthy yet (' . $verdict['state'] . '): the guardrails are not met. Tell the user; pass force true only if they insist on promoting anyway.');
         }
-        $problem = Experiments::promote($this->app, $x, $winner, $this->app->auth()->canPublish(), 'Promoted through Claude on the user\'s explicit request.');
+        $problem = Experiments::promote($this->app, $x, $winner, $this->app->auth()->canPublish(), 'Promoted through AI on the user\'s explicit request.');
         if ($problem !== null) {
             throw new \DomainException($problem);
         }

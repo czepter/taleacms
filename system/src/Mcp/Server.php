@@ -144,7 +144,7 @@ final class Server
     private static function siteGate(App $app, bool $user): ?array
     {
         if (!$user) {
-            return Extensions::isEnabled($app->settings(), 'claude') ? null : [404, 'The Claude connection is switched off (Extensions menu).'];
+            return Extensions::isEnabled($app->settings(), 'claude') ? null : [404, 'The AI connection is switched off (Extensions menu).'];
         }
 
         return $app->auth()->isMissingRequired2fa($app->settings())
@@ -246,8 +246,8 @@ final class Server
         }
         if (Catalog::exists($name) && !Catalog::allows($this->access(), $name)) {
             return ['content' => [['type' => 'text', 'text' => Catalog::fetchRefusal($this->access(), $name, $arguments) ?? ($this->access() === 'read'
-                ? 'This connection can only read the site. Changes need a connection with more access – the user sets it when connecting Claude, or under My account.'
-                : 'This connection can only save drafts: builds, hidden pages and collection items, news drafts, the draft look, proposed exceptions to the opening hours, enquiry triage and notebook notes (as proposals). This tool changes the live site – the user can do it in the admin, or connect Claude with full access.')]], 'isError' => true];
+                ? 'This connection can only read the site. Changes need a connection with more access – the user sets it when connecting an AI tool, or under My account.'
+                : 'This connection can only save drafts: builds, hidden pages and collection items, news drafts, the draft look, proposed exceptions to the opening hours, enquiry triage and notebook notes (as proposals). This tool changes the live site – the user can do it in the admin, or connect an AI tool with full access.')]], 'isError' => true];
         }
         // multisite: `site` runs the tool on a sibling (added to the schema like `reason`, see withReason)
         if (\Talea\Core\Sites::enabled() && array_key_exists('site', $arguments) && !in_array($name, Catalog::SITE_TOOLS, true)) {
@@ -300,7 +300,7 @@ final class Server
             // every content row a change touches is journaled, so the whole Claude session can be undone (2.17, Core\AgentJournal)
             $db = $this->app->db();
             $db->journal = $tools->isWriteTool($name) && $name !== 'undo_agent_session'
-                ? \Talea\Core\AgentJournal::start($db, (string) ($this->app->auth()->connection()['name'] ?? 'Claude'), $name, userId: $this->app->auth()->id()) : null;
+                ? \Talea\Core\AgentJournal::start($db, (string) ($this->app->auth()->connection()['name'] ?? 'AI'), $name, userId: $this->app->auth()->id()) : null;
             try {
                 $result = $tools->call($name, $arguments);
                 $result = \Talea\Mcp\PublicIds::out($this->app->db(), $name, $result, $arguments);
