@@ -101,6 +101,7 @@ if ($username !== null) {
 $siteTitle = $username !== null && isset($modules['sites']) ? (string) (Talea\Admin\Modules\Sites::switcher($app)['current'] ?? '') : ''; ?>
 <title><?= $heading !== '' ? e($heading) . ' – ' : '' ?><?= $siteTitle !== '' ? e($siteTitle) . ' – ' : '' ?>Talea</title>
 <?= Talea\Front\SiteIdentity::icons($app->settings(), $app->request->basePath(), true) ?>
+<link rel="preload" href="<?= e($app->url('image/fonts/schibsted-grotesk-latin.woff2')) ?>" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="<?= e($app->url('image/admin.css')) ?>?v=<?= e(TALEA_VERSION) ?>">
 <link rel="stylesheet" href="<?= e($app->url('image/editor.css')) ?>?v=<?= e(TALEA_VERSION) ?>">
 </head>
@@ -329,6 +330,7 @@ $userName = $username['name'] ?: $username['username'];
 <script src="<?= e($app->url($dictionary)) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
 <?php endforeach ?>
 <script src="<?= e($app->url('image/admin.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
+<script src="<?= e($app->url('image/side-panel.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
 <script src="<?= e($app->url('image/navigation.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
 <script src="<?= e($app->url('image/admin-forms.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
 <script src="<?= e($app->url('image/editor.js')) ?>?v=<?= e(TALEA_VERSION) ?>" data-admin-url="<?= e($app->url('admin.php')) ?>" data-max-file="<?= Talea\Core\Files::limit() ?>" data-max-file-text="<?= e(Talea\Core\Files::limitText()) ?>" data-max-page="<?= Talea\Core\Images::MAX_SIDE ?>" defer></script>

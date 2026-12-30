@@ -18,6 +18,7 @@
 <meta name="referrer" content="no-referrer">
 <script src="<?= e($app->url('image/theme.js')) ?>?v=<?= e(TALEA_VERSION) ?>"></script>
 <title><?= e(t('Signing in')) ?> – Talea</title>
+<link rel="preload" href="<?= e($app->url('image/fonts/schibsted-grotesk-latin.woff2')) ?>" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="<?= e($app->url('image/admin.css')) ?>?v=<?= e(TALEA_VERSION) ?>">
 </head>
 <body class="login">

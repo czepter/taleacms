@@ -28,7 +28,7 @@ final class Kernel
     public const string MIGRATIONS_CLEAN_SESSION_KEY = '_migrations_clean';
 
     /** Non-HTML GET/AJAX actions that do not render the admin layout or flash banner. */
-    private const array MIGRATION_CHECK_SKIP_ACTIONS = ['token', 'waiting', 'site_counts', ...self::DRAFT_ACTIONS];
+    private const array MIGRATION_CHECK_SKIP_ACTIONS = ['token', 'waiting', 'site_counts', 'panel', ...self::DRAFT_ACTIONS];
 
     /** Clears the cached "no pending migrations" mark from the session (e.g. after restoring a backup). */
     public static function forgetMigrationsCheck(\Talea\Core\Session $session): void

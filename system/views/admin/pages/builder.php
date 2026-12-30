@@ -24,6 +24,7 @@ $language = Talea\Core\Language::code();
 <?php endif ?>
 <title><?= e(t('Builder')) ?>: <?= e($title) ?> – Talea</title>
 <?= Talea\Front\SiteIdentity::icons($app->settings(), $app->request->basePath(), true) ?>
+<link rel="preload" href="<?= e($app->url('image/fonts/schibsted-grotesk-latin.woff2')) ?>" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="<?= e($app->url('image/admin.css')) ?>?v=<?= $version ?>">
 <link rel="stylesheet" href="<?= e($app->url('image/editor.css')) ?>?v=<?= $version ?>">
 <link rel="stylesheet" href="<?= e($app->url('image/builder.css')) ?>?v=<?= $version ?>">

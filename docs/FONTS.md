@@ -17,7 +17,7 @@ image/fonts/<slug>/
                           scripts [latin, latin-ext], files [{file, weight, style}], source, licence, reserved_name (if any)
 ```
 
-`image/fonts/bricolage-grotesque-*.woff2` and `image/fonts/OFL.txt` (the admin font) stay in the root of the folder and are not part
+`image/fonts/schibsted-grotesk-*.woff2` and `image/fonts/OFL.txt` (the admin font) stay in the root of the folder and are not part
 of the picker.
 
 ## Adding a family

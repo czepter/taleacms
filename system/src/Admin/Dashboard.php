@@ -843,7 +843,7 @@ final class Dashboard
             'short_meta' => $count === 1 ? t('1 page without') : t('%d pages without', $count),
             'action' => t('View pages'),
             'short_action' => t('View'),
-            'url' => $url('admin.php?module=pages'),
+            'url' => $url('admin.php?module=pages&status=gaps'),
         ];
     }
 
