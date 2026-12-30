@@ -121,6 +121,12 @@ final class Request
         return is_array($value) ? $value : [];
     }
 
+    /** All posted fields (raw array from the request). @return array<string, mixed> */
+    public function postAll(): array
+    {
+        return $this->post;
+    }
+
     /** How many fields the form sent (each name[…] counts once, as for max_input_vars). */
     public function postFieldCount(): int
     {

@@ -558,7 +558,7 @@ final class DashboardTest extends TestCase
         $this->assertStringContainsString('<li class="home-mobile-row">', $mobile, 'each mobile row is an li with body and button');
         $this->assertStringContainsString('class="navigation home-mobile-action" href="admin.php?module=enquiries&amp;status=open">Ansehen</a>', $mobile);
         $this->assertStringContainsString('class="navigation home-mobile-action" href="admin.php?module=appearance">Öffnen</a>', $mobile);
-        $this->assertStringContainsString('class="navigation home-mobile-action" href="admin.php?module=pages">Ansehen</a>', $mobile);
+        $this->assertStringContainsString('class="navigation home-mobile-action" href="admin.php?module=pages&amp;status=gaps">Ansehen</a>', $mobile);
     }
 
     /** TALEA-216 & TALEA-219b: below 860 px hide .home-guide and let the headline wrap naturally without forced line break. */
