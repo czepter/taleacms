@@ -296,5 +296,22 @@ final class NeutralAiWordingTest extends TestCase
 
         $this->assertSame('%d Anbindungs-Tokens widerrufen', $formal('%d connection tokens revoked'));
         $this->assertStringContainsString('Anbindungs-Tokens widerrufen', $formal('The password has been changed, other sign-ins ended and connection tokens revoked.'));
+
+        // TALEA-244: Account -> AI connection paragraph matches feminine "AI-Verbindung" / "die AI" and neuter "das Token"
+        $accountAiEn = 'It creates new news items as drafts and new pages as hidden. All its changes are in the Change log. Protect the token like a password.';
+        $this->assertSame(
+            'Neue News-Beiträge legt sie als Entwürfe an und neue Seiten als verborgen. Alle ihre Eingriffe finden Sie im Änderungsprotokoll. Schützen Sie das Token wie ein Passwort.',
+            $formal($accountAiEn),
+        );
+        $this->assertSame(
+            'Neue News-Beiträge legt sie als Entwürfe an und neue Seiten als verborgen. Alle ihre Eingriffe findest du im Änderungsprotokoll. Schütze das Token wie ein Passwort.',
+            $informal($accountAiEn),
+        );
+
+        foreach (['image/languages/admin-de.js', 'image/languages/admin-de-du.js'] as $jsRel) {
+            $js = (string) file_get_contents(TALEA_ROOT . '/' . $jsRel);
+            $this->assertStringContainsString('Neue News-Beiträge legt sie als Entwürfe an und neue Seiten als verborgen. Alle ihre Eingriffe', $js, "$jsRel must use feminine pronouns for AI-Verbindung/AI");
+            $this->assertStringNotContainsString('Alle seine Eingriffe', $js, "$jsRel must not use masculine 'seine' for AI-Verbindung/AI");
+        }
     }
 }
