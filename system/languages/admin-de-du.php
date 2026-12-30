@@ -1248,6 +1248,7 @@ return [
     'Wrong user name or password, or the account is temporarily locked after a series of failed attempts. Try again in 15 minutes or reset your password.' => 'Falscher Benutzername oder falsches Passwort, oder das Konto ist nach mehreren fehlgeschlagenen Versuchen vorübergehend gesperrt. Versuche es in 15 Minuten erneut oder setze dein Passwort zurück.',
     'You are being signed in on %s.' => 'Du wirst bei %s angemeldet.',
     'You are building this page in the builder. The site still shows the text below – once you publish in the builder, the build replaces it.' => 'Du baust diese Seite im Builder. Auf der Website steht vorerst der Text unten – sobald du im Builder veröffentlichst, ersetzt der Builder-Entwurf ihn.',
+    'You are offline. Saving is disabled until the connection returns.' => 'Du bist offline. Speichern ist gesperrt, bis die Verbindung wieder besteht.',
     'You are signed in as %s. Continue to sign in to %s (%s)?' => 'Du bist als %s angemeldet. Weiter zur Anmeldung bei %s (%s)?',
     'You are using this host name' => 'Du verwendest diesen Hostnamen',
     'You are working on this site' => 'Du arbeitest an dieser Website',

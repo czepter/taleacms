@@ -7537,6 +7537,7 @@ return [
     'York, 2025' => 'Berlin, 2025',
     'You are being signed in on %s.' => 'Sie werden bei %s angemeldet.',
     'You are building this page in the builder. The site still shows the text below – once you publish in the builder, the build replaces it.' => 'Sie bauen diese Seite im Builder. Auf der Website steht vorerst der Text unten – sobald Sie im Builder veröffentlichen, ersetzt der Builder-Entwurf ihn.',
+    'You are offline. Saving is disabled until the connection returns.' => 'Sie sind offline. Speichern ist gesperrt, bis die Verbindung wieder besteht.',
     'You are signed in as %s. Continue to sign in to %s (%s)?' => 'Sie sind als %s angemeldet. Weiter zur Anmeldung bei %s (%s)?',
     'You are using this host name' => 'Sie verwenden diesen Hostnamen',
     'You are working on this site' => 'Sie arbeiten an dieser Website',
