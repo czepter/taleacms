@@ -1115,7 +1115,16 @@ final class Sites
         $existing = $db->one("SELECT domain_id, verified_at FROM {site_domains} WHERE site_id = 1 AND host = ? AND kind = 'domain'", [$host]);
         if ($existing !== null) {
             if ($existing['verified_at'] === null) {
+                foreach (Owners::enabled() ? Owners::readyPrefixes($db) : [] as $prefix) {
+                    if ($prefix !== $db->ownerPrefix && $db->forOwner($prefix)->value('SELECT 1 FROM {site_domains} WHERE host = ? AND verified_at IS NOT NULL', [$host]) !== null) {
+                        return 'This host name is already used by a site.';
+                    }
+                }
+                if ($db->value('SELECT 1 FROM {site_domains} WHERE host = ? AND site_id <> 1 AND verified_at IS NOT NULL', [$host]) !== null) {
+                    return 'This host name is already used by a site.';
+                }
                 $db->update('site_domains', ['verified_at' => date('Y-m-d H:i:s'), 'token' => null], ['domain_id' => (int) $existing['domain_id']]);
+                Domains::dropUnverified($db, $host);
             }
             self::makePrimary($db, 1, (int) $existing['domain_id'], $app);
 
@@ -1127,12 +1136,15 @@ final class Sites
         $domains = $db->all("SELECT domain_id, is_primary FROM {site_domains} WHERE site_id = 1 AND kind = 'domain' ORDER BY is_primary DESC, domain_id");
         if (count($domains) === 1) {
             $db->update('site_domains', ['host' => $host, 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null], ['domain_id' => (int) $domains[0]['domain_id']]);
+            Domains::dropUnverified($db, $host);
             SiteUrl::syncForSite($db, 1, $host, $app, 'primary host');
         } elseif ($domains === []) {
             $db->insert('site_domains', ['site_id' => 1, 'host' => $host, 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null, 'created_at' => date('Y-m-d H:i:s')]);
+            Domains::dropUnverified($db, $host);
             SiteUrl::syncForSite($db, 1, $host, $app, 'primary host');
         } else {
             $newId = $db->insert('site_domains', ['site_id' => 1, 'host' => $host, 'is_primary' => false, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null, 'created_at' => date('Y-m-d H:i:s')]);
+            Domains::dropUnverified($db, $host);
             self::makePrimary($db, 1, $newId, $app);
         }
         \Talea\Front\Cache::clearAll();

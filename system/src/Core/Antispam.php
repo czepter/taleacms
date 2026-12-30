@@ -420,7 +420,7 @@ final class Antispam
         return $nextCurrent + (int) floor($nextPrevious * $weight);
     }
 
-    /** The clean-up job: counter files older than their retention (120 seconds for 10-second view-* counters, two hours for the rest). */
+    /** The clean-up job: counter files older than their retention (120 seconds for 10-second view-* counters, 48 hours for 24-hour search-term-* sliding buckets, two hours for the rest). */
     public static function cleanUpCounters(): void
     {
         $now = time();
@@ -442,7 +442,12 @@ final class Antispam
 
     private static function counterExpired(string $file, int $now): bool
     {
-        $ttl = str_starts_with(basename($file), 'view-') ? 120 : 7200;
+        $name = basename($file);
+        $ttl = match (true) {
+            str_starts_with($name, 'view-') => 120,
+            str_starts_with($name, 'search-term-') => 172800,
+            default => 7200,
+        };
         $mtime = @filemtime($file);
 
         return $mtime !== false && $mtime < $now - $ttl;

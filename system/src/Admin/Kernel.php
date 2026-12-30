@@ -351,9 +351,13 @@ final class Kernel
             $this->changes = true;
         }
         $app->auth()->ageRefusal($request); // a refused proof is shown by the next page only
-        // site URL: older installs do not have it yet - it is written from the URL the signed-in administrator works on
+        // site URL: derive an empty site_url only from a verified primary domain host, never from an untrusted Host or preview host
         if ($app->settings()->get('site_url') === '' && $app->auth()->isAdmin()) {
-            $app->settings()->set('site_url', $request->origin());
+            $siteId = (int) ($app->site['site_id'] ?? \Talea\Core\Sites::currentId($app->db()));
+            $primaryHost = \Talea\Core\Sites::primaryDomainHost($app->db(), $siteId);
+            if ($primaryHost !== null) {
+                \Talea\Core\SiteUrl::syncForSite($app->db(), $siteId, $primaryHost, $app, 'primary host', onlyWhenEmpty: true);
+            }
         }
         $request->setOrigin($app->settings()->get('site_url'));
         $app->applyTimezone();
