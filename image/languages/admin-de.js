@@ -1183,7 +1183,7 @@ window.TALEA_TRANSLATIONS = {
 	"Is a translation of": "Ist eine Übersetzung von",
 	"Is not": "Ist nicht",
 	"Is one of": "Ist eines von",
-	"It creates new news items as drafts and new pages as hidden. All its changes are in the Change log. Protect the token like a password.": "Es legt neue News-Beiträge als Entwürfe und neue Seiten als verborgen an. Alle seine Eingriffe finden Sie im Änderungsprotokoll. Schützen Sie das Token wie ein Passwort.",
+	"It creates new news items as drafts and new pages as hidden. All its changes are in the Change log. Protect the token like a password.": "Neue News-Beiträge legt sie als Entwürfe an und neue Seiten als verborgen. Alle ihre Eingriffe finden Sie im Änderungsprotokoll. Schützen Sie das Token wie ein Passwort.",
 	"It will act with the permissions of your account %s (%s): read and edit pages, news, site parts and appearance – just like you in the administration. Builds and news are saved as drafts.": "Sie handelt mit den Berechtigungen Ihres Kontos %s (%s): Seiten, News, Seitenbereiche und das Erscheinungsbild lesen und bearbeiten – genau wie Sie in der Administration. Erstellte Seiten und News werden als Entwurf gespeichert.",
 	"Italic": "Kursiv",
 	"Italic (Ctrl+I)": "Kursiv (Ctrl+I)",
