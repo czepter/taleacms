@@ -297,6 +297,82 @@ final class RegisterAndCentralAuthLanguageTest extends DatabaseTestCase
         $this->assertSame('formal', $storedRegister(), 'deliberately choosing formal on an informal site persists formal');
     }
 
+    public function testAccountProfileSaveKeepsEmptyLanguageWhenUnchangedAndStoresDeliberateChoice(): void
+    {
+        $db = $this->db();
+        $settings = new Settings($db);
+        $settings->set('site_name', 'Atelier Nord');
+        $settings->set('site_url', 'https://example.test');
+        $settings->set('german_register', 'formal');
+
+        $userId = $db->insert('users', [
+            'username' => 'inherit_lang_user', 'password' => password_hash('SecretPass123!', PASSWORD_DEFAULT),
+            'name' => 'Initial', 'email' => 'inherit-lang@example.test', 'admin' => Auth::ADMIN, 'language' => '', 'register' => '',
+        ]);
+
+        $saveProfile = function (array $extra) use ($userId): void {
+            $post = $extra + [
+                'op' => 'profile', 'name' => 'Updated', 'email' => 'inherit-lang@example.test',
+                'url' => '', 'position' => '', 'photo' => '', 'bio' => '',
+            ];
+            $_POST = $post;
+            $_COOKIE[Session::COOKIE] = 'test-session';
+            $app = $this->makeApp(['action' => 'account', 'tab' => 'details'], $post, ['REQUEST_METHOD' => 'POST']);
+            $app->session->set('user_id', $userId);
+            $resp = (new Account(new AdminKernel($app)))->handle();
+            $this->assertSame(302, $resp->status);
+        };
+        $storedLanguage = fn (): string => (string) $db->value('SELECT language FROM {users} WHERE user_id = ?', [$userId]);
+        $loadUser = fn (): array => (array) $db->one('SELECT * FROM {users} WHERE user_id = ?', [$userId]);
+
+        // 1. No own choice ('') on a German site: saving without changing the preselected 'de' keeps ''
+        $settings->set('site_language', 'de');
+        $saveProfile(['name' => 'Renamed on DE', 'language' => 'de', 'register' => 'formal']);
+        $this->assertSame('', $storedLanguage(), 'saving My account without changing language on a German site must keep empty language');
+        $settings->set('site_language', 'en');
+        $this->assertSame('en', Language::adminCode($loadUser(), $settings), 'account without own language follows site language change to en');
+
+        // 2. Regional site language (de-at -> base de): saving preselected 'de' keeps ''
+        $settings->set('site_language', 'de-at');
+        $saveProfile(['name' => 'Renamed on DE-AT', 'language' => 'de', 'register' => 'formal']);
+        $this->assertSame('', $storedLanguage(), 'saving preselected de on a de-at site keeps empty language');
+
+        // 3. Non-admin site language (cs -> effective admin language 'en'): saving preselected 'en' keeps ''
+        $settings->set('site_language', 'cs');
+        $saveProfile(['name' => 'Renamed on CS', 'language' => 'en']);
+        $this->assertSame('', $storedLanguage(), 'saving preselected fallback en on a Czech (non-admin) site must keep empty language');
+        $settings->set('site_language', 'de');
+        $this->assertSame('de', Language::adminCode($loadUser(), $settings), 'account follows when site changes from non-admin cs to de');
+
+        // 4. Deliberate choice of 'en' on a German site is stored explicitly (empty would follow 'de')
+        $saveProfile(['language' => 'en']);
+        $this->assertSame('en', $storedLanguage(), 'deliberately choosing en on a German site persists explicit en');
+        $this->assertSame('en', Language::adminCode($loadUser(), $settings));
+
+        // 5. Existing explicit 'en' stays stored even when site is 'en' or non-admin 'cs' and user saves unchanged
+        $settings->set('site_language', 'cs');
+        $saveProfile(['name' => 'Kept explicit EN', 'language' => 'en']);
+        $this->assertSame('en', $storedLanguage(), 'existing explicit en stays stored on unchanged save on a cs site');
+        $settings->set('site_language', 'de');
+        $this->assertSame('en', Language::adminCode($loadUser(), $settings), 'explicit en does not follow later switch to de');
+
+        // 6. Deliberate choice of 'de' on a non-admin 'cs' site from '' is stored explicitly
+        $db->update('users', ['language' => ''], ['user_id' => $userId]);
+        $settings->set('site_language', 'cs');
+        $saveProfile(['language' => 'de']);
+        $this->assertSame('de', $storedLanguage(), 'deliberately choosing de on a cs site persists explicit de');
+        $this->assertSame('de', Language::adminCode($loadUser(), $settings));
+
+        // 7. Existing explicit 'de' stays stored on unchanged save on a 'de' site and survives omitted/unknown language field
+        $settings->set('site_language', 'de');
+        $saveProfile(['name' => 'Kept explicit DE', 'language' => 'de']);
+        $this->assertSame('de', $storedLanguage(), 'existing explicit de stays stored on unchanged save on a de site');
+        $saveProfile(['name' => 'Omitted language']);
+        $this->assertSame('de', $storedLanguage(), 'omitted language field preserves existing choice');
+        $settings->set('site_language', 'en');
+        $this->assertSame('de', Language::adminCode($loadUser(), $settings));
+    }
+
     public function testCentralAuthProofAndPasskeySetupUseWaitingAccountLanguageOnEnglishPrimarySite(): void
     {
         putenv('TALEA_MULTISITE=1');

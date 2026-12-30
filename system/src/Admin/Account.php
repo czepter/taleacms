@@ -72,6 +72,18 @@ final class Account
                         $message = ['error', 'Another account already uses this e-mail address. Nothing was saved.'];
                         break;
                     }
+                    $postedLanguage = $r->post('language');
+                    $currentLanguage = (string) ($user['language'] ?? '');
+                    $siteAdminLanguage = \Talea\Core\Language::adminCode(null, $app->settings());
+                    // admin language: keep '' when an account without an own choice saves without deviating from the
+                    // effective site admin language (including non-admin site languages that fall back to 'en'), so it
+                    // keeps following site language changes; store deliberate choices (also the fallback language
+                    // explicitly, since '' would follow the site) and preserve existing explicit choices
+                    $nextLanguage = match (true) {
+                        !isset(\Talea\Core\Language::ADMIN_LANGUAGES[$postedLanguage]) => $currentLanguage,
+                        $currentLanguage === '' && $postedLanguage === $siteAdminLanguage => '',
+                        default => $postedLanguage,
+                    };
                     $postedRegister = $r->post('register');
                     $currentRegister = (string) ($user['register'] ?? '');
                     $siteRegister = \Talea\Core\Language::normalizeRegister($app->settings()->get('german_register'));
@@ -84,8 +96,7 @@ final class Account
                         default => $postedRegister,
                     };
                     $db->update('users', ['name' => mb_substr($r->post('name'), 0, 100), 'email' => $email, 'url' => mb_substr($r->post('url'), 0, 255), 'position' => mb_substr($r->post('position'), 0, 100), 'photo' => mb_substr($r->post('photo'), 0, 255), 'bio' => mb_substr($r->post('bio'), 0, 1200),
-                        // admin language, Czech explicitly too – an empty value would mean the site language
-                        'language' => isset(\Talea\Core\Language::ADMIN_LANGUAGES[$r->post('language')]) ? $r->post('language') : '',
+                        'language' => $nextLanguage,
                         'register' => $nextRegister], ['user_id' => $user['user_id']]);
                     if ($emailChanged) {
                         PasswordReset::clearLink($db, (int) $user['user_id']); // a link sent to the old address (an invitation to a wrong one) must not outlive it
