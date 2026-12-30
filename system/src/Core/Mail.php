@@ -87,6 +87,23 @@ final class Mail
     }
 
     /**
+     * Validates a single email address against the strict allowlist (without trimming) and percent-encodes
+     * local-part and domain for use in a RFC 6068 mailto: URI. Returns '' when the address is invalid.
+     */
+    public static function mailtoAddress(string $email): string
+    {
+        if (!self::isValidAddress($email)) {
+            return '';
+        }
+        $at = strpos($email, '@');
+        if ($at === false) {
+            return '';
+        }
+
+        return rawurlencode(substr($email, 0, $at)) . '@' . rawurlencode(substr($email, $at + 1));
+    }
+
+    /**
      * Sends the message right away. When that fails (SMTP outage), it stores it in the queue and retries later - so
      * a registration confirmation or a new password is not lost. Every message has a log entry ("Settings → Mail").
      *

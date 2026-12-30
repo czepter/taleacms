@@ -172,15 +172,7 @@ final class EnquiryInbox
      */
     public static function mailtoAddress(string $email): string
     {
-        if (!Mail::isValidAddress($email)) {
-            return '';
-        }
-        $at = strpos($email, '@');
-        if ($at === false) {
-            return '';
-        }
-
-        return rawurlencode(substr($email, 0, $at)) . '@' . rawurlencode(substr($email, $at + 1));
+        return Mail::mailtoAddress($email);
     }
 
     /**

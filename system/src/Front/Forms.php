@@ -311,6 +311,18 @@ final class Forms
         // the first estimate field is the form's result (FormLogic::evaluate, Front\FormResult); another one would store it twice
         $firstEstimate = array_search('estimate', array_column($fields, 'type'), true);
         $newsWording = ''; // the news box, when it was ticked
+        $collectionEmailLabels = [];
+        if (($element['content']['destination'] ?? 'enquiry') === 'collection'
+            && ($targetCollection = \Talea\Core\CollectionSubmission::collection($this->app->db(), $element['content'])) !== null) {
+            $collectionByKey = array_column((array) $targetCollection['fields'], null, 'key');
+            foreach ((array) ($element['content']['mapping'] ?? []) as $row) {
+                $colField = $collectionByKey[(string) ($row['target'] ?? '')] ?? null;
+                if (is_array($colField) && \Talea\Builder\Collections::isEmailField($targetCollection, $colField)
+                    && preg_match('/^\s*\{([^{}]{1,200})\}\s*$/u', (string) ($row['template'] ?? ''), $m) === 1) {
+                    $collectionEmailLabels[mb_strtolower(trim($m[1]))] = true;
+                }
+            }
+        }
         foreach ($element['content']['fields'] as $i => $field) {
             // the estimate is stored even when a rule hides it: the result link needs it (Front\FormResult)
             if ($field['type'] === 'step' || ($field['type'] === 'estimate' && $i !== $firstEstimate) || (!($visible[$i] ?? true) && !($field['type'] === 'estimate' && $calculation['after_contact']))) {
@@ -387,7 +399,7 @@ final class Forms
                 $data[] = [$field['label'], implode(', ', $ticked), 'name' => $name];
                 continue;
             }
-            if ($field['type'] === 'email') {
+            if ($field['type'] === 'email' || ($field['type'] === 'text' && isset($collectionEmailLabels[mb_strtolower(trim((string) ($field['label'] ?? '')))]))) {
                 $rawEmail = $r->postRaw($name);
                 $value = $rawEmail === '' ? '' : (Mail::isValidAddress($rawEmail) && mb_strlen($rawEmail) <= 190 ? $rawEmail : null);
             } else {
