@@ -51,6 +51,8 @@ $alignConfirm = $alignFallbacks > 0
     $currentPrimary = $isSiteOne ? Talea\Core\Sites::primaryLoginHost($app->db()) : $primaryDomainHost;
     $hidden = '<input type="hidden" name="id" value="' . e((string) $site['public_id']) . '"><input type="hidden" name="return" value="address">';
     $action = fn (string $name): string => e($app->url('admin.php?module=sites&action=' . $name));
+    $domainRows = array_values(array_filter($site['domains'], static fn (array $row): bool => $row['kind'] === 'domain'));
+    $firstVerifiedDomain = $domainRows === [] && !Talea\Core\Domains::needsVerification($app->db(), $app->auth()->user());
 ?>
 <p class="small-text"><?= e(t('The site answers to these host names. Point each one to this installation in the DNS. The primary one determines the site address and is where people are sent when they open the site from here.')) ?></p>
 <?php if (!$locked && $isSiteOne): ?>
@@ -65,7 +67,6 @@ $alignConfirm = $alignFallbacks > 0
 <thead><tr><th scope="col"><?= e(t('Host name')) ?></th><th scope="col"><?= e(t('Role')) ?></th><th scope="col"><?= e(t('Status')) ?></th><th scope="col"><span class="visually-hidden"><?= e(t('Actions')) ?></span></th></tr></thead>
 <tbody>
 <?php
-    $domainRows = array_values(array_filter($site['domains'], static fn (array $row): bool => $row['kind'] === 'domain'));
     foreach ($site['domains'] as $d):
         $field = '<input type="hidden" name="host" value="' . e($d['host']) . '">';
         $oldHosts = array_values(array_filter([$currentPrimary ?? '', $storedUrlHost]));
@@ -145,12 +146,25 @@ $alignConfirm = $alignFallbacks > 0
 </tbody>
 </table></div>
 <?php endif ?>
+<?php
+    $addHostValue = '';
+    if ($firstVerifiedDomain) {
+        $rememberedHost = $app->session->get('domain_add_host');
+        if (is_string($rememberedHost) && $rememberedHost !== '') {
+            $addHostValue = $rememberedHost;
+            $app->session->set('domain_add_host', null);
+        }
+    }
+?>
 <form class="form" method="post" action="<?= $action('domain_add') ?>" data-no-page-save>
 <?= $csrf . $hidden ?>
 <div class="row">
 	<label for="host"><?= e(t('Add a host name')) ?></label>
-	<div><input class="textfield" type="text" id="host" name="host" maxlength="253" placeholder="www.example.com" required autocapitalize="none" spellcheck="false"><span class="help"><?= e(t('Only the name: no http://, no port, no path.')) ?></span></div>
+	<div><input class="textfield" type="text" id="host" name="host" value="<?= e($addHostValue) ?>" maxlength="253" placeholder="www.example.com" required autocapitalize="none" spellcheck="false"><span class="help"><?= e(t('Only the name: no http://, no port, no path.')) ?></span></div>
 </div>
+<?php if ($firstVerifiedDomain): ?>
+<?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'add-primary-host', 'action' => 'domain_add', 'watch' => [], 'title' => $isSiteOne ? t('Set the primary sign-in website') : t('Set the primary host name'), 'text' => $isSiteOne ? t('Adding the first host name sets the primary sign-in address for all websites.') : t('Adding the first host name sets the primary host name and the site address.'), 'button' => t('Add')]) ?>
+<?php endif ?>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Add')) ?>"></p>
 </form>
 

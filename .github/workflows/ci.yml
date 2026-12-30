@@ -109,6 +109,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/php-composer
+      - name: Composer audit (production dependencies)
+        run: composer audit --no-dev --no-interaction
       - name: PHPUnit unit suite (no database, so it runs here once and not in every database job)
         # it checks the public contracts (ContractsTest); tools/check-english.php and tools/sql-dialect-scan.php
         # are developer tools, run locally, not here

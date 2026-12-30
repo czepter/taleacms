@@ -691,8 +691,19 @@ final class Sites extends Module
         if (!$this->request->isPost() || $site === null) {
             return $this->back();
         }
+        $siteId = (int) $site['site_id'];
         $verify = Domains::needsVerification($this->db, $this->app->auth()->user());
-        $error = SiteRegistry::addDomain($this->db, (int) $site['site_id'], $this->request->post('host'), $verify, $this->app);
+        $host = SiteRegistry::normalizeHost($this->request->post('host'), $verify);
+        $first = $this->db->value("SELECT 1 FROM {site_domains} WHERE site_id = ? AND kind = 'domain'", [$siteId]) === null;
+        $immediateVerified = !$verify || ($host !== null && OwnerRegistry::isFirst($this->db) && Domains::envVerified($host));
+        if ($first && $immediateVerified) {
+            if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+                $this->app->session->set('domain_add_host', trim($this->request->post('host')));
+
+                return $this->domainBack(t('The host name was not added: %s', t($refusal)), (string) $site['public_id'], 'error');
+            }
+        }
+        $error = SiteRegistry::addDomain($this->db, $siteId, $this->request->post('host'), $verify, $this->app);
 
         return $error === null ? $this->domainBack($verify ? 'The host name is added. It answers once it is verified: follow the steps next to it, then choose Check now.' : 'The host name is added.', $site['public_id']) : $this->domainBack($error, $site['public_id'], 'error');
     }

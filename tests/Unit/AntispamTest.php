@@ -182,7 +182,7 @@ final class AntispamTest extends TestCase
         $this->assertGreaterThanOrEqual(3600, Antispam::MAX_SECONDS - Antispam::CACHED_AT_MOST, 'the oldest copy leaves an hour or more to fill the form in');
     }
 
-    /** 10-second view-* counters expire after 120 seconds, while other counter prefixes keep their 2-hour retention. */
+    /** 10-second view-* counters expire after 120 seconds, search-term-* after 48 hours (two 24h sliding buckets), and other counters after 2 hours. */
     public function testCleanUpCountersExpiresOldViewFilesSoonerThanOtherCounters(): void
     {
         $root = TALEA_ROOT . '/storage/cache/limits';
@@ -194,10 +194,13 @@ final class AntispamTest extends TestCase
         $files = [
             'viewOld' => [$root . '/view-1-' . $tag, $now - 180],
             'viewFresh' => [$root . '/view-2-' . $tag, $now - 60],
-            'searchRecent' => [$root . '/search-term-1-' . $tag, $now - 180],
-            'searchExpired' => [$root . '/search-term-2-' . $tag, $now - 7300],
+            'otherRecent' => [$root . '/probe-1-' . $tag, $now - 180],
+            'otherExpired' => [$root . '/probe-2-' . $tag, $now - 7300],
+            'searchAfter2h' => [$root . '/search-term-1-' . $tag, $now - 7300],
+            'searchPrevDay' => [$root . '/search-term-2-' . $tag, $now - 100000],
+            'searchExpired' => [$root . '/search-term-3-' . $tag, $now - 172900],
             'ownerViewOld' => [$ownerDir . '/view-3-' . $tag, $now - 180],
-            'ownerSearchRecent' => [$ownerDir . '/search-term-3-' . $tag, $now - 180],
+            'ownerSearchPrevDay' => [$ownerDir . '/search-term-4-' . $tag, $now - 100000],
         ];
 
         try {
@@ -210,10 +213,13 @@ final class AntispamTest extends TestCase
 
             $this->assertFileDoesNotExist($files['viewOld'][0], '180s-old view-* file is removed');
             $this->assertFileExists($files['viewFresh'][0], '60s-old view-* file is kept');
-            $this->assertFileExists($files['searchRecent'][0], '180s-old search-term-* file is kept');
-            $this->assertFileDoesNotExist($files['searchExpired'][0], '2h+-old search-term-* file is removed');
+            $this->assertFileExists($files['otherRecent'][0], '180s-old standard counter file is kept');
+            $this->assertFileDoesNotExist($files['otherExpired'][0], '2h+-old standard counter file is removed');
+            $this->assertFileExists($files['searchAfter2h'][0], '2h+-old search-term-* file stays for the 24h sliding window');
+            $this->assertFileExists($files['searchPrevDay'][0], 'previous-day search-term-* bucket stays for 48h (172800s)');
+            $this->assertFileDoesNotExist($files['searchExpired'][0], '48h+-old search-term-* file is removed');
             $this->assertFileDoesNotExist($files['ownerViewOld'][0], '180s-old owner view-* file is removed');
-            $this->assertFileExists($files['ownerSearchRecent'][0], '180s-old owner search-term-* file is kept');
+            $this->assertFileExists($files['ownerSearchPrevDay'][0], 'previous-day owner search-term-* bucket is kept');
         } finally {
             foreach ($files as [$path]) {
                 @unlink($path);
