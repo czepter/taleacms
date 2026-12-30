@@ -1,6 +1,6 @@
 /* Talea - installer: the admin's look (tokens, sidebar and content column, form cards), light and dark by the system setting */
 
-@import url("fonts.css");
+@import url("fonts.css?v=2");
 
 :root {
 	--base: #FDFDFD;
@@ -43,7 +43,7 @@
 * { box-sizing: border-box; }
 body {
 	margin: 0;
-	font: 15px/1.55 "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	font: 15px/1.55 "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 	color: var(--text);
 	background: var(--base);
 	-webkit-font-smoothing: antialiased;

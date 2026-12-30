@@ -29,6 +29,7 @@ $formAction = $local ? $app->url('admin.php?action=local') : $app->url('admin.ph
 <script src="<?= e($app->url('image/password.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
 <title><?= e(t('Sign in')) ?> – Talea</title>
 <?= Talea\Front\SiteIdentity::icons($app->settings(), $app->request->basePath(), true) ?>
+<link rel="preload" href="<?= e($app->url('image/fonts/schibsted-grotesk-latin.woff2')) ?>" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="<?= e($app->url('image/admin.css')) ?>?v=<?= e(TALEA_VERSION) ?>">
 </head>
 <body class="login">
