@@ -130,7 +130,7 @@ a:hover {
 
 /* layout: the sidebar (sections, the screens of the open one, account and tools) + content */
 
-body:not(.login):not(.ob-page) {
+body:not(.login) {
 	display: grid;
 	grid-template-columns: 248px minmax(0, 1fr);
 	min-height: 100vh;
@@ -1569,7 +1569,7 @@ body.login {
 /* mobile and tablet */
 
 @media (max-width: 860px) {
-	body:not(.login):not(.ob-page) {
+	body:not(.login) {
 		display: block;
 	}
 	.header {
@@ -2814,7 +2814,7 @@ a.navigation.home-mobile-site:focus-visible {
 a.look-card { color: var(--text); text-decoration: none; }
 a.look-card:hover { background: var(--accent-light); }
 /* onboarding (TALEA-205): split-screen – one question on the left, live preview on the right, light & dark, desktop & 390 px */
-.ob-page { margin: 0; background: var(--base); color: var(--text); }
+body.ob-page { display: block; margin: 0; background: var(--base); color: var(--text); }
 .ob-shell { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px 32px; gap: 16px; }
 .ob-header { width: 100%; max-width: 1200px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .ob-brand { display: inline-flex; align-items: center; text-decoration: none; color: var(--text); }
