@@ -147,8 +147,13 @@ final class ExposurePrivacyAndRegisterTest extends TestCase
 
         $this->assertSame('formal', Language::adminRegister(null, $formal), 'logged-out admin follows site formal register');
         $this->assertSame('informal', Language::adminRegister(null, $informal), 'logged-out admin follows site informal register');
+        $this->assertSame('informal', Language::adminRegister(['register' => ''], $formal), 'signed-in user with empty register (du) stays informal on a formal site');
         $this->assertSame('informal', Language::adminRegister(['register' => 'informal'], $formal), 'signed-in user choice overrides site register');
         $this->assertSame('formal', Language::adminRegister(['register' => 'formal'], $informal), 'signed-in user choice overrides site register');
+
+        // Account save writes explicit 'informal' instead of empty string for du
+        $accountSrc = (string) file_get_contents(TALEA_SYSTEM . '/src/Admin/Account.php');
+        $this->assertStringContainsString("'register' => \$r->post('register') === 'formal' ? 'formal' : 'informal'", $accountSrc);
     }
 
     public function testMonthlyReportRenderRespectsFormalRegisterEvenWhenAdminRegisterIsInformal(): void

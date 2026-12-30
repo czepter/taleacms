@@ -308,10 +308,11 @@ final class Antispam
     }
 
     /**
-     * Counts a request of a key in the current window and returns the count: one small file per key and window, a byte appended per
-     * request (no database write). $add false only reads the count. Used by the page lock and the firewall add-on.
+     * Counts a request of a key in the current sliding window and returns the count: one small file per key and fixed bucket,
+     * a byte appended per request (no database write), weighted with the previous bucket so bursts crossing a boundary still hit
+     * the limit. $add false only reads the count. Used by the page lock, visit beacon and the firewall add-on.
      */
-    public static function tally(string $key, string $kind, int $window, bool $add = true): int
+    public static function tally(string $key, string $kind, int $window, bool $add = true, ?float $now = null): int
     {
         $folder = self::limitsFolder();
         if (!is_dir($folder) && !@mkdir($folder, 0775, true) && !is_dir($folder)) {
@@ -319,15 +320,27 @@ final class Antispam
 
             return 0;
         }
-        $file = $folder . '/' . $kind . '-' . intdiv(time(), $window) . '-' . substr(hash('sha256', $key), 0, 24);
+        $now ??= microtime(true);
+        $bucket = intdiv((int) floor($now), $window);
+        $hash = substr(hash('sha256', $key), 0, 24);
+        $file = $folder . '/' . $kind . '-' . $bucket . '-' . $hash;
         if ($add) {
             if (@file_put_contents($file, '.', FILE_APPEND | LOCK_EX) === false) {
                 error_log('Talea: rate-limit counter could not be written, limits are NOT enforced');
             }
         }
         clearstatcache(true, $file);
+        $count = (int) @filesize($file);
+        $previousFile = $folder . '/' . $kind . '-' . ($bucket - 1) . '-' . $hash;
+        clearstatcache(true, $previousFile);
+        $previous = is_file($previousFile) ? (int) @filesize($previousFile) : 0;
+        if ($previous > 0) {
+            $elapsed = $now - ($bucket * $window);
+            $weight = max(0.0, ($window - $elapsed) / $window);
+            $count += (int) ceil($previous * $weight);
+        }
 
-        return (int) @filesize($file);
+        return $count;
     }
 
     /** Takes back one request tally() counted in the current window (a try that turned out not to count). */

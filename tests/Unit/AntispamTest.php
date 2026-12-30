@@ -221,4 +221,28 @@ final class AntispamTest extends TestCase
             @rmdir($ownerDir);
         }
     }
+
+    /** A burst split across a fixed-window boundary must still reach the threshold within one sliding window. */
+    public function testTallyCountsBurstAcrossWindowBoundary(): void
+    {
+        $key = 'burst-' . bin2hex(random_bytes(8));
+        $hash = substr(hash('sha256', $key), 0, 24);
+        $folder = Antispam::limitsFolder();
+        try {
+            // 7 requests right before a 10s boundary + 3 requests right after it = 10 requests in 0.3s
+            for ($i = 0; $i < 7; $i++) {
+                $this->assertSame($i + 1, Antispam::tally($key, 'view', 10, true, 1009.8));
+            }
+            $this->assertSame(8, Antispam::tally($key, 'view', 10, true, 1010.05));
+            $this->assertSame(9, Antispam::tally($key, 'view', 10, true, 1010.10));
+            $this->assertGreaterThanOrEqual(10, Antispam::tally($key, 'view', 10, true, 1010.15), '10th request in 0.35s across a 10s boundary must reach 10');
+
+            // After a full window elapses with no activity in the intervening bucket, old bursts no longer count
+            $this->assertSame(1, Antispam::tally($key, 'view', 10, true, 1030.5));
+        } finally {
+            foreach (glob($folder . '/view-*-' . $hash) ?: [] as $file) {
+                @unlink($file);
+            }
+        }
+    }
 }
