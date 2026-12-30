@@ -719,6 +719,40 @@ final class Collections
     }
 
     /**
+     * Whether a short-text collection field holds an e-mail address: mapped as schema.org "email"
+     * on the collection, or named with "mail" / "email" in its key or label.
+     *
+     * @param array<string, mixed> $collection
+     * @param array<string, mixed> $field
+     */
+    public static function isEmailField(array $collection, array $field): bool
+    {
+        if (($field['type'] ?? '') !== 'text') {
+            return false;
+        }
+        $key = (string) ($field['key'] ?? '');
+        if ($key === '') {
+            return false;
+        }
+        $schema = CollectionSchema::of($collection);
+        if ($schema !== null && ($schema['fields']['email'] ?? null) === $key) {
+            return true;
+        }
+        foreach ([$key, (string) ($field['label'] ?? '')] as $text) {
+            $ascii = str_replace('-', '_', slugify($text, 80));
+            $words = array_values(array_filter(explode('_', $ascii), static fn (string $w): bool => $w !== ''));
+            $words[] = str_replace('_', '', $ascii);
+            foreach ($words as $w) {
+                if ($w === 'mail' || str_contains($w, 'email')) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Fills values into an element's content field by the type of the target field (text is escaped only when rendering, inline and html right away).
      *
      * @param array<string, array{0: string, 1: string}> $values
@@ -766,8 +800,15 @@ final class Collections
                 default => $plain,
             };
         }, $text);
-        if ($target === 'link' && $result !== '' && !WpContent::isSafeUrl($result)) {
-            return '';
+        if ($target === 'link' && $result !== '') {
+            if (stripos($result, 'mailto:') === 0) {
+                $encoded = \Talea\Core\Mail::mailtoAddress(substr($result, 7));
+
+                return $encoded === '' ? '' : 'mailto:' . $encoded;
+            }
+            if (!WpContent::isSafeUrl($result)) {
+                return '';
+            }
         }
         if ($target === 'image' && $result !== '' && !preg_match(self::MEDIA_PATTERN, $result)) {
             return '';

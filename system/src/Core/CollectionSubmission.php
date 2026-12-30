@@ -86,6 +86,16 @@ final class CollectionSubmission
         foreach (array_keys(array_diff_key($errors, $fixed)) as $key) {
             return self::refusedField($content, (string) $key);
         }
+        foreach ($fields as $field) {
+            $key = (string) ($field['key'] ?? '');
+            if ($key === '' || isset($fixed[$key]) || !Collections::isEmailField($collection, $field)) {
+                continue;
+            }
+            $val = (string) ($values[$key] ?? '');
+            if ($val !== '' && !Mail::isValidAddress($val)) {
+                return self::refusedField($content, $key);
+            }
+        }
         foreach ($files as $key => [$tmp, $fileName]) {
             if (($path = self::stage($db, $tmp, $fileName, (string) $byKey[$key]['type'])) !== '') {
                 $values[$key] = $path;

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Builder;
 
 use Talea\Core\App;
+use Talea\Core\Mail;
 
 /**
  * E-mail signatures from people records (2.10). Every person in a people collection – the ready-made Team
@@ -127,7 +128,9 @@ final class EmailSignature
         $name = trim((string) ($item['name'] ?? ''));
         $role = $value($keys['role']);
         $phone = $value($keys['phone']) !== '' ? $value($keys['phone']) : trim($site['phone']);
-        $email = filter_var($value($keys['email']), FILTER_VALIDATE_EMAIL) !== false ? $value($keys['email']) : '';
+        $rawEmail = $keys['email'] === null ? '' : strip_tags((string) ($data[$keys['email']] ?? ''));
+        $emailHref = Mail::mailtoAddress($rawEmail);
+        $email = $emailHref !== '' ? $rawEmail : '';
         $photo = self::absolute($value($keys['photo']), $site['base']);
         $url = preg_match('#^https?://[^\s"<>]+$#', $site['url']) ? $site['url'] : '';
         $host = (string) preg_replace('#^https?://|/$#', '', $url);
@@ -150,8 +153,8 @@ final class EmailSignature
         if ($phone !== '') {
             $contact[] = '<a href="tel:' . e((string) preg_replace('/[^+\d]/', '', $phone)) . '" style="color:' . $dark . ';text-decoration:none;">' . e($phone) . '</a>';
         }
-        if ($email !== '') {
-            $contact[] = '<a href="mailto:' . e($email) . '" style="color:' . $color . ';text-decoration:none;">' . e($email) . '</a>';
+        if ($emailHref !== '') {
+            $contact[] = '<a href="mailto:' . e($emailHref) . '" style="color:' . $color . ';text-decoration:none;">' . e($email) . '</a>';
         }
         if ($contact !== []) {
             $rows[] = $line(implode(' &nbsp;·&nbsp; ', $contact), 'padding-top:6px;');

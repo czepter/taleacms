@@ -152,6 +152,9 @@ final class FormRecords
             if ($type === null || $label === '' || isset($seen[mb_strtolower($label)])) {
                 continue; // a label the mapping could not tell apart would fill the wrong field
             }
+            if ($type === 'text' && Collections::isEmailField($collection, $f)) {
+                $type = 'email';
+            }
             $seen[mb_strtolower($label)] = true;
             $fields[] = ['label' => $label, 'type' => $type, 'required' => !empty($f['required'])]
                 + ($type === 'select' ? ['options' => implode("\n", (array) ($f['options'] ?? []))] : []);
