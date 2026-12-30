@@ -35,7 +35,9 @@ $sender = $extracted['sender'];
 $today = date('Y-m-d');
 $when = fn (string $at): string => str_starts_with($at, $today) ? substr($at, 11, 5) : format_date($at);
 $message = $extracted['message_index'];
-$pageLink = $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank" rel="noopener">' . e($p['page']) . '</a>' : '';
+$pagePath = (string) ($p['page'] ?? '');
+$pageIsLocal = preg_match('#^/(?!/)[^\s\\\\]*$#', $pagePath) === 1;
+$pageLink = $pagePath === '' ? '' : ($pageIsLocal ? '<a href="' . e($pagePath) . '" target="_blank" rel="noopener">' . e($pagePath) . '</a>' : e($pagePath));
 ?>
 <div class="inbox" data-enquiry-reply-scope data-mailto-email="<?= e($extracted['email']) ?>" data-mailto-subject="<?= e($subject) ?>" data-mailto-limit="<?= EnquiryInbox::MAILTO_MAX_LENGTH ?>">
 <nav class="inbox-list" aria-label="<?= e(t('Latest enquiries')) ?>">
@@ -59,7 +61,7 @@ $pageLink = $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank"
 </nav>
 <div class="inbox-open">
 <div class="enquiry-bar">
-<?php if ($extracted['email'] !== '' && !$anonymised): ?>
+<?php if ($mailto['href'] !== '' && !$anonymised): ?>
 	<a class="btn" href="<?= e($mailto['href']) ?>" data-mailto-open><?= $icon('reply') ?><?= e(t('Open in email')) ?></a>
 <?php endif ?>
 	<button class="navigation" type="button" data-copy-reply="#suggested-reply"><?= $icon('copy') ?><?= e(t('Copy reply')) ?></button>
@@ -138,7 +140,7 @@ $pageLink = $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank"
 	<dl class="enquiry">
 		<dt><?= e(t('Received')) ?></dt><dd class="enquiry-origin-line"><span><?= e(format_date($p['created_at'], true)) ?></span><span><?= e($p['form']) ?></span><?php if ($pageLink !== ''): ?><span><?= $pageLink ?></span><?php endif ?></dd>
 <?php if (($p['topic'] ?? '') !== ''): ?>
-		<dt><?= e(t('Topic')) ?></dt><dd><?= $p['page'] !== '' ? '<a href="' . e($p['page']) . '" target="_blank" rel="noopener">' . e($p['topic']) . '</a>' : e($p['topic']) ?></dd>
+		<dt><?= e(t('Topic')) ?></dt><dd><?= $pageIsLocal ? '<a href="' . e($pagePath) . '" target="_blank" rel="noopener">' . e($p['topic']) . '</a>' : e($p['topic']) ?></dd>
 <?php endif ?>
 <?php if (($p['landing_page'] ?? '') !== ''): ?>
 		<dt><?= e(t('First page of the visit')) ?></dt><dd><?= e($p['landing_page']) ?></dd>

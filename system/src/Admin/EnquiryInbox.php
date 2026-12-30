@@ -165,6 +165,24 @@ final class EnquiryInbox
     }
 
     /**
+     * Normalizes a single email address for use in the path component of a RFC 6068 mailto: URI.
+     * Rejects URI delimiters and control/whitespace characters and percent-encodes local-part and domain.
+     */
+    public static function mailtoAddress(string $email): string
+    {
+        $trimmed = trim($email);
+        if ($trimmed === '' || preg_match('/[\x00-\x20\x7F?#,;<>]/', $trimmed) === 1) {
+            return '';
+        }
+        $parts = explode('@', $trimmed);
+        if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
+            return '';
+        }
+
+        return rawurlencode($parts[0]) . '@' . rawurlencode($parts[1]);
+    }
+
+    /**
      * Builds a RFC 6068 mailto: URL with CRLF line endings and RFC 3986 percent-encoding (%20, %0D%0A).
      * When the full URL exceeds MAILTO_MAX_LENGTH (1800 chars), returns the bodyless URL in `href`
      * and sets `too_long = true` so the client copies the body text and shows a hint instead of truncating.
@@ -173,7 +191,7 @@ final class EnquiryInbox
      */
     public static function mailto(string $email, string $subject, string $body): array
     {
-        $cleanEmail = (string) preg_replace('/[\r\n\s]+/', '', trim($email));
+        $cleanEmail = self::mailtoAddress($email);
         if ($cleanEmail === '') {
             return ['href' => '', 'full' => '', 'base' => '', 'too_long' => false, 'length' => 0];
         }

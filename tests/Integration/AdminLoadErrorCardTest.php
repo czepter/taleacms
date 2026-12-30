@@ -179,8 +179,25 @@ final class AdminLoadErrorCardTest extends DatabaseTestCase
             $res = $this->dispatch(['module' => 'pages'], $admin);
             $this->assertSame(200, $res->status, 'Pages screen must render HTTP 200 error card instead of HTTP 500');
             $this->assertStringContainsString('The pages could not be loaded.', $res->body);
+            $this->assertStringContainsString('Your website is not affected. Please try again.', $res->body);
             $this->assertStringContainsString('Reload', $res->body);
             $this->assertNotSame('', trim($this->logDelta($before)), 'database failure must still be logged');
+
+            $deDu = $admin;
+            $deDu['language'] = 'de';
+            $deDu['register'] = 'informal';
+            $resDu = $this->dispatch(['module' => 'pages'], $deDu);
+            $this->assertSame(200, $resDu->status);
+            $this->assertStringContainsString('<h2>Die Seiten konnten nicht geladen werden.</h2>', $resDu->body);
+            $this->assertStringContainsString('Deine Website ist davon nicht betroffen. Versuch es noch einmal.', $resDu->body);
+
+            $deSie = $admin;
+            $deSie['language'] = 'de';
+            $deSie['register'] = 'formal';
+            $resSie = $this->dispatch(['module' => 'pages'], $deSie);
+            $this->assertSame(200, $resSie->status);
+            $this->assertStringContainsString('<h2>Die Seiten konnten nicht geladen werden.</h2>', $resSie->body);
+            $this->assertStringContainsString('Ihre Website ist davon nicht betroffen. Versuchen Sie es noch einmal.', $resSie->body);
         });
     }
 

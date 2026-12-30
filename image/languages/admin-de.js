@@ -2474,7 +2474,7 @@ window.TALEA_TRANSLATIONS = {
 	"The page shown at the site address. News is always at %s.": "Die Seite, die unter der Adresse der Website angezeigt wird. Die News befinden sich immer unter %s.",
 	"The page shows the text from the editor (the build's content without the layout). You will find the build in versions when you open the builder.": "Die Seite zeigt den Text aus dem Editor (den Inhalt des Builder-Entwurfs ohne das Layout). Den Builder-Entwurf finden Sie in den Versionen, wenn Sie den Builder öffnen.",
 	"The page you are looking for is not here. It may have a different address.": "Die gesuchte Seite ist hier nicht vorhanden. Möglicherweise hat sie eine andere Adresse.",
-	"The pages could not be loaded.": "Die Seiten konnten nicht geladen werden",
+	"The pages could not be loaded.": "Die Seiten konnten nicht geladen werden.",
 	"The part of the address after %s.": "Der Teil der Adresse nach %s.",
 	"The part of the address after %s. If you change it after publishing, the old address redirects automatically.": "Der Teil der Adresse nach %s. Wenn Sie ihn nach der Veröffentlichung ändern, wird die alte Adresse automatisch weitergeleitet.",
 	"The passkey has been added. Next time you sign in you can use it instead of the code from the app.": "Der Passkey wurde hinzugefügt. Bei der nächsten Anmeldung können Sie ihn anstelle des Codes aus der App verwenden.",

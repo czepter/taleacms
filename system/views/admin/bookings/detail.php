@@ -117,7 +117,8 @@ foreach ($free as $slot) {
 	<p class="help"><?= e(t('Anonymised')) ?>: <?= e(format_date((string) $b['anonymised_at'], true)) ?> · <?= e(t('the row stays for statistics without the person')) ?></p>
 <?php else: ?>
 	<p class="booking-name"><strong><?= e((string) $b['name']) ?></strong></p>
-	<p><?= (string) $b['email'] !== '' ? '<a href="mailto:' . e((string) $b['email']) . '">' . e((string) $b['email']) . '</a>' : '<span class="help">' . e(t('Email')) . ': —</span>' ?></p>
+<?php $bookingEmail = (string) $b['email']; $bookingMailto = Talea\Admin\EnquiryInbox::mailtoAddress($bookingEmail); ?>
+	<p><?= $bookingEmail !== '' ? ($bookingMailto !== '' ? '<a href="mailto:' . e($bookingMailto) . '">' . e($bookingEmail) . '</a>' : e($bookingEmail)) : '<span class="help">' . e(t('Email')) . ': —</span>' ?></p>
 	<p><?= (string) $b['phone'] !== '' ? '<a href="tel:' . e(preg_replace('/[^+\d]/', '', (string) $b['phone']) ?? '') . '">' . e((string) $b['phone']) . '</a>' : '<span class="help">' . e(t('Phone')) . ': —</span>' ?></p>
 <?php if ((string) $b['note'] !== ''): ?>
 	<blockquote class="booking-note"><?= nl2br(e((string) $b['note'])) ?></blockquote>
