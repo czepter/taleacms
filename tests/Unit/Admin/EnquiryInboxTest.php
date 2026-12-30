@@ -10,6 +10,7 @@ use Talea\Admin\EnquiryInbox;
 use Talea\Core\Db;
 use Talea\Core\EnquiryStatus;
 use Talea\Core\Language;
+use Talea\Core\Mail;
 use Talea\Core\Settings;
 
 #[CoversClass(EnquiryInbox::class)]
@@ -142,7 +143,7 @@ final class EnquiryInboxTest extends TestCase
     public function testMailtoUsesCrlfPercentEncodingAndEnforces1800CharLimit(): void
     {
         $short = EnquiryInbox::mailto(
-            "marie@example.com\r\n",
+            'marie@example.com',
             "Re: Hochzeit\nJena",
             "Hallo Marie,\n\nGrüße aus Thüringen!",
         );
@@ -232,43 +233,56 @@ final class EnquiryInboxTest extends TestCase
         );
     }
 
-    public function testMailtoRejectsUriDelimitersAndEncodesAddressParts(): void
+    public function testEmailValidationAndMailtoFollowSharedFixture(): void
     {
-        // Standard address stays readable
-        $this->assertSame('marie.schulz@example.test', EnquiryInbox::mailtoAddress('marie.schulz@example.test'));
+        /** @var list<array{email: string, valid: bool, mailto: string}> $cases */
+        $cases = json_decode((string) file_get_contents(TALEA_ROOT . '/tests/Fixtures/email-addresses.json'), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertNotEmpty($cases);
 
-        // Addresses with URI delimiters, separators, multiple @ or embedded control chars are rejected
-        foreach ([
-            'user?extra=1@example.test',
-            'user#section@example.test',
-            'one@example.test,two@example.test',
-            'one@example.test;two@example.test',
-            'a@b@example.test',
-            "user@example.test\nother@example.test",
-            'not-an-address',
-            '@example.test',
-            'user@',
-        ] as $invalid) {
-            $this->assertSame('', EnquiryInbox::mailtoAddress($invalid), 'mailtoAddress rejects ' . $invalid);
-            $built = EnquiryInbox::mailto($invalid, 'Re: Enquiry', 'Hello');
-            $this->assertSame('', $built['href'], 'mailto returns empty href for ' . $invalid);
+        foreach ($cases as $case) {
+            $email = $case['email'];
+            $label = json_encode($email, JSON_UNESCAPED_UNICODE);
+
+            $this->assertSame($case['valid'], Mail::isValidAddress($email), 'Mail::isValidAddress for ' . $label);
+            $this->assertSame($case['mailto'], EnquiryInbox::mailtoAddress($email), 'EnquiryInbox::mailtoAddress for ' . $label);
+
+            $built = EnquiryInbox::mailto($email, 'Re: Enquiry', 'Hello');
+            if ($case['valid']) {
+                $this->assertSame('mailto:' . $case['mailto'] . '?subject=Re%3A%20Enquiry&body=Hello', $built['href'], 'EnquiryInbox::mailto for ' . $label);
+            } else {
+                $this->assertSame('', $built['href'], 'EnquiryInbox::mailto rejects ' . $label);
+            }
         }
-
-        // Local-part characters like %, &, = and + are percent-encoded so they stay inside the address
-        $encoded = EnquiryInbox::mailtoAddress('a%40b&c=1+tag@example.test');
-        $this->assertSame('a%2540b%26c%3D1%2Btag@example.test', $encoded);
-        $mailto = EnquiryInbox::mailto('a%40b&c=1+tag@example.test', 'Re: Test', 'Body');
-        $this->assertStringStartsWith('mailto:a%2540b%26c%3D1%2Btag@example.test?subject=', $mailto['href']);
-
-        // Client-side enquiries.js buildMailto encodes local and domain parts separately
-        $js = (string) file_get_contents(TALEA_ROOT . '/image/enquiries.js');
-        $this->assertStringContainsString('encodeURIComponent(parts[0])', $js);
-        $this->assertStringContainsString('encodeURIComponent(parts[1])', $js);
     }
 
-    public function testBookingDetailViewSanitizesMailtoHref(): void
+    public function testLocalPageHrefChecksLocalPathsAndAppliesSubfolderBasePath(): void
     {
-        $template = (string) file_get_contents(TALEA_ROOT . '/system/views/admin/bookings/detail.php');
-        $this->assertStringContainsString('EnquiryInbox::mailtoAddress', $template);
+        // Root installation
+        $this->assertSame('/contact', EnquiryInbox::localPageHref('/contact', ''));
+        $this->assertSame('/', EnquiryInbox::localPageHref('/', ''));
+
+        // Subfolder installation (/sub): prefixes stored paths without prefix and avoids double-prefixing
+        $this->assertSame('/sub/contact', EnquiryInbox::localPageHref('/contact', '/sub'));
+        $this->assertSame('/sub/', EnquiryInbox::localPageHref('/', '/sub'));
+        $this->assertSame('/sub/contact', EnquiryInbox::localPageHref('/sub/contact', '/sub'));
+        $this->assertSame('/sub', EnquiryInbox::localPageHref('/sub', '/sub'));
+        $this->assertSame('/sub?tab=1', EnquiryInbox::localPageHref('/sub?tab=1', '/sub'));
+        $this->assertSame('/sub/sub2/contact', EnquiryInbox::localPageHref('/sub2/contact', '/sub'));
+
+        // Non-local paths and malformed paths are rejected
+        foreach ([
+            '',
+            'https://example.invalid/contact',
+            'http://example.invalid/contact',
+            '//example.invalid/contact',
+            'javascript:alert(1)',
+            'contact',
+            '/path with spaces',
+            '/path\\slash',
+            "/contact\n",
+        ] as $invalid) {
+            $this->assertSame('', EnquiryInbox::localPageHref($invalid, ''), 'root rejects ' . json_encode($invalid));
+            $this->assertSame('', EnquiryInbox::localPageHref($invalid, '/sub'), 'subfolder rejects ' . json_encode($invalid));
+        }
     }
 }

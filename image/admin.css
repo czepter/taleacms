@@ -2814,7 +2814,7 @@ a.navigation.home-mobile-site:focus-visible {
 a.look-card { color: var(--text); text-decoration: none; }
 a.look-card:hover { background: var(--accent-light); }
 /* onboarding (TALEA-205): split-screen – one question on the left, live preview on the right, light & dark, desktop & 390 px */
-.ob-page { margin: 0; background: var(--base); color: var(--text); }
+body.ob-page { display: block; margin: 0; background: var(--base); color: var(--text); }
 .ob-shell { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px 32px; gap: 16px; }
 .ob-header { width: 100%; max-width: 1200px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .ob-brand { display: inline-flex; align-items: center; text-decoration: none; color: var(--text); }
@@ -2897,6 +2897,10 @@ a.look-card:hover { background: var(--accent-light); }
 .ob-failed-list li { display: grid; gap: 2px; }
 .ob-ai-loading { padding: 24px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--base); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .ob-ai-loading h2 { margin: 0; font-size: 18px; }
+.ob-logo-active[hidden],
+.ob-ai-form[hidden],
+.ob-ai-error[hidden],
+.ob-ai-loading[hidden] { display: none; }
 .ob-details { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
 .ob-details summary { font-weight: 600; cursor: pointer; font-size: 14px; }
 .ob-details-body { display: grid; gap: 10px; margin-top: 10px; }

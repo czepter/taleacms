@@ -124,7 +124,14 @@ foreach ($free as $slot) {
 	<blockquote class="booking-note"><?= nl2br(e((string) $b['note'])) ?></blockquote>
 <?php endif ?>
 <?php endif ?>
-	<p class="help booking-meta"><?= e(t('Booked')) ?> <?= e(format_date((string) $b['created_at'], true)) ?><?= (string) $b['source'] !== '' ? ' · ' . ($b['source'] === 'admin' ? e(t('in the administration')) : '<a href="' . e((string) $b['source']) . '" target="_blank" rel="noopener">' . e((string) $b['source']) . '</a>') : '' ?></p>
+<?php
+$bookingSource = (string) $b['source'];
+$bookingSourceHref = $bookingSource !== '' && $bookingSource !== 'admin' ? Talea\Admin\EnquiryInbox::localPageHref($bookingSource, $app->request->basePath()) : '';
+$bookingSourceHtml = $bookingSource === '' ? '' : ' · ' . ($bookingSource === 'admin'
+    ? e(t('in the administration'))
+    : ($bookingSourceHref !== '' ? '<a href="' . e($bookingSourceHref) . '" target="_blank" rel="noopener">' . e($bookingSource) . '</a>' : e($bookingSource)));
+?>
+	<p class="help booking-meta"><?= e(t('Booked')) ?> <?= e(format_date((string) $b['created_at'], true)) ?><?= $bookingSourceHtml ?></p>
 <?php if ($b['anonymised_at'] === null): ?>
 	<form class="booking-anonymise" method="post" action="<?= e($module->url('anonymise')) ?>" data-no-page-save data-confirm="<?= e(t('Blank the name, e-mail, phone and note of this booking? The row stays for statistics.')) ?>"><?= $csrf ?><?= $id ?>
 		<button class="quiet-link" type="submit"><?= e(t('Anonymise')) ?></button>

@@ -387,17 +387,21 @@ final class Forms
                 $data[] = [$field['label'], implode(', ', $ticked), 'name' => $name];
                 continue;
             }
-            $value = trim(str_replace("\r\n", "\n", $r->post($name)));
-            $value = match ($field['type']) {
-                'textarea' => mb_substr($value, 0, 5000),
-                'email' => filter_var($value, FILTER_VALIDATE_EMAIL) !== false ? mb_substr($value, 0, 190) : ($value === '' ? '' : null),
-                'tel' => $value === '' || preg_match('/^[+()\d\s\/.-]{6,30}$/', $value) ? $value : null,
-                'select', 'radio' => $value === '' || in_array($value, Form::options($field), true) ? $value : null,
-                'date' => $value === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) && checkdate((int) substr($value, 5, 2), (int) substr($value, 8, 2), (int) substr($value, 0, 4))) ? $value : null,
-                'number' => $value === '' || preg_match('/^-?\d{1,12}([.,]\d{1,6})?$/', $value) ? $value : null,
-                'checkbox', 'news' => $value === '1' ? t('yes') : '',
-                default => mb_substr(str_replace("\n", ' ', $value), 0, 300),
-            };
+            if ($field['type'] === 'email') {
+                $rawEmail = $r->postRaw($name);
+                $value = $rawEmail === '' ? '' : (Mail::isValidAddress($rawEmail) && mb_strlen($rawEmail) <= 190 ? $rawEmail : null);
+            } else {
+                $value = trim(str_replace("\r\n", "\n", $r->post($name)));
+                $value = match ($field['type']) {
+                    'textarea' => mb_substr($value, 0, 5000),
+                    'tel' => $value === '' || preg_match('/^[+()\d\s\/.-]{6,30}$/', $value) ? $value : null,
+                    'select', 'radio' => $value === '' || in_array($value, Form::options($field), true) ? $value : null,
+                    'date' => $value === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) && checkdate((int) substr($value, 5, 2), (int) substr($value, 8, 2), (int) substr($value, 0, 4))) ? $value : null,
+                    'number' => $value === '' || preg_match('/^-?\d{1,12}([.,]\d{1,6})?$/', $value) ? $value : null,
+                    'checkbox', 'news' => $value === '1' ? t('yes') : '',
+                    default => mb_substr(str_replace("\n", ' ', $value), 0, 300),
+                };
+            }
             if ($value === null || ($field['required'] && $value === '' && $field['type'] !== 'news')) {
                 return $redirectUri('field', $i);
             }

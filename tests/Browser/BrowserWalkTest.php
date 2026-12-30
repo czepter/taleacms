@@ -28,14 +28,17 @@ final class BrowserWalkTest extends TestCase
                 'siteName' => 'Browser Test Ltd',
                 'language' => 'en',
                 'doneText' => 'Done, your website is running',
-                'extensions' => ['news', 'enquiries', 'bookings'],
-                'enabledExtensions' => 'news,enquiries,bookings',
+                'extensions' => ['news', 'enquiries', 'bookings', 'assistant'],
+                'enabledExtensions' => 'news,enquiries,bookings,assistant',
             ]);
         } catch (\PDOException $e) {
             $this->markTestSkipped('No database reachable: ' . $e->getMessage());
         }
 
         try {
+            // Configure a dummy AI key so /admin/wizard/ai renders the AI form with hidden loading/error containers (no request is sent on GET)
+            $site->exec("DELETE FROM tl_settings WHERE name IN ('ai_provider', 'ai_key')");
+            $site->exec("INSERT INTO tl_settings (name, value) VALUES ('ai_provider', 'anthropic'), ('ai_key', 'test-browser-dummy-key')");
             // A bookable service on a public page (/booking-test): the browser picks a day and time slot
             $site->exec("INSERT INTO tl_booking_services (id, name, duration_min) VALUES (900, 'Browser consultation', 60)");
             $site->exec("INSERT INTO tl_booking_staff (id, name) VALUES (900, 'Browser Staff')");
@@ -192,6 +195,69 @@ final class BrowserWalkTest extends TestCase
             $this->assertSame(0, $exit, $output);
         } finally {
             $site->close();
+        }
+    }
+
+    /**
+     * Runs image/enquiries.js in Node against the shared email fixture and verifies exact parity with PHP.
+     */
+    public function testEnquiriesJsMailtoMatchesPhpFixture(): void
+    {
+        if (trim((string) shell_exec('command -v node')) === '') {
+            $this->markTestSkipped('No node.');
+        }
+        $project = dirname(__DIR__, 2);
+        $fixture = $project . '/tests/Fixtures/email-addresses.json';
+        /** @var list<array{email: string, valid: bool, mailto: string}> $cases */
+        $cases = json_decode((string) file_get_contents($fixture), true, 512, JSON_THROW_ON_ERROR);
+        $script = <<<'JS'
+const fs = require('fs');
+const vm = require('vm');
+const code = fs.readFileSync(process.argv[1], 'utf8');
+const cases = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const ctx = {
+  window: { T: (s) => s, TaleaSidePanel: null },
+  document: { addEventListener: () => {} },
+};
+vm.runInNewContext(code, ctx);
+const api = ctx.window.TaleaEnquiries;
+const out = cases.map((c) => {
+  const built = api.buildMailto(c.email, 'Re: Enquiry', 'Hello');
+  return {
+    email: c.email,
+    valid: typeof api.isValidEmail === 'function' ? api.isValidEmail(c.email) : built.href !== '',
+    mailto: typeof api.mailtoAddress === 'function' ? api.mailtoAddress(c.email) : '',
+    href: built.href,
+  };
+});
+process.stdout.write(JSON.stringify(out));
+JS;
+        $process = proc_open(
+            ['node', '-e', $script, $project . '/image/enquiries.js', $fixture],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            $project,
+        );
+        $this->assertIsResource($process);
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exit = proc_close($process);
+        $this->assertSame(0, $exit, $stderr ?: $stdout);
+
+        /** @var list<array{email: string, valid: bool, mailto: string, href: string}> $actual */
+        $actual = json_decode((string) $stdout, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertCount(count($cases), $actual);
+        foreach ($cases as $i => $case) {
+            $label = json_encode($case['email'], JSON_UNESCAPED_UNICODE);
+            $phpHref = \Talea\Admin\EnquiryInbox::mailto($case['email'], 'Re: Enquiry', 'Hello')['href'];
+            $phpAddr = \Talea\Admin\EnquiryInbox::mailtoAddress($case['email']);
+
+            $this->assertSame($case['valid'], $actual[$i]['valid'], 'JS isValidEmail for ' . $label);
+            $this->assertSame($case['mailto'], $actual[$i]['mailto'], 'JS mailtoAddress for ' . $label);
+            $this->assertSame($phpAddr, $actual[$i]['mailto'], 'PHP/JS mailtoAddress parity for ' . $label);
+            $this->assertSame($phpHref, $actual[$i]['href'], 'PHP/JS buildMailto parity for ' . $label);
         }
     }
 
