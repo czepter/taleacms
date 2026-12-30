@@ -187,4 +187,29 @@ final class EnquiryInboxTest extends TestCase
             EnquiryInbox::waitingSince(['status' => EnquiryStatus::NEW, 'waiting_since' => '2026-12-29 10:00:00', 'created_at' => '2026-12-20 08:00:00']),
         );
     }
+
+    public function testEnquiriesPanelAutosavePausesDuringOpenDialogAndClearsStaleSavedLabel(): void
+    {
+        $js = (string) file_get_contents(TALEA_ROOT . '/image/enquiries.js');
+        $this->assertMatchesRegularExpression(
+            "/onInput\s*:\s*function\s*\([^)]*\)\s*\{[^}]*stateEl\.textContent\s*=\s*''/s",
+            $js,
+            'typing in the reply field clears any stale Saved label immediately',
+        );
+        $this->assertMatchesRegularExpression(
+            "/dialog\[open\]/",
+            $js,
+            'pending autosave must pause while a confirmation dialog (e.g. discard changes) is open',
+        );
+    }
+
+    public function testEnquiriesPanelMovesFocusToEmptyStateWhenLastRowLeavesTab(): void
+    {
+        $js = (string) file_get_contents(TALEA_ROOT . '/image/enquiries.js');
+        $this->assertMatchesRegularExpression(
+            "/empty\.setAttribute\('tabindex',\s*'-1'\)[\s\S]*?nextFocus\s*=\s*empty;/",
+            $js,
+            'when the last enquiry leaves the active tab, focus moves to the empty-state container instead of falling back to body',
+        );
+    }
 }

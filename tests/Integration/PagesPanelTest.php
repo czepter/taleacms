@@ -356,6 +356,112 @@ final class PagesPanelTest extends DatabaseTestCase
         $this->assertStringContainsString('View all pages', $emptyResp->body);
     }
 
+    public function testListDetectsPlaceholdersInBuilderDraftsAndMatchesPanel(): void
+    {
+        $db = $this->db();
+        $admin = $this->createUser('draft_gaps_admin', Auth::ADMIN);
+
+        // 1. Unpublished builder page with placeholder in build_draft and empty text (as created by onboarding / AI)
+        $draftWithPlaceholder = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'classes' => ['hero'],
+                'children' => [[
+                    'id' => 't1',
+                    'type' => 'text',
+                    'content' => ['html' => '<p>Visit us during [opening hours].</p>'],
+                ]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $draftGapId = $db->insert('pages', [
+            'title' => 'Opening Hours',
+            'slug' => 'opening-hours',
+            'description' => 'When our studio is open.',
+            'focus_keywords' => 'studio opening hours',
+            'text' => '',
+            'build' => null,
+            'build_draft' => $draftWithPlaceholder,
+            'visible' => 0,
+        ]);
+        $draftGapPublic = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$draftGapId]);
+
+        // 2. Unpublished builder page with JSON arrays (children, classes) but NO square-bracket placeholders
+        $cleanDraft = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'classes' => ['hero', 'wide'],
+                'children' => [[
+                    'id' => 't1',
+                    'type' => 'text',
+                    'content' => ['html' => '<p>Open Monday to Friday, 9:00 to 18:00.</p>'],
+                ]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $cleanDraftId = $db->insert('pages', [
+            'title' => 'Clean Draft',
+            'slug' => 'clean-draft',
+            'description' => 'Complete unpublished draft.',
+            'focus_keywords' => 'clean draft',
+            'text' => '',
+            'build' => null,
+            'build_draft' => $cleanDraft,
+            'visible' => 0,
+        ]);
+        $cleanDraftPublic = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$cleanDraftId]);
+
+        // 3. Published builder page whose published build/text had a placeholder, removed in build_draft
+        $publishedWithPlaceholder = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'children' => [[
+                    'id' => 't1',
+                    'type' => 'text',
+                    'content' => ['html' => '<p>Call [phone number].</p>'],
+                ]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $resolvedInDraftId = $db->insert('pages', [
+            'title' => 'Updated Contact',
+            'slug' => 'updated-contact',
+            'description' => 'How to reach us.',
+            'focus_keywords' => 'contact studio',
+            'text' => '<p>Call [phone number].</p>',
+            'build' => $publishedWithPlaceholder,
+            'build_draft' => $cleanDraft,
+            'visible' => 1,
+        ]);
+        $resolvedInDraftPublic = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$resolvedInDraftId]);
+
+        // Panel reports placeholders ONLY for Opening Hours
+        $panelGap = json_decode($this->dispatch('panel', ['module' => 'pages', 'action' => 'panel', 'id' => $draftGapPublic], [], $admin, ['HTTP_ACCEPT' => 'application/json'])->body, true);
+        $panelClean = json_decode($this->dispatch('panel', ['module' => 'pages', 'action' => 'panel', 'id' => $cleanDraftPublic], [], $admin, ['HTTP_ACCEPT' => 'application/json'])->body, true);
+        $panelResolved = json_decode($this->dispatch('panel', ['module' => 'pages', 'action' => 'panel', 'id' => $resolvedInDraftPublic], [], $admin, ['HTTP_ACCEPT' => 'application/json'])->body, true);
+        $this->assertSame(['placeholders'], array_column($panelGap['page']['gaps'], 'key'));
+        $this->assertSame([], $panelClean['page']['gaps']);
+        $this->assertSame([], $panelResolved['page']['gaps']);
+
+        // List "With gaps" must match the panel: include Opening Hours, omit Clean Draft and Updated Contact
+        $gapsResp = $this->dispatch('list', ['module' => 'pages', 'status' => 'gaps'], [], $admin);
+        $this->assertSame(200, $gapsResp->status);
+        $this->assertStringContainsString('data-page-title="Opening Hours"', $gapsResp->body);
+        $this->assertStringContainsString('Placeholders in square brackets', $gapsResp->body);
+        $this->assertStringNotContainsString('data-page-title="Clean Draft"', $gapsResp->body);
+        $this->assertStringNotContainsString('data-page-title="Updated Contact"', $gapsResp->body);
+
+        // Full list row attributes also match the panel
+        $allResp = $this->dispatch('list', ['module' => 'pages'], [], $admin);
+        $this->assertSame(200, $allResp->status);
+        $this->assertStringContainsString('data-page-title="Opening Hours" data-page-has-gaps="1"', $allResp->body);
+        $this->assertStringContainsString('data-page-title="Clean Draft" data-page-has-gaps="0"', $allResp->body);
+        $this->assertStringContainsString('data-page-title="Updated Contact" data-page-has-gaps="0"', $allResp->body);
+    }
+
     public function testUnknownPageIdReturns404Json(): void
     {
         $admin = $this->createUser('notfound_admin', Auth::ADMIN);

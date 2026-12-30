@@ -159,7 +159,7 @@ button.gallery-item:hover, button.gallery-item:focus-visible { border-color: var
 a.signed-in { color: inherit; text-decoration: none; display: inline-flex; align-items: center; }
 
 /* confirmation dialog */
-.confirmation { max-width: 420px; padding: 20px 22px; border: 1px solid var(--ed-line); border-radius: var(--ed-radius); background: var(--ed-surface); color: var(--ed-text); font: inherit; white-space: normal; text-align: left; }
+.confirmation { box-sizing: border-box; max-width: min(420px, calc(100vw - 32px)); padding: 20px 22px; border: 1px solid var(--ed-line); border-radius: var(--ed-radius); background: var(--ed-surface); color: var(--ed-text); font: inherit; white-space: normal; text-align: left; }
 .confirmation::backdrop { background: rgb(0 0 0 / 0.45); }
 .confirmation p { margin: 0 0 16px; font-weight: bold; white-space: pre-line; }
 .confirmation div { display: flex; flex-wrap: wrap; gap: 8px; }

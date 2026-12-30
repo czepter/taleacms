@@ -231,9 +231,15 @@
 		return { syncMailto: syncMailto };
 	}
 
-	/* ---------- Full detail page (views/admin/enquiries/detail.php) ---------- */
-	var detailScope = document.querySelector('[data-enquiry-reply-scope]');
-	if (detailScope) {
+	function escapeAttr(value) {
+		var str = String(value || '');
+		return window.CSS && typeof window.CSS.escape === 'function' ? window.CSS.escape(str) : str.replace(/["\\]/g, '\\$&');
+	}
+
+	function initDetail() {
+		/* ---------- Full detail page (views/admin/enquiries/detail.php) ---------- */
+		var detailScope = document.querySelector('[data-enquiry-reply-scope]');
+		if (!detailScope) { return; }
 		wireReplyControls(detailScope, {
 			email: detailScope.getAttribute('data-mailto-email') || '',
 			subject: detailScope.getAttribute('data-mailto-subject') || '',
@@ -263,10 +269,11 @@
 		syncDetailOffline();
 	}
 
-	/* ---------- Inbox list + shared right-hand side panel (views/admin/enquiries/list.php) ---------- */
-	var inboxEl = document.querySelector('[data-enquiries-inbox]');
-	var panelEl = document.getElementById('enquiry-panel');
-	if (inboxEl && panelEl && window.TaleaSidePanel) {
+	function initInbox() {
+		/* ---------- Inbox list + shared right-hand side panel (views/admin/enquiries/list.php) ---------- */
+		var inboxEl = document.querySelector('[data-enquiries-inbox]');
+		var panelEl = document.getElementById('enquiry-panel');
+		if (!inboxEl || !panelEl || !window.TaleaSidePanel) { return; }
 		var panel = window.TaleaSidePanel.for(panelEl);
 		var panelUrl = inboxEl.getAttribute('data-panel-url') || '';
 		var activeFilter = inboxEl.getAttribute('data-filter') || 'open';
@@ -315,7 +322,7 @@
 		}
 
 		function saveDraft(data, replyValue, stateEl) {
-			if (!data || !data.triage_url || panel.isOffline()) {
+			if (!data || !data.triage_url || panel.isOffline() || document.querySelector('dialog[open]')) {
 				return Promise.resolve();
 			}
 			clearAutosaveTimer();
@@ -361,7 +368,7 @@
 				});
 			}
 
-			var row = inboxEl.querySelector('tr[data-enquiry-row="' + changedId + '"]');
+			var row = inboxEl.querySelector('tr[data-enquiry-row="' + escapeAttr(changedId) + '"]');
 			var leavesTab = (activeFilter === 'open' && newStatus !== 0 && newStatus !== 1)
 				|| (activeFilter === 'waiting' && newStatus !== 3)
 				|| (activeFilter === 'resolved' && newStatus !== 2);
@@ -381,11 +388,13 @@
 					var empty = document.createElement('div');
 					empty.className = 'enquiries-empty';
 					empty.setAttribute('data-enquiries-empty', '');
+					empty.setAttribute('tabindex', '-1');
 					var p = document.createElement('p');
 					p.className = 'enquiries-empty-title';
 					p.textContent = activeFilter === 'open' ? T('Nobody is waiting for you') : T('No enquiries here.');
 					empty.appendChild(p);
 					wrap.replaceWith(empty);
+					nextFocus = empty;
 				}
 				var selBar = inboxEl.querySelector('.selection-bar');
 				if (selBar) { selBar.hidden = true; }
@@ -514,17 +523,26 @@
 			}
 
 			var stateEl = panel.bodyEl ? panel.bodyEl.querySelector('[data-panel-autosave-state]') : null;
+			var scheduleAutosave = function (val) {
+				clearAutosaveTimer();
+				if (panel.isOffline()) { return; }
+				autosaveTimer = window.setTimeout(function () {
+					autosaveTimer = null;
+					if (currentId !== data.id || !panel.isOpen()) { return; }
+					if (document.querySelector('dialog[open]')) {
+						scheduleAutosave(val);
+						return;
+					}
+					saveDraft(data, val, stateEl);
+				}, 1000);
+			};
 			wireReplyControls(panel.el, {
 				email: data.email || '',
 				subject: data.subject || '',
 				limit: mailtoLimit,
 				onInput: function (val) {
-					clearAutosaveTimer();
-					if (!panel.isOffline()) {
-						autosaveTimer = window.setTimeout(function () {
-							saveDraft(data, val, stateEl);
-						}, 1000);
-					}
+					if (stateEl) { stateEl.textContent = ''; }
+					scheduleAutosave(val);
 				},
 				onTemplateApplied: function (val) {
 					if (!panel.isOffline()) {
@@ -614,10 +632,24 @@
 
 		var initialOpenId = inboxEl.getAttribute('data-open-id');
 		if (initialOpenId) {
-			var initialRow = inboxEl.querySelector('tr[data-enquiry-row="' + initialOpenId + '"]');
+			var initialRow = inboxEl.querySelector('tr[data-enquiry-row="' + escapeAttr(initialOpenId) + '"]');
 			var initialTrigger = initialRow ? initialRow.querySelector('[data-enquiry-open]') : null;
 			openEnquiry(initialOpenId, initialTrigger, initialRow);
 		}
+	}
+
+	var initialized = false;
+	function init() {
+		if (initialized) { return; }
+		initialized = true;
+		initDetail();
+		initInbox();
+	}
+
+	if (window.TaleaSidePanel) {
+		init();
+	} else {
+		document.addEventListener('DOMContentLoaded', init);
 	}
 
 	window.TaleaEnquiries = {

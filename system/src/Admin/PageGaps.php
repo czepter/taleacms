@@ -7,6 +7,7 @@ namespace Talea\Admin;
 use Talea\Builder\Build;
 use Talea\Builder\Publisher;
 use Talea\Builder\SampleContent;
+use Talea\Core\Dialect\Dialect;
 use Talea\Core\SeoFields;
 
 /**
@@ -17,15 +18,29 @@ use Talea\Core\SeoFields;
  */
 final class PageGaps
 {
+    /** Active content column expression matching placeholderSamples(): draft build, else published build, else text. */
+    public const string CONTENT_SOURCE = "COALESCE(build_draft, build, text, '')";
+
+    /**
+     * Portable SQL predicate matching pages whose active content (build_draft, build, or text)
+     * contains a square-bracket placeholder.
+     */
+    public static function placeholderSql(?Dialect $dialect = null): string
+    {
+        return $dialect !== null
+            ? $dialect->hasPlaceholder(self::CONTENT_SOURCE)
+            : self::CONTENT_SOURCE . " LIKE '%[_%]%'";
+    }
+
     /**
      * Portable SQL predicate matching non-trashed pages with at least one gap.
      * Runs identically on MySQL 8, MariaDB 11.4+, PostgreSQL 18 and SQLite 3.40.
      */
-    public static function sqlCondition(bool $scored): string
+    public static function sqlCondition(bool $scored, ?Dialect $dialect = null): string
     {
         $parts = [
             "(noindex = FALSE AND TRIM(COALESCE(description, '')) = '')",
-            "COALESCE(text, '') LIKE '%[_%]%'",
+            self::placeholderSql($dialect),
         ];
         if ($scored) {
             $parts[] = "(noindex = FALSE AND TRIM(COALESCE(focus_keywords, '')) = '')";

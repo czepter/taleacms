@@ -190,6 +190,60 @@ final class OnboardingPreviewTest extends SiteTestCase
         $site->setting('look_draft', $originalLookDraft);
     }
 
+    public function testBackOnFinalStepReturnsToPreviousStepWithoutSaving(): void
+    {
+        $site = $this->site();
+        $originalName = $site->settingValue('site_name');
+        $originalLookDraft = $site->settingValue('look_draft');
+        $originalExtensions = $site->settingValue('extensions');
+        $pagesBefore = (int) $site->value('SELECT COUNT(*) FROM tl_pages');
+
+        // Walk steps 1 -> 2 -> 3 with unsaved values in the admin session
+        $step1 = $this->postAdmin('module=wizard&action=step', [
+            'step' => '1',
+            'go' => 'next',
+            'name' => 'Back Button Studio',
+            'topic' => 'restaurant',
+        ]);
+        $this->assertSame(302, $step1->status);
+        $this->assertStringContainsString('step=2', (string) ($step1->headers['location'] ?? ''));
+
+        $step2 = $this->postAdmin('module=wizard&action=step', [
+            'step' => '2',
+            'go' => 'next',
+            'features_present' => '1',
+            'features' => ['bookings', 'newsletter'],
+        ]);
+        $this->assertSame(302, $step2->status);
+        $this->assertStringContainsString('step=3', (string) ($step2->headers['location'] ?? ''));
+
+        // On the final step, the form submits to action=use with go=back when "Back" is clicked
+        $backFromFinal = $this->postAdmin('module=wizard&action=use', [
+            'step' => '3',
+            'go' => 'back',
+            'look' => 'noir',
+            'palette' => '1',
+            'button_radius' => 'full',
+            'button_style' => 'outline',
+            'font_choice' => 'serif',
+        ]);
+
+        $this->assertSame(302, $backFromFinal->status, 'Back on final step redirects instead of finishing onboarding');
+        $this->assertStringContainsString('step=2', (string) ($backFromFinal->headers['location'] ?? ''), 'Back on step 3 returns to step 2');
+        $this->assertStringNotContainsString('Your drafts are ready.', $backFromFinal->body);
+
+        // Nothing must have been persisted to the database
+        $this->assertSame($originalName, $site->settingValue('site_name'), 'Back must not save site_name');
+        $this->assertSame($originalLookDraft, $site->settingValue('look_draft'), 'Back must not create a look_draft');
+        $this->assertSame($originalExtensions, $site->settingValue('extensions'), 'Back must not change extensions');
+        $this->assertSame($pagesBefore, (int) $site->value('SELECT COUNT(*) FROM tl_pages'), 'Back must not create starter pages');
+
+        // Returning to step 3 keeps the unsaved look selection in the session
+        $step3Again = $site->admin()->get('/admin.php?module=wizard&step=3');
+        $this->assertSame(200, $step3Again->status);
+        $this->assertStringContainsString('name="look" value="noir"', $step3Again->body);
+    }
+
     public function testAiPartialSuccessKeepsCreatedPagesAndRetriesOnlyMissingOnes(): void
     {
         $site = $this->site();

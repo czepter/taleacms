@@ -304,6 +304,39 @@ final class LookFamiliesTest extends DatabaseTestCase
         $_SESSION = [];
     }
 
+    public function testLookFamilyChildBackOnFinalStepReturnsToStepOneWithoutSaving(): void
+    {
+        $this->join('tl3_');
+        $childDb = $this->site('tl3_');
+        $originalName = (new Settings($childDb))->get('site_name');
+        $pagesBefore = (int) $childDb->value('SELECT COUNT(*) FROM {pages}');
+
+        $_POST = ['_csrf' => 'test-csrf', 'step' => '2', 'go' => 'back', 'features_present' => '1', 'features' => ['news']];
+        $req = new Request(
+            ['module' => 'wizard', 'action' => 'use'],
+            $_POST,
+            ['REQUEST_METHOD' => 'POST', 'REQUEST_URI' => '/admin.php?module=wizard&action=use', 'HTTP_HOST' => 'three.test', 'SCRIPT_NAME' => '/admin.php'],
+        );
+        $childApp = new App(['db' => $this->dbConfig() + ['site_prefix' => 'tl3_']], $req);
+        $childApp->request->setOrigin('https://three.test');
+        (new \ReflectionProperty(App::class, 'db'))->setValue($childApp, $childDb);
+        (new \ReflectionProperty(\Talea\Core\Session::class, 'started'))->setValue($childApp->session, true);
+        $_SESSION = ['_csrf' => 'test-csrf'];
+        (new \ReflectionProperty(\Talea\Core\Auth::class, 'user'))->setValue($childApp->auth(), ['user_id' => 1, 'admin' => 2, 'username' => 'admin']);
+        \Talea\Core\OnboardingPreview::save($childApp, ['name' => 'Unsaved Child Name']);
+
+        try {
+            $resp = (new \Talea\Admin\Modules\Wizard(new \Talea\Admin\Kernel($childApp)))->handle('use');
+            $this->assertSame(302, $resp->status);
+            $this->assertStringContainsString('step=1', (string) ($resp->headers['Location'] ?? ''));
+            $this->assertSame($originalName, (new Settings($childDb))->get('site_name'), 'Back on final step of look-family child does not save site_name');
+            $this->assertSame($pagesBefore, (int) $childDb->value('SELECT COUNT(*) FROM {pages}'), 'Back on final step of look-family child creates no pages');
+        } finally {
+            $_POST = [];
+            $_SESSION = [];
+        }
+    }
+
     public function testOutsideMultisiteNothingIsLocked(): void
     {
         $this->join('tl3_');

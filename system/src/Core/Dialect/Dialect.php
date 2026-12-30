@@ -127,6 +127,12 @@ abstract class Dialect
     /** `column LIKE ?` that ignores case and accents, as MySQL's utf8mb4_0900_ai_ci does. */
     abstract public function likeInsensitive(string $column, string $placeholder = '?'): string;
 
+    /**
+     * Predicate matching square-bracket placeholders (e.g. "[opening hours]") in text or builder JSON
+     * while ignoring JSON array syntax ([{"id":...}], ["class"], [], [1, 2]).
+     */
+    abstract public function hasPlaceholder(string $expression): string;
+
     /** Name lock between processes (migrations). True when taken within $timeout seconds. */
     abstract public function lock(PDO $pdo, string $name, int $timeout): bool;
 
