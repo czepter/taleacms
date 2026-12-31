@@ -61,7 +61,7 @@ trait SettingsTools
                     $unknown = array_diff($list, array_keys(\Talea\Core\Extensions::CATALOG));
                     if ($unknown !== [] || !in_array('claude', $list, true)) {
                         $errors[$key] = $unknown !== [] ? 'Unknown extensions: ' . implode(', ', $unknown) . '. Known: ' . implode(', ', array_keys(\Talea\Core\Extensions::CATALOG)) . '.'
-                            : 'The Claude connection cannot switch itself off – keep "claude" in the list (the user can switch it off in the admin).';
+                            : 'The AI connection cannot switch itself off – keep "claude" in the list (the user can switch it off in the admin).';
                         continue;
                     }
                     \Talea\Core\Extensions::save($siteSettings, $list);
@@ -111,23 +111,12 @@ trait SettingsTools
                 continue;
             }
             if ($key === 'site_url') {
-                // the address password-reset and member sign-in links are built from: an administrator's connection with full
-                // access only, and never while the server sets it (TALEA_SITE_URL, Core\SiteUrl)
-                $url = is_string($value) ? \Talea\Core\SiteUrl::normalize($value) : '';
-                $refusal = match (true) {
-                    \Talea\Core\SiteUrl::locked($this->app->db()) => 'The server sets the site address (TALEA_SITE_URL) and applies it when the site starts: change it in the hosting and restart the site.',
-                    ($auth->connection()['access'] ?? 'full') !== 'full' => 'The site address can be changed only by a connection with full access.',
-                    \Talea\Admin\Modules\Settings::verifyValue($key, $url) === null => 'An address like https://example.com – the scheme and the host, no path.',
-                    // passkeys work only on the host they were registered for: nobody is there to confirm that accounts fall back to password plus second step
-                    ($n = \Talea\Core\SiteUrl::passkeyFallbacks($this->app->db(), $siteSettings->get('site_url'), $url)) > 0 => 'The new address has another host name, and ' . $n . ' account(s) have passkeys for the current one that would stop working. A person changes it in Settings → General and confirms it there.',
-                    default => null,
-                };
-                if ($refusal !== null) {
-                    $errors[$key] = $refusal;
-                    continue;
-                }
-                \Talea\Core\SiteUrl::change($this->app, $url);
-                $stored[$key] = $url;
+                // site_url is derived from the primary host name and never edited directly
+                $errors[$key] = \Talea\Core\SiteUrl::locked($this->app->db())
+                    ? \Talea\Core\SiteUrl::LOCKED_MESSAGE
+                    : (\Talea\Core\Sites::enabled()
+                        ? 'The site address is derived from the primary host name and cannot be edited directly. Change the primary host name instead (add_site_domain / update_site_domain, or Settings → Address and visibility).'
+                        : 'The site address is derived from the primary host name and cannot be edited directly. Change the primary host name in Settings → Address and visibility.');
                 continue;
             }
             if ($key === 'short_link_domain') {
@@ -186,12 +175,12 @@ trait SettingsTools
                 continue;
             }
             if (in_array($key, ['head_code', 'marketing_code', 'cookies_external_code'], true)) {
-                $errors[$key] = 'Code that runs on the site is set only in the administration (Settings), not through a Claude connection.';
+                $errors[$key] = 'Code that runs on the site is set only in the administration (Settings), not through an AI connection.';
                 continue;
             }
             if (in_array($key, ['gtm_id', 'matomo_url', 'matomo_id'], true)) {
                 // 3.3.2: a GTM container or a Matomo host runs whatever script its owner configures – the administrator sets them
-                $errors[$key] = 'Google Tag Manager and Matomo load script chosen by whoever runs them, so they are set only in the administration (Settings → Analytics), not through a Claude connection. ga4_id and plausible_domain can be set here.';
+                $errors[$key] = 'Google Tag Manager and Matomo load script chosen by whoever runs them, so they are set only in the administration (Settings → Analytics), not through an AI connection. ga4_id and plausible_domain can be set here.';
                 continue;
             }
             if ($clean === null) {
@@ -433,26 +422,31 @@ trait SettingsTools
     /** list_agent_sessions (2.17, Core\AgentJournal) */
     private function toolListAgentSessions(string $name, array $a): mixed
     {
-        if (!$this->app->auth()->isAdmin()) {
-            throw new \DomainException('Claude sessions are for administrators.');
+        $auth = $this->app->auth();
+        if (!$auth->isAdmin()) {
+            throw new \DomainException('AI sessions are for administrators.');
         }
+        $db = $this->app->db();
+        $allowedPrefixes = \Talea\Core\ClaudeConnection::allowedJournalPrefixes($db, $auth->user(), $auth->connectionAllowedSites());
 
         return ['sessions' => array_map(fn (array $r): array => ['id' => (int) $r['id'], 'connection' => $r['connection'], 'person' => $r['person'] !== null ? (string) $r['person'] : null, 'started' => substr((string) $r['started_at'], 0, 16),
             'last' => substr((string) $r['last_at'], 0, 16), 'rows_changed' => (int) $r['rows_changed'], 'untracked_writes' => (int) $r['rows_untracked'], 'tools' => (string) ($r['tools'] ?? ''),
-            'undone' => $r['undone_at'] !== null ? substr((string) $r['undone_at'], 0, 16) : null, 'rows_left' => (int) $r['rows_left']], \Talea\Core\AgentJournal::sessions($this->app->db(), max(1, min(100, (int) ($a['limit'] ?? 20)))))];
+            'undone' => $r['undone_at'] !== null ? substr((string) $r['undone_at'], 0, 16) : null, 'rows_left' => (int) $r['rows_left']], \Talea\Core\AgentJournal::sessions($db, max(1, min(100, (int) ($a['limit'] ?? 20))), $allowedPrefixes))];
     }
 
     /** undo_agent_session (2.17) */
     private function toolUndoAgentSession(string $name, array $a): mixed
     {
-        if (!$this->app->auth()->isAdmin()) {
-            throw new \DomainException('Only an administrator can undo a Claude session.');
+        $auth = $this->app->auth();
+        if (!$auth->isAdmin()) {
+            throw new \DomainException('Only an administrator can undo an AI session.');
         }
         if (($a['confirm'] ?? false) !== true) {
             throw new \InvalidArgumentException('Undoing needs confirm=true – only when the user asked for it.');
         }
+        $allowedPrefixes = \Talea\Core\ClaudeConnection::allowedJournalPrefixes($this->app->db(), $auth->user(), $auth->connectionAllowedSites());
 
-        return \Talea\Core\AgentJournal::undo($this->app, (int) ($a['id'] ?? 0), ($a['force'] ?? false) === true, keepConsentPeriod: true)
+        return \Talea\Core\AgentJournal::undo($this->app, (int) ($a['id'] ?? 0), ($a['force'] ?? false) === true, keepConsentPeriod: true, allowedPrefixes: $allowedPrefixes)
             + ['note' => 'Tell the user what was put back, and list any rows left as they are (conflicts, each with its reason) and writes undo could not follow (untracked). '
                 . 'A longer cookies_log_months is never shortened here, also with force: it is listed as a conflict, and an administrator puts it back by undoing the session again in the administration (Change log → AI sessions).'];
     }

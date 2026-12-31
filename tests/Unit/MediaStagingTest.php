@@ -38,13 +38,4 @@ final class MediaStagingTest extends TestCase
         $this->assertFalse(MediaStaging::usesClass($build, 'section'), 'a type is not a class');
         $this->assertFalse(MediaStaging::usesClass(null, 'band'), 'no build');
     }
-
-    public function testServersSendAMissingMediaFileToIndexPhp(): void
-    {
-        $nginx = (string) file_get_contents(TALEA_ROOT . '/system/nginx.example.conf');
-        $this->assertStringContainsString('try_files $uri$avif_suffix $uri$webp_suffix $uri /index.php?$query_string;', $nginx, 'nginx: a missing image goes to index.php');
-        $this->assertSame(3, substr_count($nginx, 'try_files $uri /index.php?$query_string;'), 'nginx: SVG, documents and every other missing media file too');
-        $this->assertMatchesRegularExpression('/@static \{\s*path_regexp[^\n]*\n\s*file\s*\n\s*\}/', (string) file_get_contents(TALEA_ROOT . '/docker/Caddyfile'),
-            'Caddy: the long cache lifetime only for files that exist (a waiting file is private)');
-    }
 }

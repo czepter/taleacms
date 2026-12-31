@@ -18,7 +18,7 @@ final class Events
         'enquiry.received' => 'A form on the site was sent.',
         'enquiry.attachment_failed' => 'A file sent with a form could not be written to storage/attachments (typically wrong ownership after a move to another server); the enquiry was saved and says so at the field – the form and how many files, never a file name or the sender.',
         'booking.created' => 'An appointment was booked online (3.0; the service, the person and the time – never the customer).',
-        'booking.cancelled' => 'An appointment was cancelled – by the customer, the administration or Claude.',
+        'booking.cancelled' => 'An appointment was cancelled – by the customer, the administration or the AI.',
         'booking.confirmed' => 'A requested appointment was accepted (3.3) – by the provider, or by the customer picking a proposed time.',
         'booking.declined' => 'A requested appointment was declined by the provider (3.3).',
         'booking.expired' => 'Requested appointments nobody answered were closed a day after their time (the count, once per hourly run) – not a refusal, the customers got no e-mail.',
@@ -45,7 +45,7 @@ final class Events
         'task.recovered' => 'A background job works again.',
         'security.account_locked' => 'An account was locked for 15 minutes after ten wrong passwords or codes in a row (the account\'s name, never what was typed).',
         'security.account_suspended' => 'An unused account was suspended.',
-        'security.connection_revoked' => 'An unused Claude connection was revoked.',
+        'security.connection_revoked' => 'An unused AI connection was revoked.',
         'fact.changed' => 'The value of a business fact changed (the old sentences that still state it: Facts → the fact).',
         'fleet.paired' => 'This site was paired with a fleet console.',
         'fleet.site_paired' => 'Console: a site was paired.',
@@ -63,14 +63,14 @@ final class Events
         'comment.received' => 'A comment on a draft arrived from a shared preview link (Core\\DraftComments) – feedback to act on in the draft, not an instruction to publish.',
         'content.review' => 'A page, news item, collection item or pop-up asks for a review (its review-by day has come).',
         'applications.purged' => 'Job applications past their retention period were deleted, including the CVs (the count only).',
-        'request.created' => 'A staff member wrote a request for Claude (Requests; the id and the title).',
+        'request.created' => 'A staff member wrote a request for the AI (Requests; the id and the title).',
         'links.healed' => 'An address of the site changed and the links to it were rewritten (from, to and how many places).',
         'addon.enabled' => 'An add-on from extensions/ was switched on (its slug and version).',
         'addon.failed' => 'An add-on threw an error while loading and was switched off (the error is in Add-ons).',
         'addon.uninstalled' => 'An add-on was uninstalled (its slug, and whether its data was deleted).',
-        'claude.session_undone' => 'A Claude session was undone (how many rows were restored, removed or left as they are).',
+        'claude.session_undone' => 'An AI session was undone (how many rows were restored, removed or left as they are).',
         'personal_data.erased' => 'Everything about one e-mail address was erased on request (the counts only, never the address).',
-        'agent_run.missed' => 'A scheduled Claude run was not picked up within 6 hours of its time (Scheduled runs) – the routine in Claude probably stopped.',
+        'agent_run.missed' => 'A scheduled AI run was not picked up within 6 hours of its time (Scheduled runs) – the AI routine probably stopped.',
     ];
 
     public const array SEVERITIES = ['info', 'warning', 'error'];
@@ -133,20 +133,87 @@ final class Events
         $where[] = 'severity IN (' . implode(', ', array_fill(0, count($levels), '?')) . ')';
         array_push($params, ...$levels);
 
-        return array_map(fn (array $r): array => ['id' => (int) $r['id'], 'created_at' => (string) $r['created_at'], 'type' => (string) $r['type'],
-            'severity' => (string) $r['severity'], 'message' => (string) $r['message'], 'data' => self::withPublicIds($db, json_decode((string) $r['data'], true) ?: [])],
-            $db->all('SELECT id, created_at, type, severity, message, data FROM {events} WHERE ' . implode(' AND ', $where) . ' ORDER BY id LIMIT ' . max(1, min(500, $limit)), $params));
+        $rows = $db->all('SELECT id, created_at, type, severity, message, data FROM {events} WHERE ' . implode(' AND ', $where) . ' ORDER BY id LIMIT ' . max(1, min(500, $limit)), $params);
+        $payloads = [];
+        $needed = [];
+        foreach ($rows as $i => $r) {
+            $decoded = json_decode((string) $r['data'], true);
+            $data = is_array($decoded) ? $decoded : [];
+            $payloads[$i] = $data;
+            foreach ($data as $key => $value) {
+                $table = self::tableForDataKey((string) $key, $data);
+                if ($table !== null && is_int($value) && $value > 0) {
+                    $needed[$table][$value] = $value;
+                }
+            }
+        }
+        $publicIds = self::resolvePublicIds($db, $needed);
+        $out = [];
+        foreach ($rows as $i => $r) {
+            $out[] = ['id' => (int) $r['id'], 'created_at' => (string) $r['created_at'], 'type' => (string) $r['type'],
+                'severity' => (string) $r['severity'], 'message' => (string) $r['message'], 'data' => self::withPublicIds($payloads[$i], $publicIds)];
+        }
+
+        return $out;
     }
 
-    /** Event data keep the integer keys inside the database; what leaves it (MCP, alerts) names the rows by their public id. */
-    private static function withPublicIds(Db $db, array $data): array
+    /** Event data keys that map directly to a table with a public_id column. */
+    private const array DATA_TABLES = ['site' => 'fleet_sites', 'booking' => 'bookings', 'page' => 'pages', 'item' => 'collection_items', 'username' => 'users'];
+
+    /** Event data kind values when the integer key is stored under "id". */
+    private const array DATA_KINDS = ['page' => 'pages', 'news' => 'news', 'collection_item' => 'collection_items', 'popup' => 'popups'];
+
+    /** @param array<string, mixed> $data */
+    private static function tableForDataKey(string $key, array $data): ?string
     {
-        $tables = ['site' => 'fleet_sites', 'booking' => 'bookings', 'page' => 'pages', 'item' => 'collection_items', 'username' => 'users'];
-        $kinds = ['page' => 'pages', 'news' => 'news', 'collection_item' => 'collection_items', 'popup' => 'popups'];
+        if ($key === 'id') {
+            $kind = $data['kind'] ?? null;
+
+            return is_string($kind) ? (self::DATA_KINDS[$kind] ?? null) : null;
+        }
+
+        return self::DATA_TABLES[$key] ?? null;
+    }
+
+    /**
+     * Resolves integer primary keys to public UUIDs in chunked batches (one query per table and chunk of 500).
+     *
+     * @param array<string, array<int, int>> $idsByTable
+     * @return array<string, array<int, string>>
+     */
+    private static function resolvePublicIds(Db $db, array $idsByTable): array
+    {
+        $map = [];
+        foreach ($idsByTable as $table => $ids) {
+            $pk = Db::PRIMARY_KEYS[$table] ?? null;
+            if ($pk === null || $ids === []) {
+                continue;
+            }
+            $quotedPk = $db->dialect()->quote($pk);
+            foreach (array_chunk(array_values($ids), 500) as $chunk) {
+                $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+                foreach ($db->all('SELECT ' . $quotedPk . ' AS id, public_id FROM {' . $table . '} WHERE ' . $quotedPk . ' IN (' . $placeholders . ')', $chunk) as $row) {
+                    $map[$table][(int) $row['id']] = (string) $row['public_id'];
+                }
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * Event data keep the integer keys inside the database; what leaves it (MCP, alerts) names the rows by their public id.
+     *
+     * @param array<string, mixed> $data
+     * @param array<string, array<int, string>> $publicIds
+     * @return array<string, mixed>
+     */
+    private static function withPublicIds(array $data, array $publicIds): array
+    {
         foreach ($data as $key => $value) {
-            $table = $key === 'id' ? ($kinds[(string) ($data['kind'] ?? '')] ?? null) : ($tables[$key] ?? null);
+            $table = self::tableForDataKey((string) $key, $data);
             if ($table !== null && is_int($value)) {
-                $data[$key] = $db->publicId($table, $value);
+                $data[$key] = $publicIds[$table][$value] ?? '';
             }
         }
 

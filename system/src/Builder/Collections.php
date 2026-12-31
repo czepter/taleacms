@@ -211,10 +211,19 @@ final class Collections
         return strlen($value) > 10 ? format_date($value, true) : format_date($value);
     }
 
+    /** Columns of a collection row without the template build blobs (build, build_draft). */
+    public const string META_COLUMNS = 'collection_id, public_id, name, slug, fields, detail, admin_menu, hidden_redirect, preset, schema_org, updated_at';
+
     /** @return list<array<string, mixed>> */
     public static function all(Db $db): array
     {
         return array_map(self::extract(...), $db->all('SELECT * FROM {collections} ORDER BY name'));
+    }
+
+    /** All collections with decoded fields, without the template build blobs (build, build_draft). @return list<array<string, mixed>> */
+    public static function meta(Db $db): array
+    {
+        return array_map(self::extract(...), $db->all('SELECT ' . self::META_COLUMNS . ' FROM {collections} ORDER BY name'));
     }
 
     /** @return array<string, mixed>|null */
@@ -380,31 +389,37 @@ final class Collections
      *
      * @param list<array{key: string, label: string, type: string, collection?: string, options?: list<string>}> $field
      * @param array<string, string> $errors
+     * @param array<string, mixed>|null $collection collection row (null for component properties, where collection email heuristics do not apply)
+     * @param bool $factLinks whether a link may be "mailto:{{fact.…}}": true for admin, MCP and imports, false for what a visitor sends
      * @return array<string, string>
      */
-    public static function sanitizeData(array $field, array $input, array &$errors = []): array
+    public static function sanitizeData(array $field, array $input, array &$errors = [], ?array $collection = null, bool $factLinks = true): array
     {
         $data = [];
         foreach ($field as $p) {
-            $h = trim((string) (is_scalar($input[$p['key']] ?? null) ? $input[$p['key']] : ''));
-            $clean = match ($p['type']) {
-                'gallery' => self::cleanGallery($input[$p['key']] ?? ''), // a list of photos (from MCP or an import) or lines
-                'text' => mb_substr(strip_tags(str_replace(["\r", "\n"], ' ', $h)), 0, 500),
-                'lines' => mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000),
-                'html' => WpContent::safeHtml(mb_substr($h, 0, 100000)),
-                'image' => $h === '' || preg_match('#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300})$#', $h) ? $h : null,
-                'link' => $h === '' || (WpContent::isSafeUrl($h) && !preg_match('/[\s"<>]/', $h)) ? mb_substr($h, 0, 500) : null,
-                'number' => $h === '' || is_numeric(str_replace([' ', ','], ['', '.'], $h)) ? str_replace(' ', '', $h) : null,
-                'date' => $h === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $h) && strtotime($h) !== false) ? $h : null,
-                'datetime' => self::cleanDateTime($h),
-                'file' => $h === '' || (preg_match(self::MEDIA_PATTERN, $h) === 1 && !str_contains($h, '..')) ? $h : null,
-                'location' => self::cleanLocation($h),
-                'radio' => $h === '' || in_array($h, (array) ($p['options'] ?? []), true) ? $h : null,
-                'parameters' => \Talea\Builder\Products::cleanParameters($h),
-                'variants' => \Talea\Builder\Products::cleanVariants($h),
-                'item' => $h === '' || preg_match(self::ITEM_LINK_PATTERN, $h) === 1 ? $h : null,
-                default => '',
-            };
+            $h = trim(is_scalar($input[$p['key']] ?? null) ? (string) $input[$p['key']] : '');
+            if ($collection !== null && self::isEmailField($collection, $p)) {
+                $clean = $h === '' ? '' : (\Talea\Core\Mail::isValidAddress($h) && mb_strlen($h) <= 190 ? $h : null);
+            } else {
+                $clean = match ($p['type']) {
+                    'gallery' => self::cleanGallery($input[$p['key']] ?? ''), // a list of photos (from MCP or an import) or lines
+                    'text' => mb_substr(strip_tags(str_replace(["\r", "\n"], ' ', $h)), 0, 500),
+                    'lines' => mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000),
+                    'html' => WpContent::safeHtml(mb_substr($h, 0, 100000)),
+                    'image' => $h === '' || preg_match('#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300})$#', $h) ? $h : null,
+                    'link' => self::cleanLink($h, $factLinks),
+                    'number' => $h === '' || is_numeric(str_replace([' ', ','], ['', '.'], $h)) ? str_replace(' ', '', $h) : null,
+                    'date' => $h === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $h) && strtotime($h) !== false) ? $h : null,
+                    'datetime' => self::cleanDateTime($h),
+                    'file' => $h === '' || (preg_match(self::MEDIA_PATTERN, $h) === 1 && !str_contains($h, '..')) ? $h : null,
+                    'location' => self::cleanLocation($h),
+                    'radio' => $h === '' || in_array($h, (array) ($p['options'] ?? []), true) ? $h : null,
+                    'parameters' => \Talea\Builder\Products::cleanParameters($h),
+                    'variants' => \Talea\Builder\Products::cleanVariants($h),
+                    'item' => $h === '' || preg_match(self::ITEM_LINK_PATTERN, $h) === 1 ? $h : null,
+                    default => '',
+                };
+            }
             if ($clean === null) {
                 $errors[$p['key']] = $p['label'];
                 $clean = '';
@@ -416,14 +431,39 @@ final class Collections
     }
 
     /**
+     * Validates a trimmed collection link field value; mailto: values must match Mail::isValidAddress() without whitespace/control characters in the scheme or query parts.
+     * With $factLinks a business fact may stand for the whole address.
+     */
+    private static function cleanLink(string $candidate, bool $factLinks): ?string
+    {
+        if ($candidate === '') {
+            return '';
+        }
+        if (\Talea\Core\Mail::isMailtoScheme($candidate)) {
+            $address = substr($candidate, 7);
+
+            return stripos($candidate, 'mailto:') === 0 && mb_strlen($candidate) <= 500
+                && (\Talea\Core\Mail::isValidAddress($address) || $factLinks && \Talea\Core\Mail::isFactAddress($address))
+                ? $candidate
+                : null;
+        }
+
+        return WpContent::isSafeUrl($candidate) && !preg_match('/[\s"<>]/', $candidate) ? mb_substr($candidate, 0, 500) : null;
+    }
+
+    /** Columns of a collection item for public listings: omits the search_text blob and admin-only SEO/audit fields. */
+    public const string ITEM_LIST_COLUMNS = 'item_id, public_id, collection_id, name, slug, data, seo_title, description, image, noindex, sort_order, visible, publish_at, valid_until, language, created_at, updated_at';
+
+    /**
      * Visible items of a collection in the site language: filter by field value, sorting (also by a custom field) and pagination.
      *
      * @param array{0: string, 1: string}|null $filter [field key, value]
      * @param array{0: string, 1: string, 2: string}|null $period [PERIODS key, start field, end field] (2.11)
      * @param int $exceptId the item_id of an item to leave out (the one being shown), 0 = none
+     * @param bool $countTotal when false, skips SELECT COUNT(*) and returns count($items) as the total
      * @return array{0: list<array<string, mixed>>, 1: int} [items, total]
      */
-    public static function items(Db $db, int $idk, string $language, int $count, string $sort = 'order', ?array $filter = null, int $pageNumber = 1, string $sortField = '', ?array $period = null, int $exceptId = 0): array
+    public static function items(Db $db, int $idk, string $language, int $count, string $sort = 'order', ?array $filter = null, int $pageNumber = 1, string $sortField = '', ?array $period = null, int $exceptId = 0, bool $countTotal = true): array
     {
         $field = fn (string $key): string => $db->dialect()->jsonExtract('data', '$.' . $key); // the key passed KEY_PATTERN
         $whereParts = 'collection_id = ? AND visible = TRUE AND language = ? AND ' . \Talea\Core\Members::notGated('item', 'item_id'); // gated items are never in a list (Core\Members)
@@ -451,12 +491,20 @@ final class Collections
             default => 'sort_order, name, item_id',
         };
         $count = max(1, min(100, $count));
-        $total = (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE ' . $whereParts, $params);
+        $pageNumber = max(1, $pageNumber);
+        $offset = ($pageNumber - 1) * $count;
         $items = array_map(function (array $r): array {
             $r['data'] = json_decode((string) $r['data'], true) ?: [];
 
             return $r;
-        }, $db->all('SELECT * FROM {collection_items} WHERE ' . $whereParts . ' ORDER BY ' . $order . ' LIMIT ? OFFSET ?', [...$params, $count, (max(1, $pageNumber) - 1) * $count]));
+        }, $db->all('SELECT ' . self::ITEM_LIST_COLUMNS . ' FROM {collection_items} WHERE ' . $whereParts . ' ORDER BY ' . $order . ' LIMIT ? OFFSET ?', [...$params, $count, $offset]));
+        if (!$countTotal) {
+            $total = count($items);
+        } elseif (count($items) < $count && ($pageNumber === 1 || $items !== [])) {
+            $total = $offset + count($items);
+        } else {
+            $total = (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE ' . $whereParts, $params);
+        }
 
         return [$items, $total];
     }
@@ -527,9 +575,10 @@ final class Collections
      * Values for the placeholders: key => [value, type].
      *
      * @param callable(string): string $url url within the site
+     * @param array<string, array<string, int>>|null $courseCounts preloaded course counts keyed by slug (Registrations::countsMany)
      * @return array<string, array{0: string, 1: string}|array{0: string, 1: string, 2: int, 3: bool, 4: bool}>
      */
-    public static function values(array $collection, array $item, callable $url, ?Db $db = null): array
+    public static function values(array $collection, array $item, callable $url, ?Db $db = null, ?array $courseCounts = null): array
     {
         $h = [
             'name' => [(string) $item['name'], 'text'],
@@ -589,7 +638,9 @@ final class Collections
             $h[$p['key']] = [$value, $p['type']];
         }
         if ($db !== null && ($collection['preset'] ?? '') !== '') {
-            $calendar = \Talea\Core\Calendar::values($db, $collection, $item, $url, date('Y-m-d H:i')); // an event's when, where, status, iCal (2.11)
+            $slug = (string) ($item['slug'] ?? '');
+            $itemCounts = $courseCounts !== null && $slug !== '' ? ($courseCounts[$slug] ?? null) : null;
+            $calendar = \Talea\Core\Calendar::values($db, $collection, $item, $url, date('Y-m-d H:i'), $itemCounts); // an event's when, where, status, iCal (2.11)
             $h += $calendar;
             if (isset($calendar['waiting_list'])) {
                 $h['waiting_list'] = $calendar['waiting_list']; // the placeholder says whether the list is open; _choice_waiting_list keeps the field's on/off for conditions
@@ -695,6 +746,35 @@ final class Collections
     }
 
     /**
+     * Whether a collection field unambiguously holds an e-mail address: type "email",
+     * mapped as schema.org "email" on the collection, or exact key email / e_mail / mail / *_email / *_mail.
+     *
+     * @param array<string, mixed> $collection
+     * @param array<string, mixed> $field
+     */
+    public static function isEmailField(array $collection, array $field): bool
+    {
+        $type = (string) ($field['type'] ?? '');
+        if ($type === 'email') {
+            return true;
+        }
+        if ($type !== 'text') {
+            return false;
+        }
+        $key = (string) ($field['key'] ?? '');
+        if ($key === '') {
+            return false;
+        }
+        $schema = CollectionSchema::of($collection);
+        if ($schema !== null && ($schema['fields']['email'] ?? null) === $key) {
+            return true;
+        }
+        $normalized = strtolower(str_replace('-', '_', trim($key)));
+
+        return preg_match('/^(?:.+_)?(?:email|e_mail|mail)$/', $normalized) === 1;
+    }
+
+    /**
      * Fills values into an element's content field by the type of the target field (text is escaped only when rendering, inline and html right away).
      *
      * @param array<string, array{0: string, 1: string}> $values
@@ -713,43 +793,126 @@ final class Collections
         $isolate = in_array($target, ['html', 'inline_text'], true) && \Talea\Core\Language::isRtl(\Talea\Core\Language::code())
             ? static fn (string $html): string => $html === '' ? '' : '<bdi>' . $html . '</bdi>'
             : static fn (string $html): string => $html;
-        $result = (string) preg_replace_callback($pattern, function (array $m) use ($target, $values, $isolate, $knownOnly): string {
-            $key = ($m[1] ?? '') !== '' ? $m[1] : $m[2];
-            if ($knownOnly && !isset($values[$key])) {
-                return $m[0];
-            }
-            [$h, $type] = $values[$key] ?? ['', 'text'];
-            if ($target === 'html' && ($m[1] ?? '') !== '') {
-                // a paragraph with only a tag of formatted or longer text is replaced whole (otherwise <p><p>…</p></p> would result)
-                return match ($type) {
-                    'html' => $h,
-                    'gallery' => self::galleryHtml($h),
-                    'lines' => $h === '' ? '' : '<p>' . nl2br(e($h), false) . '</p>',
-                    default => $h === '' ? '' : '<p>' . e($h) . '</p>',
-                };
-            }
-            $plain = $type === 'html' ? trim(html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)) : $h;
-            if ($type === 'gallery') {
-                // figures in formatted text and Custom HTML; a Gallery element shows the photos by itself (itemGallery)
-                return in_array($target, ['html', 'code'], true) ? self::galleryHtml($h) : '';
-            }
+        $replace = static function (string $source, bool $encodeQuery = false) use ($pattern, $target, $values, $isolate, $knownOnly): string {
+            return (string) preg_replace_callback($pattern, function (array $m) use ($target, $values, $isolate, $knownOnly, $encodeQuery): string {
+                $key = ($m[1] ?? '') !== '' ? $m[1] : $m[2];
+                if ($knownOnly && !isset($values[$key])) {
+                    return $m[0];
+                }
+                [$h, $type] = $values[$key] ?? ['', 'text'];
+                if ($target === 'html' && ($m[1] ?? '') !== '') {
+                    // a paragraph with only a tag of formatted or longer text is replaced whole (otherwise <p><p>…</p></p> would result)
+                    return match ($type) {
+                        'html' => $h,
+                        'gallery' => self::galleryHtml($h),
+                        'lines' => $h === '' ? '' : '<p>' . nl2br(e($h), false) . '</p>',
+                        default => $h === '' ? '' : '<p>' . e($h) . '</p>',
+                    };
+                }
+                $plain = $type === 'html' ? trim(html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)) : $h;
+                if ($type === 'gallery') {
+                    // figures in formatted text and Custom HTML; a Gallery element shows the photos by itself (itemGallery)
+                    return in_array($target, ['html', 'code'], true) ? self::galleryHtml($h) : '';
+                }
+                if ($encodeQuery) {
+                    return rawurlencode($plain);
+                }
 
-            return match ($target) {
-                'html' => $type === 'html' ? $h : $isolate($type === 'lines' ? nl2br(e($h), false) : e($h)),
-                'inline_text' => $isolate($type === 'lines' ? nl2br(e($h), false) : e($plain)),
-                // Custom HTML is output as it is (the code filter ran on save, the filling only now): the value must not bring tags
-                'code' => $type === 'html' ? \Talea\Core\Html::safe($h) : ($type === 'lines' ? nl2br(e($h), false) : e($h)),
-                default => $plain,
-            };
-        }, $text);
-        if ($target === 'link' && $result !== '' && !WpContent::isSafeUrl($result)) {
-            return '';
+                return match ($target) {
+                    'html' => $type === 'html' ? $h : $isolate($type === 'lines' ? nl2br(e($h), false) : e($h)),
+                    'inline_text' => $isolate($type === 'lines' ? nl2br(e($h), false) : e($plain)),
+                    // Custom HTML is output as it is (the code filter ran on save, the filling only now): the value must not bring tags
+                    'code' => $type === 'html' ? \Talea\Core\Html::safe($h) : ($type === 'lines' ? nl2br(e($h), false) : e($h)),
+                    default => $plain,
+                };
+            }, $source);
+        };
+        if ($target === 'link' && stripos($text, 'mailto:') === 0) {
+            return \Talea\Core\Mail::fillMailtoUri($text, $replace, static fn (string $q): string => $replace($q, true));
+        }
+        if (in_array($target, ['html', 'inline_text', 'code'], true) && str_contains($text, '<')) {
+            $text = self::fillHtmlMailtoUrls($text, $values, $knownOnly);
+        }
+        $result = $replace($text);
+        if ($target === 'link' && $result !== '') {
+            if (\Talea\Core\Mail::isMailtoScheme($result)) {
+                $encoded = stripos($result, 'mailto:') === 0 ? \Talea\Core\Mail::mailtoTarget(substr($result, 7)) : '';
+
+                return $encoded === '' ? '' : 'mailto:' . $encoded;
+            }
+            if (!WpContent::isSafeUrl($result)) {
+                return '';
+            }
         }
         if ($target === 'image' && $result !== '' && !preg_match(self::MEDIA_PATTERN, $result)) {
             return '';
         }
 
         return $result;
+    }
+
+    /**
+     * Validates and encodes mailto: URL attributes (href, xlink:href, action, formaction, etc.) in HTML, inline_text and code templates before the remaining placeholders run.
+     *
+     * @param array<string, array{0: string, 1: string}> $values
+     */
+    private static function fillHtmlMailtoUrls(string $html, array $values, bool $knownOnly): string
+    {
+        $changed = false;
+        $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($values, $knownOnly, &$changed): void {
+            $walk = static function (\Dom\Node $node) use (&$walk, $values, $knownOnly, &$changed): void {
+                foreach (iterator_to_array($node->childNodes) as $child) {
+                    if (!$child instanceof \Dom\Element) {
+                        continue;
+                    }
+                    $walk($child);
+                    foreach (iterator_to_array($child->attributes) as $attr) {
+                        if (!\Talea\Core\Html::isUrlAttribute($attr->name)) {
+                            continue;
+                        }
+                        $rawVal = $attr->value;
+                        if (!str_contains($rawVal, '{{')) {
+                            continue;
+                        }
+                        if ($knownOnly && !(preg_match_all(self::PLACEHOLDER_PATTERN, $rawVal, $used) && array_intersect($used[1], array_keys($values)) !== [])) {
+                            continue;
+                        }
+                        $filledText = self::fill($rawVal, 'text', $values, $knownOnly);
+                        if (!\Talea\Core\Mail::isMailtoScheme($rawVal) && !\Talea\Core\Mail::isMailtoScheme($filledText)) {
+                            continue;
+                        }
+                        $changed = true;
+                        $safeHref = self::fill($rawVal, 'link', $values, $knownOnly);
+                        if ($safeHref !== '') {
+                            $attr->value = $safeHref;
+                            continue;
+                        }
+                        $attrLower = strtolower($attr->name);
+                        $child->removeAttributeNode($attr);
+                        if ($child->localName === 'a' && ($attrLower === 'href' || str_ends_with($attrLower, ':href')) && $child->parentNode !== null) {
+                            $hasOtherHref = false;
+                            foreach ($child->attributes as $remaining) {
+                                $remLower = strtolower($remaining->name);
+                                if ($remLower === 'href' || str_ends_with($remLower, ':href')) {
+                                    $hasOtherHref = true;
+                                    break;
+                                }
+                            }
+                            if (!$hasOtherHref) {
+                                while ($child->firstChild !== null) {
+                                    $child->parentNode->insertBefore($child->firstChild, $child);
+                                }
+                                $child->remove();
+                                break;
+                            }
+                        }
+                    }
+                }
+            };
+            $walk($body);
+        });
+
+        return $changed ? $output : $html;
     }
 
     /**

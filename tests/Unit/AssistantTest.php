@@ -159,4 +159,89 @@ final class AssistantTest extends TestCase
         }
         $this->assertSame(['https://generativelanguage.googleapis.com/v1beta/openai/models', true], [$lister->url, str_contains($listError, 'lists no models')], 'Assistant::loadModels: the models address next to the chat address; a list without a chat model is an error, not an empty choice');
     }
+
+    /** Anthropic attaches ephemeral prompt caching to large system prompts (>= 4000 bytes); short prompts and other providers stay plain strings. */
+    public function testAnthropicPromptCachingAndFakeProviderBlocks(): void
+    {
+        $makeSpy = function (string $provider): object {
+            $settings = (new \ReflectionClass(\Talea\Core\Settings::class))->newInstanceWithoutConstructor();
+            (new \ReflectionProperty(\Talea\Core\Settings::class, 'values'))->setValue($settings, [
+                'site_name' => 'Test', 'ai_key' => 'x', 'ai_provider' => $provider, 'ai_model' => 'm1',
+            ]);
+
+            return new class($settings) extends Assistant {
+                /** @var array<string, mixed> */
+                public array $sent = [];
+
+                protected function fetch(string $url, ?array $body): array
+                {
+                    $this->sent = $body ?? [];
+                    if (($this->sent['messages'][0]['role'] ?? '') === 'system') {
+                        return ['choices' => [['message' => ['content' => '{"summary":"ok","operations":[]}'], 'finish_reason' => 'stop']]];
+                    }
+
+                    return ['content' => [['type' => 'text', 'text' => '{"summary":"ok","operations":[]}']], 'stop_reason' => 'end_turn'];
+                }
+            };
+        };
+
+        $largeVocab = str_repeat('a', Assistant::PROMPT_CACHE_MIN_BYTES);
+
+        // Anthropic + large system prompt (>= 4000 bytes) => content-block array with ephemeral cache_control
+        $anthropic = $makeSpy('anthropic');
+        $anthropic->editBuild('short request', ['v' => 1, 'children' => []], '', 'Home', 'en', false, $largeVocab);
+        $this->assertIsArray($anthropic->sent['system']);
+        $this->assertCount(1, $anthropic->sent['system']);
+        $this->assertSame('text', $anthropic->sent['system'][0]['type']);
+        $this->assertSame(['type' => 'ephemeral'], $anthropic->sent['system'][0]['cache_control']);
+        $this->assertGreaterThanOrEqual(Assistant::PROMPT_CACHE_MIN_BYTES, strlen((string) $anthropic->sent['system'][0]['text']));
+
+        // Anthropic + short system prompt (< 4000 bytes) => stays a plain string
+        $anthropic->spam('Hello, do you deliver on Saturdays?', 'Test');
+        $this->assertIsString($anthropic->sent['system']);
+        $this->assertLessThan(Assistant::PROMPT_CACHE_MIN_BYTES, strlen($anthropic->sent['system']));
+
+        // Non-Anthropic providers (openai, google, mistral) always receive a plain string system message even for large prompts
+        foreach (['openai', 'google', 'mistral'] as $provider) {
+            $other = $makeSpy($provider);
+            $other->editBuild('short request', ['v' => 1, 'children' => []], '', 'Home', 'en', false, $largeVocab);
+            $this->assertSame('system', $other->sent['messages'][0]['role'], "$provider: system role message");
+            $this->assertIsString($other->sent['messages'][0]['content'], "$provider: system content stays a plain string");
+        }
+
+        // tools/fake/ai.php handles both array content-block system prompts and plain string system prompts
+        $runFake = function (array $payload): array {
+            $path = '/ai/v1/messages';
+            $method = 'POST';
+            $json = $payload;
+            $headers = ['x-api-key' => 'test-key'];
+            $logged = null;
+            $response = null;
+            $log = function (string $channel, array $entry) use (&$logged): void {
+                $logged = [$channel, $entry];
+            };
+            $reply = function (int $status, array $body) use (&$response): bool {
+                $response = [$status, $body];
+
+                return true;
+            };
+            require TALEA_ROOT . '/tools/fake/ai.php';
+
+            return ['logged' => $logged, 'response' => $response];
+        };
+
+        $cachedResult = $runFake([
+            'system' => [['type' => 'text', 'text' => 'You edit one page ("Home") ' . $largeVocab, 'cache_control' => ['type' => 'ephemeral']]],
+            'messages' => [['role' => 'user', 'content' => "<build>\n{\"children\":[{\"id\":\"h1\",\"type\":\"heading\"}]}\n</build>\n<request>\nmake shorter\n</request>"]],
+        ]);
+        $this->assertSame('ask', $cachedResult['logged'][1]['task'] ?? null, 'fake/ai.php recognizes task from cached system blocks');
+        $this->assertSame(200, $cachedResult['response'][0] ?? null);
+
+        $plainResult = $runFake([
+            'system' => 'You check enquiries for spam: advertising.',
+            'messages' => [['role' => 'user', 'content' => 'Get on the first page of Google today!']],
+        ]);
+        $this->assertSame('spam', $plainResult['logged'][1]['task'] ?? null);
+        $this->assertSame('spam', $plainResult['response'][1]['content'][0]['text'] ?? null);
+    }
 }

@@ -74,7 +74,7 @@ final class Health
         $exposure = Exposure::last($siteSettings);
         $add(t('Security'), t('Private files'), match ($exposure['state'] ?? '') { 'leak' => 'error', 'unreachable' => 'warning', default => 'ok' }, match ($exposure['state'] ?? '') {
             'leak' => t('the web server hands out %s – block storage/ and config.php in its configuration (docs/DEPLOYMENT.md)', implode(', ', $exposure['leaks'] ?? [])),
-            'unreachable' => t('not checked: the server could not reach its own address (%s)', (string) ($exposure['error'] ?? '')),
+            'unreachable' => t('not checked: the server could not reach its own address (%s)', Exposure::errorText((string) ($exposure['error'] ?? ''))),
             'ok' => t('checked %s: storage/ and config.php are not served', format_date(date('Y-m-d H:i:s', (int) ($exposure['time'] ?? 0)), true)),
             default => t('not checked yet – the daily background job (cron) does it'),
         });
@@ -82,8 +82,19 @@ final class Health
 
         // --- accounts and access (2.8, Core\SecurityHygiene): what the daily check looks at, each item with a link to fix it
         $hygiene = SecurityHygiene::findings($app);
+        $blocked = $db->all('SELECT user_id, public_id, username, name, auto_blocked_at FROM {users} WHERE blocked = TRUE ORDER BY username');
+        foreach ($blocked as $b) {
+            $db->rememberPublicId('users', (int) $b['user_id'], (string) $b['public_id']);
+        }
+        $db->preloadPublicIds('users', array_map(intval(...), array_merge(
+            array_column($hygiene['two_step'], 'user_id'),
+            array_column($hygiene['unused_accounts'], 'user_id'),
+            array_column($hygiene['unused_connections'], 'user_id'),
+            array_column($hygiene['no_expiry'], 'user_id'),
+            array_column($blocked, 'user_id'),
+        )));
         $suspend = SecurityHygiene::autoSuspend($siteSettings);
-        $userLink = static fn (array $a, string $text): array => ['text' => $text, 'url' => $app->url('admin.php?module=users&action=edit&id=' . $app->db()->publicId('users', (int) $a['user_id']))];
+        $userLink = static fn (array $a, string $text): array => ['text' => $text, 'url' => $app->url('admin.php?module=users&action=edit&id=' . $db->publicId('users', (int) $a['user_id']))];
         $accountLinks = static fn (array $accounts, string $suffix = ''): array => array_map(static fn (array $a): array => $userLink($a, SecurityHygiene::displayName($a) . $suffix), $accounts);
         $group = t('Accounts and access');
         $add($group, t('Two-step sign-in for administrators'), $hygiene['two_step'] === [] ? 'ok' : 'warning',
@@ -95,9 +106,9 @@ final class Health
             in_array(SecurityHygiene::SUSPEND_ACCOUNTS, $suspend, true) => t('%d account(s) unused for %d days – the automatic suspension blocks them on its next daily run', count($unusedAccounts), SecurityHygiene::ACCOUNT_DAYS),
             default => t('%d account(s) unused for %d days – block them in Users, or switch on the automatic suspension in Settings → General', count($unusedAccounts), SecurityHygiene::ACCOUNT_DAYS),
         }, array_map(static fn (array $a): array => $userLink($a, SecurityHygiene::displayName($a) . ' (' . t('last activity %s', format_date((string) $a['last'])) . ')'), $unusedAccounts));
-        $connectionLink = static fn (array $c): array => ['text' => $c['name'] . ' (' . $c['username'] . ')', 'url' => $app->url('admin.php?module=users&action=edit&id=' . $app->db()->publicId('users', (int) $c['user_id']) . '#connections')];
+        $connectionLink = static fn (array $c): array => ['text' => $c['name'] . ' (' . $c['username'] . ')', 'url' => $app->url('admin.php?module=users&action=edit&id=' . $db->publicId('users', (int) $c['user_id']) . '#connections')];
         $unusedConnections = $hygiene['unused_connections'];
-        $add($group, t('Unused Claude connections'), $unusedConnections === [] ? 'ok' : 'warning', match (true) {
+        $add($group, t('Unused AI connections'), $unusedConnections === [] ? 'ok' : 'warning', match (true) {
             $unusedConnections === [] => t('every connection has been used in the last %d days', SecurityHygiene::CONNECTION_DAYS),
             in_array(SecurityHygiene::SUSPEND_CONNECTIONS, $suspend, true) => t('%d connection(s) unused for %d days – the automatic suspension revokes them on its next daily run', count($unusedConnections), SecurityHygiene::CONNECTION_DAYS),
             default => t('%d connection(s) unused for %d days – revoke them in the user’s account, or switch on the automatic suspension in Settings → General', count($unusedConnections), SecurityHygiene::CONNECTION_DAYS),
@@ -105,29 +116,28 @@ final class Health
         $add($group, t('Connections without an expiry'), $hygiene['no_expiry'] === [] ? 'ok' : 'warning',
             $hygiene['no_expiry'] === [] ? t('every personal token has an expiry date') : t('%d personal token(s) never expire – a token works until it is revoked; revoke those that are not needed, or create them again with an expiry', count($hygiene['no_expiry'])),
             array_map($connectionLink, $hygiene['no_expiry']));
-        $blocked = $db->all('SELECT user_id, username, name, auto_blocked_at FROM {users} WHERE blocked = TRUE ORDER BY username');
         $add($group, t('Blocked accounts'), $blocked === [] ? 'ok' : 'warning', $blocked === [] ? t('none') : t('%d – blocked by an administrator or by the automatic suspension; you can reactivate them in Users', count($blocked)),
             $accountLinks($blocked));
         $add($group, t('Automatic suspension'), 'ok', $suspend === [] ? t('off – unused accounts and connections are only reported (Settings → General)')
-            : implode(', ', array_filter([in_array(SecurityHygiene::SUSPEND_ACCOUNTS, $suspend, true) ? t('accounts after %d days', SecurityHygiene::ACCOUNT_DAYS) : '', in_array(SecurityHygiene::SUSPEND_CONNECTIONS, $suspend, true) ? t('Claude connections after %d days', SecurityHygiene::CONNECTION_DAYS) : ''])));
+            : implode(', ', array_filter([in_array(SecurityHygiene::SUSPEND_ACCOUNTS, $suspend, true) ? t('accounts after %d days', SecurityHygiene::ACCOUNT_DAYS) : '', in_array(SecurityHygiene::SUSPEND_CONNECTIONS, $suspend, true) ? t('AI connections after %d days', SecurityHygiene::CONNECTION_DAYS) : ''])));
 
         // #154: whether requests reach Claude – a warning when new requests wait and nothing picks them up, or when a
         // connection ends within ClaudeConnection::EXPIRY_DAYS
         $claude = ClaudeConnection::status($db, $siteSettings, true);
         $when = static fn (?string $moment): string => $moment !== null ? format_date($moment, true) : '–';
-        $add($group, t('Claude connection'), ($claude['waiting'] > 0 && $claude['state'] !== 'off' && ClaudeConnection::blocked($claude)) || $claude['expiring'] ? 'warning' : 'ok', match (true) {
+        $add($group, t('AI connection'), ($claude['waiting'] > 0 && $claude['state'] !== 'off' && ClaudeConnection::blocked($claude)) || $claude['expiring'] ? 'warning' : 'ok', match (true) {
             $claude['state'] === 'off' => t('switched off (Features)'),
-            $claude['state'] === 'none' => $claude['waiting'] > 0 ? t('%d request(s) wait, but Claude is not connected to the site', $claude['waiting']) : t('not connected'),
+            $claude['state'] === 'none' => $claude['waiting'] > 0 ? t('%d request(s) wait, but no AI tool is connected to the site', $claude['waiting']) : t('not connected'),
             $claude['pickup'] === 'stalled' && $claude['waiting'] > 0 => t('%d request(s) wait, but the scheduled run that picks them up has stopped (last missed or failed %s)', $claude['waiting'], $when($claude['stalled_since'])),
             default => ($claude['state'] === 'active' ? t('connected, last call %s', $when($claude['last_call']))
                 : ($claude['last_call'] !== null ? t('connected, no call in the last %d days (last call %s)', ClaudeConnection::ACTIVE_DAYS, $when($claude['last_call'])) : t('connected, no call yet')))
                 . '; ' . match ($claude['pickup']) {
                     'automatic' => t('requests are picked up by a scheduled run'),
                     'stalled' => t('the scheduled run that picks up requests has stopped'),
-                    default => t('requests are picked up only when someone asks Claude'),
+                    default => t('requests are picked up only when someone asks the AI'),
                 },
-        } . ($claude['expiring'] ? ' – ' . t('a connection ends %s, connect Claude again before then', $when($claude['expires'])) : ''),
-            $claude['state'] !== 'off' ? [['text' => t('Claude connection'), 'url' => $app->url('admin.php?module=claude')]] : []);
+        } . ($claude['expiring'] ? ' – ' . t('a connection ends %s, reconnect the AI before then', $when($claude['expires'])) : ''),
+            $claude['state'] !== 'off' ? [['text' => t('AI connection'), 'url' => $app->url('admin.php?module=claude')]] : []);
 
         // --- operation
         $counts = ['errors' => 0, 'deprecations' => 0];

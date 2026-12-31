@@ -98,7 +98,7 @@ trait BookingFixture
         self::$source = $page->field('source');
         self::$formTime = time() - 10;
         self::$signature = hash_hmac('sha256', 'booking|' . self::$source . '|bk1|' . self::$formTime, $this->site()->settingValue('secret_key'));
-        self::$day = trim($this->site()->php('echo date("Y-m-d", strtotime("+3 days"));'));
+        self::$day = trim($this->site()->php('Talea\\Core\\App::boot()->applyTimezone(); echo date("Y-m-d", strtotime("+3 days"));'));
 
         return $page;
     }

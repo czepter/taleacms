@@ -114,7 +114,7 @@ final class SiteTransfer
             $warnings[] = 'People with no account, or with several accounts, of the same e-mail in the new owner are cleared from authors and revisions (the change log keeps their names).';
         }
         if ($sessions > 0) {
-            $warnings[] = 'Claude sessions on this site can no longer be undone after the move.';
+            $warnings[] = 'AI sessions on this site can no longer be undone after the move.';
         }
         if ($queued > 0) {
             $warnings[] = 'E-mails waiting to be sent are not moved.';
@@ -329,7 +329,7 @@ final class SiteTransfer
             $publicId = (string) $old['public_id'];
             $sourceOwnerDb->update('sites', ['public_id' => Uuid::v4()], ['site_id' => (int) $old['site_id']]);
             $db->update('sites', ['public_id' => $publicId, 'status' => $old['status'] === 'trashed' ? 'paused' : (string) $old['status'], 'redirect_to_site_id' => null,
-                'card_summary' => $old['card_summary'], 'show_in_hub' => (bool) $old['show_in_hub'], 'ready_at' => date('Y-m-d H:i:s'), 'transfer_by' => null], ['site_id' => (int) $site['site_id']]);
+                'card_summary' => $old['card_summary'], 'show_in_hub' => (bool) $old['show_in_hub'], 'created_at' => (string) $old['created_at'], 'ready_at' => date('Y-m-d H:i:s'), 'transfer_by' => null], ['site_id' => (int) $site['site_id']]);
             $sourceOwnerDb->update('sites', ['transfer_to' => null, 'name' => mb_substr((string) $old['name'] . ' (transferred to ' . Owners::nameOf($db, $db->ownerPrefix) . ')', 0, 120)], ['site_id' => (int) $old['site_id']]);
             Sites::trash($sourceOwnerDb, (int) $old['site_id']);
             $by = (string) $site['transfer_by'];

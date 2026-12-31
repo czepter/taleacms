@@ -107,7 +107,7 @@ try {
             if ($url === '' || Talea\Core\Config::load() === null) {
                 break;
             }
-            if (Talea\Admin\Modules\Settings::verifyValue('site_url', $url) === null) {
+            if (!Talea\Core\SiteUrl::isValid($url)) {
                 fwrite(STDERR, "TALEA_SITE_URL must be an address like https://example.com (scheme and host, no path); the site address stays as it is.\n");
                 exit(1);
             }

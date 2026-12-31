@@ -49,22 +49,26 @@ final class Seo extends Module
     protected function actionList(): Response
     {
         $settings = $this->app->settings();
-        $pages = (int) $this->db->value('SELECT COUNT(*) FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE');
-        $keywords = (int) $this->db->value("SELECT COUNT(*) FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE AND focus_keywords <> ''");
-        // the pages the site check flags as "Missing descriptions"
-        $noDescription = (int) $this->db->value("SELECT COUNT(*) FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE AND noindex = FALSE AND TRIM(description) = ''");
+        // visible page stats + active redirects in one query (noDescription = what the site check flags as "Missing descriptions")
+        $counts = $this->db->one(
+            'SELECT COUNT(*) AS pages,'
+            . " COALESCE(SUM(CASE WHEN focus_keywords <> '' THEN 1 ELSE 0 END), 0) AS keywords,"
+            . " COALESCE(SUM(CASE WHEN noindex = FALSE AND TRIM(description) = '' THEN 1 ELSE 0 END), 0) AS no_description,"
+            . ' (SELECT COUNT(*) FROM {redirects} WHERE active = TRUE) AS redirects'
+            . ' FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE',
+        ) ?? [];
         $state = [];
         foreach (array_keys(self::FEATURES) as $feature) {
             $state[$feature] = self::featureOn($settings, $feature);
         }
 
-        $connected = count(array_filter(\Talea\Core\SearchData::ENGINES, fn (string $e): bool => \Talea\Core\Connectors::isConnected($this->db, $e)));
+        $connected = count(\Talea\Core\Connectors::connected($this->db, \Talea\Core\SearchData::ENGINES));
 
         return $this->view('overview', 'Search engines', [
-            'score' => $settings->get('seo_audit_score'), 'pages' => $pages, 'keywords' => $keywords,
+            'score' => $settings->get('seo_audit_score'), 'pages' => (int) ($counts['pages'] ?? 0), 'keywords' => (int) ($counts['keywords'] ?? 0),
             'search' => $connected > 0 ? \Talea\Core\SearchInsights::summary($this->db, 'both') : null, 'connected' => $connected,
-            'redirects' => (int) $this->db->value('SELECT COUNT(*) FROM {redirects} WHERE active = TRUE'), 'missing' => count(NotFound::pending($this->app, 7)),
-            'noDescription' => $noDescription, 'state' => $state, 'indexNow' => $state['indexnow'] ? \Talea\Core\IndexNow::summary($this->app)[1] : '', 'modules' => $this->kernel->modules(),
+            'redirects' => (int) ($counts['redirects'] ?? 0), 'missing' => count(NotFound::pending($this->app, 7)),
+            'noDescription' => (int) ($counts['no_description'] ?? 0), 'state' => $state, 'indexNow' => $state['indexnow'] ? \Talea\Core\IndexNow::summary($this->app)[1] : '', 'modules' => $this->kernel->modules(),
         ]);
     }
 

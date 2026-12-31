@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Talea\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use Talea\Core\AllSitesReport;
 use Talea\Core\Backup;
+use Talea\Core\Db;
 use Talea\Core\MediaStaging;
 use Talea\Core\AgentJournal;
 use Talea\Core\App;
@@ -16,6 +18,7 @@ use Talea\Tests\Support\DatabaseTestCase;
 
 /** Multisite phase 0 (docs/specs/multisite.md): a second site in the class's database, migrated, isolated and backed up with the first. */
 #[CoversClass(Sites::class)]
+#[CoversClass(AllSitesReport::class)]
 #[CoversClass(Migrator::class)]
 #[CoversClass(Backup::class)]
 #[CoversClass(MediaStaging::class)]
@@ -350,5 +353,94 @@ final class MultisiteTest extends DatabaseTestCase
     {
         $this->expectException(\InvalidArgumentException::class);
         Sites::emptyContent($this->db(), true);
+    }
+
+    public function testRouteHostReusesDbConnectionWithIdenticalState(): void
+    {
+        $db = $this->db();
+        $db->pdo()->rollBack(); // App::routeHost() opens its own connection and must see the registered domains
+        $now = date('Y-m-d H:i:s');
+        $savedServer = $_SERVER;
+        $savedGet = $_GET;
+        $db->update('sites', ['ready_at' => $now, 'status' => 'live'], ['prefix' => 'tl2_']);
+        $db->insert('site_domains', ['site_id' => 1, 'host' => 'route-one.example', 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => $now]);
+        $db->insert('site_domains', ['site_id' => 2, 'host' => 'route-two.example', 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => $now]);
+
+        try {
+            $routeHost = new \ReflectionMethod(App::class, 'routeHost');
+            $baseConfig = $this->dbConfig();
+            foreach (['route-one.example' => ['tl_', 'tl_'], 'route-two.example' => ['tl_', 'tl2_']] as $host => [$expectedOwner, $expectedSite]) {
+                $_SERVER = ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/', 'HTTP_HOST' => $host, 'SCRIPT_NAME' => '/index.php'];
+                $_GET = [];
+
+                [$site, $routedDb] = $routeHost->invoke(null, ['db' => $baseConfig]);
+                $this->assertInstanceOf(Db::class, $routedDb);
+
+                $config = ['db' => $baseConfig];
+                if ($site['owner_prefix'] !== ($config['db']['prefix'] ?? 'tl_')) {
+                    $config['db']['owner_prefix'] = $site['owner_prefix'];
+                }
+                if ($site['prefix'] !== ($config['db']['prefix'] ?? 'tl_')) {
+                    $config['db']['site_prefix'] = $site['prefix'];
+                }
+
+                $siteDb = $routedDb->forOwner($site['owner_prefix'])->forSite($site['prefix']);
+                $app = new App($config, Request::fromGlobals(), $site, $siteDb);
+                $fresh = Db::fromConfig($config['db']);
+
+                $this->assertSame($routedDb->pdo(), $app->db()->pdo(), 'reuses the routed PDO connection instead of opening a second one');
+                $this->assertSame($expectedOwner, $app->db()->ownerPrefix);
+                $this->assertSame($expectedSite, $app->db()->prefix);
+                $this->assertSame($fresh->ownerPrefix, $app->db()->ownerPrefix);
+                $this->assertSame($fresh->prefix, $app->db()->prefix);
+                $this->assertSame($fresh->installPrefix, $app->db()->installPrefix);
+                $this->assertEquals($fresh->config(), $app->db()->config());
+                $this->assertSame(0, $app->db()->queryCount);
+            }
+        } finally {
+            $_SERVER = $savedServer;
+            $_GET = $savedGet;
+            $db->delete('site_domains', ['host' => 'route-one.example']);
+            $db->delete('site_domains', ['host' => 'route-two.example']);
+            $db->update('sites', ['ready_at' => null, 'status' => 'paused'], ['prefix' => 'tl2_']);
+        }
+    }
+
+    public function testAllSitesReportCollectStoresSiteIdForSameNamedSites(): void
+    {
+        $db = $this->db();
+        $db->pdo()->rollBack(); // adding a 3rd site runs DDL
+        $prefix = Sites::add($db, 'Second', 'second-duplicate');
+        Migrator::migrate($this->dbConfig());
+        $site3Id = (int) $db->value('SELECT site_id FROM {sites} WHERE prefix = ?', [$prefix]);
+        $now = date('Y-m-d H:i:s');
+        putenv('TALEA_MULTISITE=1');
+        try {
+            $db->update('sites', ['ready_at' => $now, 'status' => 'live', 'created_at' => '2025-01-01 00:00:00'], ['prefix' => 'tl2_']);
+            $db->update('sites', ['ready_at' => $now, 'status' => 'live', 'created_at' => '2025-01-01 00:00:00'], ['prefix' => $prefix]);
+            $db->upsert('settings', ['name' => 'report_all_sites', 'value' => '1'], ['name']);
+            $db->forSite('tl2_')->upsert('stats_days', ['day' => '2025-01-10', 'visits' => 11, 'views' => 22], ['day']);
+            $db->forSite($prefix)->upsert('stats_days', ['day' => '2025-01-10', 'visits' => 77, 'views' => 88], ['day']);
+
+            $app = new App(['db' => $this->dbConfig()], Request::fromGlobals());
+            (new \ReflectionProperty(App::class, 'db'))->setValue($app, $db);
+
+            $collected = AllSitesReport::collect($app, new \DateTimeImmutable('2025-01-01'));
+            $this->assertCount(2, $collected);
+            $this->assertSame(2, $collected[0]['site_id']);
+            $this->assertSame('Second', $collected[0]['name']);
+            $this->assertSame(11, $collected[0]['visits']);
+            $this->assertSame($site3Id, $collected[1]['site_id']);
+            $this->assertSame('Second', $collected[1]['name']);
+            $this->assertSame(77, $collected[1]['visits']);
+        } finally {
+            putenv('TALEA_MULTISITE');
+            $db->delete('settings', ['name' => 'report_all_sites']);
+            $db->forSite('tl2_')->delete('stats_days', ['day' => '2025-01-10']);
+            $db->update('sites', ['ready_at' => null, 'status' => 'paused'], ['prefix' => 'tl2_']);
+            Sites::dropTables($db, $prefix);
+            $db->delete('sites', ['prefix' => $prefix]);
+            Sites::forgetCurrent();
+        }
     }
 }

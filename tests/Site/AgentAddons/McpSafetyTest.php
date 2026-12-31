@@ -71,6 +71,7 @@ final class McpSafetyTest extends SiteTestCase
         $this->assertContains('text', $comments['comments'][0]['untrusted'] ?? []);
 
         $this->assertContains('referrers', $this->mcpData('get_stats')['untrusted'] ?? []);
+        $this->site()->exec("UPDATE tl_sites SET created_at = '2025-01-01 00:00:00' WHERE site_id = 1");
         $this->site()->exec("INSERT INTO tl_monthly_reports (public_id, month, data, created_at) VALUES (?, '2026-01', ?, NOW())", ['3f9c1b6e-5d2a-4c1b-9a7e-0b1c2d3e4f5a', json_encode(['referrers' => [['name' => 'evil.example', 'count' => 3]]])]);
         $this->assertSame(['report'], $this->mcpData('get_monthly_report', ['month' => '2026-01'])['untrusted'] ?? null, 'the stored report holds the same visitor data as get_stats');
         $this->site()->exec("UPDATE tl_enquiries SET category = 'sales', suggested_reply = 'Hello Eve' WHERE email = 'eve@example.com'");

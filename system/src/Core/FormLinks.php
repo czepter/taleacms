@@ -66,7 +66,7 @@ final class FormLinks
         if ($send && $row === null && !$typedAddress) {
             throw new \DomainException('Only a link for an enquiry can be e-mailed – the address must come from the person themself. Return the link and pass it on.');
         }
-        if (($send || $email !== '') && filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+        if (($send || $email !== '') && !Mail::isValidAddress($email)) {
             throw new \DomainException($send ? 'There is no valid e-mail address to send the link to.' : 'The e-mail address is not valid.');
         }
         $fields = (array) ($content['fields'] ?? []);
@@ -300,7 +300,7 @@ final class FormLinks
                 'timerange' => $text === '' ? '' : (preg_match('/^(([01]\d|2[0-3]):[0-5]\d)\s*[-–]\s*(([01]\d|2[0-3]):[0-5]\d)$/u', $text, $t) === 1 ? $t[1] . '-' . $t[3] : null),
                 'date' => $text === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $text) === 1 && checkdate((int) substr($text, 5, 2), (int) substr($text, 8, 2), (int) substr($text, 0, 4))) ? $text : null,
                 'number' => $text === '' || preg_match('/^-?\d{1,12}([.,]\d{1,6})?$/', $text) === 1 ? $text : null,
-                'email' => $text === '' || filter_var($text, FILTER_VALIDATE_EMAIL) !== false ? mb_substr($text, 0, 190) : null,
+                'email' => $text === '' || Mail::isValidAddress($text) ? mb_substr($text, 0, 190) : null,
                 default => mb_substr(str_replace("\n", ' ', $text), 0, 300),
             };
             if ($clean === null) {
@@ -556,7 +556,7 @@ final class FormLinks
             $used[] = $fields[(string) $key];
         }
         $errors = [];
-        $clean = Collections::sanitizeData($used, $input, $errors);
+        $clean = Collections::sanitizeData($used, $input, $errors, $collection);
         if ($errors !== []) {
             throw new \DomainException(sprintf('fixed: the value of “%s” does not fit the field.', implode('”, “', $errors)));
         }

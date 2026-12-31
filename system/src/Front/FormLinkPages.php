@@ -71,7 +71,9 @@ final class FormLinkPages
         if ($slug === '' || preg_match('#^[a-z0-9/_-]{1,190}$#', $slug) !== 1) {
             return null;
         }
-        $page = $this->app->db()->one('SELECT * FROM {pages} WHERE slug = ? AND deleted_at IS NULL AND build IS NOT NULL ORDER BY CASE WHEN language = ? THEN 0 ELSE 1 END, page_id LIMIT 1', [$slug, Language::siteColumn()]);
+        $db = $this->app->db();
+        $page = $db->one('SELECT * FROM {pages} WHERE language = ? AND slug = ? AND deleted_at IS NULL AND build IS NOT NULL LIMIT 1', [Language::siteColumn(), $slug])
+            ?? $db->one('SELECT * FROM {pages} WHERE slug = ? AND deleted_at IS NULL AND build IS NOT NULL ORDER BY page_id LIMIT 1', [$slug]);
 
         return $page !== null && (string) $page['build'] !== '' ? $page : null;
     }
@@ -83,9 +85,11 @@ final class FormLinkPages
         $text = \Talea\Core\FormLinks::status($link) === 'used'
             ? t('You already sent this form – thank you! If you want to change something, just get in touch with us.')
             : t('This link no longer works. If you still want to send the form, get in touch with us and we will send you a new link.');
-        $email = trim((string) $settings->get('company_email')); // the public contact; the site e-mail is never shown
+        $rawEmail = (string) $settings->get('company_email'); // the public contact; the site e-mail is never shown
+        $email = trim($rawEmail);
+        $emailHref = \Talea\Core\Mail::mailtoAddress($rawEmail);
         $phone = trim((string) $settings->get('company_phone'));
-        $contact = ($email !== '' ? '<li><a href="mailto:' . e($email) . '">' . e($email) . '</a></li>' : '')
+        $contact = ($email !== '' ? '<li>' . ($emailHref !== '' ? '<a href="mailto:' . e($emailHref) . '">' . e($email) . '</a>' : e($email)) . '</li>' : '')
             . ($phone !== '' ? '<li><a href="tel:' . e((string) preg_replace('/[^+\d]/', '', $phone)) . '">' . e($phone) . '</a></li>' : '');
         $k = $this->frame->context();
         $k->types['form'] = true; // the note's style

@@ -22,9 +22,6 @@ final class CodeFilter
     /** Elements whose text the parser does not read as markup: a < inside them is never kept (another parser or context could). */
     private const array CODE_RAWTEXT = ['style', 'iframe', 'script', 'xmp', 'noembed', 'noframes', 'plaintext', 'noscript'];
 
-    /** Attributes holding an address: only http(s), mailto, tel or a relative one (checked after the parser decoded entities). */
-    private const array CODE_URLS = ['href', 'src', 'action', 'formaction', 'poster', 'cite', 'data', 'background', 'lowsrc', 'ping', 'longdesc', 'codebase', 'manifest', 'xlink:href'];
-
     /**
      * The administrator's custom HTML (an administrator-only element). Embedded maps and service forms are <iframe>s and <form>s, those
      * stay; scripts, event handlers, srcdoc, script-like URLs (also entity-encoded or unquoted) and SVG animation of attributes are removed.
@@ -156,9 +153,10 @@ final class CodeFilter
             }
             foreach (iterator_to_array($n->attributes) as $a) {
                 $name = strtolower($a->name);
+                $isSingleUrl = \Talea\Core\Html::isUrlAttribute($name) && !in_array($name, ['srcset', 'imagesrcset'], true);
                 $ok = !str_starts_with($name, 'on') && $name !== 'srcdoc' && $name !== 'http-equiv'
-                    && (!in_array($name, self::CODE_URLS, true) && !str_ends_with($name, ':href') || WpContent::isSafeUrl($a->value) || trim($a->value) === '')
-                    && ($name !== 'srcset' || !preg_match('/(javascript|data|vbscript):/i', $a->value))
+                    && (!$isSingleUrl || WpContent::isSafeUrl($a->value) || trim($a->value) === '')
+                    && (!in_array($name, ['srcset', 'imagesrcset'], true) || !preg_match('/(javascript|data|vbscript):/i', $a->value))
                     && ($name !== 'style' || !self::cssMatches('/javascript:|expression\s*\(|behavior\s*:|-moz-binding|url\s*\(\s*["\']?\s*(javascript|data|vbscript):/i', $a->value))
                     && ($name !== 'attributename' && $name !== 'formtarget');
                 if (!$ok) {

@@ -154,11 +154,11 @@ final class Blueprint
             'presets' => array_values(array_unique($presets)), 'facts' => array_values($facts), 'questions' => $questions, 'audit' => $audit, 'claude' => $claude], []];
     }
 
-    /** A manifest text in the admin language: the string, or the language's version, English, the first. */
+    /** A manifest text in the admin language: the string (translated via the active dictionary), or the language's version, English, the first. */
     public static function text(string|array $value): string
     {
         if (is_string($value)) {
-            return $value;
+            return $value !== '' ? t($value) : '';
         }
         $language = Language::code();
 
@@ -309,20 +309,96 @@ final class Blueprint
     public static function findings(App $app): array
     {
         $db = $app->db();
-        $settings = $app->settings();
-        $facts = Facts::all($app);
-        $out = [];
-        foreach (self::applied($db) as $m) {
+        $applied = self::applied($db);
+        if ($applied === []) {
+            return [];
+        }
+
+        $needsFacts = false;
+        $presets = [];
+        $pageSlugs = [];
+        foreach ($applied as $m) {
             foreach ($m['audit'] as $r) {
-                $collection = in_array($r['check'], ['preset_items', 'stale_items'], true) ? $db->one('SELECT collection_id FROM {collections} WHERE preset = ? ORDER BY collection_id LIMIT 1', [$r['preset']]) : null;
+                if ($r['check'] === 'fact') {
+                    $needsFacts = true;
+                } elseif ($r['check'] === 'preset_items' || $r['check'] === 'stale_items') {
+                    $presets[(string) $r['preset']] = (string) $r['preset'];
+                } elseif ($r['check'] === 'page') {
+                    foreach ($r['slugs'] as $slug) {
+                        $pageSlugs[(string) $slug] = (string) $slug;
+                    }
+                }
+            }
+        }
+
+        $facts = $needsFacts ? Facts::all($app) : [];
+
+        /** @var array<string, array{collection_id: int, public_id: string}> $byPreset */
+        $byPreset = [];
+        foreach (array_chunk(array_values($presets), 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            foreach ($db->all('SELECT collection_id, public_id, preset FROM {collections} WHERE preset IN (' . $placeholders . ') ORDER BY collection_id', $chunk) as $row) {
+                $preset = (string) $row['preset'];
+                $byPreset[$preset] ??= [
+                    'collection_id' => (int) $row['collection_id'],
+                    'public_id' => (string) $row['public_id'],
+                ];
+            }
+        }
+
+        /** @var array<int, array{visible_count: int, last_at: ?string}> $itemStats */
+        $itemStats = [];
+        $collectionIds = array_values(array_unique(array_column($byPreset, 'collection_id')));
+        foreach (array_chunk($collectionIds, 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            foreach ($db->all(
+                'SELECT collection_id, SUM(CASE WHEN visible = TRUE THEN 1 ELSE 0 END) AS visible_count, MAX(COALESCE(updated_at, created_at)) AS last_at'
+                . ' FROM {collection_items} WHERE collection_id IN (' . $placeholders . ') AND deleted_at IS NULL GROUP BY collection_id',
+                $chunk
+            ) as $row) {
+                $itemStats[(int) $row['collection_id']] = [
+                    'visible_count' => (int) $row['visible_count'],
+                    'last_at' => $row['last_at'] !== null ? (string) $row['last_at'] : null,
+                ];
+            }
+        }
+
+        /** @var array<string, true> $visiblePages */
+        $visiblePages = [];
+        foreach (array_chunk(array_values($pageSlugs), 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            foreach ($db->all('SELECT slug FROM {pages} WHERE visible = TRUE AND deleted_at IS NULL AND slug IN (' . $placeholders . ')', $chunk) as $row) {
+                $visiblePages[mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+            }
+        }
+
+        $hasPage = static function (array $slugs) use ($visiblePages): bool {
+            foreach ($slugs as $slug) {
+                if (isset($visiblePages[mb_strtolower((string) $slug, 'UTF-8')])) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        $out = [];
+        foreach ($applied as $m) {
+            foreach ($m['audit'] as $r) {
+                $collection = in_array($r['check'], ['preset_items', 'stale_items'], true)
+                    ? ($byPreset[(string) $r['preset']] ?? null)
+                    : null;
+                $stats = $collection !== null ? ($itemStats[$collection['collection_id']] ?? null) : null;
+                $lastAt = $stats['last_at'] ?? null;
+                $collectionEdit = $collection !== null
+                    ? 'admin.php?module=collections&action=items&id=' . $collection['public_id']
+                    : 'admin.php?module=collections';
                 [$ok, $edit] = match ($r['check']) {
                     'fact' => [trim((string) ($facts[$r['fact']]['value'] ?? '')) !== '', 'admin.php?module=facts'],
-                    'setting' => [trim($settings->get($r['setting'])) !== '', 'admin.php?module=settings&action=company'],
-                    'page' => [$db->value('SELECT 1 FROM {pages} WHERE visible = TRUE AND deleted_at IS NULL AND slug IN (' . implode(',', array_fill(0, count($r['slugs']), '?')) . ')', $r['slugs']) !== null, 'admin.php?module=pages'],
-                    'preset_items' => [$collection !== null && (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE collection_id = ? AND visible = TRUE AND deleted_at IS NULL', [$collection['collection_id']]) >= $r['min'],
-                        $collection !== null ? 'admin.php?module=collections&action=items&id=' . $db->publicId('collections', (int) $collection['collection_id']) : 'admin.php?module=collections'],
-                    'stale_items' => [$collection === null || ($last = $db->value('SELECT MAX(COALESCE(updated_at, created_at)) FROM {collection_items} WHERE collection_id = ? AND deleted_at IS NULL', [$collection['collection_id']])) === null
-                        || strtotime((string) $last) >= strtotime('-' . $r['days'] . ' days'), $collection !== null ? 'admin.php?module=collections&action=items&id=' . $db->publicId('collections', (int) $collection['collection_id']) : 'admin.php?module=collections'],
+                    'setting' => [trim($app->settings()->get($r['setting'])) !== '', 'admin.php?module=settings&action=company'],
+                    'page' => [$hasPage($r['slugs']), 'admin.php?module=pages'],
+                    'preset_items' => [$collection !== null && ($stats['visible_count'] ?? 0) >= $r['min'], $collectionEdit],
+                    'stale_items' => [$collection === null || $lastAt === null || strtotime($lastAt) >= strtotime('-' . $r['days'] . ' days'), $collectionEdit],
                     default => [true, ''], // sanitize() keeps only the known checks
                 };
                 if (!$ok) {

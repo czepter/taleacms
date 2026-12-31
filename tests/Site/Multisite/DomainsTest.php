@@ -142,4 +142,55 @@ final class DomainsTest extends SiteTestCase
         $this->assertSame(429, $status);
         $this->assertSame(200, $this->on('127.0.0.1', '/_talea/tls-allowed?domain=127.0.0.1')->status, 'the certificate questions are not affected');
     }
+
+    public function testOpeningAdminOnPreviewHostNeverPrefillsEmptySiteUrl(): void
+    {
+        $site = $this->site();
+        $env = ['TALEA_MULTISITE' => '1', 'TALEA_BACKGROUND' => '0', 'TALEA_PREVIEW_DOMAIN' => 'preview.test'];
+        $site->signIn($site->admin());
+
+        // Create and provision a new site (`shop`) that initially has only its preview subdomain (`shop.preview.test`) and empty site_url
+        $newCsrf = $site->admin()->get('/admin.php?module=sites&action=new')->csrf();
+        $site->admin()->post('/admin.php?module=sites&action=create', ['_csrf' => $newCsrf, 'name' => 'Shop', 'from' => '']);
+        $shopId = $site->publicId('sites', 2);
+        $this->assertStringContainsString('site tl2_: ready', $site->cli(['system/docker.php', 'cron'], $env));
+        $editCsrf = $site->admin()->get('/admin.php?module=sites&action=edit&id=' . $shopId)->csrf();
+        $site->admin()->post('/admin.php?module=sites&action=save', ['_csrf' => $editCsrf, 'id' => $shopId, 'name' => 'Shop', 'status' => 'live', 'redirect_to' => '']);
+        $this->assertSame('', (string) ($site->value("SELECT value FROM tl2_settings WHERE name = 'site_url'") ?? ''));
+
+        // Open shop.preview.test/admin via central sign-in as administrator BEFORE adding a real domain
+        $pathOf = static fn (string $url): string => (string) parse_url($url, PHP_URL_PATH) . (($q = (string) parse_url($url, PHP_URL_QUERY)) !== '' ? '?' . $q : '');
+        $extract = static fn (string $html, string $name): string => preg_match('/name="' . preg_quote($name, '/') . '"\s+value="([^"]*)"/', $html, $m) === 1 ? html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8') : '';
+        $previewHeaders = ['Host: shop.preview.test:' . $site->port];
+
+        $shopAdmin = $site->client('shop-preview-admin');
+        $primaryAdmin = $site->client('shop-preview-primary');
+        $r1 = $shopAdmin->get('/admin', $previewHeaders);
+        $this->assertSame(303, $r1->status);
+        $lp = $primaryAdmin->get($pathOf($r1->headers['location']));
+        $loginPost = $primaryAdmin->post('/admin.php', [
+            '_csrf' => $lp->csrf(),
+            'username' => 'admin',
+            'password' => $site->password,
+            'central_target' => $extract($lp->body, 'central_target'),
+            'central_host' => $extract($lp->body, 'central_host'),
+            'central_flow' => $extract($lp->body, 'central_flow'),
+        ]);
+        $shopAdmin->post('/admin/handoff', ['token' => $extract($loginPost->body, 'token')], $previewHeaders);
+        $this->assertSame(303, $shopAdmin->get('/admin/handoff', $previewHeaders)->status);
+        $addrOnPreview = $shopAdmin->get('/admin.php?module=settings&tab=address', $previewHeaders);
+        $this->assertSame(200, $addrOnPreview->status);
+
+        // Empty site_url MUST NOT have been pre-filled from the preview host!
+        $this->assertSame('', (string) ($site->value("SELECT value FROM tl2_settings WHERE name = 'site_url'") ?? ''), 'opening admin on preview host must leave empty site_url untouched');
+
+        // Adding the real primary domain afterwards derives site_url cleanly without divergence
+        $shopAdmin->post('/admin.php?module=sites&action=domain_add', [
+            '_csrf' => $addrOnPreview->csrf(),
+            'id' => $shopId,
+            'host' => 'www.shop.test',
+            'return' => 'address',
+        ], $previewHeaders);
+        $this->assertSame('http://www.shop.test:' . $site->port, (string) $site->value("SELECT value FROM tl2_settings WHERE name = 'site_url'"));
+    }
 }

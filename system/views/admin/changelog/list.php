@@ -14,19 +14,10 @@
  * @var int $total
  */
 // a few places outside modules (rows by Claude are 'claude', the module of the Claude connection too) and the names of the admin modules
-$names = ['claude_settings' => 'AI settings', 'assistant' => 'Writing assistant (your own key)', 'mcp' => 'Claude (MCP)', 'claude' => 'Claude (MCP)', 'signed_in' => 'Sign in', 'account' => 'My account']
+$names = ['claude_settings' => 'AI settings', 'assistant' => 'Writing assistant (your own key)', 'mcp' => 'AI (MCP)', 'claude' => 'AI (MCP)', 'signed_in' => 'Sign in', 'account' => 'My account']
     + array_map(fn (string $class): string => $class::NAME, array_combine(array_map(fn (string $class): string => $class::IDENT, Talea\Admin\Kernel::MODULES), Talea\Admin\Kernel::MODULES));
-$action = ['save' => 'save', 'delete' => 'deletion', 'delete_permanently' => 'deleted permanently', 'restore' => 'restored from trash', 'duplicate' => 'copy',
-    'publish' => 'publication', 'bulk' => 'bulk action', 'upload' => 'upload', 'login' => 'sign-in', 'failed_attempt' => 'failed attempt',
-    'backup' => 'backup', 'update' => 'system update', 'folder' => 'folder', 'automatic' => 'automatic menu',
-    'save_variant' => 'variant saved', 'template' => 'back to default design', 'status' => 'status change', 'import' => 'import', 'build_text' => 'back to text',
-    'claude_token' => 'Claude token created', 'email_change' => 'e-mail changed', 'password_change' => 'password changed', 'disconnect_app' => 'application disconnected', 'two_step_on' => 'two-step sign-in on', 'two_step_off' => 'two-step sign-in off', 'passkey_added' => 'passkey added', 'passkey_removed' => 'passkey removed', 'passkey_only_on' => 'passkey-only sign-in on', 'passkey_only_off' => 'passkey-only sign-in off', 'backup_codes_new' => 'new backup codes', 'passkey_renewed' => 'passkey registered again', 'remembered_ended' => 'stay signed in ended elsewhere', 'connect_app' => 'application connected', 'password_reset' => 'password reset', 'auto_block' => 'blocked automatically', 'auto_revoke' => 'connection revoked automatically', 'reactivate' => 'account reactivated', 'revoke_connection' => 'connection revoked',
-    // Claude's (MCP) writes by tool
-    'restore_build_version' => 'version restored', 'discard_draft' => 'draft discarded', 'create_collection' => 'collection created', 'update_collection' => 'collection changed', 'save_collection_item' => 'collection item saved', 'save_popup' => 'pop-up saved', 'build_from_html' => 'build changed', 'save_build' => 'build changed',
-    'edit_build' => 'build changed', 'insert_section' => 'build changed', 'save_classes' => 'shared classes changed', 'upload_file' => 'file uploaded', 'update_settings' => 'settings changed', 'save_redirect' => 'redirects changed', 'trash_page' => 'page moved to trash', 'publish_build' => 'published',
-    'update_design_system' => 'design system changed', 'create_page' => 'page created', 'update_page' => 'page changed', 'create_news' => 'news item created', 'update_news' => 'news item changed', 'create_category' => 'category created', 'save_menu' => 'menu changed', 'save_part_variant' => 'variant saved', 'save_order' => 'order saved', 'stop_newsletter' => 'mailing stopped'];
 ?>
-<p class="navigation-row"><a class="navigation" href="<?= e($module->url('sessions')) ?>"><?= e(t('AI sessions')) ?></a> – <?= e(t('undo everything one Claude session changed')) ?></p>
+<p class="navigation-row"><a class="navigation" href="<?= e($module->url('sessions')) ?>"><?= e(t('AI sessions')) ?></a> – <?= e(t('undo everything one AI session changed')) ?></p>
 <form method="get" action="<?= e($app->url('admin.php')) ?>" class="center small-text">
 	<input type="hidden" name="module" value="changelog">
 	<label><?= e(t('User:')) ?> <select name="username" data-submit-on-change><option value="0"><?= e(t('all')) ?></option>
@@ -34,9 +25,9 @@ $action = ['save' => 'save', 'delete' => 'deletion', 'delete_permanently' => 'de
 		<option value="<?= e((string) $userId) ?>"<?= $who === (string) $userId ? ' selected' : '' ?>><?= e($displayName) ?></option>
 <?php endforeach ?>
 	</select></label>
-	<label><?= e(t('Made by:')) ?> <select name="by" data-submit-on-change><option value=""><?= e(t('people and Claude')) ?></option>
+	<label><?= e(t('Made by:')) ?> <select name="by" data-submit-on-change><option value=""><?= e(t('people and AI')) ?></option>
 		<option value="people"<?= $by === 'people' ? ' selected' : '' ?>><?= e(t('people in the admin')) ?></option>
-		<option value="claude"<?= $by === 'claude' ? ' selected' : '' ?>><?= e(t('Claude')) ?></option>
+		<option value="claude"<?= $by === 'claude' ? ' selected' : '' ?>><?= e(t('AI')) ?></option>
 	</select></label>
 	<label><?= e(t('Where:')) ?> <select name="area" data-submit-on-change><option value=""><?= e(t('everywhere')) ?></option>
 <?php foreach ($modules as $m): ?>
@@ -53,10 +44,10 @@ $action = ['save' => 'save', 'delete' => 'deletion', 'delete_permanently' => 'de
 <?php foreach ($records as $z): ?>
 <tr<?= $z['action'] === 'failed_attempt' ? ' class="unpublished"' : '' ?>>
 	<td class="number"><?= e(format_date($z['created_at'], true)) ?></td>
-	<td><?= bdi($z['user_name'] !== '' ? $z['user_name'] : '–') ?><?php if (($z['via'] ?? '') !== ''): ?> <span class="badge" title="<?= e(t('Made by Claude through the connection %s', $z['via'])) ?>"><?= e(t('Claude: %s', $z['via'])) ?></span><?php endif ?></td>
+	<td><?= bdi($z['user_name'] !== '' ? $z['user_name'] : '–') ?><?php if (($z['via'] ?? '') !== ''): ?> <span class="badge" title="<?= e(t('Made by AI through the connection %s', $z['via'])) ?>"><?= e(t('AI: %s', $z['via'])) ?></span><?php endif ?></td>
 	<td><?= e(isset($names[$z['module']]) ? t($names[$z['module']]) : $z['module']) ?></td>
-	<td><?= e(t($action[$z['action']] ?? $z['action'])) ?></td>
-	<td><?= bdi($z['description']) ?><?php if (($z['reason'] ?? '') !== ''): ?><br><span class="small-text"><?= e(t('Why: %s', $z['reason'])) ?></span><?php endif ?></td>
+	<td><?= e(Talea\Admin\ChangeLog::actionLabel((string) $z['action'])) ?></td>
+	<td><?= bdi(Talea\Admin\ChangeLog::detailLabel((string) $z['module'], (string) $z['action'], (string) $z['description'])) ?><?php if (($z['reason'] ?? '') !== ''): ?><br><span class="small-text"><?= e(t('Why: %s', $z['reason'])) ?></span><?php endif ?></td>
 </tr>
 <?php endforeach ?>
 </tbody>

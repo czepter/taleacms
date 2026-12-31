@@ -50,15 +50,25 @@ final class NewsRepository
      * Adjusts a news item before it is passed to the template: the URL of the main image from media/ gets the installation path.
      *
      * @param array<string, mixed> $newsItem
+     * @param bool $withSrcset compute srcset for the main image and inline images (false for feeds and text-only cards that never emit HTML srcset)
+     * @param bool $withInlineSrcset rewrite inline <img> tags in intro/text with srcset (false when intro is stripped to plain text and text is not rendered)
      * @return array<string, mixed>
      */
-    private function prepare(array $newsItem): array
+    public function prepare(array $newsItem, bool $withSrcset = true, bool $withInlineSrcset = true): array
     {
         if ($newsItem['image'] !== '' && !preg_match('#^(https?:)?/#', $newsItem['image'])) {
             $newsItem['image'] = $this->base . '/' . $newsItem['image'];
         }
+        if (!$withSrcset) {
+            $newsItem['image_srcset'] = '';
+
+            return $newsItem;
+        }
         // responsive images: the main image and images in the text get a srcset from the variants created on upload
         $newsItem['image_srcset'] = Images::srcset(ltrim(substr($newsItem['image'], strlen($this->base)), '/'), $this->base);
+        if (!$withInlineSrcset) {
+            return $newsItem;
+        }
         foreach (['intro', 'text'] as $part) {
             if (str_contains($newsItem[$part], 'media/')) {
                 $newsItem[$part] = preg_replace_callback('#<img\b(?![^>]*\bsrcset=)([^>]*?)\bsrc="([^"]*?(media/' . \Talea\Core\MediaFolder::OWNER . '\d{4}/\d{2}/[^"]+))"#i', function (array $m): string {
@@ -82,15 +92,15 @@ final class NewsRepository
      *
      * @return array{0: list<array<string, mixed>>, 1: int} news and their total count
      */
-    public function listPublished(int $pageNumber, ?int $limit = null, bool $withText = false): array
+    public function listPublished(int $pageNumber, ?int $limit = null, bool $withText = false, bool $withSrcset = true, bool $withInlineSrcset = true): array
     {
-        return $this->query($this->published, [], 'c.published_at DESC, c.news_id DESC', $pageNumber, $limit, $withText);
+        return $this->query($this->published, [], 'c.published_at DESC, c.news_id DESC', $pageNumber, $limit, $withText, $withSrcset, $withInlineSrcset);
     }
 
     /** @return array{0: list<array<string, mixed>>, 1: int} */
-    public function inCategory(int $idt, int $pageNumber, ?int $limit = null): array
+    public function inCategory(int $idt, int $pageNumber, ?int $limit = null, bool $withSrcset = true, bool $withInlineSrcset = true): array
     {
-        return $this->query($this->published . ' AND c.category_id = ?', [$idt], 'c.published_at DESC, c.news_id DESC', $pageNumber, $limit);
+        return $this->query($this->published . ' AND c.category_id = ?', [$idt], 'c.published_at DESC, c.news_id DESC', $pageNumber, $limit, false, $withSrcset, $withInlineSrcset);
     }
 
     /** @return array{0: list<array<string, mixed>>, 1: int} */
@@ -102,10 +112,16 @@ final class NewsRepository
     /** @return array<string, mixed>|null */
     public function bySlug(string $seo, bool $includeUnpublished = false): ?array
     {
-        // with slugs per language /news/x and /en/news/x may be two news items: the one of the version asked for comes first; one of
-        // another version still answers there (Front\NewsPages redirects to its own version)
-        $newsItem = $this->db->one(self::SELECT . ' WHERE c.slug = ? AND c.deleted_at IS NULL' . ($includeUnpublished ? '' : ' AND ' . self::PUBLISHED) . ' ORDER BY c.language = ? DESC LIMIT 1',
-            [$seo, \Talea\Core\Language::siteColumn()]);
+        // with slugs per language /news/x and /en/news/x may be two news items: seek the requested version first via the
+        // composite (language, slug) key and fall back across languages only when missing (Front\NewsPages redirects to its own version)
+        $published = $includeUnpublished ? '' : ' AND ' . self::PUBLISHED;
+        $newsItem = $this->db->one(
+            self::SELECT . ' WHERE c.language = ? AND c.slug = ? AND c.deleted_at IS NULL' . $published . ' LIMIT 1',
+            [\Talea\Core\Language::siteColumn(), $seo],
+        ) ?? $this->db->one(
+            self::SELECT . ' WHERE c.slug = ? AND c.deleted_at IS NULL' . $published . ' LIMIT 1',
+            [$seo],
+        );
         if ($newsItem === null) {
             return null;
         }
@@ -139,17 +155,25 @@ final class NewsRepository
     }
 
     /** @return array{0: list<array<string, mixed>>, 1: int} */
-    private function query(string $where, array $params, string $order, int $pageNumber, ?int $limit = null, bool $withText = false): array
+    private function query(string $where, array $params, string $order, int $pageNumber, ?int $limit = null, bool $withText = false, bool $withSrcset = true, bool $withInlineSrcset = true): array
     {
-        // fixed count (RSS, feeds, API) = nobody paginates, the total count is not computed
-        $total = $limit !== null ? 0 : (int) $this->db->value("SELECT COUNT(*) FROM {news} c WHERE {$where}", $params);
-        $limit ??= $this->perPage();
+        $paginated = $limit === null;
+        $pageSize = $limit ?? $this->perPage();
         $pageNumber = max(1, min($pageNumber, 100000));
+        $offset = ($pageNumber - 1) * $pageSize;
         $newsItems = $this->db->all(
             ($withText ? self::SELECT : str_replace('SELECT c.*,', 'SELECT ' . self::LIST_COLUMNS . ',', self::SELECT)) . " WHERE {$where} ORDER BY {$order} LIMIT ? OFFSET ?",
-            [...$params, $limit, ($pageNumber - 1) * $limit],
+            [...$params, $pageSize, $offset],
         );
+        // fixed count (RSS, feeds, API) = nobody paginates, the total count is not computed; a single or final non-empty page already reveals the total
+        if (!$paginated) {
+            $total = 0;
+        } elseif (count($newsItems) < $pageSize && ($pageNumber === 1 || $newsItems !== [])) {
+            $total = $offset + count($newsItems);
+        } else {
+            $total = (int) $this->db->value("SELECT COUNT(*) FROM {news} c WHERE {$where}", $params);
+        }
 
-        return [array_map($this->prepare(...), $newsItems), $total];
+        return [array_map(fn (array $item): array => $this->prepare($item, $withSrcset, $withInlineSrcset), $newsItems), $total];
     }
 }

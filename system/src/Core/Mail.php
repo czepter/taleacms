@@ -62,6 +62,9 @@ final class Mail
     /** @var resource|null open SMTP connection */
     private static $connection = null;
 
+    /** Identity of the SMTP endpoint/credentials currently held in self::$connection, so another site never reuses it. */
+    private static string $connectionKey = '';
+
     /** How long until a failed send is retried (minutes); after the last attempt the message stays in the queue as failed. */
     private const array RETRY_DELAYS = [5, 30, 120, 720];
 
@@ -70,6 +73,82 @@ final class Mail
 
     /** The 'error' of a queued message whose time had passed when the mail server came back: in the log, but no failure. */
     public const string EXPIRED = 'not-sent:expired';
+
+    /**
+     * Strict allowlist for a single email address without trimming:
+     * local-part (letters, digits, . _ + ' -) @ domain labels (letters incl. umlauts, digits, inner hyphens) with at least one dot.
+     */
+    public const string EMAIL_PATTERN = "/\\A[\\p{L}0-9_+'-]+(?:\\.[\\p{L}0-9_+'-]+)*@(?:[\\p{L}0-9](?:[\\p{L}0-9-]*[\\p{L}0-9])?\\.)+[\\p{L}0-9](?:[\\p{L}0-9-]*[\\p{L}0-9])?\\z/u";
+
+    /** Validates a single email address against the strict allowlist without trimming whitespace or newlines. */
+    public static function isValidAddress(string $email): bool
+    {
+        return $email !== '' && preg_match(self::EMAIL_PATTERN, $email) === 1;
+    }
+
+    /**
+     * Validates a single email address against the strict allowlist (without trimming) and percent-encodes
+     * local-part and domain for use in a RFC 6068 mailto: URI. Returns '' when the address is invalid.
+     */
+    public static function mailtoAddress(string $email): string
+    {
+        if (!self::isValidAddress($email)) {
+            return '';
+        }
+        $at = strpos($email, '@');
+        if ($at === false) {
+            return '';
+        }
+
+        return rawurlencode(substr($email, 0, $at)) . '@' . rawurlencode(substr($email, $at + 1));
+    }
+
+    /** Whether an address is one business fact and nothing else ({{fact.company_email}}): Facts::fill() puts the value in and checks it then. */
+    public static function isFactAddress(string $address): bool
+    {
+        return preg_match('/\\A\\{\\{\\s*fact\\.[a-z][a-z0-9_]{1,39}\\s*\\}\\}\\z/', $address) === 1;
+    }
+
+    /** The address part of a mailto: URI that is still being put together: a lone fact as written, anything else as mailtoAddress() gives it. */
+    public static function mailtoTarget(string $address): string
+    {
+        return self::isFactAddress($address) ? $address : self::mailtoAddress($address);
+    }
+
+    /** Whether a value uses the mailto: scheme as browsers parse it (ignoring embedded ASCII whitespace and control characters). */
+    public static function isMailtoScheme(string $value): bool
+    {
+        return stripos((string) preg_replace('/[\x00-\x20]+/', '', $value), 'mailto:') === 0;
+    }
+
+    /**
+     * Resolves and validates a mailto: URI template using strict address validation and RFC 6068 encoding.
+     * Query parameters are only preserved when present in $template itself, never injected from substituted address values.
+     *
+     * @param callable(string): string $fillAddress
+     * @param callable(string): string $fillQuery
+     */
+    public static function fillMailtoUri(string $template, callable $fillAddress, callable $fillQuery): string
+    {
+        if (stripos($template, 'mailto:') === 0) {
+            $qPos = strpos($template, '?');
+            $address = $fillAddress($qPos === false ? substr($template, 7) : substr($template, 7, $qPos - 7));
+            $encoded = self::mailtoTarget($address);
+            if ($encoded === '') {
+                return '';
+            }
+            if ($qPos === false) {
+                return 'mailto:' . $encoded;
+            }
+            $query = $fillQuery(substr($template, $qPos + 1));
+
+            return $query === '' ? 'mailto:' . $encoded : 'mailto:' . $encoded . '?' . $query;
+        }
+        $filled = $fillAddress($template);
+        $encoded = stripos($filled, 'mailto:') === 0 ? self::mailtoTarget(substr($filled, 7)) : '';
+
+        return $encoded === '' ? '' : 'mailto:' . $encoded;
+    }
 
     /**
      * Sends the message right away. When that fails (SMTP outage), it stores it in the queue and retries later - so
@@ -464,8 +543,11 @@ final class Mail
      */
     private static function smtp(Settings $siteSettings, string $from, array $recipients, array $headers, string $body): void
     {
-        if (!is_resource(self::$connection)) {
+        $key = self::connectionKey($siteSettings);
+        if (!is_resource(self::$connection) || self::$connectionKey !== $key) {
+            self::close();
             self::connect($siteSettings);
+            self::$connectionKey = $key;
         } else {
             self::statement('RSET', [250]);
         }
@@ -613,6 +695,12 @@ final class Mail
         return $response;
     }
 
+    private static function connectionKey(Settings $siteSettings): string
+    {
+        return strtolower($siteSettings->get('smtp_host')) . '|' . self::port($siteSettings) . '|' . $siteSettings->get('smtp_encryption')
+            . '|' . $siteSettings->get('smtp_user') . '|' . hash('sha256', $siteSettings->get('smtp_password'));
+    }
+
     public static function close(): void
     {
         if (is_resource(self::$connection)) {
@@ -620,5 +708,6 @@ final class Mail
             @fclose(self::$connection);
         }
         self::$connection = null;
+        self::$connectionKey = '';
     }
 }

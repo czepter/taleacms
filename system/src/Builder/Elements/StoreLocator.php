@@ -8,6 +8,7 @@ use Talea\Builder\Collections;
 use Talea\Builder\Context;
 use Talea\Builder\Element;
 use Talea\Core\Language;
+use Talea\Core\Mail;
 
 /**
  * Store locator (2.11): the visible branches of a collection – by default the first one made from the Branches preset – as a
@@ -78,7 +79,7 @@ final class StoreLocator extends Element
         $locationKey = preg_match(Collections::KEY_PATTERN, (string) $o['location_field']) ? $field((string) $o['location_field'], ['location']) : null;
         $locationKey ??= array_values(array_filter($collection['fields'], fn (array $f): bool => $f['type'] === 'location'))[0]['key'] ?? null;
         $keys = ['address' => $field('address', ['text', 'lines']), 'phone' => $field('phone', ['text']), 'email' => $field('email', ['text'])];
-        [$items] = Collections::items($db, (int) $collection['collection_id'], Language::siteColumn(), 100);
+        [$items] = Collections::items($db, (int) $collection['collection_id'], Language::siteColumn(), 100, countTotal: false);
         if ($items === []) {
             return $k->editor ? '<div' . $a . ' style="padding:2rem;text-align:center;background:var(--tl-color-surface)">' . e(t('The collection has no visible items yet.')) . '</div>' : '';
         }
@@ -135,7 +136,10 @@ final class StoreLocator extends Element
     {
         $text = fn (?string $key): string => $key === null ? '' : trim(html_entity_decode(strip_tags($values[$key][0] ?? ''), ENT_QUOTES | ENT_HTML5));
         [$name, $url] = [$values['name'][0], $values['url'][0]];
-        [$address, $phone, $email] = [$text($keys['address']), $text($keys['phone']), $text($keys['email'])];
+        [$address, $phone] = [$text($keys['address']), $text($keys['phone'])];
+        $rawEmail = $keys['email'] === null ? '' : (string) ($values[$keys['email']][0] ?? '');
+        $email = trim($rawEmail);
+        $emailHref = Mail::mailtoAddress($rawEmail);
         $coordinates = $locationKey === null ? null : self::coordinates($values[$locationKey][0] ?? '');
         $html = '<strong class="tl-locator-name">' . ($url !== '' ? '<a href="' . e($url) . '">' . e($name) . '</a>' : e($name)) . '</strong>';
         if ($address !== '') {
@@ -143,7 +147,7 @@ final class StoreLocator extends Element
         }
         $contacts = array_filter([
             self::telHref($phone) !== '' ? '<a href="' . e(self::telHref($phone)) . '">' . e($phone) . '</a>' : e($phone),
-            $email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) ? '<a href="mailto:' . e($email) . '">' . e($email) . '</a>' : e($email),
+            $emailHref !== '' ? '<a href="mailto:' . e($emailHref) . '">' . e($email) . '</a>' : e($email),
         ]);
         if ($contacts !== []) {
             $html .= '<p class="tl-locator-contact">' . implode(' · ', $contacts) . '</p>';

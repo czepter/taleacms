@@ -118,9 +118,15 @@ final class Reservation extends Element
         if ($contact === '') {
             return $escaped;
         }
-        $href = str_contains($contact, '@') ? 'mailto:' . $contact : 'tel:' . preg_replace('/[^+\d]/', '', $contact);
+        if (str_contains($contact, '@')) {
+            $mailto = \Talea\Core\Mail::mailtoAddress($contact);
+            $replacement = $mailto !== '' ? '<a href="mailto:' . e($mailto) . '">' . e($contact) . '</a>' : e($contact);
+        } else {
+            $href = 'tel:' . preg_replace('/[^+\d]/', '', $contact);
+            $replacement = '<a href="' . e($href) . '">' . e($contact) . '</a>';
+        }
 
-        return str_replace('{{contact}}', '<a href="' . e($href) . '">' . e($contact) . '</a>', $escaped);
+        return str_replace('{{contact}}', $replacement, $escaped);
     }
 
     /** "up to 2 hours": the lead time in whole hours (at least one). */
@@ -208,7 +214,8 @@ final class Reservation extends Element
     private static function element(array $p, string $a, Context $k): string
     {
         $o = $p['content'];
-        $area = ReservationPublic::area($k->app->db(), (string) ($o['area'] ?? ''));
+        $areas = Reservations::areas($k->app->db(), true);
+        $area = ReservationPublic::pickArea($areas, (string) ($o['area'] ?? ''));
         if ($area === null) {
             return $k->editor ? '<div' . Text::withClass($a, 'tl-reservation-empty') . '><p>' . e(t('Add an area in Administration → Reservations; the form appears here.')) . '</p></div>' : '';
         }
@@ -216,7 +223,7 @@ final class Reservation extends Element
             $k->withoutCache = true; // the free times change with every reservation
         }
 
-        return self::form($k, $p, $a, $area, []);
+        return self::form($k, $p, $a, $area, [], $areas);
     }
 
     /**
@@ -225,12 +232,13 @@ final class Reservation extends Element
      *
      * @param array<string, mixed> $area the configured area (the guest's own choice, when the element offers one, is $input['area'])
      * @param array<string, mixed> $input
+     * @param list<array<string, mixed>>|null $areas active areas when already loaded by the caller
      */
-    public static function form(Context $k, array $p, string $a, array $area, array $input): string
+    public static function form(Context $k, array $p, string $a, array $area, array $input, ?array $areas = null): string
     {
         $app = $k->app;
         $o = $p['content'];
-        $areas = Reservations::areas($app->db());
+        $areas ??= !empty($o['choose_area']) ? Reservations::areas($app->db()) : [];
         $choose = !empty($o['choose_area']) && count($areas) > 1;
         foreach ($choose ? $areas : [] as $candidate) {
             if ($candidate['public_id'] === (string) ($input['area'] ?? '')) {
@@ -243,13 +251,11 @@ final class Reservation extends Element
         $horizon = max(0, min(366, (int) $area['horizon_days']));
         $first = $now->format('Y-m-d');
         $last = $now->modify('+' . $horizon . ' days')->format('Y-m-d');
-        $day = (string) ($input['day'] ?? '');
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) !== 1 || $day < $first || $day > $last) {
-            $day = ReservationPublic::firstOpenDay($app, $area, $party, $now) ?? $first;
-        }
-        $chipsEnd = $now->modify('+' . min(ReservationPublic::DAY_CHOICES - 1, $horizon) . ' days')->format('Y-m-d');
-        $states = ReservationPublic::days($app, $area, $first, $chipsEnd, $party, $now);
-        $times = ReservationPublic::times($app, $area, $day, $party, $now);
+        $state = ReservationPublic::formState($app, $area, $party, (string) ($input['day'] ?? ''), $now);
+        $day = $state['day'];
+        $states = $state['days'];
+        $times = $state['times'];
+        $nextDay = $state['next_day'];
         $time = (string) ($input['time'] ?? '');
         $problem = is_array($input['problem'] ?? null) ? $input['problem'] : null;
         $notice = '';
@@ -298,7 +304,7 @@ final class Reservation extends Element
 
         // 3. the time
         $html .= '<fieldset class="tl-reservation-time"><legend>' . e(t('Choose a time')) . '</legend><div class="tl-reservation-times" id="' . $name . '-times" aria-live="polite">'
-            . self::timesHtml($app, $area, $times, $day, $party, $time, $contact, $now) . '</div>' . $fieldError('slot')
+            . self::timesHtml($app, $area, $times, $day, $party, $time, $contact, $now, $nextDay) . '</div>' . $fieldError('slot')
             . '<p class="tl-reservation-refresh"><button class="tl-button" type="submit" name="step" value="times" formnovalidate>' . e(t('Show free times')) . '</button></p></fieldset>';
 
         // 4. the contact
@@ -335,13 +341,14 @@ final class Reservation extends Element
      *
      * @param array<string, mixed> $area
      * @param list<array{time: string, state: string}> $times
+     * @param string|false|null $next precomputed next open day (null = none in horizon), or false to look it up
      * @return array{message: string, next: ?string}
      */
-    public static function timesNote(\Talea\Core\App $app, array $area, array $times, string $day, int $party, string $contact, \DateTimeImmutable $now): array
+    public static function timesNote(\Talea\Core\App $app, array $area, array $times, string $day, int $party, string $contact, \DateTimeImmutable $now, string|false|null $next = false): array
     {
         $shown = array_filter($times, fn (array $t): bool => $t['state'] !== 'soon');
         $free = array_filter($shown, fn (array $t): bool => $t['state'] === 'free');
-        $next = $free === [] ? ReservationPublic::nextOpenDay($app, $area, $day, $party, $now) : null;
+        $next = $free === [] ? ($next === false ? ReservationPublic::nextOpenDay($app, $area, $day, $party, $now) : $next) : null;
         $lead = self::problem(['field' => 'slot', 'reason' => 'too_soon'], $area, $contact)['message'];
         $message = match (true) {
             $times === [] => t('We are closed on this day.'),
@@ -360,11 +367,12 @@ final class Reservation extends Element
      *
      * @param array<string, mixed> $area
      * @param list<array{time: string, state: string}> $times
+     * @param string|false|null $next precomputed next open day (null = none in horizon), or false to look it up
      */
-    public static function timesHtml(\Talea\Core\App $app, array $area, array $times, string $day, int $party, string $selected, string $contact, \DateTimeImmutable $now): string
+    public static function timesHtml(\Talea\Core\App $app, array $area, array $times, string $day, int $party, string $selected, string $contact, \DateTimeImmutable $now, string|false|null $next = false): string
     {
         $shown = array_values(array_filter($times, fn (array $t): bool => $t['state'] !== 'soon'));
-        $note = self::timesNote($app, $area, $times, $day, $party, $contact, $now);
+        $note = self::timesNote($app, $area, $times, $day, $party, $contact, $now, $next);
         $groups = [];
         foreach ($shown as $t) {
             $groups[ReservationPublic::group($t['time'])][] = $t;

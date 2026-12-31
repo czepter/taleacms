@@ -9,6 +9,11 @@ return [
     'A file sent with a form could not be stored; the enquiry was saved without it. Check that the folder storage/attachments is writable.' => 'Eine mit einem Formular gesendete Datei konnte nicht gespeichert werden; die Anfrage wurde ohne sie gespeichert. Prüfe, ob der Ordner storage/attachments beschreibbar ist.',
     'A floating arrow back to the top of the page – put it in the footer.' => 'Ein schwebender Pfeil zurück zum Seitenanfang – füge ihn in den Footer ein.',
     'A heading and three cards with the main reasons to choose you.' => 'Eine Überschrift und drei Karten mit den wichtigsten Gründen, sich für dich zu entscheiden.',
+    'A new submission is waiting for your review. Nothing is published until you do.
+
+%s' => 'Eine neue Einsendung wartet auf deine Prüfung. Solange du nichts freigibst, wird nichts veröffentlicht.
+
+%s',
     'A reminder of your appointment with us.' => 'Eine Erinnerung an deinen Termin bei uns.',
     'A row of logos of companies you work with.' => 'Eine Reihe von Logos der Firmen, mit denen du zusammenarbeitest.',
     'A seat for you: {course}' => 'Ein Platz für dich: {course}',
@@ -36,15 +41,18 @@ return [
     'Call us ({phone}) or choose a new date: %s. We are sorry.' => 'Ruf uns an ({phone}) oder wähle einen neuen Termin: %s. Das tut uns leid.',
     'Cancelled: your registration for {course}' => 'Storniert: deine Anmeldung für {course}',
     'Cards of people with a photo, name and role. For a larger team use a collection.' => 'Karten mit Personen – Foto, Name und Rolle. Für ein größeres Team verwende eine Sammlung.',
+    'Care tailored to you.' => 'Pflege, abgestimmt auf dich.',
     'Changes save automatically as a draft. Visitors see them only after Publish – before that we warn you about missing links, descriptions and low contrast.' => 'Änderungen werden automatisch als Entwurf gespeichert. Besucher sehen sie erst nach Veröffentlichen – vorher weisen wir dich auf fehlende Links, Beschreibungen und schwachen Kontrast hin.',
     'Check your e-mail' => 'Prüfe dein E-Mail-Postfach',
     'Choose a collection in the Content panel.' => 'Wähle eine Sammlung im Panel Inhalt.',
     'Choose a component in the Content panel.' => 'Wähle eine Komponente im Panel Inhalt.',
     'Choose a form in the Content panel.' => 'Wähle ein Formular im Bereich Inhalt.',
+    'Choose a free date and time online.' => 'Wähl online einen freien Termin.',
     'Choose a package' => 'Wähle ein Paket',
     'Choose a service and a free time – the confirmation arrives by email.' => 'Wähle eine Leistung und eine freie Zeit – die Bestätigung kommt per E-Mail.',
     'Choose a service first.' => 'Wähle zuerst eine Leistung.',
     'Choose the before and after images in the Content panel.' => 'Wähle im Panel Inhalt die Bilder vorher und nachher.',
+    'Clarity for your next decision.' => 'Klarheit für deine nächste Entscheidung.',
     'Click a part of the page to attach the comment to it, or select a piece of text to quote it.' => 'Klicke auf einen Teil der Seite, auf den sich der Kommentar bezieht, oder markiere einen Text, um ihn zu zitieren.',
     'Click in the preview on what must stay visible when the photo is cropped to another shape (card, section background).' => 'Klicke in der Vorschau auf das, was sichtbar bleiben muss, wenn das Foto in eine andere Form zugeschnitten wird (Karte, Sektionshintergrund).',
     'Click to select an element, double-click to edit text. At the top you switch the preview to tablet and mobile – the style then changes only for that width.' => 'Mit einem Klick wählst du ein Element aus, mit einem Doppelklick bearbeitest du Text. Oben schaltest du die Vorschau auf Tablet und Smartphone um – der Stil ändert sich dann nur für diese Breite.',
@@ -77,6 +85,24 @@ return [
     'Get in touch – within [number] hours we will come back with a proposal for next steps.' => 'Melde dich – innerhalb von [Anzahl] Stunden melden wir uns mit einem Vorschlag für das weitere Vorgehen.',
     'Have a project? Let\'s talk.' => 'Du hast ein Projekt? Lass uns darüber sprechen.',
     'Hello {name|there},' => 'Hallo {name|zusammen},',
+    'Hello,' => 'Hallo,',
+    'Hello,
+
+please fill in this short form:
+
+%s
+
+The link works for %d days.
+
+%s' => 'Hallo,
+
+bitte füll dieses kurze Formular aus:
+
+%s
+
+Der Link gilt %d Tage.
+
+%s',
     'Hello,
 
 thank you for working with us. Would you write a few words about your experience? It takes a minute, and we publish it only with your consent:
@@ -94,6 +120,23 @@ vielen Dank für die Zusammenarbeit. Würdest du ein paar Worte über deine Erfa
 Der Link gilt %d Tage.
 
 %s',
+    'Hello,
+
+thank you for working with us. Would you write a few words about your experience? It takes a minute, and we publish it only with your consent:
+
+{link}
+
+The link works for {days} days.
+
+{site name}' => 'Hallo,
+
+vielen Dank für die Zusammenarbeit. Würdest du ein paar Worte über deine Erfahrung schreiben? Es dauert eine Minute, und wir veröffentlichen sie nur mit deiner Einwilligung:
+
+{link}
+
+Der Link gilt {days} Tage.
+
+{site name}',
     'How can we help you?' => 'Wie können wir dir helfen?',
     'If anything changes, please cancel here: %s. See you soon!' => 'Wenn sich etwas ändert, storniere bitte hier: %s. Bis bald!',
     'If anything changes, please cancel here: %s. This helps us give the table to other guests. See you soon!' => 'Wenn sich etwas ändert, storniere bitte hier: %s. So hilfst du uns, den Tisch an andere Gäste zu vergeben. Bis bald!',
@@ -108,6 +151,7 @@ Der Link gilt %d Tage.
     'In one or two sentences, say what you do, who it is for and why you.' => 'Sag in ein bis zwei Sätzen, was du tust, für wen und warum gerade du.',
     'In one sentence: what you do and for whom. Edit this page in the administration under Pages.' => 'In einem Satz: was du tust und für wen. Diese Seite bearbeitest du in der Administration unter Seiten.',
     'In the past week, visitors repeatedly could not find %d addresses (404 error). Redirect them to the right pages.' => 'In der letzten Woche haben Besucher %d Adressen wiederholt nicht gefunden (Fehler 404). Leite sie auf die richtigen Seiten um.',
+    'Introduce yourself and what you offer.' => 'Stell dich und dein Angebot kurz vor.',
     'It is too short notice to ask for a table. Please choose a later time.' => 'Dafür ist es zu kurzfristig, um einen Tisch anzufragen. Bitte wähle eine spätere Zeit.',
     'It takes a minute, and we publish it only with your consent.' => 'Es dauert eine Minute, und wir veröffentlichen es nur mit deiner Zustimmung.',
     'It will act with the permissions of your account %s (%s): read and edit pages, news, site parts and appearance – just like you in the administration. Builds and news are saved as drafts.' => 'Sie handelt mit den Rechten deines Kontos %s (%s): Seiten, Neuigkeiten, Website-Teile und Erscheinungsbild lesen und bearbeiten – genau wie du in der Administration. Builds und Neuigkeiten speichert sie als Entwurf.',
@@ -162,6 +206,7 @@ Der Link gilt %d Tage.
     'So that we can reply and prepare an offer – these are steps prior to entering into a contract and our legitimate interest in answering your enquiry.' => 'Damit wir dir antworten und ein Angebot erstellen können – es handelt sich um vorvertragliche Maßnahmen und unser berechtigtes Interesse, deine Anfrage zu beantworten.',
     'Sorry, this time has just been taken. Please choose another one.' => 'Leider wurde dieser Termin gerade vergeben. Bitte wähle einen anderen.',
     'Sorted by distance from you.' => 'Nach Entfernung von dir sortiert.',
+    'Spaces that fit your life.' => 'Räume, die zu deinem Leben passen.',
     'Still waiting for your answer: %s, %s' => 'Wartet weiterhin auf deine Antwort: %s, %s',
     'System fonts download nothing. A custom font is stored on your own server – it does not need visitor consent either.' => 'Systemschriften laden nichts herunter. Eine eigene Schrift liegt auf deinem eigenen Server – auch sie braucht keine Einwilligung der Besucher.',
     'Tell us what you need – we will get back to you within one business day.' => 'Beschreibe, was du brauchst – wir melden uns innerhalb eines Werktags.',
@@ -226,6 +271,7 @@ Der Link gilt %d Tage.
     'This site requires two-factor sign-in. Please turn it on below – until then the administration is locked.' => 'Diese Website erfordert die Zwei-Faktor-Anmeldung. Bitte aktiviere sie unten – bis dahin ist die Administration gesperrt.',
     'This text is a starting template generated from the features switched on on the website, not legal advice. Check it against how you really process data and against the rules of your country before you publish it.' => 'Dieser Text ist eine Ausgangsvorlage, die anhand der auf der Website eingeschalteten Funktionen erstellt wurde, keine Rechtsberatung. Prüfe ihn vor der Veröffentlichung daran, wie du Daten tatsächlich verarbeitest, und an den Vorschriften deines Landes.',
     'Three or four principles you work by.' => 'Drei bis vier Grundsätze, nach denen du arbeitest.',
+    'Time for your well-being.' => 'Zeit für dein Wohlbefinden.',
     'To' => 'Bis',
     'To protect the forms against spam, the website uses %s, which receives your IP address and details about your browser when you send a form.' => 'Zum Schutz der Formulare vor Spam nutzt die Website %s; der Dienst erhält beim Absenden eines Formulars deine IP-Adresse und Angaben zu deinem Browser.',
     'Too many attempts in a row. Please try again in a moment.' => 'Zu viele Versuche hintereinander. Bitte versuche es gleich noch einmal.',
@@ -276,6 +322,7 @@ Der Link gilt %d Tage.
     'Write the first part of the text here. Two columns read well for longer descriptions of services or processes.' => 'Schreibe hier den ersten Teil des Textes. Zwei Spalten lesen sich gut bei längeren Beschreibungen von Leistungen oder Abläufen.',
     'Write to us' => 'Schreib uns',
     'Write to us at [E-MAIL] or call [PHONE].' => 'Schreibe uns an [E-MAIL] oder rufe uns an unter [TELEFON].',
+    'Write to us directly using the contact form.' => 'Schreib uns direkt über das Kontaktformular.',
     'Write your text here. A few sentences telling visitors what they will find here are enough.' => 'Schreibe hier deinen Text. Ein paar Sätze, die Besuchern sagen, was sie hier erwartet, genügen.',
     'You already sent this form – thank you! If you want to change something, just get in touch with us.' => 'Du hast dieses Formular bereits gesendet – vielen Dank! Wenn du etwas ändern möchtest, melde dich einfach bei uns.',
     'You are already registered for this course.' => 'Du bist für diesen Kurs bereits angemeldet.',
@@ -304,6 +351,7 @@ Der Link gilt %d Tage.
     'Your appointment is confirmed – thank you.' => 'Dein Termin ist bestätigt – vielen Dank.',
     'Your appointment on %s was cancelled – %s' => 'Dein Termin am %s wurde storniert – %s',
     'Your appointment on %s – %s' => 'Dein Termin am %s – %s',
+    'Your day, just as it was.' => 'Euer Tag, so wie er war.',
     'Your details' => 'Deine Angaben',
     'Your draft is saved. You can come back with the same link and send it when it is ready.' => 'Dein Entwurf ist gespeichert. Du kannst mit demselben Link zurückkommen und ihn absenden, wenn er fertig ist.',
     'Your e-mail' => 'Deine E-Mail-Adresse',
@@ -338,10 +386,14 @@ Der Link gilt %d Tage.
     '[A form was here: switch on Enquiries and add a form.]' => '[Hier war ein Formular: Schalte Anfragen ein und füge ein Formular hinzu.]',
     '[Embedded content from %s: add it again with an Embed element.]' => '[Eingebetteter Inhalt von %s: Füge ihn mit einem Einbettungs-Element erneut hinzu.]',
     '[Form from the old page: its fields could not be read. Add a form with the same fields.]' => '[Formular der alten Seite: seine Felder konnten nicht gelesen werden. Füge ein Formular mit denselben Feldern hinzu.]',
+    '[How it started, what you do differently and who you do it for – three or four sentences.]' => '[Wie alles begann, was du anders machst und für wen du arbeitest – drei bis vier Sätze.]',
     '[Sound from the old page: upload it to Media and add a Video element.]' => '[Ton der alten Seite: Lade ihn in die Medien hoch und füge ein Video-Element hinzu.]',
     '[The home page of the moved site goes here: publish the imported home page and set it as the home page.]' => '[Hier kommt die Startseite der umgezogenen Website hin: Veröffentliche die importierte Startseite und lege sie als Startseite fest.]',
     '[Video from the old page: upload it to Media and add a Video element.]' => '[Video der alten Seite: Lade es in die Medien hoch und füge ein Video-Element hinzu.]',
+    '[Who you are and what you photograph – in two sentences, in your own words.]' => '[Wer du bist und was du fotografierst – in zwei Sätzen, in deinen eigenen Worten.]',
+    '[Your field] · [Since year]' => '[Dein Fachgebiet] · [Seit Jahr]',
     '[Your quick check]' => '[Dein Schnellcheck]',
+    '[Your trade] · [Your town]' => '[Dein Gewerk] · [Dein Ort]',
     'a seat in {course} is free for you: {seats} from {dates}, {schedule}, {place}.' => 'für dich ist ein Platz in {course} frei: {seats} ab {dates}, {schedule}, {place}.',
     'it works: your table for {people} on {weekday}, {date} at {time} is reserved.' => 'es klappt: dein Tisch für {people} am {weekday}, {date} um {time} Uhr ist reserviert.',
     'the administrator of %s has sent you a link to set a new password for the account %s.' => 'Der Administrator von %s hat dir einen Link zum Festlegen eines neuen Passworts für das Konto %s gesendet.',

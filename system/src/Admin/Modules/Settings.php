@@ -56,7 +56,7 @@ class Settings extends Module
      */
     private const array FIELDS = [
         'general' => [
-            'site_name' => 'text', 'site_url' => 'pattern:#^https?://[a-z0-9.-]+(:\d+)?$#i', 'site_description' => 'lines', 'site_email' => 'email', 'footer_text' => 'text',
+            'site_name' => 'text', 'site_description' => 'lines', 'site_email' => 'email', 'footer_text' => 'text',
             'social_facebook' => 'url', 'social_instagram' => 'url', 'social_x' => 'url', 'social_youtube' => 'url', 'social_linkedin' => 'url',
             'home_page' => 'number:0:4294967295', 'news_per_page' => 'number:1:100', 'news_slug' => 'pattern:/^([a-z0-9]+(-[a-z0-9]+)*){0,40}$/', 'share_buttons' => 'flag', 'social_networks' => 'list:' . \Talea\Core\SocialDrafts::NETWORK_KEYS, 'link_check' => 'flag', 'article_outline' => 'flag', 'related_news_auto' => 'flag', 'page_cache' => 'flag', 'require_2fa' => 'choice:|admins|everyone', 'passkey_only' => 'flag', 'trusted_proxy' => 'choice:|cloudflare',
             // screen mode (2.11, Front\Screen); screen_collections is added by fields() from the site's collections, the secret is created by actionSave
@@ -230,7 +230,8 @@ class Settings extends Module
             'pages' => $tab === 'general' ? $this->db->pairs("SELECT public_id, title FROM {pages} WHERE visible = TRUE AND language = '' ORDER BY sort_order, title") : [],
             'screenCollections' => $tab === 'general' ? $this->screenCollections() : [],
             'messageGroups' => $tab === 'messages' ? Messages::groups($this->db, $settings) : [],
-            'address' => $tab === 'address' && \Talea\Core\Sites::enabled() ? \Talea\Admin\AddressHosts::of($this->app, $this->db, $this->request) : null,
+            'address' => $tab === 'address' ? \Talea\Admin\AddressHosts::of($this->app, $this->db, $this->request) : null,
+            'canManageSites' => $tab === 'address' && isset($this->kernel->modules()['sites']),
             'screenUrl' => $tab === 'general' ? \Talea\Front\Screen::url($this->app) : '',
             'backups' => $tab === 'backups' && \Talea\Core\Owners::isFirst($this->db) ? Backup::listAll() : [], // the files of the whole install: the first owner's
             'siteUrl' => $this->app->request->origin() . $this->app->url(''),
@@ -249,8 +250,14 @@ class Settings extends Module
             'cookieTable' => $tab === 'cookies' ? \Talea\Core\Privacy::cookieTable($this->app) : [],
             'cookieScan' => $tab === 'cookies' ? \Talea\Core\Privacy::lastScan($settings) : [],
             // #161: the archived monthly reports, the month the archive starts with and the month the job stores next
-            'reports' => $tab === 'reports' ? ['months' => \Talea\Core\ReportArchive::months($this->db), 'first' => \Talea\Core\ReportArchive::firstMonth($this->db),
-                'previous' => \Talea\Core\MonthlyReport::previousMonth(new \DateTimeImmutable())->format('Y-m')] : [],
+            'reports' => $tab === 'reports' ? [
+                'months' => \Talea\Core\ReportArchive::months($this->db),
+                'first' => \Talea\Core\ReportArchive::firstMonth($this->db),
+                'previous' => $prevReportMonth = \Talea\Core\MonthlyReport::previousMonth(new \DateTimeImmutable())->format('Y-m'),
+                'firstAvailable' => \Talea\Core\ReportArchive::firstAvailableMonth($this->db),
+                'hasPrevious' => \Talea\Core\ReportArchive::existedInMonth($this->db, $prevReportMonth),
+            ] : [],
+            'mailCopiedFrom' => $tab === 'mail' ? \Talea\Core\Sites::mailSourceName($this->db) : null,
             'kinds' => $tab === 'enquiries' ? \Talea\Core\Triage::kinds($settings) : [],
             'instructionsChange' => $tab === 'ai' ? \Talea\Core\ClaudeInstructions::pending($this->app) : null, // the change Home points to, before and after (#149)
             'assistant' => Extensions::isEnabled($settings, 'assistant'),
@@ -276,7 +283,6 @@ class Settings extends Module
         $zoneBefore = $settings->get('time_zone');
         $twoFactorBefore = $settings->get('require_2fa');
         $passkeyOnlyBefore = $settings->bool('passkey_only');
-        $urlBefore = $settings->get('site_url');
         $instructionsBefore = $settings->get('claude_instructions'); // a change goes to the change log with both texts (#149)
         $override = []; // values saved instead of what the form sent
         $domainRefusal = null; // why the short-link domain was not saved
@@ -304,9 +310,6 @@ class Settings extends Module
                 : str_starts_with($key, 'agency_') && (!\Talea\Core\Agency::visible($settings, isset($pending['agency_enabled']) ? $pending['agency_enabled'] === '1' : null) || !\Talea\Core\Agency::editable($this->db, $this->app->auth()->user()))) {
                 continue;
             }
-            if ($key === 'site_url' && \Talea\Core\SiteUrl::locked($this->db)) {
-                continue; // the server sets the address (TALEA_SITE_URL): the field is read-only
-            }
             // a field the form did not show (e.g. the instructions for Claude while the extension is off) keeps its value;
             // a missing checkbox or list still means "off" / "none"
             if ($type !== 'flag' && !str_starts_with($type, 'list:') && !array_key_exists($key, $_POST) && !array_key_exists($key, $override)) {
@@ -314,7 +317,6 @@ class Settings extends Module
             }
             // "code" is not trimmed or modified in any other way - it is HTML/JS inserted by the administrator
             $value = $override[$key] ?? ($type === 'code' ? (string) ($_POST[$key] ?? '') : $this->request->post($key));
-            $value = $key === 'site_url' ? \Talea\Core\SiteUrl::normalize($value) : $value; // lower case, no trailing slash, dot or default port
             if (str_starts_with($type, 'list:')) {
                 $pending[$key] = implode(',', array_intersect($this->request->postList($key), explode('|', substr($type, 5))));
                 continue;
@@ -333,7 +335,7 @@ class Settings extends Module
             }
             if ($key === 'short_link_domain') {
                 // its own reason instead of "invalid format": the old value stays and the typed one goes back into the field
-                $siteUrl = $pending['site_url'] ?? $settings->get('site_url');
+                $siteUrl = $settings->get('site_url');
                 $domain = \Talea\Core\ShortLinks::normalizeDomain($value, $siteUrl);
                 if ($domain === \Talea\Core\ShortLinks::normalizeDomain($settings->get($key), $siteUrl)) {
                     continue; // untouched: a stored domain that is no longer in force is the notice under the field, not a refused save
@@ -376,13 +378,11 @@ class Settings extends Module
                 $refused[] = t('The other settings are saved, but these were not changed (%s): %s', SensitiveSettings::describe($changed), t($refusal));
             }
         }
-        if (isset($pending['site_url']) && ($fallbacks = \Talea\Core\SiteUrl::passkeyFallbacks($this->db, $urlBefore, $pending['site_url'])) > 0 && !$this->request->postBool('site_url_confirm')) {
-            unset($pending['site_url']); // passkeys work only on the host they were registered for: confirm first
-            $this->retain($tab, ['site_url'], ['site_url' => $this->request->post('site_url')]);
-            $refused[] = t('The new address has another host name. Passkeys work only on the host they were registered for: %d account(s) would sign in with the password and the second step until they add a passkey again. Tick “Change the host name anyway” and save again.', $fallbacks);
-        }
         foreach ($pending as $key => $value) {
             $settings->set($key, (string) $value);
+        }
+        if ($tab === 'mail' && array_intersect($changed, \Talea\Core\Settings::MAIL_TRANSPORT, array_keys($pending)) !== []) {
+            \Talea\Core\Sites::clearMailSource($this->db);
         }
 
         return ['errors' => $errors, 'given' => $given, 'refused' => $refused, 'zoneBefore' => $zoneBefore, 'instructionsBefore' => $instructionsBefore];
@@ -403,7 +403,9 @@ class Settings extends Module
         // a mail service chosen without JavaScript (or switched from another one) gets its server, port and encryption;
         // a server that already is the service's stays as it is – the user name and the password are never touched
         if ($tab === 'mail' && array_key_exists('smtp_provider', $_POST) && array_intersect(['smtp_host', 'smtp_provider'], $errors) === [] && !\Talea\Core\Demo::active()) {
-            \Talea\Core\MailServices::settle($settings, $this->request->post('smtp_ses_region'));
+            if (\Talea\Core\MailServices::settle($settings, $this->request->post('smtp_ses_region'))) {
+                \Talea\Core\Sites::clearMailSource($this->db);
+            }
         }
         if ($tab === 'seo') {
             \Talea\Core\IndexNow::ensureKey($settings);
@@ -467,6 +469,57 @@ class Settings extends Module
         return $errors === []
             ? $this->back('Settings saved.', '', $this->tabParams($tab))
             : $this->rejectInvalid($tab, $errors, $given);
+    }
+
+    /** Single-site installation (TALEA_MULTISITE off): changes the primary host name and derives site_url from it. */
+    protected function actionPrimaryHost(): Response
+    {
+        if (!$this->request->isPost() || \Talea\Core\Sites::enabled()) {
+            return $this->back('', '', ['tab' => 'address']);
+        }
+        if (\Talea\Core\SiteUrl::locked($this->db)) {
+            return $this->back(\Talea\Core\SiteUrl::LOCKED_MESSAGE, '', ['tab' => 'address'], 'error');
+        }
+        $raw = trim($this->request->post('primary_host'));
+        $host = \Talea\Core\Sites::normalizeHost($raw);
+        if ($host === null) {
+            $this->retain('address', ['primary_host'], ['primary_host' => mb_substr($raw, 0, 253)]);
+
+            return $this->back('Enter a host name such as www.example.com – no http://, no port, no path.', '', ['tab' => 'address'], 'error');
+        }
+        $storedUrl = $this->app->settings()->get('site_url');
+        $urlHost = \Talea\Core\SiteUrl::hostOf($storedUrl);
+        $domainHost = \Talea\Core\Sites::primaryDomainHost($this->db, 1);
+        if ($host === $urlHost && ($domainHost === null || $host === $domainHost)) {
+            return $this->back(t('The primary host name is already %s.', $host), '', ['tab' => 'address'], 'info');
+        }
+        if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            $keepFields = ['primary_host'];
+            $keepValues = ['primary_host' => $host];
+            if ($this->request->postBool('primary_host_confirm') || $this->request->postBool('primary_host_confirm_shown')) {
+                $keepFields[] = 'primary_host_confirm';
+                if ($this->request->postBool('primary_host_confirm')) {
+                    $keepValues['primary_host_confirm'] = '1';
+                }
+            }
+            $this->retain('address', $keepFields, $keepValues, forProof: true);
+
+            return $this->back(t('The primary host name was not changed: %s', t($refusal)), '', ['tab' => 'address'], 'error');
+        }
+        $oldHosts = array_values(array_filter([$domainHost ?? '', $urlHost]));
+        if (($fallbacks = \Talea\Core\SiteUrl::passkeyFallbacksForHosts($this->db, $oldHosts, $host)) > 0 && !$this->request->postBool('primary_host_confirm')) {
+            $this->retain('address', ['primary_host', 'primary_host_confirm'], ['primary_host' => $host], forProof: true);
+
+            return $this->back(t('The new primary host name differs from the current one. Passkeys work only on the host name they were registered for: %d account(s) would sign in with the password and the second step until they add a passkey again. Tick “Change the primary host name anyway” and save again.', $fallbacks), '', ['tab' => 'address'], 'error');
+        }
+        $error = \Talea\Core\Sites::setSinglePrimaryHost($this->db, $host, $this->app);
+        if ($error !== null) {
+            $this->retain('address', ['primary_host'], ['primary_host' => $host]);
+
+            return $this->back($error, '', ['tab' => 'address'], 'error');
+        }
+
+        return $this->back(t('The primary host name is changed to %s. The site address is now %s.', $host, $this->app->settings()->get('site_url')), '', ['tab' => 'address']);
     }
 
     /** Does the change make two-factor sign-in required for fewer people? Ranks: optional < administrators < everyone. */
@@ -556,10 +609,12 @@ class Settings extends Module
                 }
             }
             \Talea\Front\Cache::clear();
+            \Talea\Admin\Kernel::forgetMigrationsCheck($this->app->session);
 
             return $this->back(t('Restore failed: %s', t($e->getMessage())) . ' ' . ($reverted ? t('The database is back in its state before the restore.') : (isset($safetyBackup) ? t('The state before the restore is in backup %s – please restore it.', $safetyBackup) : '')), '', ['tab' => 'backups'], 'error');
         }
         \Talea\Front\Cache::clear();
+        \Talea\Admin\Kernel::forgetMigrationsCheck($this->app->session);
         ChangeLog::backup($this->app, 'settings', 'backup_restore', $file);
 
         return $this->back(t('The database has been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $report['statements'], $safetyBackup) . \Talea\Core\RestoreGuard::summary($report), '', ['tab' => 'backups']);
@@ -654,7 +709,15 @@ class Settings extends Module
     /** The previous month's report as the e-mail shows it, in a new tab (2.9, Core\MonthlyReport) – the owner sees what the recipients get. */
     protected function actionReportPreview(): Response
     {
-        $mail = \Talea\Core\MonthlyReport::compose($this->app, \Talea\Core\MonthlyReport::previousMonth(new \DateTimeImmutable()));
+        $previous = \Talea\Core\MonthlyReport::previousMonth(new \DateTimeImmutable());
+        if (!\Talea\Core\ReportArchive::existedInMonth($this->db, $previous->format('Y-m'))) {
+            $first = \Talea\Core\ReportArchive::firstAvailableMonth($this->db);
+
+            return $this->back($first !== null
+                ? t('The first report will appear in early %s.', \Talea\Core\ReportPage::monthName($first))
+                : 'No report is available for last month yet.', '', ['tab' => 'reports'], 'error');
+        }
+        $mail = \Talea\Core\MonthlyReport::compose($this->app, $previous);
 
         // the e-mail's own inline styles, nothing else may run – like the newsletter preview
         return new Response($mail['html'], 200, ['Content-Type' => 'text/html; charset=utf-8',
@@ -675,6 +738,13 @@ class Settings extends Module
             return $this->back('This month is not in the archive.', '', ['tab' => 'reports'], 'error');
         }
         $start = $month !== '' ? new \DateTimeImmutable($month . '-01') : \Talea\Core\MonthlyReport::previousMonth(new \DateTimeImmutable());
+        if ($month === '' && !\Talea\Core\ReportArchive::existedInMonth($this->db, $start->format('Y-m'))) {
+            $first = \Talea\Core\ReportArchive::firstAvailableMonth($this->db);
+
+            return $this->back($first !== null
+                ? t('No report can be sent yet – the first report will appear in early %s.', \Talea\Core\ReportPage::monthName($first))
+                : 'No report is available for last month yet.', '', ['tab' => 'reports'], 'error');
+        }
         $sent = \Talea\Core\MonthlyReport::sendAndRecord($this->app, $start);
 
         return $sent === 0
@@ -757,7 +827,7 @@ class Settings extends Module
         }
         $scan = \Talea\Core\Privacy::scan($this->app);
 
-        return $this->back($scan['error'] !== '' ? t('The scan could not reach the site from the server (%s). The table shows what Talea and the known embeds set.', $scan['error'])
+        return $this->back($scan['error'] !== '' ? t('The scan could not reach the site from the server (%s). The table shows what Talea and the known embeds set.', \Talea\Core\Privacy::scanErrorText($scan['error']))
             : t('Scanned %d pages: %d cookies set by the server.', $scan['pages'], count($scan['cookies'])), '', ['tab' => 'cookies'], $scan['error'] !== '' ? 'error' : 'ok');
     }
 
@@ -820,7 +890,7 @@ class Settings extends Module
     /** Is the tab offered: a tab of a feature only while the feature is on. */
     public static function tabAvailable(string $tab, \Talea\Core\Settings $settings, ?\Talea\Core\Db $db = null): bool
     {
-        return $tab === 'messages' ? $db === null || Messages::groups($db, $settings) !== [] : !isset(self::TAB_EXTENSIONS[$tab]) || Extensions::isEnabled($settings, self::TAB_EXTENSIONS[$tab]);
+        return $tab === 'messages' ? $db === null || Messages::hasAny($db, $settings) : !isset(self::TAB_EXTENSIONS[$tab]) || Extensions::isEnabled($settings, self::TAB_EXTENSIONS[$tab]);
     }
 
     /**

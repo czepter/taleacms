@@ -81,8 +81,8 @@ abstract class Dialect
     /** INSERT ... SELECT that skips rows violating a unique key; $select is a complete SELECT statement with ? placeholders. @param list<string> $columns */
     abstract public function insertIgnoreSelect(string $table, array $columns, string $select): string;
 
-    /** INSERT that silently skips a row violating a unique key (MySQL INSERT IGNORE, PostgreSQL ON CONFLICT DO NOTHING). @param list<string> $columns */
-    abstract public function insertIgnore(string $table, array $columns): string;
+    /** INSERT that silently skips rows violating a unique key (MySQL INSERT IGNORE, PostgreSQL/SQLite ON CONFLICT DO NOTHING). @param list<string> $columns */
+    abstract public function insertIgnore(string $table, array $columns, int $rows = 1): string;
 
     /**
      * The text at a path of a JSON column as a string (NULL when it is not there). Path: `$.a.b` or `a.b`, with [0] for list items.
@@ -127,13 +127,22 @@ abstract class Dialect
     /** `column LIKE ?` that ignores case and accents, as MySQL's utf8mb4_0900_ai_ci does. */
     abstract public function likeInsensitive(string $column, string $placeholder = '?'): string;
 
+    /**
+     * Predicate matching square-bracket placeholders (e.g. "[opening hours]") in text or builder JSON
+     * while ignoring JSON array syntax ([{"id":...}], ["class"], [], [1, 2]).
+     */
+    abstract public function hasPlaceholder(string $expression): string;
+
     /** Name lock between processes (migrations). True when taken within $timeout seconds. */
     abstract public function lock(PDO $pdo, string $name, int $timeout): bool;
 
     abstract public function unlock(PDO $pdo, string $name): void;
 
-    /** SQL (? = table name without prefix, not expanded) counting the table of the current database. */
+    /** SQL (? = real table name) counting the table of the current database. */
     abstract public function tableExistsSql(): string;
+
+    /** SQL (? = LIKE pattern for real table names, backslash-escaped) listing existing tables of the current database, one column `name`. */
+    abstract public function listTablesSql(): string;
 
     abstract public function currentDatabaseSql(): string;
 
@@ -264,6 +273,17 @@ abstract class Dialect
     protected function separator(string $separator): string
     {
         return preg_match("/^[^'\\\\]*$/", $separator) === 1 ? $separator : throw new \InvalidArgumentException('Invalid separator.');
+    }
+
+    /** `(?, ?), (?, ?)` for $rows rows of $columns columns. */
+    protected function valuePlaceholders(int $columns, int $rows = 1): string
+    {
+        if ($columns < 1 || $rows < 1) {
+            throw new \InvalidArgumentException('At least one column and one row are required.');
+        }
+        $tuple = '(' . implode(', ', array_fill(0, $columns, '?')) . ')';
+
+        return $rows === 1 ? $tuple : implode(', ', array_fill(0, $rows, $tuple));
     }
 
     /** @param list<string> $names */

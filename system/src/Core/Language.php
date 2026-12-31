@@ -287,6 +287,23 @@ final class Language
     }
 
     /**
+     * Form of address of the administration: an explicit user choice (formal or informal) always wins;
+     * accounts without a choice of their own (register = '', including invited accounts) and logged-out
+     * pages follow the site's german_register setting.
+     *
+     * @param array<string, mixed>|null $user
+     */
+    public static function adminRegister(?array $user, Settings $s): string
+    {
+        $own = (string) ($user['register'] ?? '');
+        if (in_array($own, self::REGISTERS, true)) {
+            return $own;
+        }
+
+        return self::normalizeRegister($s->get('german_register'));
+    }
+
+    /**
      * The admin script dictionaries of the loaded language that exist (image/languages/admin-<code>.js, then for the informal register its
      * -du overlay), in the order a page loads them: every page with admin scripts (T()) prints all of them.
      *

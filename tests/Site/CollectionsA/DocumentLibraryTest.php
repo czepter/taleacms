@@ -95,7 +95,7 @@ final class DocumentLibraryTest extends SiteTestCase
         $this->mcpText('save_collection_item', ['collection' => $docs, 'id' => $this->site()->publicId('collection_items', $id), 'visible' => true, 'valid_until' => $this->siteDate('yesterday')]);
         $this->assertSame(404, $this->visitor()->get("/$docs/price-list/latest")->status, 'an expired document has no download address even before the hourly job hides it');
 
-        $this->mcpText('save_collection_item', ['collection' => $docs, 'id' => $this->site()->publicId('collection_items', $id), 'visible' => true, 'valid_until' => date('Y-m-d', strtotime('+10 days'))]);
+        $this->mcpText('save_collection_item', ['collection' => $docs, 'id' => $this->site()->publicId('collection_items', $id), 'visible' => true, 'valid_until' => $this->siteDate('+10 days')]);
         $audit = $this->mcpData('site_audit', ['kind' => 'document']);
         $this->assertSame('1|' . $this->site()->publicId('collection_items', (int) self::$doc), ($audit['total'] ?? '') . '|' . ($audit['findings'][0]['target']['item'] ?? ''), 'the site audit warns 30 days before a document expires, with the item to fix');
         $this->assertPage('/admin.php?module=audit', 200, 'The document is valid until', message: 'Administration → Site audit shows the expiring document');

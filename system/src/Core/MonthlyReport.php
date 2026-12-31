@@ -467,8 +467,8 @@ final class MonthlyReport
                 }
             }
             if (is_array($claude)) {
-                $add(t('Claude sessions'), (int) $claude['sessions']);
-                $add(t('Scheduled Claude runs'), (int) $claude['runs']);
+                $add(t('AI sessions'), (int) $claude['sessions']);
+                $add(t('Scheduled AI runs'), (int) $claude['runs']);
             }
             if ($rows !== []) {
                 $section(t('Work on the site'), $table($rows), $plainRows($pairs));
@@ -492,7 +492,7 @@ final class MonthlyReport
             $rows[] = $row(e(t('Backups')), e($backupText));
             $pairs[] = [t('Backups'), $backupText];
             $changes = (array) ($data['changes'] ?? []);
-            $changesText = t('%d by people, %d by Claude', (int) ($changes['people'] ?? 0), (int) ($changes['claude'] ?? 0));
+            $changesText = t('%d by people, %d by AI', (int) ($changes['people'] ?? 0), (int) ($changes['claude'] ?? 0));
             $rows[] = $row(e(t('Changes in the administration')), e($changesText));
             $pairs[] = [t('Changes in the administration'), $changesText];
             $security = $data['security'] ?? null;
@@ -520,9 +520,11 @@ final class MonthlyReport
                 . ($agency !== '' && $logo !== '' ? '<img src="' . e($siteUrl . '/' . ltrim($logo, '/')) . '" alt="" height="32" style="display:block;height:32px;margin:0 0 12px;">' : '')
                 . '<div style="font:600 18px/1.3 Arial,Helvetica,sans-serif;color:#121212;">' . e($title) . '</div>'
                 . '<div style="font:14px/1.5 Arial,Helvetica,sans-serif;color:#555;margin-top:4px;">' . e(t('Website report – %s', $monthName)) . ' · <a href="' . e($siteUrl) . '" style="color:#555;">' . e($siteName) . '</a></div></td></tr>';
+            $agencyEmail = $s->get('agency_email');
+            $agencyEmailHref = Mail::mailtoAddress($agencyEmail);
             $contacts = array_filter([
                 $s->get('agency_url') !== '' ? '<a href="' . e($s->get('agency_url')) . '" style="color:#555;">' . e(preg_replace('#^https?://#', '', $s->get('agency_url')) ?? '') . '</a>' : '',
-                $s->get('agency_email') !== '' ? '<a href="mailto:' . e($s->get('agency_email')) . '" style="color:#555;">' . e($s->get('agency_email')) . '</a>' : '',
+                $agencyEmail !== '' ? ($agencyEmailHref !== '' ? '<a href="mailto:' . e($agencyEmailHref) . '" style="color:#555;">' . e($agencyEmail) . '</a>' : e($agencyEmail)) : '',
                 $s->get('agency_phone') !== '' ? e($s->get('agency_phone')) : '',
             ]);
             $plainContacts = array_filter([$s->get('agency_url'), $s->get('agency_email'), $s->get('agency_phone')]);
@@ -541,7 +543,7 @@ final class MonthlyReport
                 . ($agency !== '' && $plainContacts !== [] ? $agency . ' · ' . implode(' · ', $plainContacts) . "\n" : '') . $footerNote . "\n";
 
             return ['subject' => $subject, 'html' => $document, 'text' => $plain];
-        }, 'admin-');
+        }, 'admin-', Language::normalizeRegister($s->get('german_register')));
     }
 
     /**
@@ -554,7 +556,7 @@ final class MonthlyReport
     {
         $s = $app->settings();
 
-        return Language::runWith(Language::defaults($s), fn (): array => self::render(ReportArchive::get($app->db(), $monthStart->format('Y-m'))['data'] ?? self::build($app, $monthStart), $s, self::siteUrl($app)), 'admin-');
+        return Language::runWith(Language::defaults($s), fn (): array => self::render(ReportArchive::get($app->db(), $monthStart->format('Y-m'))['data'] ?? self::build($app, $monthStart), $s, self::siteUrl($app)), 'admin-', Language::normalizeRegister($s->get('german_register')));
     }
 
     /**
@@ -604,8 +606,8 @@ final class MonthlyReport
         return $sent;
     }
 
-    /** One run of the job (Core\Scheduler): sends the previous month's report when it is on and not sent yet. */
-    public static function runIfDue(App $app): string
+    /** One run of the job (Core\Scheduler): sends the previous month's report when it is on, the site existed in that month, and it is not sent yet. */
+    public static function runIfDue(App $app, ?\DateTimeImmutable $now = null): string
     {
         $s = $app->settings();
         if (!$s->bool('report_monthly') || Demo::active()) {
@@ -614,7 +616,10 @@ final class MonthlyReport
         if (AllSitesReport::coveredBySiteOne($app)) {
             return 'in the report of site 1';
         }
-        $month = self::previousMonth(new \DateTimeImmutable());
+        $month = self::previousMonth($now ?? new \DateTimeImmutable());
+        if (!ReportArchive::existedInMonth($app->db(), $month->format('Y-m'))) {
+            return 'too new';
+        }
         if ($s->get('report_last_month') === $month->format('Y-m')) {
             return 'sent already';
         }

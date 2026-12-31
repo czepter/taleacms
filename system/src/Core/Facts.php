@@ -45,10 +45,8 @@ final class Facts
      * Attributes a browser follows as an address. A token in one is filled and the whole value is then checked like any
      * other link (3.3.2, N26): a text fact "javascript:…" behind {{fact.promo}} in a button, page text or Custom HTML must
      * never become a script link. The check runs on the filled-in value, never only on the token. srcset and imagesrcset
-     * hold a list of addresses; each one is checked (3.3.3, N64).
+     * hold a list of addresses; each one is checked (3.3.3, N64). Shared with Html::URL_ATTRIBUTES.
      */
-    private const array URL_ATTRIBUTES = ['href', 'src', 'srcset', 'imagesrcset', 'action', 'formaction', 'poster', 'cite', 'background', 'data', 'ping', 'xlink:href',
-        'longdesc', 'lowsrc', 'dynsrc', 'codebase', 'usemap', 'manifest', 'icon'];
 
     /** Any token fill() replaces, anchored where the reader stands – inside a tag it is one unit, as the browser sees the value that replaces it. */
     private const string ANY_TOKEN = '/\G\{\{\s*(?:fact\.[a-z][a-z0-9_]{1,39}|hours\.(?:status|today)|(?:years_since|count):\s*[a-z0-9][a-z0-9_.-]{0,120})\s*\}\}/';
@@ -195,6 +193,9 @@ final class Facts
     public static function clean(string $type, string $value): ?string
     {
         $value = trim($value);
+        if ($type === 'email') {
+            return $value === '' ? '' : (Mail::isValidAddress($value) && mb_strlen($value) <= 190 ? $value : null);
+        }
         if ($value === '' || str_contains($value, '{{')) {
             return $value === '' ? '' : null; // a fact never contains another token
         }
@@ -205,7 +206,6 @@ final class Facts
             'date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) && strtotime($value) !== false ? $value : null,
             'year' => preg_match('/^\d{4}$/', $value) ? $value : null,
             'phone' => preg_match('/^[+()\d\s\/.-]{3,30}$/', $value) ? $value : null,
-            'email' => filter_var($value, FILTER_VALIDATE_EMAIL) !== false ? $value : null,
             'url' => preg_match('#^https?://[^\s"<>]{3,400}$#i', $value) ? $value : null,
             default => mb_substr(strip_tags($value), 0, 500),
         };
@@ -366,18 +366,31 @@ final class Facts
             $lower = strtolower($attribute);
             $attributes[$lower] ??= html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8');
             $pos = $end;
-            $isAddress = in_array($lower, self::URL_ATTRIBUTES, true);
+            $isAddress = Html::isUrlAttribute($lower);
             if (!$fill || !str_contains($raw, '{{')) {
                 $out .= $attribute . substr($html, $after, $end - $after);
             } elseif (!$isAddress && $quote !== '') {
                 $out .= $attribute . substr($html, $after, $start + 1 - $after) . self::replace($raw, $app, e(...)) . $quote;
             } else {
-                $value = self::replace(html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $app, fn (string $s): string => $s);
+                $decodedRaw = html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $value = self::replace($decodedRaw, $app, fn (string $s): string => $s);
                 if ($isAddress) {
-                    $value = trim($value);
-                    $safe = in_array($lower, ['srcset', 'imagesrcset'], true) ? self::isSafeSrcset($value) : WpContent::isSafeUrl($value);
-                    if ($value !== '' && (str_contains($value, '{{') || !$safe)) {
-                        $value = in_array($lower, ['href', 'xlink:href'], true) ? '#' : '';
+                    if (Mail::isMailtoScheme($decodedRaw) || Mail::isMailtoScheme($value)) {
+                        $value = Mail::fillMailtoUri(
+                            $decodedRaw,
+                            fn (string $s): string => self::replace($s, $app, fn (string $v): string => $v),
+                            fn (string $s): string => self::replace($s, $app, rawurlencode(...)),
+                        );
+                        // the facts are in: a token left in the address is no address
+                        if ($value === '' || str_contains(explode('?', $value, 2)[0], '{{')) {
+                            $value = ($lower === 'href' || str_ends_with($lower, ':href')) ? '#' : '';
+                        }
+                    } else {
+                        $value = trim($value);
+                        $safe = in_array($lower, ['srcset', 'imagesrcset'], true) ? self::isSafeSrcset($value) : WpContent::isSafeUrl($value);
+                        if ($value !== '' && (str_contains($value, '{{') || !$safe)) {
+                            $value = ($lower === 'href' || str_ends_with($lower, ':href')) ? '#' : '';
+                        }
                     }
                 }
                 $out .= $attribute . '="' . e($value) . '"';
@@ -739,19 +752,19 @@ final class Facts
      */
     public static function texts(Db $db): \Generator
     {
-        foreach ($db->all('SELECT page_id, title, text, build, language FROM {pages} WHERE deleted_at IS NULL') as $p) {
+        foreach ($db->all('SELECT page_id, public_id, title, text, build, language FROM {pages} WHERE deleted_at IS NULL') as $p) {
             $build = Build::fromJson((string) ($p['build'] ?? ''));
-            yield ['kind' => 'page', 'where' => (string) $p['title'], 'target' => ['page' => (int) $p['page_id']], 'edit' => 'admin.php?module=pages&action=' . ($build !== null ? 'builder' : 'edit') . '&id=' . $db->publicId('pages', (int) $p['page_id']),
+            yield ['kind' => 'page', 'where' => (string) $p['title'], 'target' => ['page' => (int) $p['page_id']], 'edit' => 'admin.php?module=pages&action=' . ($build !== null ? 'builder' : 'edit') . '&id=' . $p['public_id'],
                 'text' => $build !== null ? Build::asText($build) : (string) $p['text'], 'build' => $build]; // HTML – sentences() breaks it at block ends
         }
-        foreach ($db->all('SELECT news_id, title, intro, text FROM {news} WHERE deleted_at IS NULL') as $n) {
-            yield ['kind' => 'news', 'where' => (string) $n['title'], 'target' => ['news' => (int) $n['news_id']], 'edit' => 'admin.php?module=news&action=edit&id=' . $db->publicId('news', (int) $n['news_id']),
+        foreach ($db->all('SELECT news_id, public_id, title, intro, text FROM {news} WHERE deleted_at IS NULL') as $n) {
+            yield ['kind' => 'news', 'where' => (string) $n['title'], 'target' => ['news' => (int) $n['news_id']], 'edit' => 'admin.php?module=news&action=edit&id=' . $n['public_id'],
                 'text' => $n['title'] . "\n" . $n['intro'] . "\n" . $n['text'], 'build' => null];
         }
-        foreach ($db->all('SELECT p.item_id, p.collection_id, p.name, p.description, p.data, k.name AS collection FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.deleted_at IS NULL') as $i) {
+        foreach ($db->all('SELECT p.item_id, p.public_id, p.collection_id, p.name, p.description, p.data, k.public_id AS collection_public_id, k.name AS collection FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.deleted_at IS NULL') as $i) {
             $values = json_decode((string) $i['data'], true);
             yield ['kind' => 'item', 'where' => $i['collection'] . ': ' . $i['name'], 'target' => ['collection' => (int) $i['collection_id'], 'item' => (int) $i['item_id']],
-                'edit' => 'admin.php?module=collections&action=item&id=' . $db->publicId('collections', (int) $i['collection_id']) . '&item=' . $db->publicId('collection_items', (int) $i['item_id']),
+                'edit' => 'admin.php?module=collections&action=item&id=' . $i['collection_public_id'] . '&item=' . $i['public_id'],
                 'text' => $i['name'] . "\n" . $i['description'] . "\n" . implode("\n", array_map(fn (mixed $v): string => is_scalar($v) ? (string) $v : '', is_array($values) ? $values : [])), 'build' => null];
         }
         foreach ($db->all('SELECT type, language, variant, name, build FROM {site_parts}') as $c) {
@@ -760,16 +773,16 @@ final class Facts
                 yield ['kind' => 'part', 'where' => (string) ($c['name'] ?: $c['type']), 'target' => ['part' => (string) $c['type']], 'edit' => 'admin.php?module=parts', 'text' => Build::asText($build), 'build' => $build];
             }
         }
-        foreach ($db->all('SELECT popup_id, name, build FROM {popups}') as $p) {
+        foreach ($db->all('SELECT popup_id, public_id, name, build FROM {popups}') as $p) {
             $build = Build::fromJson((string) ($p['build'] ?? ''));
             if ($build !== null) {
-                yield ['kind' => 'popup', 'where' => (string) $p['name'], 'target' => ['popup' => (int) $p['popup_id']], 'edit' => 'admin.php?module=popups&action=edit&id=' . $db->publicId('popups', (int) $p['popup_id']), 'text' => Build::asText($build), 'build' => $build];
+                yield ['kind' => 'popup', 'where' => (string) $p['name'], 'target' => ['popup' => (int) $p['popup_id']], 'edit' => 'admin.php?module=popups&action=edit&id=' . $p['public_id'], 'text' => Build::asText($build), 'build' => $build];
             }
         }
-        foreach ($db->all('SELECT component_id, name, build FROM {components} WHERE ' . Sites::visible($db)) as $m) {
+        foreach ($db->all('SELECT component_id, public_id, name, build FROM {components} WHERE ' . Sites::visible($db)) as $m) {
             $build = Build::fromJson((string) ($m['build'] ?? ''));
             if ($build !== null) {
-                yield ['kind' => 'component', 'where' => (string) $m['name'], 'target' => ['component' => (int) $m['component_id']], 'edit' => 'admin.php?module=components&action=edit&id=' . $db->publicId('components', (int) $m['component_id']), 'text' => Build::asText($build), 'build' => $build];
+                yield ['kind' => 'component', 'where' => (string) $m['name'], 'target' => ['component' => (int) $m['component_id']], 'edit' => 'admin.php?module=components&action=edit&id=' . $m['public_id'], 'text' => Build::asText($build), 'build' => $build];
             }
         }
     }

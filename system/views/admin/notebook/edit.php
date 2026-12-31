@@ -13,7 +13,7 @@ $isNew = $note === null;
 ?>
 <p><a href="<?= e($module->url('', $isNew ? [] : ['topic' => (string) $note['topic']])) ?>">← <?= e(t('All notes')) ?></a></p>
 <?php if (!empty($note['proposal'])): ?>
-<p class="notice notice-warning"><?= e(t('Proposed by %s through a drafts-only connection. Claude treats it as a suggestion until a person saves it here – saving or pinning it makes it your note.', (string) $note['author'])) ?></p>
+<p class="notice notice-warning"><?= e(t('Proposed by %s through a drafts-only connection. The AI treats it as a suggestion until a person saves it here – saving or pinning it makes it your note.', (string) $note['author'])) ?></p>
 <?php endif ?>
 <form class="form" method="post" action="<?= e($module->url('save')) ?>">
 <?= $csrf ?>
@@ -26,7 +26,7 @@ $isNew = $note === null;
 </select></div></div>
 <div class="row"><label for="text"><?= e(t('Text')) ?></label><div><textarea class="textfield wide" id="text" name="text" rows="10" required maxlength="<?= Notebook::MAX_TEXT ?>"><?= e((string) ($note['text'] ?? '')) ?></textarea>
 <span class="help"><?= e(t('Plain text. Write it for someone who knows nothing about the site yet – what was decided, why, and what to keep to.')) ?></span></div></div>
-<div class="row"><label for="pinned"><?= e(t('Pinned')) ?></label><div><label><input type="checkbox" id="pinned" name="pinned" value="1"<?= !empty($note['pinned']) ? ' checked' : '' ?>> <?= e(t('Pinned notes come first and Claude sees their titles as soon as it connects.')) ?></label></div></div>
+<div class="row"><label for="pinned"><?= e(t('Pinned')) ?></label><div><label><input type="checkbox" id="pinned" name="pinned" value="1"<?= !empty($note['pinned']) ? ' checked' : '' ?>> <?= e(t('Pinned notes come first and the AI sees their titles as soon as it connects.')) ?></label></div></div>
 </fieldset>
 <p class="buttons"><input class="btn" type="submit" value="<?= e(t('Save')) ?>">
 <?php if (!$isNew): ?> <button class="navigation danger" type="submit" formaction="<?= e($module->url('delete')) ?>" data-confirm="<?= e(t('Delete the note? It cannot be brought back.')) ?>"><?= e(t('Delete')) ?></button><?php endif ?></p>

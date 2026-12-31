@@ -24,7 +24,7 @@ trait BlueprintTools
         $db = $this->app->db();
 
         return ['connectors' => \Talea\Core\Connectors::status($db), 'waiting_deliveries' => (int) $db->value('SELECT COUNT(*) FROM {connector_queue} WHERE next_attempt IS NOT NULL'),
-            'note' => 'Connecting and credentials are only in Administration → Connections; Claude never sees or sets them.'];
+            'note' => 'Connecting and credentials are only in Administration → Connections; the AI never sees or sets them.'];
     }
 
     /** get_blueprint */
@@ -68,7 +68,7 @@ trait BlueprintTools
 
         return ['applied' => $manifest['key'], 'created_collections' => $created['collections'], 'created_facts' => $created['facts'],
             'next' => 'The new collections have hidden list pages. Ask the blueprint\'s questions (get_blueprint) and save the answers with save_fact.']
-            + ($manifest['claude'] !== '' ? ['note' => 'Its instructions for Claude reach every connection; the administrators are asked to check them in Settings → AI.'] : []);
+            + ($manifest['claude'] !== '' ? ['note' => 'Its instructions for the AI reach every connection; the administrators are asked to check them in Settings → AI.'] : []);
     }
 
     /** remove_blueprint */

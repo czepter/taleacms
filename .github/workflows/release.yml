@@ -23,21 +23,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
+  # Lightweight gate (no database service): rejects releases outside main before any engine job starts, and skips the
+  # MySQL 8.4 service job completely when CI already passed for the tagged commit.
+  gate:
+    name: Release gate
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
     permissions:
       contents: read
       # the gate reads CI's runs and jobs
       actions: read
-    services:
-      db:
-        image: mysql:8.4
-        env: { MYSQL_ROOT_PASSWORD: root }
-        ports: ['3306']
-        options: --tmpfs /var/lib/mysql --health-cmd="mysqladmin ping -proot" --health-interval=5s --health-timeout=5s --health-retries=20
+    outputs:
+      tested: ${{ steps.gate.outputs.tested }}
     steps:
-      # before anything is built: meta, and with it every build, waits for this job
+      # before anything is tested or built: every job below waits for this check
       - name: Release commit must be in main
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,19 +78,37 @@ jobs:
             done
             return 1
           }
-          if by=$(tested "$SHA" 'Tests on MySQL 8.4'); then echo "CI passed for the content of $SHA (at $by): the tests are not run again"; echo "tested=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.gate.outputs.tested != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          if by=$(tested "$SHA" 'Tests on MySQL 8.4'); then
+            echo "CI passed for the content of $SHA (at $by): the tests are not run again"
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tested=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: gate
+    if: needs.gate.outputs.tested != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    services:
+      db:
+        image: mysql:8.4
+        env: { MYSQL_ROOT_PASSWORD: root }
+        ports: ['3306']
+        options: --tmpfs /var/lib/mysql --health-cmd="mysqladmin ping -proot" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - if: steps.gate.outputs.tested != 'true'
-        uses: ./.github/actions/php-composer
-      - if: steps.gate.outputs.tested != 'true'
-        name: PHPUnit (unit, integration and whole installed sites)
+      - uses: ./.github/actions/php-composer
+      - name: PHPUnit (unit, integration and whole installed sites)
         run: vendor/bin/paratest --processes 4 --testsuite unit,integration,site
         env: { TALEA_CI_NETWORK: "${{ job.services.db.network }}", TALEA_TEST_DB_HOST: db, TALEA_TEST_DB_PORT: 3306, TALEA_TEST_DB_USER: root, TALEA_TEST_DB_PASSWORD: root }
 
   # CI tests MySQL only; the other engines are tested here, whatever CI passed: PostgreSQL 18 and SQLite (files, no server), in parallel
   postgres:
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -111,6 +128,7 @@ jobs:
         env: { TALEA_TEST_DB_DRIVER: pgsql, TALEA_CI_NETWORK: "${{ job.services.db.network }}", TALEA_TEST_PG_HOST: db, TALEA_TEST_PG_PORT: 5432, TALEA_TEST_PG_USER: postgres, TALEA_TEST_PG_PASSWORD: postgres }
 
   sqlite:
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -124,7 +142,13 @@ jobs:
         env: { TALEA_TEST_DB_DRIVER: sqlite }
 
   meta:
-    needs: [test, postgres, sqlite]
+    needs: [gate, test, postgres, sqlite]
+    if: >-
+      !cancelled() &&
+      needs.gate.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.gate.outputs.tested == 'true')) &&
+      needs.postgres.result == 'success' &&
+      needs.sqlite.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -161,8 +185,10 @@ jobs:
 
   build:
     # one native build per architecture, pushed by digest only; the job image puts them under one index with the tags.
-    # both run on GitHub-hosted runners (free for a public repository), arm64 on an arm64 one: no QEMU
+    # both run on GitHub-hosted runners (free for a public repository), arm64 on an arm64 one: no QEMU.
+    # explicit !cancelled() keeps GitHub Actions from treating the skipped MySQL `test` job as a skipped ancestor.
     needs: meta
+    if: "!cancelled() && needs.meta.result == 'success'"
     strategy:
       matrix:
         include:
@@ -221,6 +247,7 @@ jobs:
 
   image:
     needs: [meta, build]
+    if: "!cancelled() && needs.meta.result == 'success' && needs.build.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -274,6 +301,7 @@ jobs:
 
   release:
     needs: image
+    if: "!cancelled() && needs.image.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -306,3 +334,30 @@ jobs:
           args=(--notes-file "$RUNNER_TEMP/notes.md" --latest="$LATEST")
           [[ $TAG != *-* ]] || args+=(--prerelease)
           gh release edit "$TAG" "${args[@]}"
+
+  verify:
+    # a release workflow run that did not build, sign and publish an image must never report success
+    name: Verify image was published
+    needs: [meta, build, image, release]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail if the release did not build, sign and publish an image
+        env:
+          META_RESULT: ${{ needs.meta.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          IMAGE_RESULT: ${{ needs.image.result }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [ "$META_RESULT" != "success" ] || [ "$BUILD_RESULT" != "success" ] || [ "$IMAGE_RESULT" != "success" ] || [ "$RELEASE_RESULT" != "success" ]; then
+            echo "::error::Release did not publish an image (meta=$META_RESULT, build=$BUILD_RESULT, image=$IMAGE_RESULT, release=$RELEASE_RESULT)"
+            exit 1
+          fi
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Release did not produce a valid image digest (digest=$DIGEST)"
+            exit 1
+          fi

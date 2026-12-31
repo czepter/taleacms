@@ -19,8 +19,15 @@ trait ShortLinkTools
     {
         $this->shortLinkAccess();
         $rows = $this->app->db()->all('SELECT * FROM {short_links} ORDER BY created_at DESC, short_link_id DESC');
+        $domain = ShortLinks::domain($this->app);
+        $targets = ShortLinks::targetUrls($this->app, $rows);
+        $now = date('Y-m-d H:i:s');
+        $out = [];
+        foreach ($rows as $i => $row) {
+            $out[] = $this->shortLinkView($row, $domain, $targets[$i] !== null, $now);
+        }
 
-        return ['short_links' => array_map(fn (array $row): array => $this->shortLinkView($row), $rows)];
+        return ['short_links' => $out];
     }
 
     /** save_short_link */
@@ -100,7 +107,7 @@ trait ShortLinkTools
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
-    private function shortLinkView(array $row): array
+    private function shortLinkView(array $row, ?string $domain = null, ?bool $targetPublic = null, ?string $now = null): array
     {
         $utm = [];
         foreach (ShortLinks::UTM as $key) {
@@ -109,16 +116,16 @@ trait ShortLinkTools
 
         return [
             'id' => (int) $row['short_link_id'],
-            'url' => ShortLinks::address($this->app, (string) $row['path']),
+            'url' => ShortLinks::address($this->app, (string) $row['path'], $domain),
             'path' => (string) $row['path'],
             'label' => (string) $row['label'],
             'target' => $row['target_type'] === 'url' ? ['type' => 'url', 'url' => (string) $row['target_url']] : ['type' => (string) $row['target_type'], 'id' => (int) $row['target_id']],
             'utm' => $utm,
             'hits' => (int) $row['hits'],
             'last_hit_at' => $row['last_hit_at'],
-            'target_public' => ShortLinks::targetUrl($this->app, $row) !== null,
+            'target_public' => $targetPublic ?? (ShortLinks::targetUrl($this->app, $row) !== null),
             'expires_at' => $row['expires_at'] !== null ? substr((string) $row['expires_at'], 0, 19) : null,
-            'expired' => ShortLinks::isExpired($row),
+            'expired' => ShortLinks::isExpired($row, $now),
         ];
     }
 }

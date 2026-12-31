@@ -33,9 +33,14 @@ final class Components extends Module
 
     protected function actionList(): Response
     {
-        $components = KomponentyStavby::all($this->db);
+        $components = array_map(static function (array $r): array {
+            $r['properties'] = json_decode((string) $r['properties'], true) ?: [];
+
+            return $r;
+        }, $this->db->all('SELECT component_id, public_id, site_id, name, properties, CASE WHEN build IS NOT NULL THEN 1 END AS build, CASE WHEN build_draft IS NOT NULL THEN 1 END AS build_draft FROM {components} WHERE ' . Sites::visible($this->db) . ' ORDER BY name'));
+        $usages = $components !== [] ? $this->allUsages() : [];
         foreach ($components as &$k) {
-            $k['places'] = $this->usages((int) $k['component_id']);
+            $k['places'] = $usages[(int) $k['component_id']] ?? [];
             $k['usage'] = count($k['places']);
         }
         unset($k);
@@ -199,20 +204,101 @@ final class Components extends Module
         $pattern = '%"type":"component"%"component":"' . $idm . '"%';
         $whereParts = ' WHERE (build LIKE ? OR build_draft LIKE ?)';
         $usages = [];
-        foreach ($this->db->all('SELECT title, deleted_at IS NOT NULL AS trashed FROM {pages}' . $whereParts . ' ORDER BY deleted_at IS NOT NULL, title', [$pattern, $pattern]) as $r) {
-            $usages[] = t('page “%s”', $r['title']) . ($r['trashed'] ? ' (' . t('in trash') . ')' : '');
+        foreach ($this->db->all('SELECT title, deleted_at IS NOT NULL AS trashed, build, build_draft FROM {pages}' . $whereParts . ' ORDER BY deleted_at IS NOT NULL, title', [$pattern, $pattern]) as $r) {
+            if (in_array($idm, self::usedComponentIds($r['build'], $r['build_draft']), true)) {
+                $usages[] = t('page “%s”', $r['title']) . ($r['trashed'] ? ' (' . t('in trash') . ')' : '');
+            }
         }
-        foreach ($this->db->all('SELECT type, language, name FROM {site_parts}' . $whereParts . ' ORDER BY type, language, variant', [$pattern, $pattern]) as $r) {
-            $usages[] = mb_strtolower(t(\Talea\Builder\SiteParts::TYPES[$r['type']][0] ?? $r['type'])) . ($r['name'] !== '' ? ' „' . $r['name'] . '“' : '') . ($r['language'] !== '' ? ' (' . $r['language'] . ')' : '');
+        foreach ($this->db->all('SELECT type, language, name, build, build_draft FROM {site_parts}' . $whereParts . ' ORDER BY type, language, variant', [$pattern, $pattern]) as $r) {
+            if (in_array($idm, self::usedComponentIds($r['build'], $r['build_draft']), true)) {
+                $usages[] = mb_strtolower(t(\Talea\Builder\SiteParts::TYPES[$r['type']][0] ?? $r['type'])) . ($r['name'] !== '' ? ' „' . $r['name'] . '“' : '') . ($r['language'] !== '' ? ' (' . $r['language'] . ')' : '');
+            }
         }
-        foreach ($this->db->all('SELECT name FROM {collections}' . $whereParts . ' ORDER BY name', [$pattern, $pattern]) as $r) {
-            $usages[] = t('collection detail “%s”', $r['name']);
+        foreach ($this->db->all('SELECT name, build, build_draft FROM {collections}' . $whereParts . ' ORDER BY name', [$pattern, $pattern]) as $r) {
+            if (in_array($idm, self::usedComponentIds($r['build'], $r['build_draft']), true)) {
+                $usages[] = t('collection detail “%s”', $r['name']);
+            }
         }
         // a component inside itself does not count (and is not even rendered on the site)
-        foreach ($this->db->all('SELECT name FROM {components}' . $whereParts . ' AND component_id <> ? AND ' . Sites::visible($this->db) . ' ORDER BY name', [$pattern, $pattern, $idm]) as $r) {
-            $usages[] = t('component “%s”', $r['name']);
+        foreach ($this->db->all('SELECT name, build, build_draft FROM {components}' . $whereParts . ' AND component_id <> ? AND ' . Sites::visible($this->db) . ' ORDER BY name', [$pattern, $pattern, $idm]) as $r) {
+            if (in_array($idm, self::usedComponentIds($r['build'], $r['build_draft']), true)) {
+                $usages[] = t('component “%s”', $r['name']);
+            }
         }
 
         return $usages;
+    }
+
+    /**
+     * Where every component is used (pages, site parts, collections, other components) in one 4-query pass, grouped by component id.
+     * Walks decoded build trees so component id 1 never matches 10 or plain text.
+     *
+     * @return array<int, list<string>>
+     */
+    private function allUsages(): array
+    {
+        $pattern = '%"type":"' . \Talea\Builder\Elements\Component::TYPE . '"%';
+        $whereParts = ' WHERE (build LIKE ? OR build_draft LIKE ?)';
+        $usages = [];
+        $record = static function (array $ids, string $label, int $selfId = 0) use (&$usages): void {
+            foreach ($ids as $id) {
+                if ($id !== $selfId) {
+                    $usages[$id][] = $label;
+                }
+            }
+        };
+        foreach ($this->db->all('SELECT title, deleted_at IS NOT NULL AS trashed, build, build_draft FROM {pages}' . $whereParts . ' ORDER BY deleted_at IS NOT NULL, title', [$pattern, $pattern]) as $r) {
+            $record(self::usedComponentIds($r['build'], $r['build_draft']), t('page “%s”', $r['title']) . ($r['trashed'] ? ' (' . t('in trash') . ')' : ''));
+        }
+        foreach ($this->db->all('SELECT type, language, name, build, build_draft FROM {site_parts}' . $whereParts . ' ORDER BY type, language, variant', [$pattern, $pattern]) as $r) {
+            $record(self::usedComponentIds($r['build'], $r['build_draft']), mb_strtolower(t(\Talea\Builder\SiteParts::TYPES[$r['type']][0] ?? $r['type'])) . ($r['name'] !== '' ? ' „' . $r['name'] . '“' : '') . ($r['language'] !== '' ? ' (' . $r['language'] . ')' : ''));
+        }
+        foreach ($this->db->all('SELECT name, build, build_draft FROM {collections}' . $whereParts . ' ORDER BY name', [$pattern, $pattern]) as $r) {
+            $record(self::usedComponentIds($r['build'], $r['build_draft']), t('collection detail “%s”', $r['name']));
+        }
+        // a component inside itself does not count (and is not even rendered on the site)
+        foreach ($this->db->all('SELECT component_id, name, build, build_draft FROM {components}' . $whereParts . ' AND ' . Sites::visible($this->db) . ' ORDER BY name', [$pattern, $pattern]) as $r) {
+            $record(self::usedComponentIds($r['build'], $r['build_draft']), t('component “%s”', $r['name']), (int) $r['component_id']);
+        }
+
+        return $usages;
+    }
+
+    /**
+     * Distinct positive component ids referenced by Component elements in any of the given build JSONs.
+     *
+     * @return list<int>
+     */
+    private static function usedComponentIds(?string ...$builds): array
+    {
+        $ids = [];
+        $needle = '"type":"' . \Talea\Builder\Elements\Component::TYPE . '"';
+        $walk = static function (array $children) use (&$walk, &$ids): void {
+            foreach ($children as $node) {
+                if (!is_array($node)) {
+                    continue;
+                }
+                if (($node['type'] ?? '') === \Talea\Builder\Elements\Component::TYPE) {
+                    $id = (int) ($node['content']['component'] ?? 0);
+                    if ($id > 0) {
+                        $ids[$id] = true;
+                    }
+                }
+                if (!empty($node['children']) && is_array($node['children'])) {
+                    $walk($node['children']);
+                }
+            }
+        };
+        foreach ($builds as $json) {
+            if ($json === null || !str_contains($json, $needle)) {
+                continue;
+            }
+            $build = Build::fromJson($json);
+            if ($build !== null) {
+                $walk((array) ($build['children'] ?? []));
+            }
+        }
+
+        return array_keys($ids);
     }
 }

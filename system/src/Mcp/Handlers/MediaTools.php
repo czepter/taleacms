@@ -123,16 +123,30 @@ trait MediaTools
         $auth = $this->app->auth();
         $db = $this->app->db();
         $folder = (int) ($a['folder'] ?? 0) ?: null;
+        $ids = array_values(array_unique(array_map('intval', (array) ($a['ids'] ?? []))));
+        if ($ids === []) {
+            return ['moved' => [], 'folder' => $folder];
+        }
+        $owners = [];
+        $positive = array_values(array_filter($ids, static fn (int $id): bool => $id > 0));
+        foreach (array_chunk($positive, 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            foreach ($db->all('SELECT media_id, owner_id FROM {media} WHERE media_id IN (' . $placeholders . ')', $chunk) as $row) {
+                $owners[(int) $row['media_id']] = $row['owner_id'];
+            }
+        }
         $moved = [];
         $skipped = 0;
-        foreach (array_unique(array_map('intval', (array) ($a['ids'] ?? []))) as $id) {
-            $owner = $db->value('SELECT owner_id FROM {media} WHERE media_id = ?', [$id]);
-            if ($owner === null || (!$auth->isAdmin() && (int) $owner !== $auth->id())) {
+        foreach ($ids as $id) {
+            if (!isset($owners[$id]) || (!$auth->isAdmin() && (int) $owners[$id] !== $auth->id())) {
                 $skipped++;
                 continue;
             }
-            $db->update('media', ['folder_id' => $folder], ['media_id' => $id]);
             $moved[] = $id;
+        }
+        foreach (array_chunk($moved, 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            $db->run('UPDATE {media} SET folder_id = ? WHERE media_id IN (' . $placeholders . ')', [$folder, ...$chunk]);
         }
 
         return ['moved' => $moved, 'folder' => $folder] + ($skipped > 0 ? ['skipped' => $skipped, 'note' => 'Only the owner of a file or an administrator can move it.'] : []);
@@ -259,7 +273,7 @@ trait MediaTools
     {
         $tokenId = (int) ($this->app->auth()->user()['token_id'] ?? 0);
         if ($tokenId === 0) {
-            throw new \DomainException('Upload links are given to Claude connections only.');
+            throw new \DomainException('Upload links are given to AI connections only.');
         }
         $files = array_values(array_filter((array) ($a['files'] ?? []), 'is_array'));
         if ($files === [] || count($files) > 50) {
@@ -349,7 +363,8 @@ trait MediaTools
 
             return ['id' => $id, 'path' => $file['image_path'], 'changed' => array_keys($changes)];
         }
-        $usedAt = \Talea\Core\MediaUsage::find($db)[$id] ?? [];
+        $visibleSites = \Talea\Core\ClaudeConnection::effectiveSiteIds($db, $auth->user(), $auth->connectionAllowedSites());
+        $usedAt = \Talea\Core\MediaUsage::find($db, $visibleSites)[$id] ?? [];
         if ($usedAt !== []) {
             throw new \DomainException('The file is still used on the site: ' . implode(', ', array_slice($usedAt, 0, 5)) . ' – remove it from there first.');
         }
@@ -373,7 +388,9 @@ trait MediaTools
     private function toolListMediaWithoutAlt(string $name, array $a): mixed
     {
         $limit = max(1, min(200, (int) ($a['limit'] ?? 50)));
-        $report = Language::runWith('en', fn (): array => \Talea\Core\MediaHygiene::report($this->app->db()), 'admin-');
+        $auth = $this->app->auth();
+        $visibleSites = \Talea\Core\ClaudeConnection::effectiveSiteIds($this->app->db(), $auth->user(), $auth->connectionAllowedSites());
+        $report = Language::runWith('en', fn (): array => \Talea\Core\MediaHygiene::report($this->app->db(), $visibleSites), 'admin-');
         $base = $this->app->request->origin();
 
         return [

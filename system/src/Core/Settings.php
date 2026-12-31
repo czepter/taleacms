@@ -134,6 +134,7 @@ final class Settings
         'indexnow' => '0',            // report new, changed and removed addresses to the search engines that take IndexNow (Core\IndexNow, job indexnow)
         'indexnow_key' => '',
         'indexnow_state' => '',       // JSON written by Core\IndexNow: the last report, the last error, the failures in a row, the wait
+        'google_hours_hash' => '',    // sha256 of the last hours payload delivered to Google Business Profile (Core\GoogleBusiness)
         // analytics
         'ga4_id' => '',
         'gtm_id' => '',                // Google Tag Manager container GTM-… (2.6): consent mode and conversion events in the data layer
@@ -189,6 +190,7 @@ final class Settings
         'fleet_site_id' => '',         // this site's public id on the console
         'fleet_last_sent' => '',
         'fleet_last_error' => '',
+        'fleet_backoff' => '',         // JSON written by Fleet\Link: consecutive failures, cooldown timestamp and 404/410 pause state
         'fleet_kit' => '0',            // receive the console's shared design kit as drafts (2.16, Fleet\Kit) – off by default
         'fleet_kit_version' => '0',    // the kit version applied here
         'fleet_kit_applied_at' => '',
@@ -235,9 +237,11 @@ final class Settings
         'appearance_saved' => '',        // the administrator has already saved the site appearance (first steps do not count the appearance from the starter site)
     ];
 
-    /** The owner's account-level settings (mail, AI, time zone, languages): a new site of the owner starts with a copy of them (Core\Sites::provision). */
-    public const array ACCOUNT = ['mail_mode', 'mail_from', 'mail_from_name', 'mail_reply_to', 'mail_reply_to_name', 'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_user', 'smtp_password', 'smtp_provider',
-        'ai_provider', 'ai_key', 'ai_model', 'ai_models', 'time_zone', 'site_language', 'german_register'];
+    /** The owner's account-level settings (AI, time zone, languages): a new site of the owner starts with a copy of them (Core\Sites::provision). Mail settings are never copied by default. */
+    public const array ACCOUNT = ['ai_provider', 'ai_key', 'ai_model', 'ai_models', 'time_zone', 'site_language', 'german_register'];
+
+    /** Mail transport settings that a new site may explicitly adopt from another site of the same owner; sender address, sender name and reply-to stay empty. */
+    public const array MAIL_TRANSPORT = ['mail_mode', 'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_user', 'smtp_password', 'smtp_provider'];
 
     /**
      * Settings that can be filled in separately for each additional language version of the site (key_en, key_de…); the
@@ -248,6 +252,9 @@ final class Settings
 
     /** @var array<string, string>|null */
     private ?array $values = null;
+
+    /** @var array<string, string> in-memory overrides for this request only (never written to the database) */
+    private array $overrides = [];
 
     public function __construct(private readonly Db $db)
     {
@@ -264,6 +271,9 @@ final class Settings
 
     public function get(string $key): string
     {
+        if (array_key_exists($key, $this->overrides)) {
+            return $this->overrides[$key];
+        }
         $this->values ??= $this->db->pairs('SELECT name, value FROM {settings}');
         // a language version (/en/, /de/…) may have its own site name and description; empty = as in the default language
         if (in_array($key, self::PER_LANGUAGE, true) && ($language = Language::siteColumn()) !== '' && ($this->values[$key . '_' . $language] ?? '') !== '') {
@@ -311,6 +321,18 @@ final class Settings
         $this->values = null;
     }
 
+    /** Sets an in-memory value for this request only (e.g. admin onboarding preview). Never persisted. */
+    public function override(string $key, string $value): void
+    {
+        $this->overrides[$key] = $value;
+    }
+
+    /** Drops all in-memory request overrides. */
+    public function clearOverrides(): void
+    {
+        $this->overrides = [];
+    }
+
     public function set(string $key, string $value): void
     {
         if (in_array($key, Vault::SETTINGS, true)) {
@@ -328,6 +350,9 @@ final class Settings
         $this->db->upsert('settings', ['name' => $key, 'value' => $stored], ['name']);
         if ($this->values !== null) {
             $this->values[$key] = $stored;
+        }
+        if ($key === 'maintenance') {
+            Sites::touchStatus();
         }
     }
 }

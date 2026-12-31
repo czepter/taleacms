@@ -35,6 +35,12 @@ final class Kernel
     /** A preview of the whole site with all drafts and the draft look (signed link, target "web"). */
     private bool $sitePreview = false;
 
+    /** In-memory onboarding preview state for this request (administrators only, never persisted or cached). */
+    private ?array $onboardingPreview = null;
+
+    /** Non-admin requested ?onboarding_preview=1: refuse with 403, noindex and no-store. */
+    private bool $onboardingForbidden = false;
+
     /** The answer of an add-on's early request hook (a refusal), null = the request goes on. */
     private ?Response $early = null;
 
@@ -59,20 +65,22 @@ final class Kernel
         Language::setSite($app->settings(), $language);
         // system URLs in the version's language (/news ↔ /news): the internal form is used from here on, a foreign form
         // redirects
+        \Talea\Core\Routes::setNewsSlug($app->settings()->get('news_slug'));
         [$internal, $canonicalUrl] = \Talea\Core\Routes::internalPath($app->request->path(), $app->db());
         if ($canonicalUrl !== $app->request->path() && !$app->request->isPost()) {
             $query = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_QUERY);
             $this->redirect = Response::redirect($app->url(ltrim($internal, '/')) . ($query !== '' ? '?' . $query : ''), 301);
         }
         // an old address with a stored redirect (import, slug change) goes to its target in one step, not through the slash form first;
-        // only the indexed exact lookup runs on every request, the other match types wait for the 404 (notFound())
-        if ($this->redirect === null && $this->redirectRule($internal, true) === null && ($slash = $this->slashRedirect($internal)) !== null) {
+        // check the slash form first so canonical addresses never query {redirects} here, while the other match types wait for the 404 (notFound())
+        if ($this->redirect === null && ($slash = $this->slashRedirect($internal)) !== null && $this->redirectRule($internal, true) === null) {
             $this->redirect = Response::redirect($slash, 301);
         }
         // /page.html is the same page as /page (url_slash = html)
         $app->request->setPath(\Talea\Core\Routes::pageLike($internal) ? (string) preg_replace('#\.html$#', '', $internal) : $internal);
         $this->startSitePreview();
         $this->frame = new PageFrame($app, $this, $this->sitePreview);
+        $this->frame->onboardingPreview = $this->onboardingPreview;
         $news = new NewsRepository($app->db(), $app->settings(), $app->request->basePath());
         $this->newsPages = new NewsPages($app, $this->frame, $news, $this);
         $this->collectionPages = new CollectionPages($app, $this->frame, $this);
@@ -207,6 +215,7 @@ final class Kernel
         $request = $this->app->request;
 
         return $this->previewPolicy($this->early // an add-on's early request hook refused the request
+            ?? ($this->onboardingForbidden ? new Response('Forbidden', 403, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'private, no-store', 'X-Robots-Tag' => 'noindex, nofollow']) : null)
             ?? $this->siteLifecycle()
             ?? (new ShortLinkHost($this->app, $this->endpoints))->handle(fn (): ?Response => $this->importGuard() ?? $this->maintenanceGuard())
             ?? $this->hostRedirect()
@@ -234,6 +243,13 @@ final class Kernel
      */
     private function previewPolicy(Response $response): Response
     {
+        if ($this->onboardingPreview !== null) {
+            return new Response($response->body, $response->status, array_merge($response->headers, [
+                'Cache-Control' => 'private, no-store',
+                'X-Robots-Tag' => 'noindex, nofollow',
+                'Content-Security-Policy' => self::PREVIEW_POLICY . "; frame-ancestors 'self'",
+            ]));
+        }
         if ($this->app->request->get('build') !== 'draft' || isset($response->headers['Content-Security-Policy']) || !str_starts_with($response->headers['Content-Type'] ?? '', 'text/html')) {
             return $response;
         }
@@ -354,7 +370,7 @@ final class Kernel
     private function demoGuard(): ?Response
     {
         if (\Talea\Core\Demo::active() && preg_match('#^/(mcp|oauth|\.well-known/oauth|\.well-known/openid)#', $this->app->request->path())) {
-            return new Response('{"error":"The Claude connection is switched off in the public demo."}', 403, ['Content-Type' => 'application/json']);
+            return new Response('{"error":"The AI connection is switched off in the public demo."}', 403, ['Content-Type' => 'application/json']);
         }
 
         return null;
@@ -520,6 +536,15 @@ final class Kernel
 
     public function home(): Response
     {
+        if ($this->onboardingPreview !== null) {
+            $k = $this->frame->context();
+            $k->withoutCache = true;
+            $build = \Talea\Core\OnboardingPreview::previewHomeBuild($this->onboardingPreview, Language::code());
+            $html = \Talea\Builder\Renderer::html($build, $k);
+            $this->frame->isHome = true;
+
+            return $this->frame->page('', $this->frame->view->render('page', ['page' => ['title' => ''], 'intro' => true, 'build' => $html]), ['main' => true, 'build' => true, 'noindex' => true]);
+        }
         $page = ($id = $this->frame->homePageId()) > 0 ? $this->app->db()->one('SELECT * FROM {pages} WHERE page_id = ? AND visible = TRUE', [$id]) : null;
 
         if ($page === null && !Extensions::isEnabled($this->app->settings(), 'news')) {
@@ -587,26 +612,26 @@ final class Kernel
             if ($draft && $this->app->request->get('editor') === '1' && $this->app->request->get('component') !== '' && $this->app->auth()->isAdmin()) {
                 $k->focus = [$this->app->db()->internalId('components', $this->app->request->get('component')), $this->app->request->get('use')];
             }
+            $pagePublicId = (string) $page['public_id'];
             // comment mode (2.15, Core\DraftComments): a shared link whose key allows comments marks the elements and adds the widget
             $previewKey = $this->app->request->get('preview_key');
             $k->markIds = $draft && !$k->editor && $previewKey !== '' && \Talea\Core\Preview::allowsComments($this->app->db(), $this->app->settings(), 'page:' . (int) $page['page_id'], $previewKey);
             if ($k->markIds) {
-                $meta['comments'] = (new DraftComments($this->app))->widget('page:' . $this->app->db()->publicId('pages', (int) $page['page_id']), $previewKey, $path);
+                $meta['comments'] = (new DraftComments($this->app))->widget('page:' . $pagePublicId, $previewKey, $path);
             }
             // "SEO on the page" (Website mode, ?seo_marks=1): what the SEO check finds, marked on the elements of the draft preview
             // for whoever edits pages, in the language of their administration; a visitor's request ignores it (and a signed-in
             // request is never cached)
             if ($draft && !$k->editor && $this->app->request->get('seo_marks') === '1' && ($auth = $this->app->auth())->hasModule('pages')) {
                 $k->seoMarks = Language::runWith(Language::adminCode($auth->user(), $this->app->settings()), fn (): array => \Talea\Core\ContentCheck::marks($build, \Talea\Core\SeoFields::keywords((string) $page['focus_keywords'])),
-                    'admin-', Language::normalizeRegister((string) ($auth->user()['register'] ?? '')));
+                    'admin-', Language::adminRegister($auth->user(), $this->app->settings()));
                 $meta['seo_marks'] = true;
             }
-            $k->source = 'page:' . $this->app->db()->publicId('pages', (int) $page['page_id']);
+            $k->source = 'page:' . $pagePublicId;
             // A/B tests (Builder\Experiments): the published page carries both versions, the head picks one in the browser
             if (!$draft) {
                 $db = $this->app->db();
-                $running = \Talea\Builder\Experiments::forPage($db, (int) $page['page_id']);
-                $reaching = \Talea\Builder\Experiments::goalsOnPage($db, (int) $page['page_id']);
+                [$running, $reaching] = \Talea\Builder\Experiments::onPage($db, (int) $page['page_id']);
                 if ($running !== []) {
                     $build = \Talea\Builder\Experiments::expand($build, $running, $db, $k);
                 }
@@ -619,7 +644,7 @@ final class Kernel
             $k->seoMarks = [];
             $k->focus = null;
             if (!$draft && $this->app->auth()->hasModule('pages')) {
-                $this->frame->editHereUrl = $this->app->url('admin.php?module=pages&action=builder&id=' . $this->app->db()->publicId('pages', (int) $page['page_id']));
+                $this->frame->editHereUrl = $this->app->url('admin.php?module=pages&action=builder&id=' . $pagePublicId);
             }
 
             if ($meta['description'] === '') {
@@ -693,7 +718,9 @@ final class Kernel
         }
         if ($path !== '' && $this->app->request->get('part') === '' && !\Talea\Core\NotFound::isBot($path) && !\Talea\Core\NotFound::isPrivate($path) && mb_check_encoding($path, 'UTF-8')) {
             try {
-                if ((int) $this->app->db()->value('SELECT COUNT(*) FROM {not_found}') < 2000 || $this->app->db()->value('SELECT 1 FROM {not_found} WHERE path = ?', [$path]) !== null) {
+                $db = $this->app->db();
+                $existing = $db->value('SELECT count FROM {not_found} WHERE path = ?', [$path]);
+                if ($existing !== null || (int) $db->value('SELECT COUNT(*) FROM {not_found}') < 2000) {
                     $request = $this->app->request;
                     $now = date('Y-m-d H:i:s');
                     $own = parse_url($this->app->settings()->get('site_url') ?: $request->origin());
@@ -701,10 +728,11 @@ final class Kernel
                     $ownHost = (string) ($own['host'] ?? '') . ($ownPort > 0 && $ownPort !== (($own['scheme'] ?? '') === 'https' ? 443 : 80) ? ':' . $ownPort : '');
                     $referrer = \Talea\Core\NotFound::referrer($request->referer(), $ownHost);
                     // the last known referrer stays when this visit has none; first_seen_at is written on insert only
-                    $this->app->db()->upsert('not_found', ['path' => $path, 'count' => 1, 'last_seen_at' => $now, 'referrer' => $referrer, 'first_seen_at' => $now], ['path'],
+                    $db->upsert('not_found', ['path' => $path, 'count' => 1, 'last_seen_at' => $now, 'referrer' => $referrer, 'first_seen_at' => $now], ['path'],
                         ['count' => '{old.count} + 1', 'last_seen_at', 'referrer' => "CASE WHEN {new.referrer} <> '' THEN {new.referrer} ELSE {old.referrer} END"]);
-                    if ((int) $this->app->db()->value('SELECT count FROM {not_found} WHERE path = ?', [$path]) === \Talea\Core\NotFound::SPIKE) {
-                        \Talea\Core\Events::record($this->app->db(), 'notfound.spike', 'warning', t('/%s was requested %d times and there is no page or redirect.', mb_substr($path, 0, 150), \Talea\Core\NotFound::SPIKE), ['path' => $path]);
+                    $count = $existing !== null ? (int) $existing + 1 : 1;
+                    if ($count === \Talea\Core\NotFound::SPIKE) {
+                        \Talea\Core\Events::record($db, 'notfound.spike', 'warning', t('/%s was requested %d times and there is no page or redirect.', mb_substr($path, 0, 150), \Talea\Core\NotFound::SPIKE), ['path' => $path]);
                     }
                 }
             } catch (\Throwable) {
@@ -759,9 +787,19 @@ final class Kernel
         if ($this->sitePreview || ($r->get('build') === 'draft' && $this->app->auth()->isAdmin())) {
             \Talea\Core\Look::activate($this->app->settings());
         }
+        // TALEA-205: live onboarding preview from unsaved admin-session state (administrators only, never persisted or cached)
+        if ($r->has('onboarding_preview')) {
+            if ($this->app->auth()->isAdmin()) {
+                $this->onboardingPreview = \Talea\Core\OnboardingPreview::applyToRequest($this->app);
+            } else {
+                $this->onboardingForbidden = true;
+            }
+
+            return;
+        }
         // #46: the onboarding tries a look from the gallery on (?look=<key>&palette=<n>&fonts=<n>) before it is applied – only for
         // administrators, nothing is stored
-        $tried = $r->get('look') !== '' && $this->app->auth()->isAdmin() ? \Talea\Builder\Looks::get($r->get('look')) : null;
+        $tried = $r->get('look') !== '' && $this->app->auth()->isAdmin() && \Talea\Core\LookFamily::parent($this->app->db()) === null ? \Talea\Builder\Looks::get($r->get('look')) : null;
         $ds = $tried !== null ? \Talea\Builder\Looks::variant($tried['key'], $r->getInt('palette'), $r->getInt('fonts')) : null;
         if ($tried !== null && $ds !== null) {
             \Talea\Core\Look::tryOn($ds, ['header' => $tried['header'], 'footer' => $tried['footer']]);

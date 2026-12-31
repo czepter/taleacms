@@ -58,14 +58,18 @@ trait SiteTools
     /** @return array<string, mixed> */
     private function siteOutput(array $site, bool $withDomains = true): array
     {
+        $db = $this->app->db();
+        $allows = fn (?int $siteId): bool => $siteId !== null && \Talea\Core\ClaudeConnection::allowsSite($db, $this->app->auth()->user(), $this->app->auth()->connectionAllowedSites(), $siteId);
+        $redirectId = $site['redirect_to_site_id'] === null ? null : (int) $site['redirect_to_site_id'];
+        $parentId = $site['look_parent_id'] === null ? null : (int) $site['look_parent_id'];
         $out = ['id' => (string) $site['public_id'], 'name' => (string) $site['name'], 'slug' => (string) $site['slug'], 'status' => (string) $site['status'],
-            'ready' => $site['ready_at'] !== null, 'clone' => (bool) $site['clone'], 'current' => (int) $site['site_id'] === \Talea\Core\Sites::currentId($this->app->db()),
-            'redirect_to' => $site['redirect_to_site_id'] === null ? null : (string) $this->app->db()->publicId('sites', (int) $site['redirect_to_site_id']),
-            'look_parent' => $site['look_parent_id'] === null ? null : (string) $this->app->db()->publicId('sites', (int) $site['look_parent_id']),
+            'ready' => $site['ready_at'] !== null, 'clone' => (bool) $site['clone'], 'current' => (int) $site['site_id'] === \Talea\Core\Sites::currentId($db),
+            'redirect_to' => $allows($redirectId) ? (string) $db->publicId('sites', (int) $redirectId) : null,
+            'look_parent' => $allows($parentId) ? (string) $db->publicId('sites', (int) $parentId) : null,
             'card' => ['summary' => (string) $site['card_summary'], 'image' => (string) $site['card_image'], 'show_in_hub' => (bool) $site['show_in_hub']]];
         if ($withDomains) {
             $out['domains'] = array_map(fn (array $d): array => ['host' => (string) $d['host'], 'primary' => (bool) $d['is_primary'], 'redirect_to_primary' => (bool) $d['redirect_to_primary'], 'kind' => (string) $d['kind'], 'verified' => $d['verified_at'] !== null]
-                + ($d['verified_at'] === null ? ['verify_with' => (\Talea\Core\Domains::dnsOnly($this->app->db()) ? [] : ['http' => 'http://' . $d['host'] . '/.well-known/talea-domain/' . $d['token']]) + ['dns_txt' => ['name' => '_talea.' . $d['host'], 'value' => \Talea\Core\Domains::txtValue((string) $d['token'])]]] : []), (array) ($site['domains'] ?? []));
+                + ($d['verified_at'] === null ? ['verify_with' => (\Talea\Core\Domains::dnsOnly($db) ? [] : ['http' => 'http://' . $d['host'] . '/.well-known/talea-domain/' . $d['token']]) + ['dns_txt' => ['name' => '_talea.' . $d['host'], 'value' => \Talea\Core\Domains::txtValue((string) $d['token'])]]] : []), (array) ($site['domains'] ?? []));
         }
 
         return $out;
@@ -84,7 +88,11 @@ trait SiteTools
     /** @return array<string, mixed> the row of a site by its public id; not a trashed one unless $trashed */
     private function siteByPublicId(mixed $id, bool $trashed = false): array
     {
-        $site = is_string($id) && $id !== '' ? $this->app->db()->byPublicId('sites', $id) : null;
+        $db = $this->app->db();
+        $site = is_string($id) && $id !== '' ? $db->byPublicId('sites', $id) : null;
+        if ($site !== null && !\Talea\Core\ClaudeConnection::allowsSite($db, $this->app->auth()->user(), $this->app->auth()->connectionAllowedSites(), (int) $site['site_id'])) {
+            $site = null; // unselected site answers like an unknown site
+        }
         if ($site === null || $site['transfer_by'] !== null || ($site['status'] === 'trashed') !== $trashed) {
             throw new \InvalidArgumentException($site === null ? 'No such site. list_owner_sites gives the ids.' : ($trashed ? 'This site is not in the trash.' : 'This site is in the trash – restore it first (restore_site).'));
         }
@@ -108,7 +116,16 @@ trait SiteTools
     {
         $this->siteAdmin();
         $db = $this->app->db();
-        $sites = array_map(fn (array $s): array => $this->siteOutput($s) + ($s['ready'] && $s['status'] !== 'trashed' ? ['health' => \Talea\Core\SiteHealth::site($db->forSite((string) $s['prefix']))] : []), Sites::overview($db, false));
+        $user = $this->app->auth()->user();
+        $allowedSites = $this->app->auth()->connectionAllowedSites();
+        $overview = array_values(array_filter(
+            Sites::overview($db, false),
+            static fn (array $s): bool => \Talea\Core\ClaudeConnection::allowsSite($db, $user, $allowedSites, (int) $s['site_id']),
+        ));
+        foreach ($overview as $s) {
+            $db->rememberPublicId('sites', (int) $s['site_id'], (string) $s['public_id']);
+        }
+        $sites = array_map(fn (array $s): array => $this->siteOutput($s) + ($s['ready'] && $s['status'] !== 'trashed' ? ['health' => \Talea\Core\SiteHealth::site($db->forSite((string) $s['prefix']))] : []), $overview);
 
         return ['sites' => $sites, 'next' => 'Pass a site\'s id as the site argument of any other tool to work on that site. create_site, update_site and add_site_domain manage the sites.'];
     }
@@ -117,6 +134,9 @@ trait SiteTools
     private function toolCreateSite(string $name, array $a): mixed
     {
         $this->siteAdmin();
+        if ($this->app->auth()->isSiteRestricted()) {
+            throw new \DomainException('This connection is limited to selected sites and cannot create new sites.');
+        }
         $own = $this->app->db();
         $operator = \Talea\Core\Owners::isOperator($own, $this->app->auth()->user()); // owner 1's administration only: a client's connection is never one
         $db = $own;
@@ -173,6 +193,9 @@ trait SiteTools
     private function toolTransferSite(string $name, array $a): mixed
     {
         $this->siteAdmin();
+        if ($this->app->auth()->isSiteRestricted()) {
+            throw new \DomainException('This connection is limited to selected sites and cannot move sites to another owner.');
+        }
         $db = $this->app->db();
         if (!\Talea\Core\Owners::isOperator($db, $this->app->auth()->user())) {
             throw new \DomainException('Moving a site to another owner is for the operators of the installation (several owners, the first owner\'s administration).');
@@ -213,6 +236,7 @@ trait SiteTools
         $site = $this->siteByPublicId($a['id'] ?? null);
         $parent = null;
         if (isset($a['parent']) && $a['parent'] !== '') {
+            $this->siteByPublicId($a['parent']); // an unselected parent site answers like an unknown site
             [$parent, $error] = \Talea\Core\LookFamily::checkParent($db, (string) $a['parent'], (int) $site['site_id']);
             if ($error !== null) {
                 throw new \InvalidArgumentException($error);
@@ -288,13 +312,34 @@ trait SiteTools
         $this->siteAdmin();
         $db = $this->app->db();
         $site = $this->siteByPublicId($a['id'] ?? null);
-        $error = Sites::addDomain($db, (int) $site['site_id'], (string) ($a['host'] ?? ''), \Talea\Core\Domains::needsVerification($db, $this->app->auth()->user()));
+        $siteId = (int) $site['site_id'];
+        $verify = \Talea\Core\Domains::needsVerification($db, $this->app->auth()->user());
+        $host = Sites::normalizeHost((string) ($a['host'] ?? ''), $verify);
+        $first = $db->value("SELECT 1 FROM {site_domains} WHERE site_id = ? AND kind = 'domain'", [$siteId]) === null;
+        $willBeVerified = $host !== null && (!$verify || (\Talea\Core\Owners::isFirst($db) && \Talea\Core\Domains::envVerified($host)));
+        if (($a['primary'] ?? false) === true) {
+            if (\Talea\Core\SiteUrl::lockedForSite($db, $siteId)) {
+                throw new \DomainException(\Talea\Core\SiteUrl::LOCKED_MESSAGE);
+            }
+            if ($host !== null) {
+                if (!$willBeVerified) {
+                    throw new \DomainException('Verify this host name before making it the primary host name. Add it without primary first, verify it with check_site_domain, then call update_site_domain.');
+                }
+                $this->guardPrimaryChange($site, $host);
+            }
+        } elseif ($first && $willBeVerified) {
+            if (\Talea\Core\SiteUrl::lockedForSite($db, $siteId) && $host !== \Talea\Core\SiteUrl::hostOf(\Talea\Core\SiteUrl::fromEnvironment())) {
+                throw new \DomainException(\Talea\Core\SiteUrl::LOCKED_MESSAGE);
+            }
+            $this->guardPrimaryChange($site, $host);
+        }
+        $error = Sites::addDomain($db, $siteId, (string) ($a['host'] ?? ''), $verify, $this->app);
         if ($error !== null) {
             throw new \InvalidArgumentException($error);
         }
-        $this->applyDomainFlags($site, (string) Sites::normalizeHost((string) $a['host']), $a);
+        $this->applyDomainFlags($site, (string) $host, $a);
 
-        return ['site' => $this->siteOutput($this->siteRow((int) $site['site_id']))];
+        return ['site' => $this->siteOutput($this->siteRow($siteId))];
     }
 
     /** check_site_domain */
@@ -303,16 +348,25 @@ trait SiteTools
         $this->siteAdmin();
         $db = $this->app->db();
         $site = $this->siteByPublicId($a['id'] ?? null);
-        $domain = $db->one("SELECT * FROM {site_domains} WHERE site_id = ? AND host = ? AND kind = 'domain'", [(int) $site['site_id'], (string) Sites::normalizeHost((string) ($a['host'] ?? ''))]);
+        $siteId = (int) $site['site_id'];
+        $domain = $db->one("SELECT * FROM {site_domains} WHERE site_id = ? AND host = ? AND kind = 'domain'", [$siteId, (string) Sites::normalizeHost((string) ($a['host'] ?? ''))]);
         if ($domain === null) {
             throw new \InvalidArgumentException('This site has no such host name. list_owner_sites shows them.');
+        }
+        if (!empty($domain['is_primary']) && $domain['verified_at'] === null) {
+            if (\Talea\Core\SiteUrl::lockedForSite($db, $siteId) && (string) $domain['host'] !== \Talea\Core\SiteUrl::hostOf(\Talea\Core\SiteUrl::fromEnvironment())) {
+                throw new \DomainException(\Talea\Core\SiteUrl::LOCKED_MESSAGE);
+            }
+            if (!\Talea\Core\Domains::isVerified($db, $domain)) {
+                $this->guardPrimaryChange($site, (string) $domain['host']);
+            }
         }
         $error = \Talea\Core\Domains::check($db, $domain);
         if ($error !== null) {
             throw new \DomainException($error);
         }
 
-        return ['site' => $this->siteOutput($this->siteRow((int) $site['site_id']))];
+        return ['site' => $this->siteOutput($this->siteRow($siteId))];
     }
 
     /** update_site_domain */
@@ -335,31 +389,101 @@ trait SiteTools
         $this->siteAdmin();
         $db = $this->app->db();
         $site = $this->siteByPublicId($a['id'] ?? null);
-        $domain = $db->one('SELECT * FROM {site_domains} WHERE site_id = ? AND host = ?', [(int) $site['site_id'], (string) Sites::normalizeHost((string) ($a['host'] ?? ''))]);
+        $siteId = (int) $site['site_id'];
+        $domain = $db->one('SELECT * FROM {site_domains} WHERE site_id = ? AND host = ?', [$siteId, (string) Sites::normalizeHost((string) ($a['host'] ?? ''))]);
         if ($domain === null) {
             throw new \InvalidArgumentException('This site has no such host name. list_owner_sites shows them.');
         }
-        $error = Sites::removeDomain($db, (int) $site['site_id'], (int) $domain['domain_id'], Sites::requestHost($this->app->request));
+        if (!empty($domain['is_primary'])) {
+            if (\Talea\Core\SiteUrl::lockedForSite($db, $siteId)) {
+                throw new \DomainException(\Talea\Core\SiteUrl::LOCKED_MESSAGE);
+            }
+            $nextRow = $db->one("SELECT host, verified_at FROM {site_domains} WHERE site_id = ? AND kind = 'domain' AND domain_id <> ? ORDER BY CASE WHEN verified_at IS NULL THEN 1 ELSE 0 END, domain_id LIMIT 1", [$siteId, (int) $domain['domain_id']]);
+            $next = $nextRow !== null && \Talea\Core\Domains::isVerified($db, $nextRow) ? (string) $nextRow['host'] : '';
+            if ($next === '' && $siteId === 1) {
+                $previewRow = $db->one("SELECT host, verified_at FROM {site_domains} WHERE site_id = 1 AND kind = 'preview' ORDER BY domain_id LIMIT 1");
+                if ($previewRow !== null && \Talea\Core\Domains::isVerified($db, $previewRow)) {
+                    $next = (string) $previewRow['host'];
+                }
+            }
+            $currentPrimary = $siteId === 1 ? Sites::primaryLoginHost($db) : $this->verifiedPrimaryHost($siteId);
+            $oldHosts = array_values(array_unique(array_filter([(string) $domain['host'], ...$this->siteAddressHosts($site, (string) ($currentPrimary ?? ''))])));
+            if (($n = \Talea\Core\SiteUrl::passkeyFallbacksForHosts($db, $oldHosts, $next)) > 0) {
+                throw new \DomainException($siteId === 1
+                    ? 'This is the primary sign-in host name for all websites, and ' . $n . ' account(s) have passkeys for it that would stop working. A person removes it in Settings → Address and visibility and confirms it there.'
+                    : 'Removing this primary host name changes the site address, and ' . $n . ' account(s) have passkeys for it that would stop working. A person removes it in Settings → Address and visibility and confirms it there.');
+            }
+        }
+        $error = Sites::removeDomain($db, $siteId, (int) $domain['domain_id'], Sites::requestHost($this->app->request), $this->app);
         if ($error !== null) {
             throw new \DomainException($error);
         }
 
-        return ['site' => $this->siteOutput($this->siteRow((int) $site['site_id']))];
+        return ['site' => $this->siteOutput($this->siteRow($siteId))];
     }
 
     /** primary / redirect_to_primary of add_site_domain and update_site_domain @param array<string, mixed> $site @param array<string, mixed> $a */
     private function applyDomainFlags(array $site, string $host, array $a): void
     {
         $db = $this->app->db();
-        $domain = (array) $db->one('SELECT * FROM {site_domains} WHERE site_id = ? AND host = ?', [(int) $site['site_id'], $host]);
+        $siteId = (int) $site['site_id'];
+        $domain = (array) $db->one('SELECT * FROM {site_domains} WHERE site_id = ? AND host = ?', [$siteId, $host]);
         if (($a['primary'] ?? false) === true) {
-            Sites::makePrimary($db, (int) $site['site_id'], (int) $domain['domain_id']);
+            if (\Talea\Core\SiteUrl::lockedForSite($db, $siteId)) {
+                throw new \DomainException(\Talea\Core\SiteUrl::LOCKED_MESSAGE);
+            }
+            if (!\Talea\Core\Domains::isVerified($db, $domain)) {
+                throw new \DomainException('Verify this host name before making it the primary host name.');
+            }
+            $this->guardPrimaryChange($site, $host);
+            Sites::makePrimary($db, $siteId, (int) $domain['domain_id'], $this->app);
         }
         if (isset($a['redirect_to_primary'])) {
             if (($a['redirect_to_primary'] === true) && (bool) ((array) $db->one('SELECT is_primary FROM {site_domains} WHERE domain_id = ?', [(int) $domain['domain_id']]))['is_primary']) {
                 throw new \InvalidArgumentException('The primary host name cannot redirect to itself.');
             }
-            Sites::setRedirect($db, (int) $site['site_id'], (int) $domain['domain_id'], $a['redirect_to_primary'] === true);
+            Sites::setRedirect($db, $siteId, (int) $domain['domain_id'], $a['redirect_to_primary'] === true);
         }
+    }
+
+    /** Refuses changing a site's primary host / site_url over MCP when accounts have passkeys bound to an affected host. @param array<string, mixed> $site */
+    private function guardPrimaryChange(array $site, string $newHost): void
+    {
+        $db = $this->app->db();
+        $siteId = (int) $site['site_id'];
+        $currentPrimary = $siteId === 1 ? Sites::primaryLoginHost($db) : $this->verifiedPrimaryHost($siteId);
+        $oldHosts = $this->siteAddressHosts($site, (string) ($currentPrimary ?? ''));
+        if (($n = \Talea\Core\SiteUrl::passkeyFallbacksForHosts($db, $oldHosts, $newHost)) > 0) {
+            $affected = array_values(array_filter($oldHosts, static fn (string $h): bool => strtolower($h) !== strtolower($newHost)));
+            $label = $affected[0] ?? ($currentPrimary ?? $oldHosts[0]);
+            throw new \DomainException($siteId === 1
+                ? 'Changing the primary host name of site 1 affects central sign-in for all websites, and ' . $n . ' account(s) have passkeys for ' . $label . ' that would stop working. A person changes it in Settings → Address and visibility and confirms it there.'
+                : 'Changing the primary host name changes the site address, and ' . $n . ' account(s) have passkeys for the current address that would stop working. A person changes it in Settings → Address and visibility and confirms it there.');
+        }
+    }
+
+    /** Confirmed active host of $siteId > 1 (verified primary domain, else verified preview host; never an unverified row). */
+    private function verifiedPrimaryHost(int $siteId): ?string
+    {
+        $db = $this->app->db();
+        $rows = $db->all("SELECT host, verified_at, kind FROM {site_domains} WHERE site_id = ? AND (is_primary = TRUE OR kind = 'preview') ORDER BY is_primary DESC, CASE WHEN kind = 'domain' THEN 0 ELSE 1 END, domain_id", [$siteId]);
+        foreach ($rows as $row) {
+            if (\Talea\Core\Domains::isVerified($db, $row)) {
+                return (string) $row['host'];
+            }
+        }
+
+        return null;
+    }
+
+    /** Current host names tied to $site's passkeys (primary host plus stored site_url host if diverged). @param array<string, mixed> $site @return list<string> */
+    private function siteAddressHosts(array $site, string $currentPrimary): array
+    {
+        $siteDb = $this->app->db()->forSite((string) $site['prefix']);
+        $urlHost = $siteDb->tableExists('settings')
+            ? \Talea\Core\SiteUrl::hostOf((string) ($siteDb->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? ''))
+            : '';
+
+        return array_values(array_filter([$currentPrimary, $urlHost]));
     }
 }

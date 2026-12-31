@@ -774,14 +774,14 @@ function advancedPanel(panel, p, s) {
 			} }), label))));
 	}
 	panel.append(...choiceConditionField(p, itemCollection));
-	// a query parameter of the page address: a campaign link (?utm_campaign=jaro) or a variant (?variant=b)
+	// a query parameter of the page address: a campaign link (?utm_campaign=spring) or a variant (?variant=b)
 	const parameter = cond.url_parameter || {};
 	const setParameter = (name, value) => setCondition('url_parameter', name ? Object.assign({ name: name }, value ? { value: value } : {}) : null);
 	panel.append(el('div', { class: 'bd-field-row' },
 			el('label', { class: 'bd-field' }, el('span', {}, T('Only with a URL parameter (name)')),
 				el('input', { type: 'text', value: parameter.name || '', placeholder: 'utm_campaign', maxlength: 40, onchange: (e) => setParameter(e.target.value.trim(), parameter.value || '') })),
 			el('label', { class: 'bd-field' }, el('span', {}, T('…with the value (empty = any)')),
-				el('input', { type: 'text', value: parameter.value || '', placeholder: 'jaro', maxlength: 80, disabled: !parameter.name, onchange: (e) => setParameter(parameter.name || '', e.target.value.trim()) }))),
+				el('input', { type: 'text', value: parameter.value || '', placeholder: 'spring', maxlength: 80, disabled: !parameter.name, onchange: (e) => setParameter(parameter.name || '', e.target.value.trim()) }))),
 		el('div', {}, el('div', { class: 'bd-messages', id: 'bd-conditions-message' }),
 			el('small', { style: 'color:var(--text-weak)' }, T('On the canvas the element is always visible. On the website it appears only when the conditions are met – for example a promotional banner for a week.') + ' '
 				+ T('A page with a date, sign-in or URL parameter condition is assembled for every visit (it is not cached).'))));

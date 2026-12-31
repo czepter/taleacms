@@ -178,6 +178,7 @@ final class Users extends Module
                     // account may be in the wrong hands, and a token would outlive the old password
                     self::revokeAccess($this->db, $id);
                     $this->db->delete('user_devices', ['user_id' => $id]); // and no browser stays "known" to the old password
+                    \Talea\Core\Sites::revokeHandoffTokens($this->db, $id);
                 }
                 if ($reactivated || $blockedNow) {
                     Auth::endEverySignIn($this->db, $id); // unblocking must not bring an earlier sign-in back
@@ -307,7 +308,7 @@ final class Users extends Module
         Auth::endEverySignIn($this->db, $id);
         $revoked = self::revokeAccess($this->db, $id);
 
-        return $this->back($revoked > 0 ? 'The account has been reactivated – the user can sign in again. Its Claude connections and personal tokens were revoked.' : 'The account has been reactivated – the user can sign in again.');
+        return $this->back($revoked > 0 ? 'The account has been reactivated – the user can sign in again. Its AI connections and personal tokens were revoked.' : 'The account has been reactivated – the user can sign in again.');
     }
 
     /** Revokes one Claude connection of the user: a personal token (token_id) or a connected application (klient). */
@@ -324,7 +325,7 @@ final class Users extends Module
         $client = $this->request->post('client_id');
         $removed = $token > 0 ? $this->db->delete('api_tokens', ['token_id' => $token, 'user_id' => $id]) : ($client !== '' ? \Talea\Front\OAuth::revokeClient($this->db, $id, $client) : 0);
 
-        return $this->back($removed > 0 ? 'The connection has been revoked – Claude can no longer sign in with it.' : 'The connection no longer exists.', 'edit', ['id' => $this->publicId($id)], $removed > 0 ? 'ok' : 'error');
+        return $this->back($removed > 0 ? 'The connection has been revoked – it can no longer access the site.' : 'The connection no longer exists.', 'edit', ['id' => $this->publicId($id)], $removed > 0 ? 'ok' : 'error');
     }
 
     /**

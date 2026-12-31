@@ -67,21 +67,78 @@ final class Requests
         if ($about === '') {
             return null;
         }
+
+        return self::describeAboutBatch($app, [$about])[$about] ?? null;
+    }
+
+    /**
+     * Explains many stored "about" values in at most one query per content kind (pages, news, collection items).
+     *
+     * @param list<string> $abouts
+     * @return array<string, array{type: string, id: ?int, title: string, url: string}|null>
+     */
+    public static function describeAboutBatch(App $app, array $abouts): array
+    {
+        $out = [];
+        $pageIds = [];
+        $newsIds = [];
+        $itemIds = [];
+        $parsed = [];
+        foreach (array_unique($abouts) as $about) {
+            if ($about === '') {
+                $out[$about] = null;
+                continue;
+            }
+            if (preg_match('/^(page|news|item):(\d+)$/', $about, $m)) {
+                $id = (int) $m[2];
+                $parsed[$about] = [$m[1], $id];
+                if ($m[1] === 'page') {
+                    $pageIds[$id] = $id;
+                } elseif ($m[1] === 'news') {
+                    $newsIds[$id] = $id;
+                } else {
+                    $itemIds[$id] = $id;
+                }
+            }
+        }
         $db = $app->db();
         $site = rtrim($app->settings()->get('site_url') ?: $app->request->origin(), '/');
-        if (preg_match('/^(page|news|item):(\d+)$/', $about, $m)) {
-            $id = (int) $m[2];
-            [$title, $url] = match ($m[1]) {
-                'page' => (($r = $db->one('SELECT title, slug FROM {pages} WHERE page_id = ? AND deleted_at IS NULL', [$id])) !== null ? [(string) $r['title'], $app->url((string) $r['slug'])] : ['', '']),
-                'news' => (($r = $db->one('SELECT title, slug, language FROM {news} WHERE news_id = ? AND deleted_at IS NULL', [$id])) !== null ? [(string) $r['title'], $app->newsItemUrl((string) $r['slug'], (string) $r['language'])] : ['', '']),
-                default => (($r = $db->one('SELECT p.name, p.slug, k.slug AS collection FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.item_id = ? AND p.deleted_at IS NULL', [$id])) !== null
-                    ? [(string) $r['name'], $app->url((string) $r['collection'] . '/' . (string) $r['slug'])] : ['', '']),
-            };
-
-            return ['type' => $m[1], 'id' => $id, 'title' => $title !== '' ? $title : t('(no longer exists)'), 'url' => $url !== '' ? $site . $url : ''];
+        $pages = [];
+        foreach (array_chunk(array_values($pageIds), 500) as $chunk) {
+            foreach ($db->all('SELECT page_id, title, slug FROM {pages} WHERE page_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') AND deleted_at IS NULL', $chunk) as $r) {
+                $pages[(int) $r['page_id']] = [(string) $r['title'], $app->url((string) $r['slug'])];
+            }
+        }
+        $news = [];
+        foreach (array_chunk(array_values($newsIds), 500) as $chunk) {
+            foreach ($db->all('SELECT news_id, title, slug, language FROM {news} WHERE news_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') AND deleted_at IS NULL', $chunk) as $r) {
+                $news[(int) $r['news_id']] = [(string) $r['title'], $app->newsItemUrl((string) $r['slug'], (string) $r['language'])];
+            }
+        }
+        $items = [];
+        foreach (array_chunk(array_values($itemIds), 500) as $chunk) {
+            foreach ($db->all('SELECT p.item_id, p.name, p.slug, k.slug AS collection FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.item_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') AND p.deleted_at IS NULL', $chunk) as $r) {
+                $items[(int) $r['item_id']] = [(string) $r['name'], $app->url((string) $r['collection'] . '/' . (string) $r['slug'])];
+            }
+        }
+        foreach (array_unique($abouts) as $about) {
+            if ($about === '') {
+                continue;
+            }
+            if (isset($parsed[$about])) {
+                [$type, $id] = $parsed[$about];
+                [$title, $url] = match ($type) {
+                    'page' => $pages[$id] ?? ['', ''],
+                    'news' => $news[$id] ?? ['', ''],
+                    default => $items[$id] ?? ['', ''],
+                };
+                $out[$about] = ['type' => $type, 'id' => $id, 'title' => $title !== '' ? $title : t('(no longer exists)'), 'url' => $url !== '' ? $site . $url : ''];
+            } else {
+                $out[$about] = ['type' => 'url', 'id' => null, 'title' => $about, 'url' => str_starts_with($about, '/') ? $site . $about : $about];
+            }
         }
 
-        return ['type' => 'url', 'id' => null, 'title' => $about, 'url' => str_starts_with($about, '/') ? $site . $about : $about];
+        return $out;
     }
 
     /**
@@ -107,7 +164,7 @@ final class Requests
         $id = $db->insert('requests', ['created_at' => $now, 'updated_at' => $now, 'author_id' => $authorId, 'title' => $title, 'text' => mb_substr($text, 0, self::MAX_TEXT),
             'about' => self::cleanAbout($about), 'attachments' => (string) json_encode(array_slice($ids, 0, self::MAX_ATTACHMENTS)), 'status' => 'new']);
         // the event and the e-mail carry the id and the title – the text waits in the administration
-        Events::record($db, 'request.created', 'info', t('A new request for Claude: %s', $title), ['id' => $id, 'title' => $title]);
+        Events::record($db, 'request.created', 'info', t('A new request for the AI: %s', $title), ['id' => $id, 'title' => $title]);
         self::notifyAdministrators($app, $id, $title, $authorId);
 
         return $id;
@@ -115,14 +172,19 @@ final class Requests
 
     /**
      * Requests, open first (new, in progress, done, declined), newest first within a status.
+     * $status accepts any key of STATUSES, 'open' (new + in_progress), or '' (all).
      *
      * @return list<array<string, mixed>> rows with author (name) and attachment ids decoded
      */
     public static function all(App $app, string $status = '', int $limit = 100): array
     {
-        $where = isset(self::STATUSES[$status]) ? 'WHERE r.status = ?' : '';
+        [$where, $whereParams] = match (true) {
+            $status === 'open' => ["WHERE r.status IN ('new', 'in_progress')", []],
+            isset(self::STATUSES[$status]) => ['WHERE r.status = ?', [$status]],
+            default => ['', []],
+        };
         $rows = $app->db()->all("SELECT r.*, CASE WHEN u.name = '' OR u.name IS NULL THEN COALESCE(u.username, '') ELSE u.name END AS author FROM {requests} r LEFT JOIN {users} u ON u.user_id = r.author_id {$where}"
-            . ' ORDER BY ' . $app->db()->dialect()->listPosition('r.status', count(self::ORDER)) . ', r.id DESC LIMIT ' . max(1, min(500, $limit)), [...(isset(self::STATUSES[$status]) ? [$status] : []), ...array_keys(self::ORDER)]);
+            . ' ORDER BY ' . $app->db()->dialect()->listPosition('r.status', count(self::ORDER)) . ', r.id DESC LIMIT ' . max(1, min(500, $limit)), [...$whereParams, ...array_keys(self::ORDER)]);
 
         return array_map(self::decode(...), $rows);
     }
@@ -156,19 +218,82 @@ final class Requests
         if ($ids === []) {
             return [];
         }
-        $site = rtrim($app->settings()->get('site_url') ?: $app->request->origin(), '/');
-        $rows = $app->db()->all('SELECT media_id, name, image_path, thumb_path, image_size FROM {media} WHERE media_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY ' . $app->db()->dialect()->listPosition('media_id', count($ids)), [...$ids, ...$ids]);
+        $byId = self::attachmentsById($app, $ids);
+        $out = [];
+        foreach (array_values(array_unique($ids)) as $id) {
+            if (isset($byId[$id])) {
+                $out[] = $byId[$id];
+            }
+        }
 
-        return array_map(fn (array $m): array => ['id' => (int) $m['media_id'], 'name' => $m['name'] !== '' ? (string) $m['name'] : basename((string) $m['image_path']),
-            'url' => $site . $app->url((string) $m['image_path']), 'size' => Files::size((int) $m['image_size']), 'image' => $m['thumb_path'] !== ''], $rows);
+        return $out;
+    }
+
+    /**
+     * Loads Media files for many attachment ids in one query, indexed by media_id.
+     *
+     * @param list<int> $ids
+     * @return array<int, array{id: int, name: string, url: string, size: string, image: bool}>
+     */
+    public static function attachmentsById(App $app, array $ids): array
+    {
+        $unique = array_values(array_unique(array_filter($ids, fn (int $id): bool => $id > 0)));
+        if ($unique === []) {
+            return [];
+        }
+        $site = rtrim($app->settings()->get('site_url') ?: $app->request->origin(), '/');
+        $out = [];
+        foreach (array_chunk($unique, 500) as $chunk) {
+            $rows = $app->db()->all('SELECT media_id, name, image_path, thumb_path, image_size FROM {media} WHERE media_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')', $chunk);
+            foreach ($rows as $m) {
+                $id = (int) $m['media_id'];
+                $out[$id] = [
+                    'id' => $id,
+                    'name' => $m['name'] !== '' ? (string) $m['name'] : basename((string) $m['image_path']),
+                    'url' => $site . $app->url((string) $m['image_path']),
+                    'size' => Files::size((int) $m['image_size']),
+                    'image' => $m['thumb_path'] !== '',
+                ];
+            }
+        }
+
+        return $out;
     }
 
     /** @return list<array{id: int, sender: string, sender_name: string, text: string, links: list<array{label: string, url: string}>, created_at: string}> oldest first */
     public static function messages(Db $db, int $requestId): array
     {
-        return array_map(fn (array $m): array => ['id' => (int) $m['id'], 'sender' => (string) $m['sender'], 'sender_name' => (string) $m['sender_name'], 'text' => (string) $m['text'],
-            'links' => self::cleanLinks(json_decode((string) ($m['links'] ?? ''), true)), 'created_at' => (string) $m['created_at']],
-            $db->all('SELECT id, sender, sender_name, text, links, created_at FROM {request_messages} WHERE request_id = ? ORDER BY id', [$requestId]));
+        return self::messagesByRequest($db, [$requestId])[$requestId] ?? [];
+    }
+
+    /**
+     * Loads messages for many requests in one query, grouped by request_id (oldest first within each request).
+     *
+     * @param list<int> $requestIds
+     * @return array<int, list<array{id: int, sender: string, sender_name: string, text: string, links: list<array{label: string, url: string}>, created_at: string}>>
+     */
+    public static function messagesByRequest(Db $db, array $requestIds): array
+    {
+        $unique = array_values(array_unique(array_filter($requestIds, fn (int $id): bool => $id > 0)));
+        if ($unique === []) {
+            return [];
+        }
+        $grouped = [];
+        foreach (array_chunk($unique, 500) as $chunk) {
+            $rows = $db->all('SELECT id, request_id, sender, sender_name, text, links, created_at FROM {request_messages} WHERE request_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') ORDER BY id', $chunk);
+            foreach ($rows as $m) {
+                $grouped[(int) $m['request_id']][] = [
+                    'id' => (int) $m['id'],
+                    'sender' => (string) $m['sender'],
+                    'sender_name' => (string) $m['sender_name'],
+                    'text' => (string) $m['text'],
+                    'links' => self::cleanLinks(json_decode((string) ($m['links'] ?? ''), true)),
+                    'created_at' => (string) $m['created_at'],
+                ];
+            }
+        }
+
+        return $grouped;
     }
 
     /**
@@ -265,8 +390,8 @@ final class Requests
         $url = self::adminUrl($app, $id);
         foreach ($app->db()->all("SELECT email, language, register FROM {users} WHERE admin = ? AND blocked = FALSE AND email <> '' AND user_id <> ?", [Auth::ADMIN, $authorId]) as $admin) {
             Language::runWith((string) $admin['language'] ?: Language::defaults($s), function () use ($s, $admin, $title, $url): void {
-                Mail::send($s, (string) $admin['email'], t('New request for Claude: %s', $title), t('A colleague wrote a new request for Claude: %s', $title) . "\n\n" . $url . "\n");
-            }, 'admin-', Language::normalizeRegister((string) $admin['register']));
+                Mail::send($s, (string) $admin['email'], t('New request for the AI: %s', $title), t('A colleague wrote a new request for the AI: %s', $title) . "\n\n" . $url . "\n");
+            }, 'admin-', Language::adminRegister($admin, $s));
         }
     }
 
@@ -286,6 +411,6 @@ final class Requests
         Language::runWith((string) ($request['author_language'] ?? '') ?: Language::defaults($s), function () use ($s, $email, $request, $note, $url): void {
             Mail::send($s, $email, t('Your request is done: %s', (string) $request['title']),
                 t('Your request “%s” is marked done.', (string) $request['title']) . ($note !== '' ? "\n\n" . $note : '') . "\n\n" . t('The drafts wait for your review in the administration – nothing was published by itself.') . "\n" . $url . "\n");
-        }, 'admin-', Language::normalizeRegister((string) ($request['author_register'] ?? '')));
+        }, 'admin-', Language::adminRegister(['register' => (string) ($request['author_register'] ?? '')], $s));
     }
 }

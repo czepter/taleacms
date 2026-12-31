@@ -2842,7 +2842,6 @@ Odkaz platí %d dní.
     'When' => 'Kdy',
     'When it shows' => 'Kdy se ukáže',
     'When several pop-ups would show, the lower number goes first. No pop-up opens over an open one.' => 'Když by se ukázalo víc oken, přednost má menší číslo. Přes otevřené okno se další neotevře.',
-    'When signing in you enter a code from the app in addition to your password. Backup codes left: %d.' => 'Při přihlášení zadáváte kromě hesla i kód z aplikace. Zbývá záložních kódů: %d.',
     'When the pop-up shows' => 'Kdy se okno ukáže',
     'When the visitor is about to leave' => 'Když se návštěvník chystá odejít',
     'Where' => 'Kde',

@@ -72,26 +72,59 @@ final class Sites extends Module
         }
         $current = (int) $app->site['site_id'];
         $user = $app->auth()->user();
-        $key = $app->db()->ownerPrefix . ':' . $current . ':' . (int) ($user['user_id'] ?? 0);
+        $key = $app->db()->ownerPrefix . ':' . $current . ':' . (int) ($user['user_id'] ?? 0) . ':' . SiteRegistry::statusGeneration();
         if (array_key_exists($key, self::$switchers)) {
             return self::$switchers[$key];
         }
         $name = fn (array $s): string => $s['name'] !== '' ? (string) $s['name'] : (string) $s['slug'];
-        $out = ['current' => '', 'current_id' => '', 'current_status' => '', 'current_host' => '', 'others' => []];
+        $limited = SiteRegistry::limitedTo($app->db(), $user);
+        $currentRow = null;
+        $otherRows = [];
         foreach (SiteRegistry::overview($app->db(), false) as $s) {
-            $host = (string) ($s['domains'][0]['host'] ?? '');
             if ((int) $s['site_id'] === $current) {
-                $out['current'] = $name($s);
-                $out['current_id'] = (string) $s['public_id'];
-                $out['current_status'] = (string) $s['status'];
-                $out['current_host'] = $host;
-            } elseif ($s['ready'] && $s['status'] !== 'trashed' && $s['domains'] !== [] && SiteRegistry::allows($app->db(), $user, (int) $s['site_id'])) {
-                $out['others'][] = ['public_id' => (string) $s['public_id'], 'name' => $name($s), 'status' => (string) $s['status'],
-                    'host' => (string) (SiteRegistry::primaryHost($app->db(), (int) $s['site_id']) ?? $host)];
+                $currentRow = $s;
+            } elseif ($s['ready'] && $s['status'] !== 'trashed' && $s['domains'] !== [] && ($limited === null || in_array((int) $s['site_id'], $limited, true))) {
+                $otherRows[] = $s;
             }
+        }
+        $visible = $currentRow !== null ? [$currentRow, ...$otherRows] : $otherRows;
+        $effective = SiteRegistry::effectiveStatuses($app->db(), $visible);
+        $out = ['current' => '', 'current_id' => '', 'current_status' => '', 'current_host' => '', 'others' => []];
+        if ($currentRow !== null) {
+            $out['current'] = $name($currentRow);
+            $out['current_id'] = (string) $currentRow['public_id'];
+            $out['current_status'] = $effective[(int) $currentRow['site_id']] ?? (string) $currentRow['status'];
+            $out['current_host'] = (string) ($currentRow['domains'][0]['host'] ?? '');
+        }
+        foreach ($otherRows as $s) {
+            $out['others'][] = [
+                'public_id' => (string) $s['public_id'],
+                'name' => $name($s),
+                'status' => $effective[(int) $s['site_id']] ?? (string) $s['status'],
+                'host' => self::preferredHost($s['domains']),
+            ];
         }
 
         return self::$switchers[$key] = $out;
+    }
+
+    /**
+     * Preferred host from a site's domains, matching Core\Sites::primaryHost() order:
+     * verified hosts first, then primary, then lowest domain_id.
+     *
+     * @param list<array<string, mixed>> $domains
+     */
+    private static function preferredHost(array $domains): string
+    {
+        $best = null;
+        foreach ($domains as $d) {
+            if ($best === null || [$d['verified_at'] === null, !(bool) $d['is_primary'], (int) $d['domain_id']]
+                < [$best['verified_at'] === null, !(bool) $best['is_primary'], (int) $best['domain_id']]) {
+                $best = $d;
+            }
+        }
+
+        return (string) ($best['host'] ?? '');
     }
 
     /**
@@ -125,8 +158,18 @@ final class Sites extends Module
     public static function formOrigins(\Talea\Core\App $app): array
     {
         $switcher = self::switcher($app);
+        if ($switcher === null) {
+            return [];
+        }
+        $origins = [];
+        foreach ($switcher['others'] as $other) {
+            $resolved = SiteRegistry::resolveTargetSite($app->db(), $other['public_id'], $other['host']);
+            if ($resolved !== null) {
+                $origins[] = SiteRegistry::confirmedOrigin($app->db(), $resolved['site_id'], $resolved['host']);
+            }
+        }
 
-        return $switcher === null ? [] : array_values(array_unique(array_map(fn (array $s): string => SiteRegistry::originOn($app->request, $s['host']), $switcher['others'])));
+        return array_values(array_unique($origins));
     }
 
     /**
@@ -194,10 +237,13 @@ final class Sites extends Module
                 continue;
             }
             $backup = SiteHealth::lastBackup($db);
-            foreach (SiteRegistry::overview($db) as $s) {
+            $overview = SiteRegistry::overview($db);
+            $effective = SiteRegistry::effectiveStatuses($db, $overview);
+            foreach ($overview as $s) {
                 if ($search !== '' && !str_contains(mb_strtolower($s['name'] . ' ' . $s['slug'] . ' ' . implode(' ', array_column($s['domains'], 'host'))), $search)) {
                     continue;
                 }
+                $s['effective_status'] = $effective[(int) $s['site_id']] ?? (string) $s['status'];
                 $s['health'] = $s['ready'] && $s['status'] !== 'trashed' ? SiteHealth::site($db->forSite((string) $s['prefix'])) : null;
                 $s['owner_name'] = $name;
                 $s['own'] = $own;
@@ -257,22 +303,32 @@ final class Sites extends Module
         $name = trim(mb_substr($this->request->post('name'), 0, 120));
         $from = $this->request->post('from');
         $from = $from === 'copy' ? $this->request->post('copy_of') : $from; // "A copy of" with the site chosen in its list
+        $mailSource = trim($this->request->post('mail_source'));
+        $parentInput = $this->request->post('look_parent');
         // an empty site may start from a site template: applied as drafts when an administrator first opens it (Admin\Kernel)
         $template = $from === '' && \Talea\Builder\SiteTemplates::exists($this->request->post('template')) ? $this->request->post('template') : '';
         if (($limit = SiteRegistry::limitRefusal($this->db)) !== null) {
-            return $this->form($name, $from, $limit);
+            return $this->form($name, $from, $limit, $parentInput, $mailSource);
         }
         if ($name === '') {
-            return $this->form($name, $from, 'Fill in the site name.');
+            return $this->form($name, $from, 'Fill in the site name.', $parentInput, $mailSource);
         }
-        if ($from === 'file') {
-            if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
-                return $this->form($name, $from, t('Nothing was imported: %s', t($refusal))); // an archive brings a whole site in
+        $mailSourceRow = null;
+        if ($mailSource !== '') {
+            [$mailSourceRow, $mailError] = SiteRegistry::checkMailSource($this->db, $this->app->auth()->user(), $mailSource);
+            if ($mailError !== null) {
+                return $this->form($name, $from, $mailError, $parentInput, $mailSource);
             }
+        }
+        if (($from === 'file' || $mailSourceRow !== null) && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->form($name, $from, $from === 'file' ? t('Nothing was imported: %s', t($refusal)) : t('Nothing was created: %s', t($refusal)), $parentInput, $mailSource); // an archive brings a whole site in; adopting mail copies SMTP credentials
+        }
+        $mailSourceId = (int) ($mailSourceRow['site_id'] ?? 0);
+        if ($from === 'file') {
             try {
-                $prefix = self::importArchive($this->db, $this->request, $name, (int) $this->app->auth()->id(), OwnerRegistry::isFirst($this->db));
+                $prefix = self::importArchive($this->db, $this->request, $name, (int) $this->app->auth()->id(), OwnerRegistry::isFirst($this->db), $mailSourceId);
             } catch (\RuntimeException $e) {
-                return $this->form($name, $from, $e->getMessage());
+                return $this->form($name, $from, $e->getMessage(), $parentInput, $mailSource);
             }
             ChangeLog::write($this->app, 'sites', 'import', $name);
             OwnerRegistry::isFirst($this->db) && Background::start('provision'); // starts now; where that is not possible the next cron run does it
@@ -280,21 +336,21 @@ final class Sites extends Module
             return $this->back('The archive is being imported in the background. The other sites keep working meanwhile.', 'progress', ['id' => (string) $this->db->value('SELECT public_id FROM {sites} WHERE prefix = ?', [$prefix])]);
         }
         $parent = null;
-        if ($this->request->post('look_parent') !== '') {
-            [$parent, $error] = LookFamily::checkParent($this->db, $this->request->post('look_parent'), null);
+        if ($parentInput !== '') {
+            [$parent, $error] = LookFamily::checkParent($this->db, $parentInput, null);
             if ($error !== null) {
-                return $this->form($name, $from, $error, $this->request->post('look_parent'));
+                return $this->form($name, $from, $error, $parentInput, $mailSource);
             }
         }
         $source = $this->currentId();
         if ($from !== '') {
             $row = $this->db->byPublicId('sites', $from); // this owner's sites only: copying across owners is the operators' tool in the Owners area
             if ($row === null || $row['status'] === 'trashed' || $row['ready_at'] === null) {
-                return $this->form($name, $from, 'Choose a site that is set up to copy.');
+                return $this->form($name, $from, 'Choose a site that is set up to copy.', $parentInput, $mailSource);
             }
             $source = (int) $row['site_id'];
         }
-        $prefix = SiteRegistry::add($this->db, $name, SiteRegistry::freeSlug($this->db, $name), $source, $from !== '', '', (int) ($parent['site_id'] ?? 0));
+        $prefix = SiteRegistry::add($this->db, $name, SiteRegistry::freeSlug($this->db, $name), $source, $from !== '', '', (int) ($parent['site_id'] ?? 0), $mailSourceId);
         if ($template !== '') {
             $this->db->update('sites', ['template' => $template], ['prefix' => $prefix]);
         }
@@ -317,13 +373,13 @@ final class Sites extends Module
      * @return string the table prefix of the new site
      * @throws \RuntimeException
      */
-    public static function importArchive(\Talea\Core\Db $owner, \Talea\Core\Request $request, string $name, int $admin, bool $fromFolder): string
+    public static function importArchive(\Talea\Core\Db $owner, \Talea\Core\Request $request, string $name, int $admin, bool $fromFolder, int $mailSource = 0): string
     {
         $upload = $request->file('file');
         if ($upload !== null && ($upload['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK && is_uploaded_file((string) $upload['tmp_name'])) {
             self::requireArchive((string) $upload['tmp_name']);
 
-            return SiteImports::create($owner, $name, (string) $upload['tmp_name'], (string) pathinfo((string) $upload['name'], PATHINFO_EXTENSION), $admin, move_uploaded_file(...));
+            return SiteImports::create($owner, $name, (string) $upload['tmp_name'], (string) pathinfo((string) $upload['name'], PATHINFO_EXTENSION), $admin, move_uploaded_file(...), $mailSource);
         }
         $path = $fromFolder ? SiteImport::path($request->post('existing')) : null;
         if ($path === null) {
@@ -331,7 +387,7 @@ final class Sites extends Module
         }
         self::requireArchive($path);
 
-        return SiteImports::create($owner, $name, $path, (string) pathinfo($path, PATHINFO_EXTENSION), $admin, rename(...));
+        return SiteImports::create($owner, $name, $path, (string) pathinfo($path, PATHINFO_EXTENSION), $admin, rename(...), $mailSource);
     }
 
     /** The same detection as Import and export: a new site starts from a Talea archive only. @throws \RuntimeException */
@@ -436,10 +492,12 @@ final class Sites extends Module
                 }
             }
             \Talea\Front\Cache::clearAll();
+            Kernel::forgetMigrationsCheck($this->app->session);
 
             return $this->back(t('Restore failed: %s', t($e->getMessage())) . ' ' . ($reverted ? t('The database is back in its state before the restore.') : (isset($safety) ? t('The state before the restore is in backup %s – please restore it.', $safety) : '')), 'files', [], 'error');
         }
         \Talea\Front\Cache::clearAll();
+        Kernel::forgetMigrationsCheck($this->app->session);
         ChangeLog::backup($this->app, 'sites', 'backup_restore', $file);
 
         return $this->back(t('The sites have been restored from the backup (statements: %d). The state before the restore is saved in backup %s.', $report['statements'], $safety) . \Talea\Core\RestoreGuard::summary($report), 'files');
@@ -633,10 +691,47 @@ final class Sites extends Module
         if (!$this->request->isPost() || $site === null) {
             return $this->back();
         }
+        $siteId = (int) $site['site_id'];
         $verify = Domains::needsVerification($this->db, $this->app->auth()->user());
-        $error = SiteRegistry::addDomain($this->db, (int) $site['site_id'], $this->request->post('host'), $verify);
+        $raw = trim($this->request->post('host'));
+        $host = SiteRegistry::normalizeHost($raw, $verify);
+        $first = $this->db->value("SELECT 1 FROM {site_domains} WHERE site_id = ? AND kind = 'domain'", [$siteId]) === null;
+        if ($first && \Talea\Core\SiteUrl::lockedForSite($this->db, $siteId) && $host !== \Talea\Core\SiteUrl::hostOf(\Talea\Core\SiteUrl::fromEnvironment())) {
+            return $this->domainBack(\Talea\Core\SiteUrl::LOCKED_MESSAGE, (string) $site['public_id'], 'error');
+        }
+        if ($host === null) {
+            $this->retainAddressHost(mb_substr($raw, 0, 253));
 
-        return $error === null ? $this->domainBack($verify ? 'The host name is added. It answers once it is verified: follow the steps next to it, then choose Check now.' : 'The host name is added.', $site['public_id']) : $this->domainBack($error, $site['public_id'], 'error');
+            return $this->domainBack('Enter a host name such as www.example.com – no http://, no port, no path.', (string) $site['public_id'], 'error');
+        }
+        $willVerify = !$verify || (OwnerRegistry::isFirst($this->db) && Domains::envVerified($host));
+        if ($first && $willVerify && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            $this->retainAddressHost($host, forProof: true);
+
+            return $this->domainBack(t('The host name was not added: %s', t($refusal)), (string) $site['public_id'], 'error');
+        }
+        $error = SiteRegistry::addDomain($this->db, $siteId, $host, $verify, $this->app);
+        if ($error !== null) {
+            $this->retainAddressHost($host);
+
+            return $this->domainBack($error, (string) $site['public_id'], 'error');
+        }
+
+        return $this->domainBack($verify ? 'The host name is added. It answers once it is verified: follow the steps next to it, then choose Check now.' : 'The host name is added.', (string) $site['public_id']);
+    }
+
+    /** Retains the typed host input for the Address and visibility tab so a refused confirmation or format error preserves it. */
+    private function retainAddressHost(string $host, bool $forProof = false): void
+    {
+        if ($this->request->post('return') !== 'address') {
+            return;
+        }
+        $this->app->session->set('settings_invalid', [
+            'tab' => 'address',
+            'fields' => ['host'],
+            'values' => ['host' => $host],
+            'proof' => $forProof ? ['host'] : [],
+        ]);
     }
 
     /** Checks a host that is not verified yet (the token file over HTTP, else the DNS record); the request leaves through the safe outbound path. */
@@ -646,6 +741,14 @@ final class Sites extends Module
         $domain = $site === null ? null : $this->domain((int) $site['site_id']);
         if (!$this->request->isPost() || $site === null || $domain === null) {
             return $this->back();
+        }
+        if (!empty($domain['is_primary']) && !Domains::isVerified($this->db, $domain)) {
+            if (\Talea\Core\SiteUrl::lockedForSite($this->db, (int) $site['site_id']) && (string) $domain['host'] !== \Talea\Core\SiteUrl::hostOf(\Talea\Core\SiteUrl::fromEnvironment())) {
+                return $this->domainBack(\Talea\Core\SiteUrl::LOCKED_MESSAGE, (string) $site['public_id'], 'error');
+            }
+            if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+                return $this->domainBack(t('The host name was not verified: %s', t($refusal)), (string) $site['public_id'], 'error');
+            }
         }
         $error = Domains::check($this->db, $domain);
 
@@ -659,7 +762,15 @@ final class Sites extends Module
         if (!$this->request->isPost() || $site === null || $domain === null) {
             return $this->back();
         }
-        $error = SiteRegistry::removeDomain($this->db, (int) $site['site_id'], (int) $domain['domain_id'], SiteRegistry::requestHost($this->request));
+        if (!empty($domain['is_primary'])) {
+            if (\Talea\Core\SiteUrl::lockedForSite($this->db, (int) $site['site_id'])) {
+                return $this->domainBack(\Talea\Core\SiteUrl::LOCKED_MESSAGE, (string) $site['public_id'], 'error');
+            }
+            if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+                return $this->domainBack(t('Nothing was removed: %s', t($refusal)), (string) $site['public_id'], 'error');
+            }
+        }
+        $error = SiteRegistry::removeDomain($this->db, (int) $site['site_id'], (int) $domain['domain_id'], SiteRegistry::requestHost($this->request), $this->app);
 
         return $error === null ? $this->domainBack('The host name is removed.', $site['public_id']) : $this->domainBack($error, $site['public_id'], 'error');
     }
@@ -669,7 +780,23 @@ final class Sites extends Module
         $site = $this->site();
         $domain = $site === null ? null : $this->domain((int) $site['site_id']);
         if ($this->request->isPost() && $site !== null && $domain !== null) {
-            SiteRegistry::makePrimary($this->db, (int) $site['site_id'], (int) $domain['domain_id']);
+            $siteId = (int) $site['site_id'];
+            if (\Talea\Core\SiteUrl::lockedForSite($this->db, $siteId)) {
+                return $this->domainBack(\Talea\Core\SiteUrl::LOCKED_MESSAGE, (string) $site['public_id'], 'error');
+            }
+            if (!Domains::isVerified($this->db, $domain)) {
+                return $this->domainBack('Verify this host name before making it the primary host name.', (string) $site['public_id'], 'error');
+            }
+            $siteDb = $this->db->forSite((string) $site['prefix']);
+            $storedUrl = $siteDb->tableExists('settings') ? trim((string) ($siteDb->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? '')) : '';
+            $derivedUrl = \Talea\Core\SiteUrl::forHost($this->db, $siteId, (string) $domain['host']);
+            $needsChange = empty($domain['is_primary']) || $storedUrl !== $derivedUrl;
+            if ($needsChange) {
+                if (($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+                    return $this->domainBack(t('The primary host name was not changed: %s', t($refusal)), (string) $site['public_id'], 'error');
+                }
+            }
+            SiteRegistry::makePrimary($this->db, $siteId, (int) $domain['domain_id'], $this->app);
         }
 
         return $this->domainBack('The primary host name is changed.', (string) ($site['public_id'] ?? ''));
@@ -697,26 +824,59 @@ final class Sites extends Module
         return Response::redirect($this->app->url('admin.php?module=settings&tab=address'));
     }
 
-    /** Opens a site: a one-time token, then the browser goes to the primary host of that site, where Admin\Kernel signs the administrator in. */
+    /**
+     * Opens another site of this owner via the browser-bound handoff flow: stores a short-lived switch intent in this
+     * site's session and sends the browser to the target site first so it sets its own flow cookie before returning here
+     * to receive the one-time POST handoff token.
+     */
     protected function actionHandoff(): Response
     {
         $site = $this->site();
-        if (!$this->request->isPost() || $site === null) {
+        if (!$this->request->isPost() || $site === null || $this->app->site === null) {
             return $this->back();
         }
-        $host = SiteRegistry::primaryHost($this->db, (int) $site['site_id']);
+        $target = SiteRegistry::resolveTargetSite($this->db, (string) $site['public_id']);
         if ($site['status'] === 'trashed' || $site['ready_at'] === null || (int) $site['site_id'] === $this->currentId()) {
             return $this->back('This site cannot be opened now.', '', [], 'error');
         }
-        if ($host === null) {
+        if ($target === null) {
             return $this->back('Add a host name to this site first.', 'edit', ['id' => $site['public_id']], 'error');
         }
-        $token = SiteRegistry::handoffToken($this->db, $this->app->auth()->id(), (int) $site['site_id'], Antispam::visitorKey($this->request, $this->app->settings()), $this->app->auth()->rememberGrant());
-
-        // `to`: an administration address on that site to land on (an inbox row of another site), see SiteRegistry::landing()
+        if (!SiteRegistry::allows($this->db, $this->app->auth()->user(), $target['site_id'])) {
+            return $this->back('You have no access to this site.', '', [], 'error');
+        }
+        if (($moving = SiteRegistry::transferRefusal($this->db, $target['site_id'], true)) !== null) {
+            return $this->back($moving, '', [], 'error');
+        }
         $to = SiteRegistry::landing($this->request->post('to'));
+        $targetOrigin = SiteRegistry::confirmedOrigin($this->db, $target['site_id'], $target['host']);
+        // If the target site requires passkey-only and this session does not carry a passkey or backup-code factor,
+        // do not issue a direct switch handoff; send the browser to the target's /admin so it confirms via passkey/backup.
+        if ($this->app->auth()->passkeyOnly((array) $this->app->auth()->user(), $target['site_id']) && !$this->app->auth()->hasPasskeyFactor()) {
+            $toParam = $to !== null ? '?' . http_build_query(['to' => $to]) : '';
 
-        return Response::redirect(SiteRegistry::originOn($this->request, $host) . $this->request->basePath() . '/' . Kernel::path('handoff=' . $token . ($to !== null ? '&to=' . rawurlencode($to) : '')), 303);
+            return Response::redirect($targetOrigin . $this->request->basePath() . '/admin' . $toParam, 303)
+                ->withHeader('Cache-Control', 'no-store, private')
+                ->withHeader('Referrer-Policy', 'no-referrer');
+        }
+        $nonce = bin2hex(random_bytes(16));
+        $this->app->session->set('switch_intent', [
+            'nonce' => $nonce,
+            'site_id' => $target['site_id'],
+            'site_name' => $target['name'],
+            'target_host' => $target['host'],
+            'to' => $to,
+            'expires' => time() + 120,
+        ]);
+        $query = [
+            'start' => $nonce,
+            'from' => (string) $this->app->site['public_id'],
+            'from_host' => (string) $this->app->site['host'],
+        ];
+
+        return Response::redirect($targetOrigin . $this->request->basePath() . '/admin/handoff?' . http_build_query($query), 303)
+            ->withHeader('Cache-Control', 'no-store, private')
+            ->withHeader('Referrer-Policy', 'no-referrer');
     }
 
     /** @return array<string, mixed>|null the site the id parameter names */
@@ -733,13 +893,15 @@ final class Sites extends Module
         return $this->db->one("SELECT * FROM {site_domains} WHERE site_id = ? AND host = ? AND kind = 'domain'", [$siteId, $this->request->post('host')]);
     }
 
-    private function form(string $name, string $from, string $error = '', string $parent = ''): Response
+    private function form(string $name, string $from, string $error = '', string $parent = '', string $mailSource = ''): Response
     {
         $ready = array_values(array_filter(SiteRegistry::overview($this->db), fn (array $s): bool => $s['ready'] && $s['status'] !== 'trashed'));
+        $mailSources = SiteRegistry::mailSources($this->db, $this->app->auth()->user());
 
         return $this->view('form', 'New site', ['files' => OwnerRegistry::isFirst($this->db) ? SiteImport::listAll() : [], 'existing' => $this->request->post('existing'),
             'templates' => \Talea\Builder\SiteTemplates::all(), 'template' => $this->request->post('template'), 'previews' => isset($this->kernel->modules()['appearance']) && \Talea\Install\Preview::available(),
-            'uploadLimit' => min(self::bytes((string) ini_get('upload_max_filesize')), self::bytes((string) ini_get('post_max_size'))), 'name' => $name, 'from' => $from, 'error' => $error, 'sites' => $ready, 'parent' => $parent, 'parents' => self::familyParents($ready, null)]);
+            'uploadLimit' => min(self::bytes((string) ini_get('upload_max_filesize')), self::bytes((string) ini_get('post_max_size'))), 'name' => $name, 'from' => $from, 'error' => $error, 'sites' => $ready, 'parent' => $parent, 'parents' => self::familyParents($ready, null),
+            'mailSource' => $mailSource, 'mailSources' => $mailSources]);
     }
 
     /**
@@ -790,13 +952,17 @@ final class Sites extends Module
 
         $family = ['parents' => self::familyParents($overview, $row), 'parent' => null, 'children' => array_values(array_filter($overview, fn (array $s): bool => (int) $s['look_parent_id'] === (int) $site['site_id'])),
             'hasDraft' => $row['ready'] && $row['status'] !== 'trashed' && LookFamily::hasDraft($this->db->forSite((string) $row['prefix']))];
+        $mailSource = null;
         foreach ($overview as $s) {
             if ((int) $s['site_id'] === (int) $row['look_parent_id']) {
                 $family['parent'] = $s;
             }
+            if (($row['mail_source_site_id'] ?? null) !== null && (int) $s['site_id'] === (int) $row['mail_source_site_id']) {
+                $mailSource = $s;
+            }
         }
 
-        return $this->view('edit', (string) ($site['name'] !== '' ? $site['name'] : $site['slug']), ['family' => $family, 'site' => $row, 'others' => array_values(array_filter($overview, fn (array $s): bool => $s['ready'] && $s['status'] !== 'trashed' && (int) $s['site_id'] !== (int) $site['site_id'])),
+        return $this->view('edit', (string) ($site['name'] !== '' ? $site['name'] : $site['slug']), ['family' => $family, 'mailSource' => $mailSource, 'site' => $row, 'others' => array_values(array_filter($overview, fn (array $s): bool => $s['ready'] && $s['status'] !== 'trashed' && (int) $s['site_id'] !== (int) $site['site_id'])),
             'current' => $this->currentId(), 'host' => SiteRegistry::requestHost($this->request), 'dnsOnly' => Domains::dnsOnly($this->db)]);
     }
 }

@@ -61,7 +61,7 @@ final class RestoreGuard
     public const array SETTINGS = [
         ...SensitiveSettings::CONNECTIONS, ...SensitiveSettings::WEBHOOKS, ...SensitiveSettings::BACKUPS,
         'secret_key', 'suppression_key', 'site_key_secret', 'webhook_secret', 'tasks_token', 'health_token', 'screen_secret', 'indexnow_key', 'fleet_console_key', 'newsletter_previous',
-        'install_id', 'require_2fa', 'passkey_only', 'auto_suspend', 'remote_backup_status', 'indexnow_state', 'remote_media_status', 'media_sync_check',
+        'install_id', 'require_2fa', 'passkey_only', 'auto_suspend', 'remote_backup_status', 'indexnow_state', 'google_hours_hash', 'fleet_backoff', 'remote_media_status', 'media_sync_check',
     ];
 
     /**
@@ -175,6 +175,9 @@ final class RestoreGuard
             }
         }
         foreach ($snapshot['tables'] as [$site]) {
+            if ($site->tableExists('handoff_tokens') && $site->prefix === $site->ownerPrefix) {
+                $site->run('DELETE FROM {handoff_tokens}'); // pending handoff tokens from a backup file never survive a restore
+            }
             foreach (self::ORPHANS as $child => [$column, $parent, $key]) {
                 if ($site->tableExists($child) && $site->tableExists($parent)) {
                     $site->run('DELETE FROM {' . $child . '} WHERE ' . $column . ' NOT IN (SELECT ' . $key . ' FROM {' . $parent . '})');
@@ -523,7 +526,7 @@ final class RestoreGuard
     /** What a restore keeps from today, in words (the confirmation of the Restore button and its result). */
     public static function keptText(): string
     {
-        return t('Kept as they are today: user accounts with their passwords, two-factor codes and passkeys, Claude connections and tokens, connected services and the signing key, and the queues of mail, webhooks and newsletters (nothing is sent twice). People you erased or who unsubscribed stay erased or unsubscribed.');
+        return t('Kept as they are today: user accounts with their passwords, two-factor codes and passkeys, AI connections and tokens, connected services and the signing key, and the queues of mail, webhooks and newsletters (nothing is sent twice). People you erased or who unsubscribed stay erased or unsubscribed.');
     }
 
     /**

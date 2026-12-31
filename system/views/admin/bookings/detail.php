@@ -17,7 +17,7 @@ $passed = $pending && Talea\Core\BookingRequests::timePassed($b); // too late to
 $id = '<input type="hidden" name="id" value="' . e($b['public_id']) . '">';
 $kinds = ['confirmed' => 'live', 'pending' => 'hidden', 'done' => 'draft', 'declined' => 'off', 'expired' => 'off', 'cancelled' => 'off', 'no_show' => 'error'];
 // an expired request was closed by nobody: the date stands alone
-$notes = $b['cancelled_at'] !== null ? [['text' => format_date((string) $b['cancelled_at'], true) . ($b['status'] === 'expired' ? '' : ' (' . t(match ((string) $b['cancelled_by']) { 'customer' => 'by the customer', 'claude' => 'by Claude', default => 'in the administration' }) . ')'), 'kind' => 'neutral']] : [];
+$notes = $b['cancelled_at'] !== null ? [['text' => format_date((string) $b['cancelled_at'], true) . ($b['status'] === 'expired' ? '' : ' (' . t(match ((string) $b['cancelled_by']) { 'customer' => 'by the customer', 'claude' => 'by AI', default => 'in the administration' }) . ')'), 'kind' => 'neutral']] : [];
 $days = [];
 foreach ($free as $slot) {
     $days[substr($slot, 0, 10)][] = $slot;
@@ -117,13 +117,21 @@ foreach ($free as $slot) {
 	<p class="help"><?= e(t('Anonymised')) ?>: <?= e(format_date((string) $b['anonymised_at'], true)) ?> · <?= e(t('the row stays for statistics without the person')) ?></p>
 <?php else: ?>
 	<p class="booking-name"><strong><?= e((string) $b['name']) ?></strong></p>
-	<p><?= (string) $b['email'] !== '' ? '<a href="mailto:' . e((string) $b['email']) . '">' . e((string) $b['email']) . '</a>' : '<span class="help">' . e(t('Email')) . ': —</span>' ?></p>
+<?php $bookingEmail = (string) $b['email']; $bookingMailto = Talea\Admin\EnquiryInbox::mailtoAddress($bookingEmail); ?>
+	<p><?= $bookingEmail !== '' ? ($bookingMailto !== '' ? '<a href="mailto:' . e($bookingMailto) . '">' . e($bookingEmail) . '</a>' : e($bookingEmail)) : '<span class="help">' . e(t('Email')) . ': —</span>' ?></p>
 	<p><?= (string) $b['phone'] !== '' ? '<a href="tel:' . e(preg_replace('/[^+\d]/', '', (string) $b['phone']) ?? '') . '">' . e((string) $b['phone']) . '</a>' : '<span class="help">' . e(t('Phone')) . ': —</span>' ?></p>
 <?php if ((string) $b['note'] !== ''): ?>
 	<blockquote class="booking-note"><?= nl2br(e((string) $b['note'])) ?></blockquote>
 <?php endif ?>
 <?php endif ?>
-	<p class="help booking-meta"><?= e(t('Booked')) ?> <?= e(format_date((string) $b['created_at'], true)) ?><?= (string) $b['source'] !== '' ? ' · ' . ($b['source'] === 'admin' ? e(t('in the administration')) : '<a href="' . e((string) $b['source']) . '" target="_blank" rel="noopener">' . e((string) $b['source']) . '</a>') : '' ?></p>
+<?php
+$bookingSource = (string) $b['source'];
+$bookingSourceHref = $bookingSource !== '' && $bookingSource !== 'admin' ? Talea\Admin\EnquiryInbox::localPageHref($bookingSource, $app->request->basePath()) : '';
+$bookingSourceHtml = $bookingSource === '' ? '' : ' · ' . ($bookingSource === 'admin'
+    ? e(t('in the administration'))
+    : ($bookingSourceHref !== '' ? '<a href="' . e($bookingSourceHref) . '" target="_blank" rel="noopener">' . e($bookingSource) . '</a>' : e($bookingSource)));
+?>
+	<p class="help booking-meta"><?= e(t('Booked')) ?> <?= e(format_date((string) $b['created_at'], true)) ?><?= $bookingSourceHtml ?></p>
 <?php if ($b['anonymised_at'] === null): ?>
 	<form class="booking-anonymise" method="post" action="<?= e($module->url('anonymise')) ?>" data-no-page-save data-confirm="<?= e(t('Blank the name, e-mail, phone and note of this booking? The row stays for statistics.')) ?>"><?= $csrf ?><?= $id ?>
 		<button class="quiet-link" type="submit"><?= e(t('Anonymise')) ?></button>

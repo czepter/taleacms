@@ -132,7 +132,7 @@ trait FactTools
 
         return ['exceptions' => \Talea\Core\Hours::exceptions($db), 'proposed' => \Talea\Core\Hours::proposed($db), 'now' => \Talea\Core\Hours::statusText($this->app)]
             + ($propose ? ['next' => 'Saved as a PROPOSAL: the site does not use it yet – not in the hours, the notice bar, the structured data or Google. '
-                . 'A person applies it in the administration (the exceptions to the opening hours, “Proposed by Claude”); tell the user it waits there.'] : []);
+                . 'A person applies it in the administration (the exceptions to the opening hours, “Proposed by AI”); tell the user it waits there.'] : []);
     }
 
     /** delete_hours_exception */

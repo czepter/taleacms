@@ -31,9 +31,9 @@ final class Button extends Element
 
     public static function baseCss(): string
     {
-        return '.tl-button { display: inline-flex; align-items: center; justify-content: center; gap: 0.5em; padding: 0.75em 1.35em; border: 2px solid transparent; border-radius: var(--tl-radius); font: 600 var(--tl-step-0) / 1.2 var(--tl-font-body); text-decoration: none; cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
-.tl-button--primary { background: var(--tl-color-primary); color: var(--tl-color-on-primary); }
-.tl-button--primary:hover { background: color-mix(in oklch, var(--tl-color-primary) 85%, black); }
+        return '.tl-button { display: inline-flex; align-items: center; justify-content: center; gap: 0.5em; padding: 0.75em 1.35em; border: 2px solid transparent; border-radius: var(--tl-button-radius, var(--tl-radius)); font: 600 var(--tl-step-0) / 1.2 var(--tl-font-body); text-decoration: none; cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+.tl-button--primary { background: var(--tl-button-background, var(--tl-color-primary)); color: var(--tl-button-color, var(--tl-color-on-primary)); border-color: var(--tl-button-border, transparent); }
+.tl-button--primary:hover { background: var(--tl-button-hover-background, color-mix(in oklch, var(--tl-color-primary) 85%, black)); color: var(--tl-button-hover-color, var(--tl-color-on-primary)); }
 .tl-button--secondary { background: var(--tl-color-primary-soft); color: var(--tl-color-primary); }
 .tl-button--secondary:hover { background: color-mix(in oklch, var(--tl-color-primary) 20%, var(--tl-color-background)); }
 .tl-button--outline { border-color: currentColor; color: inherit; background: transparent; }

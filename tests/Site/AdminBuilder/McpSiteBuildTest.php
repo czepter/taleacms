@@ -107,7 +107,7 @@ final class McpSiteBuildTest extends SiteTestCase
         $this->assertFileExists($this->site()->path($address), 'the uploaded image is on disk');
         $this->assertSame('Team in the workshop', $this->site()->value('SELECT name FROM tl_media WHERE image_path = ?', [$address]), 'MCP: an image uploaded in base64 is in Media');
 
-        $font = base64_encode((string) file_get_contents($this->site()->path('image/fonts/bricolage-grotesque-latin.woff2')));
+        $font = base64_encode((string) file_get_contents($this->site()->path('image/fonts/schibsted-grotesk-latin.woff2')));
         $text = $this->raw('upload_file', ['filename' => 'font.woff2', 'data' => $font]);
         $this->assertStringContainsString('custom_fonts', $text, 'MCP: WOFF2 font with a hint for the design system');
         $this->assertMatchesRegularExpression('/font-[a-f0-9]*\.woff2/', $text);

@@ -60,7 +60,7 @@ $severityClass = ['error' => 'badge badge-error', 'warning' => 'badge badge-draf
 	</tr>
 <?php endforeach ?>
 </tbody></table></div>
-<p><?= e(t('Fix what is missing – redirects in Redirects, descriptions and forms on the pages – and check again. Claude can do it through the connection (migration_report).')) ?></p>
+<p><?= e(t('Fix what is missing – redirects in Redirects, descriptions and forms on the pages – and check again. The AI can do it through the connection (migration_report).')) ?></p>
 <form method="post" action="<?= e($module->url('report_start')) ?>"><?= $csrf ?><input type="hidden" name="url" value="<?= e($state['web']) ?>">
 	<p class="navigation-row"><button class="btn" type="submit"><?= e(t('Check again')) ?></button> <a class="navigation" href="<?= e($module->url()) ?>"><?= e(t('Back to Import and export')) ?></a></p></form>
 <?php endif ?>

@@ -87,7 +87,7 @@ final class Extension implements ExtensionInterface, LifecycleInterface
         $reasons = Firewall::reasons();
         $date = fn (string $value): string => format_date(new \DateTimeImmutable($value), true);
 
-        $html = $notice . '<p class="notice">' . e(t('The firewall guards the public site and the Claude connection – never the administration, so you cannot lock yourself out. Addresses of your local network are never blocked.')) . '</p>'
+        $html = $notice . '<p class="notice">' . e(t('The firewall guards the public site and the AI connection – never the administration, so you cannot lock yourself out. Addresses of your local network are never blocked.')) . '</p>'
             . '<p>' . e(t('Your address as the site sees it: %s.', Antispam::visitorIp($request->serverValues(), $proxy))) . ' '
             . e($country !== '' ? t('Country: %s.', $country) : t('The country of visitors is not known here – blocking countries works only behind Cloudflare or when the hosting sends the country.'))
             . ' ' . e(t('Behind Cloudflare, say so in Settings → General (The site runs behind).')) . '</p>'

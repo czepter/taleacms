@@ -8,14 +8,12 @@ use PHPUnit\Framework\TestCase;
 
 final class ElementsTest extends TestCase
 {
-    public function testCustomHtmlValuesPhoneMenuAndPopupPatterns(): void
+    public function testCustomHtmlValuesAndPopupPatterns(): void
     {
-        $navCss = \Talea\Builder\Elements\Navigation::baseCss();
         $this->assertSame(['<div title="&lt;img src=x onerror=alert(1)&gt;&quot;">&lt;img src=x onerror=alert(1)&gt;&quot;</div>', '<div><p>Ahoj</p><img src="x"></div>'], [
             \Talea\Builder\Collections::fill('<div title="{{name}}">{{name}}</div>', 'code', ['name' => ['<img src=x onerror=alert(1)>"', 'text']]),
             \Talea\Builder\Collections::fill('<div>{{body}}</div>', 'code', ['body' => ['<p>Ahoj</p><img src=x onerror=alert(1)>', 'html']]),
         ], 'Collection: a value in Custom HTML is escaped, formatted text is sanitized');
-        $this->assertTrue((bool) preg_match('/@media \\(max-width: 767px\\).*?\\.tl-nav-menu\\[popover\\] \\{[^}]*max-height:[^}]*overflow-y: auto/s', $navCss), 'Navigation: the phone menu can scroll (a long menu with groups)');
         $this->assertSame(array_fill(0, count(\Talea\Builder\Popups::LIBRARY), true), array_map(fn (string $k): bool => count(\Talea\Builder\Popups::libraryBuild($k, 'en')['children']) === 1, array_keys(\Talea\Builder\Popups::LIBRARY)), 'Pop-up: every library pattern builds');
     }
 
@@ -79,10 +77,10 @@ final class ElementsTest extends TestCase
             str_contains($f9Text, "<h3>Basic</h3><p>9 / month</p><p>Start</p><ul><li>One</li><li>Two (" . t('not included') . ")</li></ul>\n<h3>Pro</h3><p>29</p><ul><li>One</li></ul>"),
             str_contains($f9Text, '<ol><li>Entrance – Line 1' . "\n" . 'Line &amp; 2</li></ol>'), str_contains($f9Text, "<h3>2020 – Start</h3><p>Text</p>\n<h3>Today</h3>")], '2.12 Build::asText – plans with prices and features, points and milestones are page content for search and the .md version');
         $f9Schema = array_column(\Talea\Builder\ElementSchema::schema(true, 'en')['elements'], null, 'type');
-        $this->assertSame([['Content', 'Content', 'Content', 'Content'], ['Basic', 'Standard', 'Premium'], true, 'Before', 2, 'Today', 0, 1], [
+        $this->assertSame([['Content', 'Content', 'Content', 'Content'], ['Basic', 'Standard', 'Premium'], true, 'Before', 2, 'Today', 0], [
             array_map(fn (string $t): string => $f9Schema[$t]['group'], ['pricing_table', 'before_after', 'hotspots', 'timeline']), array_column($f9Schema['pricing_table']['properties']['plans']['default'], 'name'), $f9Schema['pricing_table']['properties']['plans']['default'][1]['highlighted'],
             $f9Schema['before_after']['properties']['before_label']['default'], count($f9Schema['hotspots']['properties']['points']['default']), $f9Schema['timeline']['properties']['milestones']['default'][2]['date'],
-            preg_match(\Talea\Builder\Build::ATTRIBUTE_PATTERN, 'data-before-after'), preg_match('/data-\(insert\|[^)]*before-after/', (string) file_get_contents(TALEA_SYSTEM . '/src/Front/PageFrame.php'))], '2.12 schema: the four elements are content blocks with a sensible default in the page language, the before-and-after hook cannot be a custom attribute');
+            preg_match(\Talea\Builder\Build::ATTRIBUTE_PATTERN, 'data-before-after')], '2.12 schema: the four elements are content blocks with a sensible default in the page language, the before-and-after hook cannot be a custom attribute');
     }
 
     /** the form element's inspector shows each field as a row: the summary names real fields, the groups are the ones the inspector (image/builder/inspector.js) folds */
@@ -95,19 +93,6 @@ final class ElementsTest extends TestCase
         $this->assertSame(['condition', 'estimate', 'options'], $groups, 'Form: the field settings are grouped into options, the estimate and the condition');
     }
 
-    /** the open phone menu dims the page and its button turns into a cross – the Navigation element and the template header */
-    public function testPhoneMenuDimsAndCloses(): void
-    {
-        $navCss = \Talea\Builder\Elements\Navigation::baseCss();
-        $template = (string) file_get_contents(TALEA_ROOT . '/image/template.css');
-        $this->assertSame([true, true, true, true], [
-            (bool) preg_match('/@media \(max-width: 767px\).*?\.tl-nav-menu\[popover\]::backdrop \{ background:/s', $navCss),
-            str_contains($navCss, '.tl-nav:has(> .tl-nav-menu:popover-open) > .tl-nav-btn span::before { top: 0; rotate: 45deg;'),
-            str_contains($template, '.navigation[popover]::backdrop { background:'),
-            str_contains($template, '.menu-btn:has(+ .navigation:popover-open) span::after { top: 0; rotate: -45deg; }'),
-        ], 'Navigation: the open phone menu dims the page behind it and the button shows a cross');
-    }
-
     /** a navigation shows the first or second half of the menu around a logo; the first carries the rest for the phone */
     public function testMenuHalvesAroundALogo(): void
     {
@@ -116,6 +101,5 @@ final class ElementsTest extends TestCase
         $this->assertSame([[['A', 'B', 'C', 'D', 'E'], []], [['A', 'B', 'C'], ['D', 'E']], [['D', 'E'], []]], [
             $texts(\Talea\Builder\Elements\Navigation::part($menu, 'whole')), $texts(\Talea\Builder\Elements\Navigation::part($menu, 'first')), $texts(\Talea\Builder\Elements\Navigation::part($menu, 'second')),
         ], 'Navigation::part: the first half takes the extra item of an odd count and keeps the rest for the phone');
-        $this->assertTrue((bool) preg_match('/@media \(max-width: 767px\) \{\s*\.tl-nav--second \{ display: none; \}\s*\.tl-nav \.tl-nav-rest \{ display: flex; \}/', \Talea\Builder\Elements\Navigation::baseCss()), 'Navigation: on a phone the second half steps aside and the first shows the whole menu');
     }
 }

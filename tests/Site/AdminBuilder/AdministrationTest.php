@@ -33,17 +33,12 @@ final class AdministrationTest extends SiteTestCase
     #[Depends('testSignInProtections')]
     public function testOverviewAndScreens(): void
     {
-        $overview = $this->assertPage('/admin.php', 200, '<h1>Welcome, Tester</h1>', message: 'Home: the welcome is the screen heading (h1)');
-        $this->assertStringContainsString('<li><a href="/admin/appearance"><strong>Give your site a face', $overview->body, 'first steps do not count the appearance of the starter site as done');
-        $this->assertStringContainsString('<li><a href="/admin/pages"><strong>Prepare your pages', $overview->body, 'nor the pages of the starter site');
-        $this->assertMatchesRegularExpression('#<details class="home-step-group" open>\s*<summary><span class="home-step-name">Build your website</span>#', $overview->body, 'Home: the first group with something left to do is open');
-        $skip = ['_csrf' => $overview->csrf(), 'step' => 'Give your site a face'];
-        $this->site()->admin()->post('/admin.php?action=skip_first_step', $skip);
-        $skipped = $this->site()->admin()->get('/admin.php');
-        $this->assertStringContainsString('<li class="done"><a href="/admin/appearance"><strong>Give your site a face', $skipped->body, 'Home: a skipped first step counts as done');
-        $this->assertStringContainsString('>Undo<span class="visually-hidden">: Give your site a face</span>', $skipped->body, 'Home: a skipped first step can be brought back');
-        $this->site()->admin()->post('/admin.php?action=skip_first_step', $skip);
-        $this->assertStringContainsString('<li><a href="/admin/appearance"><strong>Give your site a face', $this->site()->admin()->get('/admin.php')->body, 'Home: Undo opens the step again');
+        $overview = $this->assertPage('/admin.php', 200, '<span>Your website is online.</span>', message: 'Home: status headline is the screen heading (h1)');
+        $this->assertStringContainsString('data-task="privacy_policy"', $overview->body, 'Home: hidden privacy policy is the first Up next task');
+        $this->assertStringContainsString('Publish privacy policy', $overview->body, 'Home: privacy policy card invites publishing the draft');
+        $this->assertStringContainsString('Set logo and colors', $overview->body, 'Home: starter appearance is still open');
+        $this->assertStringContainsString('class="home-site"', $overview->body, 'Home: website card is shown beside the tasks');
+        $this->assertStringContainsString('How to use this', $overview->body, 'Home: guide button is shown in the header');
         $this->assertPage('/admin.php?module=pages', 200, '<nav class="menu-wrap" aria-label="Main menu">', message: 'administration: main menu in <nav>');
         $website = $this->assertPage('/admin.php?module=pages&action=website', 200, 'class="website-preview"', message: 'Website mode: a live preview of the home page');
         $this->assertStringContainsString('<span class="menu-heading">Main navigation</span>', $website->body, 'Website mode: the sidebar groups the pages by the menu');
@@ -188,7 +183,14 @@ final class AdministrationTest extends SiteTestCase
         ]);
         $this->assertSame(0, preg_match('/script|onerror|onmouseover|javascript/i', (string) $this->site()->value("SELECT CONCAT(intro, text) FROM tl_news WHERE title = 'XSS-test'")), 'the author inserts no script into a news item');
 
-        $this->assertPage('/admin.php', 200, 'News from authors awaiting publication', message: 'the editor sees authors\' news waiting for publishing on the overview');
+        $authorHome = $author->get('/admin.php');
+        $this->assertSame(200, $authorHome->status);
+        $this->assertStringContainsString('Nothing is open right now.', $authorHome->body, 'author sees no open site-wide tasks without permissions');
+        $this->assertStringNotContainsString('Publish privacy policy', $authorHome->body, 'author is not shown privacy policy task without pages permission');
+        $this->assertStringNotContainsString('Edit website', $authorHome->body, 'author is not shown Edit website without pages permission');
+        $this->assertStringContainsString('Write a news post', $authorHome->body, 'author sees Write a news post in the empty state');
+
+        $this->assertPage('/admin.php', 200, ['data-kind="news_awaiting"', '1 news post awaiting publication'], message: 'the editor sees authors\' news waiting for publishing on the overview');
         $this->assertPage('/admin.php?module=news&status=awaiting_publication', 200, 'XSS-test', message: 'news list: filter Waiting for publishing');
     }
 }

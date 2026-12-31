@@ -77,7 +77,37 @@ final class News extends Module
         }
         $cond = implode(' AND ', $where);
 
-        $total = (int) $this->db->value("SELECT COUNT(*) FROM {news} c WHERE {$cond}", $params);
+        // the status tabs + trash + awaiting publication (docs/specs/admin-lists.md): one pass over the signed-in user's news
+        $canPublish = $auth->canPublish();
+        $toPublishSql = $canPublish
+            ? ', COALESCE(SUM(CASE WHEN c.deleted_at IS NULL AND ' . self::AWAITING_PUBLICATION . ' THEN 1 ELSE 0 END), 0) AS to_publish'
+            : '';
+        $tabRow = $this->db->one(
+            'SELECT COALESCE(SUM(CASE WHEN c.deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS total,'
+            . ' COALESCE(SUM(CASE WHEN c.deleted_at IS NULL AND c.visible = TRUE AND c.published_at <= NOW() THEN 1 ELSE 0 END), 0) AS published,'
+            . ' COALESCE(SUM(CASE WHEN c.deleted_at IS NULL AND c.visible = TRUE AND c.published_at > NOW() THEN 1 ELSE 0 END), 0) AS scheduled,'
+            . ' COALESCE(SUM(CASE WHEN c.deleted_at IS NULL AND c.visible = FALSE THEN 1 ELSE 0 END), 0) AS drafts,'
+            . ' COALESCE(SUM(CASE WHEN c.deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS in_trash'
+            . $toPublishSql
+            . ' FROM {news} c WHERE 1 = 1' . $auth->articleScope('c.'),
+        ) ?? [];
+        $counts = [
+            'total' => (int) ($tabRow['total'] ?? 0),
+            'published' => (int) ($tabRow['published'] ?? 0),
+            'scheduled' => (int) ($tabRow['scheduled'] ?? 0),
+            'drafts' => (int) ($tabRow['drafts'] ?? 0),
+        ];
+        $inTrashCount = (int) ($tabRow['in_trash'] ?? 0);
+        $toPublish = $canPublish ? (int) ($tabRow['to_publish'] ?? 0) : 0;
+        $reusedTotal = $params === [] ? match ($state) {
+            'published' => $counts['published'],
+            'scheduled' => $counts['scheduled'],
+            'drafts' => $counts['drafts'],
+            'trash' => $inTrashCount,
+            'awaiting_publication' => $canPublish ? $toPublish : null,
+            default => $counts['total'],
+        } : null;
+        $total = $reusedTotal ?? (int) $this->db->value("SELECT COUNT(*) FROM {news} c WHERE {$cond}", $params);
         $pageNumber = max(1, $this->request->getInt('page', 1));
         $news = $this->db->all(
             "SELECT c.news_id, c.public_id, c.slug, c.title, c.published_at, c.visible, c.visit, c.deleted_at, c.valid_until, c.review_by,
@@ -99,12 +129,9 @@ final class News extends Module
             'pageCount' => max(1, (int) ceil($total / self::PER_PAGE)),
             'category' => Categories::listAll($this->db),
             'filter' => ['category' => $colorScheme > 0 ? $this->request->get('category') : '', 'language' => $language, 'search' => $search, 'status' => isset($statusConditions[$state]) || $inTrash ? $state : ''],
-            'inTrash' => (int) $this->db->value('SELECT COUNT(*) FROM {news} c WHERE c.deleted_at IS NOT NULL' . $auth->articleScope('c.')),
-            // the status tabs (docs/specs/admin-lists.md): one pass over the signed-in user's news
-            'counts' => array_map('intval', ($this->db->one('SELECT COUNT(*) AS total, SUM(CASE WHEN c.visible = TRUE AND c.published_at <= NOW() THEN 1 ELSE 0 END) AS published,'
-                . ' SUM(CASE WHEN c.visible = TRUE AND c.published_at > NOW() THEN 1 ELSE 0 END) AS scheduled, SUM(CASE WHEN c.visible = FALSE THEN 1 ELSE 0 END) AS drafts'
-                . ' FROM {news} c WHERE c.deleted_at IS NULL' . $auth->articleScope('c.')) ?? []) + ['total' => 0, 'published' => 0, 'scheduled' => 0, 'drafts' => 0]),
-            'toPublish' => self::countAwaitingPublication($this->app),
+            'inTrash' => $inTrashCount,
+            'counts' => $counts,
+            'toPublish' => $toPublish,
             'siteLanguages' => $siteLanguages,
         ]);
     }

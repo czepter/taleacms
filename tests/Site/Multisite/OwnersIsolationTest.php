@@ -233,13 +233,18 @@ final class OwnersIsolationTest extends SiteTestCase
     {
         $site = $this->site();
         $token = bin2hex(random_bytes(32));
-        $site->exec('INSERT INTO tl_handoff_tokens (token_hash, user_id, site_id, network_hash, expires_at) VALUES (?, 1, 1, ?, ?)', [hash('sha256', $token), hash('sha256', 'talea-handoff|127.0.0.1'), gmdate('Y-m-d H:i:s', time() + 60)]);
+        $flow = bin2hex(random_bytes(32));
+        $site->exec('INSERT INTO tl_handoff_tokens (token_hash, user_id, site_id, target_host, flow_hash, network_hash, purpose, expires_at) VALUES (?, 1, 1, ?, ?, ?, ?, ?)', [hash('sha256', $token), '127.0.0.1', hash('sha256', 'talea-flow|' . $flow), hash('sha256', 'talea-handoff|127.0.0.1'), 'login', gmdate('Y-m-d H:i:s', time() + 60)]);
         $b = $site->client('handoff-b');
-        $b->get('/admin.php?handoff=' . $token, $this->host(true));
-        $this->assertStringContainsString('name="password"', $b->get('/admin.php?module=pages', $this->host(true))->body, 'B has no such token: not signed in');
+        $b->setCookie('tl_auth_flow', $flow);
+        $b->post('/admin/handoff', ['token' => $token], $this->host(true));
+        $b->get('/admin/handoff', $this->host(true));
+        $this->assertStringContainsString('name="password"', $b->get('/admin.php?action=local', $this->host(true))->body, 'B has no such token: not signed in');
         $this->assertNull($site->value('SELECT used_at FROM tl_handoff_tokens WHERE token_hash = ?', [hash('sha256', $token)]), 'and A\'s row was not touched');
         $a = $site->client('handoff-a');
-        $a->get('/admin.php?handoff=' . $token);
+        $a->setCookie('tl_auth_flow', $flow);
+        $a->post('/admin/handoff', ['token' => $token]);
+        $a->get('/admin/handoff');
         $this->assertStringContainsString('ALPHA only', $a->get('/admin.php?module=pages')->body, 'on its own owner the token signs in');
     }
 

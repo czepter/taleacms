@@ -142,9 +142,25 @@ final class Owners extends Module
         if (!$this->request->isPost() || $owner === null || $owner['ready_at'] === null || $owner['prefix'] === $this->db->installPrefix) {
             return $this->back();
         }
-        $error = SiteRegistry::addDomain($this->db->forOwner((string) $owner['prefix']), 1, $this->request->post('host'));
+        $ownerDb = $this->db->forOwner((string) $owner['prefix']);
+        $raw = trim($this->request->post('host'));
+        $host = SiteRegistry::normalizeHost($raw);
+        if ($host === null) {
+            $this->app->session->set('owners_domain_invalid', ['owner' => (string) $owner['public_id'], 'host' => mb_substr($raw, 0, 253), 'proof' => false]);
+
+            return $this->back('Enter a host name such as www.example.com – no http://, no port, no path.', 'edit', ['id' => $owner['public_id']], 'error');
+        }
+        $first = $ownerDb->value("SELECT 1 FROM {site_domains} WHERE site_id = 1 AND kind = 'domain'") === null;
+        if ($first && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            $this->app->session->set('owners_domain_invalid', ['owner' => (string) $owner['public_id'], 'host' => $host, 'proof' => true]);
+
+            return $this->back(t('The host name was not added: %s', t($refusal)), 'edit', ['id' => $owner['public_id']], 'error');
+        }
+        $error = SiteRegistry::addDomain($ownerDb, 1, $host);
         if ($error === null) {
-            ChangeLog::write($this->app, 'owners', 'domain', $owner['name'] . ': ' . SiteRegistry::normalizeHost($this->request->post('host')));
+            ChangeLog::write($this->app, 'owners', 'domain', $owner['name'] . ': ' . $host);
+        } else {
+            $this->app->session->set('owners_domain_invalid', ['owner' => (string) $owner['public_id'], 'host' => $host, 'proof' => false]);
         }
 
         return $error === null ? $this->back('The host name is added.', 'edit', ['id' => $owner['public_id']]) : $this->back($error, 'edit', ['id' => $owner['public_id']], 'error');
@@ -315,6 +331,9 @@ final class Owners extends Module
         if ($domain === null) {
             return $this->back('The host name does not exist.', 'edit', ['id' => $owner['public_id']], 'error');
         }
+        if (!empty($domain['is_primary']) && $domain['verified_at'] === null && ($refusal = $this->app->auth()->requireFresh($this->request)) !== null) {
+            return $this->back(t('The host name was not verified: %s', t($refusal)), 'edit', ['id' => $owner['public_id']], 'error');
+        }
         $error = \Talea\Core\Domains::markVerified($ownerDb, (int) $domain['site_id'], (int) $domain['domain_id']);
         if ($error === null) {
             ChangeLog::write($this->app, 'owners', 'domain', $owner['name'] . ': ' . $domain['host'] . ' verified by an operator');
@@ -323,22 +342,41 @@ final class Owners extends Module
         return $error === null ? $this->back('The host name is marked as verified.', 'edit', ['id' => $owner['public_id']]) : $this->back($error, 'edit', ['id' => $owner['public_id']], 'error');
     }
 
-    /** Opens a site of another owner: a one-time token in THAT owner's tables, then the browser goes to the site's primary host (Admin\Kernel signs the operator in there). */
+    /**
+     * Opens a site of another owner via the browser-bound handoff flow: validates operator access, stores a short-lived
+     * intent in owner 1's session, and sends the browser to the client site first to set its flow cookie before returning
+     * here to receive the one-time POST handoff token written in the target owner's table.
+     */
     protected function actionHandoff(): Response
     {
         $owner = $this->owner();
         $user = $this->app->auth()->user();
-        if (!$this->request->isPost() || $owner === null || $user === null) {
+        if (!$this->request->isPost() || $owner === null || $user === null || $this->app->site === null) {
             return $this->back();
         }
-        $result = OwnerRegistry::handoff($this->db, $user, (string) $owner['public_id'], $this->request->post('site'), Antispam::visitorKey($this->request, $this->app->settings()));
-        if (is_string($result)) {
-            return $this->back($result, 'edit', ['id' => $owner['public_id']], 'error');
+        $prepared = OwnerRegistry::prepareHandoff($this->db, $user, (string) $owner['public_id'], $this->request->post('site'));
+        if (is_string($prepared)) {
+            return $this->back($prepared, 'edit', ['id' => $owner['public_id']], 'error');
         }
-        [$token, $host] = $result;
-        ChangeLog::write($this->app, 'owners', 'open', (string) $owner['name']);
+        $nonce = bin2hex(random_bytes(16));
+        $this->app->session->set('operator_switch_intent', [
+            'nonce' => $nonce,
+            'owner_id' => (string) $owner['public_id'],
+            'owner_name' => (string) $owner['name'],
+            'site_id' => (string) $prepared['site']['public_id'],
+            'target_host' => $prepared['host'],
+            'expires' => time() + 120,
+        ]);
+        $query = [
+            'start' => $nonce,
+            'operator' => '1',
+            'from' => (string) $this->app->site['public_id'],
+            'from_host' => (string) $this->app->site['host'],
+        ];
 
-        return Response::redirect(SiteRegistry::originOn($this->request, $host) . $this->request->basePath() . '/' . Kernel::path('handoff=' . $token), 303);
+        return Response::redirect($prepared['origin'] . $this->request->basePath() . '/admin/handoff?' . http_build_query($query), 303)
+            ->withHeader('Cache-Control', 'no-store, private')
+            ->withHeader('Referrer-Policy', 'no-referrer');
     }
 
     /** @return array<string, mixed>|null the owner the id parameter names */
@@ -365,12 +403,29 @@ final class Owners extends Module
 
         $sites = array_values(array_filter($sites, fn (array $s): bool => $s['status'] !== 'trashed'));
         // "Open this site" ends on that site's host: the CSP form-action must allow it (Kernel::page, admin.php)
-        foreach ($sites as $s) {
-            if (($host = (string) ($s['domains'][0]['host'] ?? '')) !== '') {
-                $this->kernel->formOrigins[] = SiteRegistry::originOn($this->request, $host);
+        if ($owner['ready_at'] !== null) {
+            $ownerDb = $this->db->forOwner((string) $owner['prefix']);
+            foreach ($sites as $s) {
+                $prepared = OwnerRegistry::prepareHandoff($this->db, (array) $this->app->auth()->user(), (string) $owner['public_id'], (string) $s['public_id']);
+                if (is_array($prepared)) {
+                    $this->kernel->formOrigins[] = $prepared['origin'];
+                } elseif (($host = (string) ($s['domains'][0]['host'] ?? '')) !== '') {
+                    $this->kernel->formOrigins[] = SiteRegistry::confirmedOrigin($ownerDb, (int) $s['site_id'], $host);
+                }
             }
         }
 
-        return $this->view('edit', (string) ($owner['name'] !== '' ? $owner['name'] : $owner['prefix']), ['owner' => $owner, 'sites' => $sites, 'users' => $users]);
+        $invalid = $this->app->session->get('owners_domain_invalid');
+        $this->app->session->set('owners_domain_invalid', null);
+        $invalid = is_array($invalid) && ($invalid['owner'] ?? '') === (string) $owner['public_id'] ? $invalid : null;
+
+        return $this->view('edit', (string) ($owner['name'] !== '' ? $owner['name'] : $owner['prefix']), [
+            'owner' => $owner,
+            'sites' => $sites,
+            'users' => $users,
+            'domainInput' => (string) ($invalid['host'] ?? ''),
+            'domainInvalid' => $invalid !== null,
+            'domainProof' => !empty($invalid['proof']),
+        ]);
     }
 }

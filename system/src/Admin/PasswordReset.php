@@ -56,7 +56,7 @@ final class PasswordReset
         if ($app->request->isPost()) {
             // counted by the visitor's address behind the proxy, an IPv6 address by its /64 (3.3.3, N54)
             $ip = Antispam::hash(Antispam::visitorKey($app->request, $app->settings()));
-            $attempts = (int) $app->db()->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'reset' AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [$ip]);
+            $attempts = (int) $app->db()->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'reset' AND target = 0 AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [$ip]);
             if ($attempts >= 5) {
                 $error = t('Too many requests. Try again in 15 minutes.');
             } else {
@@ -133,7 +133,7 @@ final class PasswordReset
                 t('Hello,') . "\n\n" . t('someone (most likely you) asked for a new password for the account %s in the administration of %s.', (string) $user['username'], $siteSettings)
                     . "\n\n" . t('Set a new password at this address (valid for one hour, can be used once):') . "\n" . $link
                     . "\n\n" . t('If you did not ask for a new password, delete this e-mail – your password stays unchanged.')],
-        }, 'admin-', Language::normalizeRegister((string) ($user['register'] ?? ''))); // the recipient's form of address, not that of whoever sent the link
+        }, 'admin-', Language::adminRegister($user, $app->settings())); // the recipient's form of address, not that of whoever sent the link
         if ($reason === 'request') {
             // a request from the sign-in page (already after the response, afterResponse): the e-mail goes to the queue and
             // Mail::afterResponse sends it, so the answer takes as long whether the account exists or not (3.3.3, N59)
@@ -159,6 +159,8 @@ final class PasswordReset
         if ($signedIn !== null && (int) $signedIn['user_id'] !== (int) $user['user_id']) {
             $app->auth()->logout();
         }
+        Language::setAdminRegister(Language::adminRegister($user, $app->settings()));
+        Language::set(Language::adminCode($user, $app->settings()), 'admin-');
         $error = null;
         if ($app->request->isPost()) {
             $password = (string) ($_POST['password'] ?? '');
@@ -173,6 +175,7 @@ final class PasswordReset
                 // whoever resets the password may have lost the account: connection tokens (MCP) stop being valid
                 $app->db()->delete('api_tokens', ['user_id' => $user['user_id']]);
                 $app->db()->delete('user_devices', ['user_id' => $user['user_id']]); // and no browser stays "known" to the old password
+                \Talea\Core\Sites::revokeHandoffTokens($app->db(), (int) $user['user_id']);
                 ChangeLog::write($app, 'signed_in', 'password_reset', 'password changed, connection tokens revoked, account: ' . $user['username']);
                 return Response::redirect($app->url('admin.php?password=changed'));
             }

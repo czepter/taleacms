@@ -33,7 +33,7 @@ final class Extensions
         'fleet' => ['Fleet console', 'Makes this installation the console of your other Talea sites: they report to it every hour, it shows all of them on one screen sorted by what needs attention, checks that they are up and decides when they install a new version – test sites first, the rest two days later. It never gets into the sites.', false],
         'notice_board' => ['Official notice board', 'The official notice board preset for municipalities and other offices: notices with posting and takedown dates, a permanent archive and an append-only audit trail (the list_notice_log tool). Applying the Municipality blueprint turns it on. Switching it off hides it but never deletes notices or their log.', false],
         'page_check' => ['Page check', 'A focus keyword, a score from 0 to 100 and a list of what to fix for every page, news item and collection item.', true],
-        'claude' => ['AI connection', 'MCP server at /mcp: Claude builds pages in the builder with your account\'s permissions, edits the header, footer, collections and look, and writes news. Pages and news are saved as drafts that you publish, the menu and look go into the draft look; settings apply straight away. Everyone creates their access token under My account.', true],
+        'claude' => ['AI connections', 'MCP server at /mcp: an AI tool builds pages in the builder with your account\'s permissions, edits the header, footer, collections and look, and writes news. Pages and news are saved as drafts that you publish, the menu and look go into the draft look; settings apply straight away. Everyone manages their own connections under AI connections and My account.', true],
     ];
 
     /** @return list<string> */

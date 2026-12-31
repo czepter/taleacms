@@ -16,7 +16,7 @@
  * @var array{rating: ?float, count: int, synced: string} $gbpSummary the last fetched rating and review count
  */
 ?>
-<p class="notice"><?= e(t('The site talks only to the services listed here, only after you connect them. Sign-ins and keys are stored encrypted and never shown again – not here, not to Claude, not in the site export.')) ?></p>
+<p class="notice"><?= e(t('The site talks only to the services listed here, only after you connect them. Sign-ins and keys are stored encrypted and never shown again – not here, not to the AI, not in the site export.')) ?></p>
 <?php /* 3.2: Integrations – everything the site hands to other systems, in one place */ ?>
 <div class="tiles">
 	<a class="tiles-item" href="<?= e($app->url('admin.php?module=settings&tab=webhooks')) ?>"><strong><?= e(t('Webhooks')) ?></strong><span><?= e(t('Enquiries and events to Make, Zapier or your own system, signed.')) ?></span></a>

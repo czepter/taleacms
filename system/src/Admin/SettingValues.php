@@ -33,10 +33,10 @@ final class SettingValues
             'text' => mb_substr(str_replace(["\r", "\n"], ' ', $value), 0, 500),
             'lines' => mb_substr($value, 0, 5000),
             'code' => mb_substr($value, 0, 20000),
-            'email' => $value === '' || filter_var($value, FILTER_VALIDATE_EMAIL) ? $value : null,
+            'email' => $value === '' || \Talea\Core\Mail::isValidAddress($value) ? $value : null,
             'emails' => (function () use ($value): ?string {
                 $list = array_values(array_filter(preg_split('/[\s,;]+/', $value) ?: [], static fn (string $e): bool => $e !== ''));
-                if (count($list) > \Talea\Core\MonthlyReport::MAX_RECIPIENTS || array_filter($list, static fn (string $e): bool => filter_var($e, FILTER_VALIDATE_EMAIL) === false) !== []) {
+                if (count($list) > \Talea\Core\MonthlyReport::MAX_RECIPIENTS || array_filter($list, static fn (string $e): bool => !\Talea\Core\Mail::isValidAddress($e)) !== []) {
                     return null; // one bad address rejects the field, so the owner sees it instead of a silently dropped recipient
                 }
 

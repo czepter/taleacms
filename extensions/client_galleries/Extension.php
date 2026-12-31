@@ -49,7 +49,7 @@ final class Extension implements ExtensionInterface, LifecycleInterface
 
                 return ['gallery' => $gallery['title'], 'favourites' => Galleries::favourites($api->app()->db(), (int) $gallery['id'])];
             }, 'admin');
-        $api->mcpTool('create', 'Client galleries: creates a CLOSED gallery (nobody can open it) from the images of a Media folder (public id from list_media_folders, optional). It does not create an address – the owner shares it afterwards, or asks Claude to with "share".',
+        $api->mcpTool('create', 'Client galleries: creates a CLOSED gallery (nobody can open it) from the images of a Media folder (public id from list_media_folders, optional). It does not create an address – the owner shares it afterwards, or asks the AI to with "share".',
             ['properties' => ['title' => ['type' => 'string'], 'folder' => ['type' => 'string', 'description' => 'Public id of a Media folder whose images are copied in (optional)'],
                 'expires' => ['type' => 'string', 'description' => 'Last day, YYYY-MM-DD (optional)'], 'allow_web' => ['type' => 'boolean', 'description' => 'Clients may download web size (default true)'],
                 'allow_original' => ['type' => 'boolean', 'description' => 'Clients may download the originals (default false)'], 'allow_zip' => ['type' => 'boolean', 'description' => 'Clients may download everything as a zip (default false)']],

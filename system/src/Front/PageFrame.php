@@ -52,6 +52,9 @@ final class PageFrame
     /** Restricted content or a member page is being answered (Core\Members): private, no-store, noindex, never cached. */
     public bool $gated = false;
 
+    /** In-memory onboarding preview state (administrators only): overrides main menu, disables popups/cache/tracking. */
+    public ?array $onboardingPreview = null;
+
     public function __construct(private readonly App $app, private readonly Kernel $kernel, private readonly bool $sitePreview)
     {
         // themeless: the front templates are the system's own, the look comes from the design system and the builder
@@ -124,8 +127,12 @@ final class PageFrame
             $meta['description'] = $rendered !== $title || $title === '' ? $rendered : $meta['description'];
         }
         $meta['title_vars']['page'] = $listPageNumber > 1 ? (string) $listPageNumber : '';
-        if ($this->sitePreview) {
-            $meta['noindex'] = true; // the preview of drafts is never indexed nor cached
+        if ($this->sitePreview || $this->onboardingPreview !== null) {
+            $meta['noindex'] = true; // the preview of drafts or onboarding is never indexed nor cached
+        }
+        if ($this->onboardingPreview !== null) {
+            $this->context()->withoutCache = true;
+            $this->editHereUrl = '';
         }
         [$content, $parts, $meta] = $this->siteParts($content, $meta, $languageSwitcher, (string) parse_url($canonicalUrl, PHP_URL_PATH));
         $popups = (string) ($meta['popups'] ?? '');
@@ -143,7 +150,6 @@ final class PageFrame
             'foot' => $seo->foot($private) . $popups . ($siteSettings->bool('accessibility_toolbar') ? $this->view->render('accessibility') : '')
                 . ($this->editHereUrl !== '' ? '<a class="tl-edit-here" href="' . e($this->editHereUrl) . '">' . e(t('Edit here')) . '</a>' : '')
                 . $commentWidget . ($private ? '' : \Talea\Extension\Registry::applyFilter('footer', '')),
-            'pages' => $this->menuPages(),
             'menu' => $this->menu('main'),
             'menu_footer' => $this->menu('footer'),
             'menu_html' => \Talea\Core\Menu::html(...),
@@ -190,19 +196,22 @@ final class PageFrame
         if (!$private) {
             $html = \Talea\Extension\Registry::applyFilter('page.html', $html); // add-ons (3.0), before the page is cached
         }
-        // elements with a display condition (date, sign-in) are assembled anew every time – the cache would show them as they
-        // were at the moment of saving
+        // pages marked withoutCache (sign-in or URL-parameter conditions, live availability, previews) are assembled anew every time
+        $etag = null;
         if ($status === 200 && empty($meta['noindex']) && $this->app->request->get('preview') === '' && !($this->context?->withoutCache ?? false)) {
-            Cache::save($this->app, $html, $newsItem === null ? null : (int) $newsItem['news_id'], $this->paged);
+            $etag = Cache::save($this->app, $html, $newsItem === null ? null : (int) $newsItem['news_id'], $this->paged);
         }
 
         if ($private) {
             return new Response($html, $status, ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'private, no-store',
                 'Referrer-Policy' => 'same-origin', 'X-Robots-Tag' => 'noindex', 'Content-Security-Policy' => Kernel::PREVIEW_POLICY]);
         }
+        if ($this->gated) {
+            return new Response($html, $status, ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'private, no-store', 'X-Robots-Tag' => 'noindex']);
+        }
 
-        return $this->gated
-            ? new Response($html, $status, ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'private, no-store', 'X-Robots-Tag' => 'noindex'])
+        return $etag !== null
+            ? new Response($html, $status, ['Content-Type' => 'text/html; charset=utf-8', 'ETag' => $etag, 'Cache-Control' => 'no-cache'])
             : Response::html($html, $status);
     }
 
@@ -240,12 +249,28 @@ final class PageFrame
         $allDrafts = $this->sitePreview;
         $news = $meta['news_item'] ?? null; // values of the news item and the news item without its header (NewsPages)
         unset($meta['news_item']);
-        $render = function (string $type) use ($db, $k, $preview, $editor, $language, $ids, $previewVariant, $allDrafts, $news): ?string {
+        $partRows = null;
+        try {
+            $partRows = \Talea\Builder\SiteParts::forLanguage($db, $language, $preview !== '' || $allDrafts);
+        } catch (\Throwable $e) {
+            // a part that cannot be read is left to the layout
+            if (!Cache::lostRead($e, ['tags' => ['part' => 'all']])) {
+                error_log('Site parts: ' . $e->getMessage());
+                \Talea\Core\ErrorReport::capture($e, 'warning', ['tags' => ['part' => 'all']]);
+            }
+        }
+        $render = function (string $type) use ($k, $preview, $editor, $language, $ids, $previewVariant, $allDrafts, $news, $partRows): ?string {
             try {
-                $variant = $preview === $type ? $previewVariant : \Talea\Builder\SiteParts::pageVariant($db, $type, $language, $ids);
                 $tried = \Talea\Core\Look::triedPart($type);
-                $build = $tried !== null ? \Talea\Builder\PartTemplates::build($type, $tried, Language::ofContent($this->app->settings(), $language), \Talea\Core\Extensions::enabled($this->app->settings()))
-                    : \Talea\Builder\SiteParts::build($db, $type, $language, $preview === $type || $allDrafts, $variant);
+                if ($tried !== null) {
+                    $variant = $preview === $type ? $previewVariant : ($partRows !== null ? \Talea\Builder\SiteParts::pageVariantFrom($partRows, $type, $ids) : '');
+                    $build = \Talea\Builder\PartTemplates::build($type, $tried, Language::ofContent($this->app->settings(), $language), \Talea\Core\Extensions::enabled($this->app->settings()));
+                } elseif ($partRows === null) {
+                    return null;
+                } else {
+                    $variant = $preview === $type ? $previewVariant : \Talea\Builder\SiteParts::pageVariantFrom($partRows, $type, $ids);
+                    $build = \Talea\Builder\SiteParts::buildFrom($partRows, $type, $preview === $type || $allDrafts, $variant);
+                }
             } catch (\Throwable $e) {
                 // a part that cannot be read is left to the layout
                 if (!Cache::lostRead($e, ['tags' => ['part' => $type]])) {
@@ -286,7 +311,7 @@ final class PageFrame
         // of their builder: the canvas overlay (image/builder/overlay.js) offers "Edit site header" on hover; the layout is not touched
         if ($editor && $preview === '' && $this->app->auth()->hasModule('parts')) {
             foreach (['header', 'footer'] as $type) {
-                $variant = \Talea\Builder\SiteParts::pageVariant($db, $type, $language, $ids);
+                $variant = $partRows !== null ? \Talea\Builder\SiteParts::pageVariantFrom($partRows, $type, $ids) : '';
                 $edit = $this->app->url('admin.php?module=parts&action=builder&type=' . $type . '&language=' . rawurlencode($language) . ($variant !== '' ? '&variant=' . rawurlencode($variant) : ''));
                 $meta['part_marks'][$type] = ['<!--tl-part ' . $type . ' ' . $edit . '-->', '<!--/tl-part-->'];
             }
@@ -300,7 +325,8 @@ final class PageFrame
             $meta['css'] = \Talea\Builder\Renderer::css($db, $k)
                 // the builder canvas reloads after every change – a page transition would only flicker and report an abort in
                 // the browser
-                . ($editor ? '@view-transition{navigation:none}' : '');
+                . ($editor || $this->onboardingPreview !== null ? '@view-transition{navigation:none}' : '')
+                . ($this->onboardingPreview !== null ? 'a,button,input,select,textarea,form{pointer-events:none}' : '');
             if ($k->faq !== [] && !isset($meta['faq'])) {
                 $meta['faq'] = $k->faq;
             }
@@ -322,8 +348,8 @@ final class PageFrame
     private function popups(\Talea\Builder\Context $k, bool $news): string
     {
         $r = $this->app->request;
-        if ($r->get('preview') === 'vzhled' || ($r->get('editor') === '1' && !$this->previewPopup)) {
-            return ''; // the preview in Appearance and the builder canvas (outside the popup builder) show the page without popups
+        if ($this->onboardingPreview !== null || $r->get('preview') === 'vzhled' || ($r->get('editor') === '1' && !$this->previewPopup)) {
+            return ''; // the preview in Appearance, onboarding and the builder canvas (outside the popup builder) show the page without popups
         }
         $db = $this->app->db();
         $queryPopup = $r->get('build') === 'draft' ? $db->internalId('popups', $r->get('popup')) : 0;
@@ -351,7 +377,7 @@ final class PageFrame
                 continue;
             }
             if ($p['rules']['from'] !== '' || $p['rules']['to'] !== '') {
-                $k->withoutCache = true; // a popup with a date range must not stay in the page cache after it ends
+                Cache::limitUntilTomorrow(); // a popup with a date range must not stay in the page cache past midnight
             }
             $k->source = 'popup:' . ($p['public_id'] ?? $db->publicId('popups', (int) $p['popup_id']));
             // signed-in users (administrators, editors) view the popups, but are not counted in the counters
@@ -418,6 +444,24 @@ final class PageFrame
             $unlisted[Language::siteColumn()] = !isset($translations[Language::siteColumn()]);
             $translations[Language::siteColumn()] = 'news';
         }
+        // home page: load the home page and all its translations (with gating) in one query, keeping visible DESC, page_id precedence
+        /** @var array<string, array<string, mixed>> $homeRows */
+        $homeRows = [];
+        if ($this->isHome && ($homeId = $siteSettings->int('home_page')) > 0) {
+            foreach ($db->all('SELECT page_id, language, visible, noindex, password_hash, ' . $gated('page', 'page_id') . ' FROM {pages} WHERE (page_id = ? OR translation_of = ?) AND deleted_at IS NULL ORDER BY visible DESC, page_id', [$homeId, $homeId]) as $row) {
+                $col = (int) $row['page_id'] === $homeId ? '' : (string) $row['language'];
+                if ($col === '' && (int) $row['page_id'] !== $homeId) {
+                    continue;
+                }
+                if (!isset($homeRows[$col])) {
+                    $homeRows[$col] = $row;
+                    if ($col !== '') {
+                        $this->homeIds[$col] = (int) $row['page_id'];
+                    }
+                }
+            }
+        }
+        $newsEnabled = $this->isHome ? Extensions::isEnabled($siteSettings, 'news') : false;
         $root = $this->app->request->basePath() . '/';
         $seo = new Seo($this->app);
         $result = [];
@@ -427,7 +471,10 @@ final class PageFrame
             $path = $translations[$column] ?? '';
             $listed = isset($translations[$column]) && empty($unlisted[$column]);
             if ($this->isHome) {
-                $listed = $this->homeListed($column);
+                $home = $homeRows[$column] ?? null;
+                $listed = $home === null || empty($home['visible'])
+                    ? $newsEnabled
+                    : !$home['noindex'] && $home['password_hash'] === null && empty($home['gated']);
             }
             $result[$code] = [
                 'name' => Language::AVAILABLE[$code][0],
@@ -439,17 +486,6 @@ final class PageFrame
         }
 
         return $result;
-    }
-
-    /** Whether search engines may index the home page of a language version (without a home page of its own: the news list). */
-    private function homeListed(string $column): bool
-    {
-        $id = $this->homePageId($column);
-        $page = $id > 0 ? $this->app->db()->one('SELECT page_id, noindex, password_hash FROM {pages} WHERE page_id = ? AND visible = TRUE AND deleted_at IS NULL', [$id]) : null;
-
-        return $page === null
-            ? Extensions::isEnabled($this->app->settings(), 'news')
-            : !$page['noindex'] && $page['password_hash'] === null && !\Talea\Core\Members::isGated($this->app->db(), 'page', (int) $page['page_id']);
     }
 
     /** @var list<array{title:string, slug:string, intro:bool}>|null */
@@ -481,7 +517,15 @@ final class PageFrame
     /** @return list<array<string, mixed>> */
     private function menu(string $location): array
     {
-        return $this->menu[$location] ??= \Talea\Core\Menu::items($this->app, $location, Language::siteColumn(), $this->homePageId());
+        if ($this->onboardingPreview !== null) {
+            return $location === 'main' ? \Talea\Core\OnboardingPreview::previewMenu($this->app, $this->onboardingPreview) : [];
+        }
+        if (!isset($this->menu[$location])) {
+            $this->menu += \Talea\Core\Menu::itemsByLocations($this->app, array_keys(\Talea\Core\Menu::LOCATIONS), Language::siteColumn(), $this->homePageId());
+            $this->menu[$location] ??= \Talea\Core\Menu::items($this->app, $location, Language::siteColumn(), $this->homePageId());
+        }
+
+        return $this->menu[$location];
     }
 
     /**
@@ -530,7 +574,7 @@ final class PageFrame
             'back' => $url . ($this->app->request->get('preview') === '1' ? '?preview=1' : ''),
             'action' => $this->app->url('admin.php?module=' . ($type === 'news' ? 'news' : 'pages') . '&action=save_text'),
             'error' => $this->app->request->get('error') === '1',
-        ]), 'admin-', Language::normalizeRegister((string) ($auth->user()['register'] ?? '')));
+        ]), 'admin-', Language::adminRegister($auth->user(), $this->app->settings()));
     }
 
     /**
@@ -551,6 +595,9 @@ final class PageFrame
         ];
     }
 
+    /** @var array<string, int> language column => home page id */
+    private array $homeIds = [];
+
     /** Home page ID in a language version ('' = the default one, null = the shown one; counterpart of the page from Settings); 0 = the news listing is home. */
     public function homePageId(?string $language = null): int
     {
@@ -561,7 +608,7 @@ final class PageFrame
         }
 
         // an older translation can wait in the trash, or be restored and still hidden: neither takes the place of the live one
-        return (int) $this->app->db()->value('SELECT page_id FROM {pages} WHERE translation_of = ? AND language = ? AND deleted_at IS NULL ORDER BY visible DESC, page_id LIMIT 1', [$id, $language]);
+        return $this->homeIds[$language] ??= (int) $this->app->db()->value('SELECT page_id FROM {pages} WHERE translation_of = ? AND language = ? AND deleted_at IS NULL ORDER BY visible DESC, page_id LIMIT 1', [$id, $language]);
     }
 
     /**

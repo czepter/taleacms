@@ -107,7 +107,7 @@ final class StructuredData
             $values = !empty($p['multiple']) && is_array($value) && array_is_list($value) ? array_slice($value, 0, self::MAX_LIST) : [$value];
             $clean = [];
             foreach ($values as $v) {
-                $c = self::value($p, $v, $depth, $notes, "$type.$name");
+                $c = self::value($p, $name, $v, $depth, $notes, "$type.$name");
                 if ($c !== null) {
                     $clean[] = $c;
                 }
@@ -124,13 +124,30 @@ final class StructuredData
      * @param array<string, mixed> $p property definition
      * @param list<string> $notes
      */
-    private static function value(array $p, mixed $v, int $depth, array &$notes, string $where): mixed
+    private static function value(array $p, string $name, mixed $v, int $depth, array &$notes, string $where): mixed
     {
         $drop = static function () use (&$notes, $where): null {
             $notes[] = "$where: the value is not valid and was dropped";
 
             return null;
         };
+        if ($name === 'email' && $p['type'] === 'text') {
+            if ($v === '' || $v === null) {
+                return null;
+            }
+            if (!is_scalar($v)) {
+                return $drop();
+            }
+            $email = trim(strip_tags((string) $v));
+            if ($email === '') {
+                return null;
+            }
+            if (preg_match(self::PLACEHOLDER, $email) === 1) {
+                return mb_substr($email, 0, self::MAX_TEXT);
+            }
+
+            return \Talea\Core\Mail::isValidAddress($email) && mb_strlen($email) <= 190 ? $email : $drop();
+        }
         switch ($p['type']) {
             case 'text':
                 return is_scalar($v) && trim(strip_tags((string) $v)) !== '' ? mb_substr(trim(strip_tags((string) $v)), 0, self::MAX_TEXT) : null;
@@ -208,6 +225,11 @@ final class StructuredData
             $p = $definition[$name] ?? null;
             if ($p === null) {
                 continue;
+            }
+            if ($name === 'email' && $p['type'] === 'text') {
+                if (!is_string($value) || !\Talea\Core\Mail::isValidAddress($value)) {
+                    continue;
+                }
             }
             $render = fn (mixed $v): mixed => match ($p['type']) {
                 'url' => $absolute($v),

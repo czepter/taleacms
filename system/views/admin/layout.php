@@ -10,6 +10,7 @@
  * @var array<string, mixed>|null $user
  * @var list<array{typ:string, text:string}> $flashes
  * @var string $sidebar HTML a screen shows in the sidebar instead of the menu (Website mode), '' = the menu
+ * @var array<string, int>|null $waiting counts from Kernel::waiting() when already computed for this request
  */
 $icon = require __DIR__ . '/icons.php';
 $onDashboard = $active === '' && (string) $app->request->get('action') === ''; // My account (akce=ucet) is not the Dashboard
@@ -17,6 +18,7 @@ $onDashboard = $active === '' && (string) $app->request->get('action') === ''; /
 // command palette (Ctrl/⌘+K): only where the signed-in user may go – the module list already follows permissions
 $statements = [];
 $collections = []; // every collection by name: the palette finds each one, the sidebar lists those with "Show in the admin menu"
+$owners = [];
 if ($username !== null) {
     $collections = isset($modules['collections']) ? Talea\Admin\Modules\Collections::navigation($app) : [];
     $adminUrl = fn (string $query = ''): string => $app->url('admin.php' . ($query !== '' ? '?' . $query : ''));
@@ -66,7 +68,15 @@ if ($username !== null) {
     // single settings by the name their form gives them ("Time zone", "Sender address"): the link jumps to the field
     array_push($statements, ...Talea\Admin\Kernel::settingsSearch($modules, $app->settings(), $adminUrl));
     // site pages can be found in the palette by name (news is searched on the server, there are more of them)
-    foreach (isset($modules['pages']) ? $app->db()->all('SELECT public_id, title FROM {pages} WHERE deleted_at IS NULL ORDER BY sort_order, title LIMIT 300') : [] as $pageRow) {
+    $palettePages = [];
+    if (isset($modules['pages'])) {
+        try {
+            $palettePages = $app->db()->all('SELECT public_id, title FROM {pages} WHERE deleted_at IS NULL ORDER BY sort_order, title LIMIT 300');
+        } catch (\Throwable $e) {
+            Talea\Core\ErrorReport::log($e, Talea\Core\ErrorReport::capture($e, 'error', ['tags' => ['admin' => 'palette_pages']]));
+        }
+    }
+    foreach ($palettePages as $pageRow) {
         $statements[] = ['n' => $pageRow['title'], 'u' => $adminUrl('module=pages&action=edit&id=' . $pageRow['public_id']), 's' => t('Page')];
     }
     foreach ($collections as $collection) {
@@ -76,7 +86,8 @@ if ($username !== null) {
     foreach (isset($modules['sites']) ? (Talea\Admin\Modules\Sites::switcher($app)['others'] ?? []) : [] as $other) {
         $statements[] = ['n' => t('Switch to %s', $other['name']), 'u' => $adminUrl('module=sites'), 's' => t('Site') . ' · ' . $other['host'], 'f' => 'switch-' . $other['public_id']];
     }
-    foreach (isset($modules['sites']) ? Talea\Admin\Modules\Sites::otherOwners($app, $modules) : [] as $owner) { // agency mode, operators
+    $owners = isset($modules['sites']) ? Talea\Admin\Modules\Sites::otherOwners($app, $modules) : [];
+    foreach ($owners as $owner) { // agency mode, operators
         $statements[] = ['n' => $owner['name'], 'u' => $adminUrl('module=owners&action=edit&id=' . $owner['public_id']), 's' => t('Owner')];
     }
     $statements[] = ['n' => t('My account'), 'u' => $adminUrl('action=account'), 's' => ''];
@@ -98,6 +109,7 @@ if ($username !== null) {
 $siteTitle = $username !== null && isset($modules['sites']) ? (string) (Talea\Admin\Modules\Sites::switcher($app)['current'] ?? '') : ''; ?>
 <title><?= $heading !== '' ? e($heading) . ' – ' : '' ?><?= $siteTitle !== '' ? e($siteTitle) . ' – ' : '' ?>Talea</title>
 <?= Talea\Front\SiteIdentity::icons($app->settings(), $app->request->basePath(), true) ?>
+<link rel="preload" href="<?= e($app->url('image/fonts/schibsted-grotesk-latin.woff2')) ?>" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="<?= e($app->url('image/admin.css')) ?>?v=<?= e(TALEA_VERSION) ?>">
 <link rel="stylesheet" href="<?= e($app->url('image/editor.css')) ?>?v=<?= e(TALEA_VERSION) ?>">
 </head>
@@ -119,7 +131,7 @@ if ($menuCollections !== []) {
     }
 }
 // how many things wait (new enquiries, bookings to confirm): next to the module, or next to its section while that is closed
-$waiting = Talea\Admin\Kernel::waiting($app, $modules);
+$waiting ??= Talea\Admin\Kernel::waiting($app, $modules);
 // the bell at the top starts with the same counts on every screen; opening it fetches everything else that waits
 $waitingLinks = array_values(array_filter([
     isset($modules['enquiries']) ? ['New enquiries', $app->url('admin.php?module=enquiries'), $waiting['enquiries'] ?? 0] : null,
@@ -192,7 +204,7 @@ $userName = $username['name'] ?: $username['username'];
 				<li><form id="switch-<?= e($other['public_id']) ?>" method="post" action="<?= e($app->url('admin.php?module=sites&action=handoff')) ?>"><?= $app->session->csrfField() ?><input type="hidden" name="id" value="<?= e($other['public_id']) ?>"><?php if ($landing !== ''): ?><input type="hidden" name="to" value="<?= e($landing) ?>"><?php endif ?><button type="submit"><span class="sites-name"><?= Talea\Admin\Modules\Sites::mark($other['name'], $other['public_id']) ?><span><?= bdi($other['name']) ?><small><?= bdi($other['host']) ?></small></span></span><span class="sites-side"><span class="sites-count" data-site-count="<?= e($other['public_id']) ?>"></span><?= $siteStatus($other['status']) ?></span></button></form></li>
 <?php endforeach ?>
 			</ul>
-<?php if (($owners = Talea\Admin\Modules\Sites::otherOwners($app, $modules)) !== []): // agency mode: the operator's other owners, each opens its page with its sites ?>
+<?php if ($owners !== []): // agency mode: the operator's other owners, each opens its page with its sites ?>
 			<p class="waiting-group"><?= e(t('Other owners')) ?></p>
 			<ul class="sites-owners">
 <?php foreach ($owners as $owner): ?>
@@ -299,7 +311,7 @@ $userName = $username['name'] ?: $username['username'];
 <?php endif ?>
 <main class="content" id="main" tabindex="-1"<?= $username !== null ? ' data-screen="' . e($onDashboard ? t('Home') : $heading) . '"' : '' ?>>
 <?php if (Talea\Core\Demo::active()): ?>
-<p class="notice notice-warning" role="status"><?= e(t('Public demo: everything you change here is reset in %s minutes. E-mail, imports, updates, users and the Claude connection are switched off.', (string) max(1, (int) ceil(Talea\Core\Demo::secondsToReset() / 60)))) ?></p>
+<p class="notice notice-warning" role="status"><?= e(t('Public demo: everything you change here is reset in %s minutes. E-mail, imports, updates, users and the AI connection are switched off.', (string) max(1, (int) ceil(Talea\Core\Demo::secondsToReset() / 60)))) ?></p>
 <?php endif ?>
 <?php if ($heading !== ''): $guide = $username !== null ? Talea\Admin\Guide::forScreen($active === '' && $app->request->get('action') === 'account' ? 'account' : $active, '', (string) $app->request->get('tab'), Talea\Core\Language::code()) : null; ?>
 <div class="header-pages">
@@ -326,6 +338,7 @@ $userName = $username['name'] ?: $username['username'];
 <script src="<?= e($app->url($dictionary)) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
 <?php endforeach ?>
 <script src="<?= e($app->url('image/admin.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
+<script src="<?= e($app->url('image/side-panel.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
 <script src="<?= e($app->url('image/navigation.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
 <script src="<?= e($app->url('image/admin-forms.js')) ?>?v=<?= e(TALEA_VERSION) ?>" defer></script>
 <script src="<?= e($app->url('image/editor.js')) ?>?v=<?= e(TALEA_VERSION) ?>" data-admin-url="<?= e($app->url('admin.php')) ?>" data-max-file="<?= Talea\Core\Files::limit() ?>" data-max-file-text="<?= e(Talea\Core\Files::limitText()) ?>" data-max-page="<?= Talea\Core\Images::MAX_SIDE ?>" defer></script>

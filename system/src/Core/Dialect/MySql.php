@@ -113,9 +113,9 @@ final class MySql extends Dialect
         return sprintf('INSERT IGNORE INTO {%s} (%s) %s', $this->identifier($table), $this->quoteAll($columns), $select);
     }
 
-    public function insertIgnore(string $table, array $columns): string
+    public function insertIgnore(string $table, array $columns, int $rows = 1): string
     {
-        return sprintf('INSERT IGNORE INTO {%s} (%s) VALUES (%s)', $this->identifier($table), $this->quoteAll($columns), implode(', ', array_fill(0, count($columns), '?')));
+        return sprintf('INSERT IGNORE INTO {%s} (%s) VALUES %s', $this->identifier($table), $this->quoteAll($columns), $this->valuePlaceholders(count($columns), $rows));
     }
 
     public function jsonExtract(string $column, string $path): string
@@ -153,6 +153,14 @@ final class MySql extends Dialect
         return $column . ' LIKE ' . $placeholder; // the default collation is accent- and case-insensitive
     }
 
+    public function hasPlaceholder(string $expression): string
+    {
+        $primitive = '(?:true|false|null|-?[0-9]+(?:\\\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)';
+        $pattern = '\\\\[(?!\\\\s*' . $primitive . '(?:\\\\s*,\\\\s*' . $primitive . ')*\\\\s*\\\\])[^\\\\[\\\\]{}<>"\\\\r\\\\n]{0,60}[[:alpha:]][^\\\\[\\\\]{}<>"\\\\r\\\\n]{0,60}\\\\]';
+
+        return '(' . $expression . ') REGEXP \'' . $pattern . '\'';
+    }
+
     public function lock(PDO $pdo, string $name, int $timeout): bool
     {
         $stmt = $pdo->prepare('SELECT GET_LOCK(?, ?)');
@@ -169,6 +177,11 @@ final class MySql extends Dialect
     public function tableExistsSql(): string
     {
         return 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?';
+    }
+
+    public function listTablesSql(): string
+    {
+        return 'SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE ?';
     }
 
     public function autoKeyColumn(): string

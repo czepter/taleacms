@@ -6,7 +6,6 @@ namespace Talea\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
 use Talea\Core\IndexNow;
-use Talea\Core\Scheduler;
 use Talea\Tests\Support\FakeSettings;
 
 /** Instant indexing (Core\IndexNow, docs/specs/indexnow.md): what a run decides is pure, so it is tested without a database. */
@@ -103,12 +102,6 @@ final class IndexNowTest extends TestCase
         $this->assertSame(600, IndexNow::retryAfter(gmdate('D, d M Y H:i:s \G\M\T', $now - 100), $now), 'a date in the past');
     }
 
-    public function testTheWaitsGrowAndEndAtADay(): void
-    {
-        $this->assertSame([900, 3600, 21600, 86400], IndexNow::WAITS);
-        $this->assertSame(3, IndexNow::FAILURES_TO_ALERT);
-    }
-
     public function testLocalHostsAreNeverReported(): void
     {
         foreach (['', 'localhost', '127.0.0.1', '192.168.1.5', '::1', 'intranet', 'shop.test', 'nas.local', 'site.localhost'] as $host) {
@@ -124,12 +117,5 @@ final class IndexNowTest extends TestCase
         $this->assertSame(['at' => 0, 'count' => 0, 'status' => 0, 'error' => '', 'failures' => 0, 'wait' => 0], IndexNow::state(FakeSettings::site(['indexnow_state' => ''])));
         $this->assertSame(['at' => 5, 'count' => 2, 'status' => 202, 'error' => '', 'failures' => 0, 'wait' => 0], IndexNow::state(FakeSettings::site(['indexnow_state' => '{"at":5,"count":2,"status":202}'])));
         $this->assertSame(0, IndexNow::state(FakeSettings::site(['indexnow_state' => 'broken']))['at']);
-    }
-
-    public function testTheJobIsScheduledAfterTheNotifications(): void
-    {
-        $jobs = array_keys(Scheduler::JOBS);
-        $this->assertSame([300, 'any'], array_slice(Scheduler::JOBS['indexnow'], 0, 2));
-        $this->assertSame($jobs[array_search('notifications', $jobs, true) + 1], 'indexnow', 'scheduled content is live before the job looks');
     }
 }

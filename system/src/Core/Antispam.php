@@ -161,8 +161,14 @@ final class Antispam
     {
         $this->db->insert('ip_checks', ['ip' => self::hash($ip), 'type' => $type, 'target' => $target, 'checked_at' => date('Y-m-d H:i:s')]);
         if (random_int(1, 50) === 1) {
-            $this->db->run("DELETE FROM {ip_checks} WHERE checked_at < NOW() - INTERVAL 40 DAY");
+            self::prune($this->db);
         }
+    }
+
+    /** Deletes IP check records older than 1 day (the longest queried window is 60 minutes); returns the number of rows removed. */
+    public static function prune(Db $db): int
+    {
+        return $db->run('DELETE FROM {ip_checks} WHERE checked_at < NOW() - INTERVAL 1 DAY')->rowCount();
     }
 
     /** Keeps what a key led to (the enquiry a form submission was stored as), so the same submission is recognised for a while. */
@@ -302,10 +308,11 @@ final class Antispam
     }
 
     /**
-     * Counts a request of a key in the current window and returns the count: one small file per key and window, a byte appended per
-     * request (no database write). $add false only reads the count. Used by the page lock and the firewall add-on.
+     * Counts a request of a key in the current sliding window and returns the count: one small file per key and fixed bucket,
+     * a byte appended per request (no database write), weighted with the previous bucket so bursts crossing a boundary still hit
+     * the limit. $add false only reads the count. Used by the page lock, visit beacon and the firewall add-on.
      */
-    public static function tally(string $key, string $kind, int $window, bool $add = true): int
+    public static function tally(string $key, string $kind, int $window, bool $add = true, ?float $now = null): int
     {
         $folder = self::limitsFolder();
         if (!is_dir($folder) && !@mkdir($folder, 0775, true) && !is_dir($folder)) {
@@ -313,21 +320,34 @@ final class Antispam
 
             return 0;
         }
-        $file = $folder . '/' . $kind . '-' . intdiv(time(), $window) . '-' . substr(hash('sha256', $key), 0, 24);
+        $now ??= microtime(true);
+        $bucket = intdiv((int) floor($now), $window);
+        $hash = substr(hash('sha256', $key), 0, 24);
+        $file = $folder . '/' . $kind . '-' . $bucket . '-' . $hash;
         if ($add) {
             if (@file_put_contents($file, '.', FILE_APPEND | LOCK_EX) === false) {
                 error_log('Talea: rate-limit counter could not be written, limits are NOT enforced');
             }
         }
         clearstatcache(true, $file);
+        $count = (int) @filesize($file);
+        $previousFile = $folder . '/' . $kind . '-' . ($bucket - 1) . '-' . $hash;
+        clearstatcache(true, $previousFile);
+        $previous = is_file($previousFile) ? (int) @filesize($previousFile) : 0;
+        if ($previous > 0) {
+            $elapsed = $now - ($bucket * $window);
+            $weight = max(0.0, ($window - $elapsed) / $window);
+            $count += (int) floor($previous * $weight);
+        }
 
-        return (int) @filesize($file);
+        return $count;
     }
 
     /** Takes back one request tally() counted in the current window (a try that turned out not to count). */
-    public static function untally(string $key, string $kind, int $window): void
+    public static function untally(string $key, string $kind, int $window, ?float $now = null): void
     {
-        $handle = @fopen(self::limitsFolder() . '/' . $kind . '-' . intdiv(time(), $window) . '-' . substr(hash('sha256', $key), 0, 24), 'r+');
+        $bucket = intdiv((int) floor($now ?? microtime(true)), $window);
+        $handle = @fopen(self::limitsFolder() . '/' . $kind . '-' . $bucket . '-' . substr(hash('sha256', $key), 0, 24), 'r+');
         if ($handle === false) {
             return;
         }
@@ -341,23 +361,96 @@ final class Antispam
         fclose($handle);
     }
 
-    /** The clean-up job: counter files older than two hours. */
+    /**
+     * Whole seconds (>= 1) until another request of $key under $kind / $window will be within $limit under tally()'s sliding window.
+     */
+    public static function retryAfter(string $key, string $kind, int $window, int $limit, ?float $now = null): int
+    {
+        if ($limit <= 0) {
+            return max(1, $window);
+        }
+        $now ??= microtime(true);
+        $bucket = intdiv((int) floor($now), $window);
+        $folder = self::limitsFolder();
+        $hash = substr(hash('sha256', $key), 0, 24);
+        $file = $folder . '/' . $kind . '-' . $bucket . '-' . $hash;
+        $previousFile = $folder . '/' . $kind . '-' . ($bucket - 1) . '-' . $hash;
+        clearstatcache(true, $file);
+        clearstatcache(true, $previousFile);
+        $current = is_file($file) ? (int) @filesize($file) : 0;
+        $previous = is_file($previousFile) ? (int) @filesize($previousFile) : 0;
+        $bucketEnd = (float) (($bucket + 1) * $window);
+
+        if ($current < $limit) {
+            if ($previous <= 0) {
+                return 1;
+            }
+            $threshold = $bucketEnd - ($window * ($limit - $current) / $previous);
+        } else {
+            $nextBucketEnd = (float) (($bucket + 2) * $window);
+            $threshold = $nextBucketEnd - ($window * $limit / $current);
+        }
+
+        $wait = max(1, (int) floor($threshold - $now) + 1);
+        while (self::projectedTally($current, $previous, $bucket, $window, $now + $wait) > $limit) {
+            $wait++;
+        }
+
+        return $wait;
+    }
+
+    private static function projectedTally(int $current, int $previous, int $bucket, int $window, float $at): int
+    {
+        $targetBucket = intdiv((int) floor($at), $window);
+        if ($targetBucket === $bucket) {
+            $nextCurrent = $current + 1;
+            $nextPrevious = $previous;
+        } elseif ($targetBucket === $bucket + 1) {
+            $nextCurrent = 1;
+            $nextPrevious = $current;
+        } else {
+            return 1;
+        }
+        if ($nextPrevious <= 0) {
+            return $nextCurrent;
+        }
+        $elapsed = $at - ($targetBucket * $window);
+        $weight = max(0.0, ($window - $elapsed) / $window);
+
+        return $nextCurrent + (int) floor($nextPrevious * $weight);
+    }
+
+    /** The clean-up job: counter files older than their retention (120 seconds for 10-second view-* counters, 48 hours for 24-hour search-term-* sliding windows, two hours for the rest). */
     public static function cleanUpCounters(): void
     {
+        $now = time();
         $root = TALEA_ROOT . '/storage/cache/limits';
         foreach (glob($root . '/*') ?: [] as $file) {
             if (is_dir($file)) {
                 if (MediaFolder::isOwnerDir(basename($file))) { // a further owner's counters
                     foreach (glob($file . '/*') ?: [] as $inner) {
-                        if (is_file($inner) && filemtime($inner) < time() - 7200) {
+                        if (is_file($inner) && self::counterExpired($inner, $now)) {
                             @unlink($inner);
                         }
                     }
                 }
-            } elseif (filemtime($file) < time() - 7200) {
+            } elseif (self::counterExpired($file, $now)) {
                 @unlink($file);
             }
         }
+    }
+
+    private static function counterExpired(string $file, int $now): bool
+    {
+        $name = basename($file);
+        $ttl = match (true) {
+            str_starts_with($name, 'view-') => 120,
+            str_starts_with($name, 'search-term-') => 172800,
+            default => 7200,
+        };
+        $mtime = @filemtime($file);
+
+        return $mtime !== false && $mtime < $now - $ttl;
     }
 
     /**

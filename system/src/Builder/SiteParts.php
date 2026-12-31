@@ -61,6 +61,56 @@ final class SiteParts
         return $variant;
     }
 
+    /**
+     * All site parts of one language keyed by type => variant => row (ordered by variant).
+     * Omits build_draft unless $withDraft is true so public requests do not fetch draft blobs.
+     *
+     * @return array<string, array<string, array<string, mixed>>>
+     */
+    public static function forLanguage(Db $db, string $language, bool $withDraft = false): array
+    {
+        $columns = $withDraft ? 'type, variant, pages, build, build_draft' : 'type, variant, pages, build';
+        $rows = [];
+        foreach ($db->all('SELECT ' . $columns . ' FROM {site_parts} WHERE language = ? ORDER BY type, variant', [$language]) as $r) {
+            $rows[(string) $r['type']][(string) $r['variant']] = $r;
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Published (or draft) build of a part from rows preloaded by forLanguage(); null = the part from the layout.
+     *
+     * @param array<string, array<string, array<string, mixed>>> $parts
+     * @return array<string, mixed>|null
+     */
+    public static function buildFrom(array $parts, string $type, bool $draft = false, string $variant = ''): ?array
+    {
+        $r = $parts[$type][$variant] ?? null;
+
+        return $r === null ? null : Build::fromJson($draft ? ($r['build_draft'] ?? $r['build']) : $r['build']);
+    }
+
+    /**
+     * Variant of a part for a page from rows preloaded by forLanguage() (already ordered by variant); '' = the default.
+     *
+     * @param array<string, array<string, array<string, mixed>>> $parts
+     */
+    public static function pageVariantFrom(array $parts, string $type, ?int $ids): string
+    {
+        if ($ids === null || !in_array($type, self::WITH_VARIANTS, true)) {
+            return '';
+        }
+        foreach ($parts[$type] ?? [] as $r) {
+            $variant = (string) $r['variant'];
+            if ($variant !== '' && $r['build'] !== null && in_array($ids, array_map('intval', json_decode((string) $r['pages'], true) ?: []), true)) {
+                return $variant;
+            }
+        }
+
+        return '';
+    }
+
     /** Published build of the part (or the work in progress for the preview in the editor); null = the part from the layout. */
     public static function build(Db $db, string $type, string $language, bool $draft = false, string $variant = ''): ?array
     {

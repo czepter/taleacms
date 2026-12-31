@@ -181,4 +181,184 @@ final class AntispamTest extends TestCase
         $this->assertSame(Antispam::MAX_SECONDS / 4, Antispam::CACHED_AT_MOST, 'a quarter of the signature\'s life');
         $this->assertGreaterThanOrEqual(3600, Antispam::MAX_SECONDS - Antispam::CACHED_AT_MOST, 'the oldest copy leaves an hour or more to fill the form in');
     }
+
+    /** 10-second view-* counters expire after 120 seconds, 1-hour counters after 2 hours, and 24-hour search-term-* counters after 48 hours. */
+    public function testCleanUpCountersExpiresOldViewFilesSoonerThanOtherCounters(): void
+    {
+        $root = TALEA_ROOT . '/storage/cache/limits';
+        $ownerDir = $root . '/7a2d0c9e-0b0e-4a53-9a58-3c1f6f0f2b0b';
+        @mkdir($ownerDir, 0775, true);
+        $tag = bin2hex(random_bytes(6));
+        $now = time();
+
+        $files = [
+            'viewOld' => [$root . '/view-1-' . $tag, $now - 180],
+            'viewFresh' => [$root . '/view-2-' . $tag, $now - 60],
+            'hourlyRecent' => [$root . '/oauth-refresh-1-' . $tag, $now - 180],
+            'hourlyExpired' => [$root . '/oauth-refresh-2-' . $tag, $now - 7300],
+            'searchTwoHours' => [$root . '/search-term-1-' . $tag, $now - 7300],
+            'searchPrevDay' => [$root . '/search-term-2-' . $tag, $now - 90000],
+            'searchExpired' => [$root . '/search-term-3-' . $tag, $now - 172900],
+            'ownerViewOld' => [$ownerDir . '/view-3-' . $tag, $now - 180],
+            'ownerSearchTwoHours' => [$ownerDir . '/search-term-4-' . $tag, $now - 7300],
+            'ownerSearchExpired' => [$ownerDir . '/search-term-5-' . $tag, $now - 172900],
+        ];
+
+        try {
+            foreach ($files as [$path, $mtime]) {
+                file_put_contents($path, '.');
+                touch($path, $mtime);
+            }
+
+            Antispam::cleanUpCounters();
+
+            $this->assertFileDoesNotExist($files['viewOld'][0], '180s-old view-* file is removed');
+            $this->assertFileExists($files['viewFresh'][0], '60s-old view-* file is kept');
+            $this->assertFileExists($files['hourlyRecent'][0], '180s-old 1h counter file is kept');
+            $this->assertFileDoesNotExist($files['hourlyExpired'][0], '2h+-old 1h counter file is removed');
+            $this->assertFileExists($files['searchTwoHours'][0], '2h+-old search-term-* file must NOT be removed');
+            $this->assertFileExists($files['searchPrevDay'][0], '25h-old search-term-* sliding-window bucket must be kept');
+            $this->assertFileDoesNotExist($files['searchExpired'][0], '48h+-old search-term-* file is removed');
+            $this->assertFileDoesNotExist($files['ownerViewOld'][0], '180s-old owner view-* file is removed');
+            $this->assertFileExists($files['ownerSearchTwoHours'][0], '2h+-old owner search-term-* file must NOT be removed');
+            $this->assertFileDoesNotExist($files['ownerSearchExpired'][0], '48h+-old owner search-term-* file is removed');
+        } finally {
+            foreach ($files as [$path]) {
+                @unlink($path);
+            }
+            @rmdir($ownerDir);
+        }
+    }
+
+    /** Daily search-term cap (86400s sliding window) survives cleanUpCounters() after more than two hours of inactivity. */
+    public function testCleanUpCountersPreserves24HourSearchTermWindowBeyondTwoHours(): void
+    {
+        $key = 'search|tl_|198.51.100.' . random_int(1, 250) . '-' . bin2hex(random_bytes(4));
+        $hash = substr(hash('sha256', $key), 0, 24);
+        $folder = Antispam::limitsFolder();
+        $now = (float) time();
+        $bucket = intdiv((int) floor($now), 86400);
+        $file = $folder . '/search-term-' . $bucket . '-' . $hash;
+
+        try {
+            for ($i = 0; $i < \Talea\Core\SearchStats::DAILY_CAP; $i++) {
+                Antispam::tally($key, 'search-term', 86400, true, $now);
+            }
+            $this->assertFileExists($file);
+            // Simulate 3 hours passing without new searches, followed by the hourly cleanUpCounters() job
+            touch($file, (int) $now - 10800);
+            Antispam::cleanUpCounters();
+
+            $this->assertGreaterThan(\Talea\Core\SearchStats::DAILY_CAP, Antispam::tally($key, 'search-term', 86400, true, $now), 'daily search-term cap must not reset after 2h counter cleanup');
+        } finally {
+            foreach (glob($folder . '/search-term-*-' . $hash) ?: [] as $f) {
+                @unlink($f);
+            }
+        }
+    }
+
+    /** A burst split across a fixed-window boundary must still reach the threshold within one sliding window. */
+    public function testTallyCountsBurstAcrossWindowBoundary(): void
+    {
+        $key = 'burst-' . bin2hex(random_bytes(8));
+        $hash = substr(hash('sha256', $key), 0, 24);
+        $folder = Antispam::limitsFolder();
+        try {
+            // 7 requests right before a 10s boundary + 4 requests right after it = 11 requests in 0.4s
+            for ($i = 0; $i < 7; $i++) {
+                $this->assertSame($i + 1, Antispam::tally($key, 'view', 10, true, 1009.8));
+            }
+            $this->assertSame(7, Antispam::tally($key, 'view', 10, true, 1010.05));
+            $this->assertSame(8, Antispam::tally($key, 'view', 10, true, 1010.10));
+            $this->assertSame(9, Antispam::tally($key, 'view', 10, true, 1010.15));
+            $this->assertGreaterThanOrEqual(10, Antispam::tally($key, 'view', 10, true, 1010.20), 'burst across a 10s boundary must reach 10');
+
+            // After a full window elapses with no activity in the intervening bucket, old bursts no longer count
+            $this->assertSame(1, Antispam::tally($key, 'view', 10, true, 1030.5));
+        } finally {
+            foreach (glob($folder . '/view-*-' . $hash) ?: [] as $file) {
+                @unlink($file);
+            }
+        }
+    }
+
+    /** Sliding window weighting must not round up and lock keys out longer than the window itself (TALEA-236). */
+    public function testTallyDoesNotExtendLockoutBeyondWindowByRoundingUp(): void
+    {
+        $errKey = 'err-' . bin2hex(random_bytes(8));
+        $errHash = substr(hash('sha256', $errKey), 0, 24);
+        $resetKey = 'rst-' . bin2hex(random_bytes(8));
+        $resetHash = substr(hash('sha256', $resetKey), 0, 24);
+        $folder = Antispam::limitsFolder();
+        try {
+            // 1-per-60s limit (ErrorReport): 1 request at start of bucket 10 must not still block at 61s
+            $this->assertSame(1, Antispam::tally($errKey, 'error-report', 60, true, 600.0));
+            $this->assertSame(1, Antispam::tally($errKey, 'error-report', 60, true, 661.0), '1/60s limit must be free again after 61s, not blocked for ~119s');
+
+            // 3-per-hour limit (PasswordReset / Reservation): 3 requests at start of hour 1 must be free after 65 min
+            for ($i = 0; $i < 3; $i++) {
+                $this->assertSame($i + 1, Antispam::tally($resetKey, 'reset-account', 3600, true, 3600.0));
+            }
+            $this->assertLessThanOrEqual(3, Antispam::tally($resetKey, 'reset-account', 3600, true, 7500.0), '3/h limit must not still block after 65 minutes');
+        } finally {
+            foreach (glob($folder . '/error-report-*-' . $errHash) ?: [] as $file) {
+                @unlink($file);
+            }
+            foreach (glob($folder . '/reset-account-*-' . $resetHash) ?: [] as $file) {
+                @unlink($file);
+            }
+        }
+    }
+
+    /** Retry-After for a sliding window guarantees that retrying after the advertised delay succeeds (TALEA-234). */
+    public function testRetryAfterMatchesSlidingWindowDecay(): void
+    {
+        $folder = Antispam::limitsFolder();
+        $keys = [
+            'boundary' => 'oa-b-' . bin2hex(random_bytes(8)),
+            'overfull' => 'oa-o-' . bin2hex(random_bytes(8)),
+            'mid' => 'oa-m-' . bin2hex(random_bytes(8)),
+        ];
+        try {
+            // 1. 30 refreshes shortly before an hour boundary (t=3590), 31st refused at t=3595 -> untallied
+            for ($i = 0; $i < 30; $i++) {
+                $this->assertLessThanOrEqual(30, Antispam::tally($keys['boundary'], 'oauth-refresh', 3600, true, 3590.0));
+            }
+            $this->assertGreaterThan(30, Antispam::tally($keys['boundary'], 'oauth-refresh', 3600, true, 3595.0));
+            Antispam::untally($keys['boundary'], 'oauth-refresh', 3600, 3595.0);
+            $wait = Antispam::retryAfter($keys['boundary'], 'oauth-refresh', 3600, 30, 3595.0);
+            $this->assertGreaterThanOrEqual(6, $wait, 'at exact boundary (t=3600) weight is still 1.0, so retry needs > 5s');
+            $this->assertLessThanOrEqual(3600, $wait);
+            $this->assertLessThanOrEqual(30, Antispam::tally($keys['boundary'], 'oauth-refresh', 3600, true, 3595.0 + $wait), 'retrying after Retry-After must succeed');
+
+            // 2. Overfull previous bucket (>30 attempts without untally before boundary): Retry-After waits for decay in next hour
+            for ($i = 0; $i < 35; $i++) {
+                Antispam::tally($keys['overfull'], 'oauth-refresh', 3600, true, 3590.0);
+            }
+            $waitOver = Antispam::retryAfter($keys['overfull'], 'oauth-refresh', 3600, 30, 3595.0);
+            $this->assertGreaterThan(5, $waitOver, 'must wait past the hour boundary for the previous bucket weight to decay');
+            $this->assertLessThanOrEqual(30, Antispam::tally($keys['overfull'], 'oauth-refresh', 3600, true, 3595.0 + $waitOver), 'retrying after Retry-After succeeds even for an overfull bucket');
+
+            // 3. Mid-window sliding overflow (20 in previous hour + 14 allowed in current hour, 15th refused at elapsed=600s)
+            for ($i = 0; $i < 20; $i++) {
+                Antispam::tally($keys['mid'], 'oauth-refresh', 3600, true, 1800.0);
+            }
+            for ($i = 0; $i < 14; $i++) {
+                $this->assertLessThanOrEqual(30, Antispam::tally($keys['mid'], 'oauth-refresh', 3600, true, 4200.0));
+            }
+            $this->assertGreaterThan(30, Antispam::tally($keys['mid'], 'oauth-refresh', 3600, true, 4200.0));
+            Antispam::untally($keys['mid'], 'oauth-refresh', 3600, 4200.0);
+            $waitMid = Antispam::retryAfter($keys['mid'], 'oauth-refresh', 3600, 30, 4200.0);
+            $this->assertGreaterThanOrEqual(1, $waitMid);
+            $this->assertLessThan(300, $waitMid, 'mid-window wait reflects sliding decay (~121s), not the full remaining 3000s');
+            $this->assertLessThanOrEqual(30, Antispam::tally($keys['mid'], 'oauth-refresh', 3600, true, 4200.0 + $waitMid), 'retrying after mid-window Retry-After must succeed');
+        } finally {
+            foreach ($keys as $key) {
+                $hash = substr(hash('sha256', $key), 0, 24);
+                foreach (glob($folder . '/oauth-refresh-*-' . $hash) ?: [] as $file) {
+                    @unlink($file);
+                }
+            }
+        }
+    }
 }

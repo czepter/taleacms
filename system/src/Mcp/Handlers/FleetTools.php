@@ -40,7 +40,7 @@ trait FleetTools
             'console_version' => TALEA_VERSION, // sites update by pulling a new image; a site behind this version has not been updated yet
             // the shared design kit (2.16, Fleet\Kit): the newest version the console published; kit_version says which one each site applied
             'kit' => ($kit = Kit::latest($this->app->db())) !== null ? ['version' => $kit['version'], 'published' => $kit['created_at'], 'contents' => $kit['summary']] : null,
-            'next' => 'get_site for the full report of one site. To change something on a site, use that site\'s own Claude connection – the console has no access to the sites.',
+            'next' => 'get_site for the full report of one site. To change something on a site, use that site\'s own AI connection – the console has no access to the sites.',
         ];
     }
 
@@ -130,6 +130,6 @@ trait FleetTools
         }
 
         return ['sites' => $plan, 'accepted' => $accepted,
-            'next' => 'Work one site at a time: connect Claude to that site with its connector address (the site\'s administrator adds the connection there – never paste a token here), fix what todo lists through that connection, then call fleet_plan again. Accepting a state is done by a person on the console.'];
+            'next' => 'Work one site at a time: connect your AI tool to that site with its connector address (the site\'s administrator adds the connection there – never paste a token here), fix what todo lists through that connection, then call fleet_plan again. Accepting a state is done by a person on the console.'];
     }
 }

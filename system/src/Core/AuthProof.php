@@ -69,6 +69,9 @@ trait AuthProof
     private function recordProof(string $kind, int $idu): void
     {
         $this->session->set('proof', ['at' => time(), 'kind' => $kind, 'user' => $idu]);
+        if (in_array($kind, ['passkey', 'backup'], true)) {
+            $this->session->set('auth_factor', $kind);
+        }
     }
 
     /**
@@ -81,6 +84,12 @@ trait AuthProof
         $kinds = $user !== null && $this->passkeyOnly($user) ? ['passkey', 'backup', 'handoff'] : self::PROOF_KINDS;
 
         return $this->hasFreshProof($kinds) ? max(0, self::FRESH_SECONDS - (time() - (int) $this->session->get('proof')['at'])) : 0;
+    }
+
+    /** Seconds left on a passkey or backup-code proof for confirmOwn() (0 = none; a password sign-in never counts). */
+    public function ownFreshSeconds(): int
+    {
+        return $this->hasFreshProof(['passkey', 'backup']) ? max(0, self::FRESH_SECONDS - (time() - (int) $this->session->get('proof')['at'])) : 0;
     }
 
     /** The signed-in person has a proof of one of $kinds younger than FRESH_SECONDS. @param list<string> $kinds */
@@ -169,9 +178,14 @@ trait AuthProof
      */
     public function ageRefusal(Request $request): void
     {
-        $refusal = $this->session->get('proof_refusal');
         $destination = strtolower((string) ($request->serverValues()['HTTP_SEC_FETCH_DEST'] ?? ''));
-        if (!is_array($refusal) || $request->isPost() || ($destination !== '' && !in_array($destination, ['document', 'iframe', 'frame'], true))) {
+        // Never start a session on POST (including cross-site handoff POSTs where SameSite=Lax omits the session cookie)
+        // or when no session cookie is present; otherwise PHP would emit Set-Cookie: talea=<new> and overwrite an active login.
+        if ($request->isPost() || !isset($_COOKIE[Session::COOKIE]) || ($destination !== '' && !in_array($destination, ['document', 'iframe', 'frame'], true))) {
+            return;
+        }
+        $refusal = $this->session->get('proof_refusal');
+        if (!is_array($refusal)) {
             return;
         }
         $this->session->set('proof_refusal', ($refusal['armed'] ?? false) === true ? null : $refusal + ['armed' => true]);
@@ -202,6 +216,21 @@ trait AuthProof
         $typed = $request->postRaw('current_password');
 
         return $typed === '' ? 'The current password is not correct.' : $this->confirmPassword($typed);
+    }
+
+    /**
+     * Ensures the signed-in session carries a passkey or backup-code factor for a passkey-only target site: accepts an
+     * existing passkey/backup session factor, a fresh passkey/backup proof, or a valid backup_code submitted now.
+     *
+     * @return string|null null = satisfied, else untranslated error reason
+     */
+    public function confirmPasskeyOrBackup(Request $request): ?string
+    {
+        if ($this->hasPasskeyFactor()) {
+            return null;
+        }
+
+        return $this->confirmBackupOrAsk($request);
     }
 
     /** A passkey-only account without a fresh proof: the backup code it typed, else the request to confirm. @return string|null null = confirmed */
@@ -237,14 +266,14 @@ trait AuthProof
     }
 
     /**
-     * "Confirm with your passkey", part 1: a challenge for a key of the signed-in account (the device must check its owner).
+     * "Confirm with your passkey", part 1: a challenge for a key registered on THIS site's host (the device must check its owner).
      *
-     * @return array<string, mixed>|null options for navigator.credentials.get(), null = the account has no passkey
+     * @return array<string, mixed>|null options for navigator.credentials.get(), null = the account has no local passkey
      */
     public function proofChallenge(string $siteUrl): ?array
     {
         $user = $this->user();
-        $keys = $user === null ? [] : $this->workingKeys((int) $user['user_id']);
+        $keys = $user === null ? [] : $this->localKeys((int) $user['user_id'], Passkey::rpId($siteUrl));
         if ($keys === []) {
             return null;
         }
@@ -282,6 +311,80 @@ trait AuthProof
             return $e->getMessage();
         }
         $this->recordProof('passkey', (int) $user['user_id']);
+
+        return null;
+    }
+
+    /**
+     * Records a passkey proof received from the primary website's central proof flow: only accepted when the SAME user is
+     * currently signed in on this site and allowed here (never signs anyone in or switches accounts).
+     */
+    public function recordRemoteProof(string $kind, int $userId): bool
+    {
+        $current = $this->user();
+        if ($current === null || (int) $current['user_id'] !== $userId || !Sites::allowsHere($this->db, $current)) {
+            return false;
+        }
+        if (!in_array($kind, ['passkey', 'backup'], true)) {
+            return false;
+        }
+        $this->recordProof($kind, $userId);
+
+        return true;
+    }
+
+    /**
+     * Primary website: issues a WebAuthn proof challenge for $userId (signed broker request from a non-primary site),
+     * without requiring or creating a login session on the primary website.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function remoteProofChallenge(int $userId, string $siteUrl): ?array
+    {
+        $keys = $this->localKeys($userId, Passkey::rpId($siteUrl));
+        if ($keys === []) {
+            return null;
+        }
+        $challenge = Passkey::challenge();
+        $this->session->set('remote_proof_challenge', ['challenge' => $challenge, 'user_id' => $userId, 'time' => time()]);
+
+        return Passkey::signInOptions($challenge, Passkey::rpId($siteUrl), array_map(static fn (array $k): string => (string) $k['credential_id'], $keys), 'required');
+    }
+
+    /**
+     * Primary website: verifies a WebAuthn passkey assertion for $expectedUserId (UV required) without creating a login
+     * session on the primary website.
+     *
+     * @param array<string, mixed> $response
+     * @return string|null null = verified, else untranslated error message
+     */
+    public function verifyRemoteProof(int $expectedUserId, array $response, string $siteUrl, string $ip): ?string
+    {
+        $attempts = (int) $this->db->value("SELECT COUNT(*) FROM {ip_checks} WHERE type = 'login' AND target = 0 AND ip = ? AND checked_at > NOW() - INTERVAL 15 MINUTE", [Antispam::hash($ip)]);
+        if ($attempts >= 10) {
+            return 'Too many attempts. Try again in 15 minutes.';
+        }
+        $stored = $this->session->get('remote_proof_challenge');
+        $this->session->remove('remote_proof_challenge');
+        if (!is_array($stored) || (int) ($stored['user_id'] ?? 0) !== $expectedUserId || time() - (int) ($stored['time'] ?? 0) > 300) {
+            return 'The response does not belong to this attempt. Please try again.';
+        }
+        $user = $this->db->one('SELECT * FROM {users} WHERE user_id = ? AND blocked = FALSE AND operator_user_id IS NULL', [$expectedUserId]);
+        $key = $user === null ? null : $this->db->one('SELECT * FROM {user_passkeys} WHERE credential_hash = ? AND user_id = ?', [hash('sha256', Passkey::fromB64((string) ($response['id'] ?? ''))), $expectedUserId]);
+        try {
+            if ($key === null || $user === null) {
+                throw new \RuntimeException('This key does not belong to the account.');
+            }
+            $this->assertKey($key, $response, (string) $stored['challenge'], $siteUrl, true);
+        } catch (\RuntimeException $e) {
+            $this->db->insert('ip_checks', ['ip' => Antispam::hash($ip), 'type' => 'login', 'checked_at' => date('Y-m-d H:i:s')]);
+            if ($user !== null) {
+                $this->countError($user);
+                $this->countDeviceFailure($user);
+            }
+
+            return $e->getMessage();
+        }
 
         return null;
     }

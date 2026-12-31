@@ -10,6 +10,10 @@
  * @var array<string, mixed> $user
  * @var string $url  the server the app returns to after consent
  * @var bool $connected whether this site has a connection with the app already; without one its name is not verified
+ * @var list<array{site_id: int, public_id: string, name: string, host: ?string, current: bool}> $selectableSites
+ * @var list<string> $selectedSites
+ * @var string $selectedAccess
+ * @var string $selectedToolSet
  */
 $role = t(Talea\Core\Auth::TYPES[(int) $username['admin']] ?? '');
 ?>
@@ -25,9 +29,10 @@ $role = t(Talea\Core\Auth::TYPES[(int) $username['admin']] ?? '');
 	<form method="post" action="<?= e($app->url('admin.php?action=oauth')) ?>">
 		<?= $csrf ?>
 		<input type="hidden" name="request" value="<?= e($nonce) ?>">
-		<?= $app->view->render('admin/connection-access', ['role' => $role, 'selected' => 'drafts', 'recommended' => 'drafts', 'toolSet' => 'essentials', 'offered' => Talea\Mcp\Catalog::offered($app->settings())]) ?>
+		<?= $app->view->render('admin/connection-access', ['role' => $role, 'selected' => $selectedAccess ?? 'drafts', 'recommended' => 'drafts', 'toolSet' => $selectedToolSet ?? 'essentials', 'offered' => Talea\Mcp\Catalog::offered($app->settings())]) ?>
+		<?= $app->view->render('admin/connection-sites', ['selectableSites' => $selectableSites ?? [], 'selectedSites' => $selectedSites ?? [], 'help' => 'Choose at least one site. You can change this selection at any time in AI connections.']) ?>
 		<?= $app->view->render('admin/fresh_proof', ['app' => $app, 'id' => 'consent']) ?>
-		<p class="help"><?= e(t('After allowing it you return to the application at %s. You can revoke the connection at any time in My account → Connected applications.', $url)) ?></p>
+		<p class="help"><?= e(t('After allowing it you return to the application at %s. You can revoke the connection at any time in AI connections.', $url)) ?></p>
 		<div class="buttons">
 		<button class="btn" type="submit" name="allow" value="1"><?= e(t('Allow access')) ?></button>
 		<button class="navigation" type="submit" name="allow" value="0"><?= e(t('Deny')) ?></button>

@@ -240,19 +240,21 @@ final class Privacy
      * Asks the site's own pages what cookies they set: the home page and a few published pages over the site's own address –
      * never any other. Needs curl; a server that cannot reach itself records that and the table still has the other two sources.
      *
+     * @param \Closure|null $fetch fn(string $url): ?list<string> – null = no answer; a test passes its own
      * @return array{time: int, pages: int, cookies: list<string>, error: string}
      */
-    public static function scan(App $app): array
+    public static function scan(App $app, ?\Closure $fetch = null): array
     {
         $s = $app->settings();
         $result = ['time' => time(), 'pages' => 0, 'cookies' => [], 'error' => ''];
-        if (!function_exists('curl_init')) {
+        if ($fetch === null && !function_exists('curl_init')) {
             $result['error'] = 'curl is not available';
         } else {
+            $fetch ??= self::setCookies(...);
             $base = $app->request->origin() . $app->url('');
             $paths = array_merge([''], array_map('strval', array_column($app->db()->all("SELECT slug FROM {pages} WHERE visible = TRUE AND deleted_at IS NULL AND language = '' AND parent_id IS NULL ORDER BY sort_order LIMIT ?", [self::SCAN_PAGES - 1]), 'slug')));
             foreach ($paths as $path) {
-                $names = self::setCookies($base . $path);
+                $names = $fetch($base . $path);
                 if ($names === null) {
                     $result['error'] = 'the site did not answer at ' . $base . $path;
                     break; // the server cannot reach itself (a firewall, a single-worker server) – the other pages would wait for nothing
@@ -272,6 +274,16 @@ final class Privacy
         $scan = json_decode($s->get('cookie_scan'), true);
 
         return is_array($scan) ? $scan : [];
+    }
+
+    /** Formats a stored cookie-scan error in the active language (also translates entries stored in English). */
+    public static function scanErrorText(string $error): string
+    {
+        if (str_starts_with($error, 'the site did not answer at ')) {
+            return t('the site did not answer at %s', substr($error, strlen('the site did not answer at ')));
+        }
+
+        return $error !== '' ? t($error) : '';
     }
 
     /**
@@ -446,7 +458,7 @@ final class Privacy
             $s->get('mail_mode') === 'smtp' ? t('E-mail: sent through the SMTP server %s.', $s->get('smtp_host')) : t('E-mail: sent by the hosting server’s mail function.'),
             $s->get('remote_backup') !== 'off' ? t('Backups: automatic %s, an off-site copy over %s to %s.', $yes($s->bool('auto_backups')), strtoupper($s->get('remote_backup')), $s->get('backup_host')) : t('Backups: automatic %s, kept on this server only.', $yes($s->bool('auto_backups'))),
             Extensions::isEnabled($s, 'assistant') && $s->get('ai_provider') !== '' ? t('Writing assistant: %s – texts the administrators ask about%s are sent to it.', $s->get('ai_provider'), $s->bool('triage_assistant') || $s->bool('spam_assistant') ? ' ' . t('and new enquiries (triage)') : '') : t('Writing assistant: off.'),
-            Extensions::isEnabled($s, 'claude') ? t('Claude (MCP): administrators’ assistants work with the content; enquiries are shown to them as the Enquiries screen shows them.') : '',
+            Extensions::isEnabled($s, 'claude') ? t('AI (MCP): administrators’ assistants work with the content; enquiries are shown to them as the Enquiries screen shows them.') : '',
             ErrorReport::enabled() ? t('Error tracking: technical details of errors (the error, the page address, the browser’s name and version) are sent to %s – no IP address, cookies, names or e-mail addresses%s.', ErrorReport::host(),
                 ErrorReport::browserOnSite() ? ', ' . t('also from visitors’ browsers when a script of the site fails') : '') : '',
             $s->get('captcha_provider') !== '' ? t('Spam check: %s receives the visitor’s address and browser details when a form is sent.', Captcha::PROVIDERS[$s->get('captcha_provider')][0] ?? $s->get('captcha_provider')) : t('Spam check: built-in only (a signed time, a trap field, a limit per address) – no third party.'),

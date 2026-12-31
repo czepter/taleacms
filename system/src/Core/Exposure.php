@@ -91,6 +91,16 @@ final class Exposure
         return is_array($result) ? $result : [];
     }
 
+    /** Formats a stored exposure error in the active language (also translates entries stored in English). */
+    public static function errorText(string $error): string
+    {
+        if (str_starts_with($error, 'the site did not answer at ')) {
+            return t('the site did not answer at %s', substr($error, strlen('the site did not answer at ')));
+        }
+
+        return $error !== '' ? t($error) : '';
+    }
+
     /** One GET of the site's own address, without redirects; the first bytes are enough to recognise a probe or PHP source. @return array{status: int, body: string}|null */
     private static function fetch(string $url): ?array
     {

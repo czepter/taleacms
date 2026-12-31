@@ -24,6 +24,18 @@ final class Html
     private const array ATTRIBUTES = ['href', 'src', 'alt', 'title', 'class', 'id', 'width', 'height', 'colspan', 'rowspan', 'scope', 'target', 'rel', 'lang', 'dir',
         'loading', 'decoding', 'srcset', 'sizes', 'start', 'reversed', 'type', 'cite', 'datetime', 'controls', 'poster', 'preload', 'playsinline', 'muted', 'loop'];
 
+    /** Attributes that carry a URL or address list. Shared across HTML/code filtering, fact filling, and collection template mailto checks. */
+    public const array URL_ATTRIBUTES = ['href', 'src', 'srcset', 'imagesrcset', 'action', 'formaction', 'poster', 'cite', 'background', 'data', 'ping', 'xlink:href',
+        'longdesc', 'lowsrc', 'dynsrc', 'codebase', 'usemap', 'manifest', 'icon'];
+
+    /** Whether an HTML or SVG attribute name carries a URL (including namespaced *:href attributes). */
+    public static function isUrlAttribute(string $name): bool
+    {
+        $lower = strtolower($name);
+
+        return in_array($lower, self::URL_ATTRIBUTES, true) || str_ends_with($lower, ':href');
+    }
+
     /**
      * Ids the site frame and its scripts look up: the skip link target, the menu, the cookie bar, the basket field, and the
      * globals of measurement and maps (an element id becomes window.<id>). Compared in lower case.

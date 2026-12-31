@@ -21,6 +21,7 @@ $interactive = false;
 <link rel="icon" type="image/svg+xml" href="<?= e($base) ?>/image/talea-mark.svg">
 <link rel="alternate icon" type="image/png" sizes="32x32" href="<?= e($base) ?>/image/talea-mark-32.png">
 <link rel="apple-touch-icon" href="<?= e($base) ?>/image/talea-mark-180.png">
+<link rel="preload" href="<?= e($base) ?>/image/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="<?= e($base) ?>/image/install.css?v=<?= e(TALEA_VERSION) ?>">
 </head>
 <body>
@@ -70,12 +71,12 @@ $interactive = false;
 </div>
 <?php if (!empty($mcp) && empty($fromExport)): ?>
 <section class="claude">
-	<h2><?= e(t('Build it with Claude')) ?></h2>
+	<h2><?= e(t('Build it with AI')) ?></h2>
 	<p><?= e(t('In Claude, open Settings → Connectors, add a custom connector with this address and sign in with the account you have just created:')) ?></p>
 	<p><code><?= e($mcp) ?></code></p>
-	<p><?= e(t('Then tell Claude about your business, for example:')) ?></p>
+	<p><?= e(t('Then tell the AI about your business, for example:')) ?></p>
 	<blockquote class="prompt"><?= e(t('We are [company], we do [services] in [city]. Rewrite the pages of my Talea site for us, match the colours to our logo and leave everything as drafts for me to check.')) ?></blockquote>
-	<p><a href="<?= e(Talea\Admin\Guide::url('claude-connect', $language ?? 'en')) ?>" target="_blank" rel="noopener"><?= e(t('Guide: connect Claude')) ?></a></p>
+	<p><a href="<?= e(Talea\Admin\Guide::url('claude-connect', $language ?? 'en')) ?>" target="_blank" rel="noopener"><?= e(t('Guide: connect an AI tool')) ?></a></p>
 </section>
 <?php endif ?>
 </div>

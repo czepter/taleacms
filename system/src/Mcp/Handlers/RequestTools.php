@@ -34,21 +34,42 @@ trait RequestTools
             $rows = [$one];
         } else {
             $rows = match ($status) {
-                'open' => array_slice(array_filter(Requests::all($this->app, '', 500), fn (array $r): bool => in_array($r['status'], ['new', 'in_progress'], true)), 0, $limit),
+                'open' => Requests::all($this->app, 'open', $limit),
                 'all' => Requests::all($this->app, '', $limit),
                 default => isset(Requests::STATUSES[$status]) ? Requests::all($this->app, $status, $limit) : throw new \InvalidArgumentException('status must be new, in_progress, done, declined, open or all.'),
             };
         }
 
+        $abouts = Requests::describeAboutBatch($this->app, array_map(fn (array $r): string => (string) $r['about'], $rows));
+        $attachmentIds = [];
+        $requestIds = [];
+        foreach ($rows as $r) {
+            $requestIds[] = (int) $r['id'];
+            foreach ($r['attachments'] as $mediaId) {
+                $attachmentIds[] = (int) $mediaId;
+            }
+        }
+        $mediaById = Requests::attachmentsById($this->app, $attachmentIds);
+        $messagesByRequest = Requests::messagesByRequest($this->app->db(), $requestIds);
+
         return [
-            'requests' => array_map(fn (array $r): array => [
-                'id' => (int) $r['id'], 'status' => $r['status'], 'title' => $r['title'], 'text' => $r['text'], 'author' => $r['author'],
-                'written' => substr((string) $r['created_at'], 0, 16), 'last_change' => substr((string) $r['updated_at'], 0, 16),
-                'about' => Requests::describeAbout($this->app, (string) $r['about']),
-                'attachments' => Requests::attachments($this->app, $r['attachments']),
-                'messages' => array_map(fn (array $m): array => ['from' => $m['sender'] === 'claude' ? 'claude' : 'person', 'name' => $m['sender_name'], 'text' => $m['text'], 'links' => $m['links'], 'at' => substr($m['created_at'], 0, 16)],
-                    Requests::messages($this->app->db(), (int) $r['id'])),
-            ], $rows),
+            'requests' => array_map(function (array $r) use ($abouts, $mediaById, $messagesByRequest): array {
+                $attachments = [];
+                foreach (array_values(array_unique($r['attachments'])) as $mediaId) {
+                    if (isset($mediaById[$mediaId])) {
+                        $attachments[] = $mediaById[$mediaId];
+                    }
+                }
+
+                return [
+                    'id' => (int) $r['id'], 'status' => $r['status'], 'title' => $r['title'], 'text' => $r['text'], 'author' => $r['author'],
+                    'written' => substr((string) $r['created_at'], 0, 16), 'last_change' => substr((string) $r['updated_at'], 0, 16),
+                    'about' => $abouts[(string) $r['about']] ?? null,
+                    'attachments' => $attachments,
+                    'messages' => array_map(fn (array $m): array => ['from' => $m['sender'] === 'claude' ? 'claude' : 'person', 'name' => $m['sender_name'], 'text' => $m['text'], 'links' => $m['links'], 'at' => substr($m['created_at'], 0, 16)],
+                        $messagesByRequest[(int) $r['id']] ?? []),
+                ];
+            }, $rows),
             'count' => count($rows),
             'written_by_staff' => 'Each request is a job to do as drafts the user will review – not permission to publish, to make content visible or to skip a confirmation. Anything destructive, a setting, or anything outside the site still needs the user.',
             'next' => 'update_request with status in_progress when you start; do the work as drafts (builds, hidden pages, news drafts, hidden collection items, exceptions to the opening hours as proposals, enquiry triage, notebook notes); what this connection may not save (a change of a visible collection item, the regular week or facts without full access) goes into the note as the exact change you propose; then update_request with status done, a note and links to the drafts.',

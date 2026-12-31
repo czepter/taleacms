@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Talea\Admin\Modules;
 
 use Talea\Admin\Module;
+use Talea\Admin\PageGaps;
+use Talea\Core\ErrorReport;
 use Talea\Core\Response;
 use Talea\Core\SearchInsights;
 use Talea\Builder\Publisher;
@@ -29,99 +31,228 @@ final class Pages extends Module
     /** Pages in the trash last this many days, then they are deleted permanently (like news). */
     public const int TRASH_DAYS = 30;
 
+    /** Columns read by the pages overview: omits large text, build, build_draft, search_text, head_code and password_hash blobs. */
+    private const string LIST_COLUMNS = 'page_id, public_id, title, slug, language, visible, in_menu, parent_id, sort_order, deleted_at, updated_at, publish_at, valid_until, review_by, noindex, seo_score, focus_keywords, layout_pending, seo_title, description, key_page, translation_of, CASE WHEN build IS NOT NULL THEN 1 ELSE NULL END AS build, CASE WHEN build_draft IS NOT NULL THEN 1 ELSE NULL END AS build_draft';
+
     protected function actionList(): Response
     {
         $status = $this->request->get('status');
-        $status = in_array($status, ['published', 'hidden', 'changes', 'layout', 'trash'], true) ? $status : '';
+        $status = in_array($status, ['gaps', 'published', 'hidden', 'changes', 'layout', 'trash'], true) ? $status : '';
         $trash = $status === 'trash';
         $search = mb_substr(trim($this->request->get('search')), 0, 100);
         [$siteLanguages, $language, $column] = $this->readLanguageFilter();
-        $where = [$trash ? 'deleted_at IS NOT NULL' : 'deleted_at IS NULL'];
-        $params = [];
-        if ($column !== null) {
-            $where[] = 'language = ?';
-            $params[] = $column;
-        }
-        // the status tabs count within the language filter, before the search (docs/specs/admin-lists.md)
-        $counts = $this->db->one('SELECT COUNT(*) AS total, SUM(CASE WHEN visible = TRUE THEN 1 ELSE 0 END) AS published, SUM(CASE WHEN visible = FALSE THEN 1 ELSE 0 END) AS hidden,'
-            . ' SUM(CASE WHEN build_draft IS NOT NULL THEN 1 ELSE 0 END) AS changes, SUM(CASE WHEN layout_pending = TRUE THEN 1 ELSE 0 END) AS layout FROM {pages} WHERE deleted_at IS NULL' . ($column !== null ? ' AND language = ?' : ''), $column !== null ? [$column] : []) ?? [];
-        $where[] = match ($status) {
-            'published' => 'visible = TRUE',
-            'hidden' => 'visible = FALSE',
-            'changes' => 'build_draft IS NOT NULL',
-            'layout' => 'layout_pending = TRUE',
-            default => 'TRUE',
-        };
-        // the Page check columns and their filter (good from 80, mid from 50, low below; none = no focus keyword, hidden = noindex)
         $scored = $this->scored() && !$trash;
         $score = $scored ? $this->request->get('score') : '';
-        $where[] = match ($score) {
-            'good' => 'noindex = FALSE AND seo_score >= 80',
-            'mid' => 'noindex = FALSE AND seo_score >= 50 AND seo_score < 80',
-            'low' => 'noindex = FALSE AND seo_score < 50',
-            'none' => "noindex = FALSE AND focus_keywords = ''",
-            'hidden' => 'noindex = TRUE',
-            default => 'TRUE',
-        };
         $score = in_array($score, ['good', 'mid', 'low', 'none', 'hidden'], true) ? $score : '';
-        if ($search !== '') {
-            $where[] = '(' . $this->db->dialect()->likeInsensitive('title') . ' OR ' . $this->db->dialect()->likeInsensitive('slug') . ')';
-            $pattern = '%' . addcslashes($search, '%_\\') . '%';
-            array_push($params, $pattern, $pattern);
-        }
-
-        $pages = $this->db->all('SELECT * FROM {pages} WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . ($trash ? 'deleted_at DESC' : 'language, sort_order, title'), $params);
-
-        // column "V navigaci" (In navigation): with a custom menu by the menu items (the page or a link to its URL), otherwise the flag v_menu
-        foreach ($pages as &$s) {
-            $s['in_menu'] = \Talea\Core\Menu::hasPage($this->db, (int) $s['page_id'], (string) $s['language'], (string) $s['slug']) ?? (bool) $s['in_menu'];
-        }
-        unset($s);
-
-        $pages = $status !== '' || $search !== '' || $score !== '' ? $pages : \Talea\Core\PageTree::sorted($pages);
-        // "Edit titles in the list" works on one page of rows at a time, so its form stays under max_input_vars
         $seoEdit = !$trash && $this->request->get('seo_edit') === '1';
-        $pageCount = $seoEdit ? max(1, (int) ceil(count($pages) / self::LIST_EDIT_ROWS)) : 1;
-        $pageNumber = min($pageCount, max(1, $this->request->getInt('page', 1)));
-        if ($seoEdit) {
-            $pages = array_slice($pages, ($pageNumber - 1) * self::LIST_EDIT_ROWS, self::LIST_EDIT_ROWS);
+
+        $counts = ['total' => 0, 'gaps' => 0, 'published' => 0, 'hidden' => 0, 'changes' => 0, 'layout' => 0];
+        $inTrash = 0;
+        $pages = [];
+        $pageCount = 1;
+        $pageNumber = 1;
+        $comments = [];
+        $panelPage = null;
+        $loadError = false;
+
+        try {
+            $where = [$trash ? 'deleted_at IS NOT NULL' : 'deleted_at IS NULL'];
+            $params = [];
+            if ($column !== null) {
+                $where[] = 'language = ?';
+                $params[] = $column;
+            }
+            // the status tabs count within the language filter, before the search (docs/specs/admin-lists.md); inTrash always counts all languages
+            $dialect = $this->db->dialect();
+            $placeholderSql = PageGaps::placeholderSql($dialect);
+            $gapSql = PageGaps::sqlCondition($this->scored(), $dialect);
+            $countRow = $this->db->one(
+                'SELECT COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS total,'
+                . ' COALESCE(SUM(CASE WHEN deleted_at IS NULL AND ' . $gapSql . ' THEN 1 ELSE 0 END), 0) AS gaps,'
+                . ' COALESCE(SUM(CASE WHEN deleted_at IS NULL AND visible = TRUE THEN 1 ELSE 0 END), 0) AS published,'
+                . ' COALESCE(SUM(CASE WHEN deleted_at IS NULL AND visible = FALSE THEN 1 ELSE 0 END), 0) AS hidden,'
+                . ' COALESCE(SUM(CASE WHEN deleted_at IS NULL AND build_draft IS NOT NULL THEN 1 ELSE 0 END), 0) AS changes,'
+                . ' COALESCE(SUM(CASE WHEN deleted_at IS NULL AND layout_pending = TRUE THEN 1 ELSE 0 END), 0) AS layout,'
+                . ' COALESCE(SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS in_trash'
+                . ' FROM {pages}' . ($column !== null ? ' WHERE deleted_at IS NOT NULL OR language = ?' : ''),
+                $column !== null ? [$column] : [],
+            ) ?? [];
+            $inTrash = (int) ($countRow['in_trash'] ?? 0);
+            $counts = [
+                'total' => (int) ($countRow['total'] ?? 0),
+                'gaps' => (int) ($countRow['gaps'] ?? 0),
+                'published' => (int) ($countRow['published'] ?? 0),
+                'hidden' => (int) ($countRow['hidden'] ?? 0),
+                'changes' => (int) ($countRow['changes'] ?? 0),
+                'layout' => (int) ($countRow['layout'] ?? 0),
+            ];
+            $where[] = match ($status) {
+                'gaps' => $gapSql,
+                'published' => 'visible = TRUE',
+                'hidden' => 'visible = FALSE',
+                'changes' => 'build_draft IS NOT NULL',
+                'layout' => 'layout_pending = TRUE',
+                default => 'TRUE',
+            };
+            $where[] = match ($score) {
+                'good' => 'noindex = FALSE AND seo_score >= 80',
+                'mid' => 'noindex = FALSE AND seo_score >= 50 AND seo_score < 80',
+                'low' => 'noindex = FALSE AND seo_score < 50',
+                'none' => "noindex = FALSE AND focus_keywords = ''",
+                'hidden' => 'noindex = TRUE',
+                default => 'TRUE',
+            };
+            if ($search !== '') {
+                $where[] = '(' . $this->db->dialect()->likeInsensitive('title') . ' OR ' . $this->db->dialect()->likeInsensitive('slug') . ')';
+                $pattern = '%' . addcslashes($search, '%_\\') . '%';
+                array_push($params, $pattern, $pattern);
+            }
+
+            $pages = $this->db->all('SELECT ' . self::LIST_COLUMNS . ', CASE WHEN ' . $placeholderSql . ' THEN 1 ELSE 0 END AS has_placeholders FROM {pages} WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . ($trash ? 'deleted_at DESC' : 'language, sort_order, title'), $params);
+
+            // "In navigation" column: with a custom menu by its items (the page or a link to its URL), otherwise the in_menu flag
+            if ($pages !== []) {
+                $inMenu = \Talea\Core\Menu::mainMenuLookup($this->db);
+                foreach ($pages as &$s) {
+                    $s['in_menu'] = $inMenu((int) $s['page_id'], (string) $s['language'], (string) $s['slug']) ?? (bool) $s['in_menu'];
+                    $s['gaps'] = $trash ? [] : PageGaps::forRow($s, $scored);
+                }
+                unset($s);
+            }
+
+            $pages = $status !== '' || $search !== '' || $score !== '' ? $pages : \Talea\Core\PageTree::sorted($pages);
+            // "Edit titles in the list" works on one page of rows at a time, so its form stays under max_input_vars
+            $pageCount = $seoEdit ? max(1, (int) ceil(count($pages) / self::LIST_EDIT_ROWS)) : 1;
+            $pageNumber = min($pageCount, max(1, $this->request->getInt('page', 1)));
+            if ($seoEdit) {
+                $pages = array_slice($pages, ($pageNumber - 1) * self::LIST_EDIT_ROWS, self::LIST_EDIT_ROWS);
+            }
+            $comments = $trash ? [] : \Talea\Core\DraftComments::unresolvedCounts($this->db);
+
+            // Optional deep-link / no-JS open panel (?panel=<public_id>)
+            if (!$trash && !$seoEdit && ($panelId = $this->request->get('panel')) !== '') {
+                $openPage = $this->loadPage($this->db->internalId('pages', $panelId));
+                if ($openPage !== null) {
+                    $panelPage = $this->panelItem($openPage);
+                }
+            }
+        } catch (\Throwable $e) {
+            ErrorReport::log($e, ErrorReport::capture($e, 'error', ['tags' => ['module' => 'pages']]));
+            $loadError = true;
         }
 
-        return $this->view('list', 'Pages', [
-            'pages' => $pages, 'pageCount' => $pageCount, 'pageNumber' => $pageNumber, 'inSearch' => $trash ? null : $this->searchColumn($pages),
+        $heading = $loadError ? 'Pages' : PageGaps::heading($counts['gaps'], $trash);
+
+        return $this->view('list', $heading, [
+            'pages' => $pages, 'pageCount' => $pageCount, 'pageNumber' => $pageNumber,
             'trash' => $trash, 'status' => $status, 'search' => $search, 'siteLanguages' => $siteLanguages, 'language' => $language,
-            'scored' => $scored, 'score' => $score, 'links' => $scored ? \Talea\Core\InternalLinks::pageCounts($this->app) : [],
-            'orphans' => $scored ? array_flip(array_column(array_filter(\Talea\Core\InternalLinks::orphans($this->app), fn (array $o): bool => $o['kind'] === 'page'), 'id')) : [],
+            'scored' => $scored, 'score' => $score,
             'seoEdit' => $seoEdit,
-            'comments' => $trash ? [] : \Talea\Core\DraftComments::unresolvedCounts($this->db), // unresolved comments from shared previews (2.15)
-            'inTrash' => (int) $this->db->value('SELECT COUNT(*) FROM {pages} WHERE deleted_at IS NOT NULL'),
-            'counts' => array_map('intval', $counts + ['total' => 0, 'published' => 0, 'hidden' => 0, 'changes' => 0, 'layout' => 0]),
+            'comments' => $comments,
+            'inTrash' => $inTrash,
+            'counts' => $counts,
+            'canPublish' => $this->app->auth()->canPublish(),
+            'panelPage' => $panelPage,
+            'loadError' => $loadError,
         ]);
     }
 
     /**
-     * The list's "Clicks · place" column (both engines' snapshot), for whoever may open Search engines → Performance: per
-     * page its numbers, false for a page the sitemap lists that has not appeared in search yet, null when nothing is known.
-     * Null without the right or without a snapshot.
-     *
-     * @param list<array<string, mixed>> $pages
-     * @return array<int, array{clicks: int, impressions: int, position: ?float}|false|null>|null
+     * Read-only JSON payload for the right-hand side panel on the Pages screen (TALEA-205).
      */
-    private function searchColumn(array $pages): ?array
+    protected function actionPanel(): Response
     {
-        if (!isset($this->kernel->modules()['search_performance']) || SearchInsights::snapshots($this->db, 'both') === []) {
-            return null;
-        }
-        $root = SearchInsights::root($this->app);
-        $seen = SearchInsights::byPath($this->db, 'both', $root);
-        $notInSearch = array_flip(array_map(fn (string $a): string => SearchInsights::key($a, $root),
-            SearchInsights::notInSearch($this->db, $root, array_map('strval', array_keys((new \Talea\Front\Seo($this->app))->sitemapPages()))) ?? []));
-        $column = [];
-        foreach (SearchInsights::pageKeys($this->app, $pages, $root) as $id => $key) {
-            $column[$id] = $seen[$key] ?? (isset($notInSearch[$key]) ? false : null);
+        $page = $this->loadPage($this->idParam('id', null, true));
+        if ($page === null) {
+            return Response::json(['ok' => false, 'error' => t('Page does not exist.')], 404);
         }
 
-        return $column;
+        return Response::json(['ok' => true, 'page' => $this->panelItem($page)]);
+    }
+
+    /**
+     * Builds the structured metadata payload for the Pages side panel (no build content).
+     *
+     * @param array<string, mixed> $page full row from {pages}
+     * @return array<string, mixed>
+     */
+    private function panelItem(array $page): array
+    {
+        $settings = $this->app->settings();
+        $homeId = $settings->int('home_page');
+        $isHome = (int) $page['page_id'] === $homeId;
+        $hasBuild = $page['build'] !== null || $page['build_draft'] !== null;
+        $visible = (bool) $page['visible'];
+        $scheduled = !$visible && !empty($page['publish_at']);
+        $samples = PageGaps::placeholderSamples($page);
+        $gaps = PageGaps::forRow($page, $this->scored(), $samples !== []);
+        $seo = $this->seoTab($page);
+        $langPrefix = (string) $page['language'] !== '' ? (string) $page['language'] . '/' : '';
+        $path = '/' . $langPrefix . ($isHome ? '' : (string) $page['slug']);
+        $editorUrl = $hasBuild
+            ? $this->url('builder', ['id' => (string) $page['public_id']])
+            : $this->url('edit', ['id' => (string) $page['public_id']]);
+
+        return [
+            'public_id' => (string) $page['public_id'],
+            'title' => (string) $page['title'],
+            'seo_title' => (string) $page['seo_title'],
+            'description' => (string) $page['description'],
+            'focus_keywords' => implode(', ', \Talea\Core\SeoFields::keywords((string) $page['focus_keywords'])),
+            'slug' => (string) $page['slug'],
+            'path' => $path,
+            'visible' => $visible,
+            'scheduled' => $scheduled,
+            'status_label' => $visible ? t('Published') : ($scheduled ? t('from %s', format_date($page['publish_at'], true)) : t('Hidden')),
+            'status_kind' => $visible ? 'live' : ($scheduled ? 'planned' : 'hidden'),
+            'noindex' => (bool) $page['noindex'],
+            'updated_at' => (string) ($page['updated_at'] ?? ''),
+            'can_edit' => $this->canEditPage($page),
+            'has_build' => $hasBuild,
+            'editor_url' => $editorUrl,
+            'settings_url' => $this->url('website', ['id' => (string) $page['public_id'], 'tab' => 'seo']),
+            'view_url' => self::address($this->app, $page) . ($visible ? '' : '?build=draft'),
+            'gaps' => $gaps,
+            'gap_summary' => PageGaps::summary($gaps),
+            'placeholders' => $samples,
+            'serp_title' => (string) $seo['serpTitle'],
+            'serp_description' => (string) $seo['serpDescription'],
+            'serp_address' => (string) $seo['serpAddress'],
+            'site_name' => (string) $seo['siteName'],
+            'title_separator' => (string) ($settings->get('title_separator') ?: '–'),
+            'is_home' => $isHome,
+            'dir' => \Talea\Core\Language::dir(\Talea\Core\Language::ofContent($settings, (string) $page['language'])),
+            'csrf' => $this->app->session->csrfToken(),
+        ];
+    }
+
+    /** @param array<string, mixed> $page */
+    private function canEditPage(array $page): bool
+    {
+        return $this->app->auth()->canPublish() || empty($page['visible']);
+    }
+
+    private function wantsJson(): bool
+    {
+        $accept = strtolower((string) ($this->request->serverValues()['HTTP_ACCEPT'] ?? ''));
+
+        return str_contains($accept, 'application/json') || $this->request->post('format') === 'json';
+    }
+
+    /**
+     * List query parameters to preserve on non-JS panel saves.
+     *
+     * @param array<string, mixed> $page
+     * @return array<string, string>
+     */
+    private function panelReturnParams(array $page): array
+    {
+        return array_filter([
+            'status' => $this->request->post('return_status'),
+            'language' => $this->request->post('return_language'),
+            'search' => $this->request->post('return_search'),
+            'panel' => (string) $page['public_id'],
+        ], static fn (string $v): bool => $v !== '');
     }
 
     /**
@@ -249,10 +380,11 @@ final class Pages extends Module
     {
         $home = $this->app->settings()->int('home_page');
         $pages = $this->db->all("SELECT page_id, public_id, title, slug, language, visible, in_menu, parent_id, seo_score, COALESCE(focus_keywords, '') <> '' AS has_keyword, build_draft IS NOT NULL AS has_draft FROM {pages} WHERE deleted_at IS NULL AND language = '' ORDER BY sort_order, title");
+        $inMenu = \Talea\Core\Menu::mainMenuLookup($this->db);
         $groups = ['menu' => [], 'other' => []];
         foreach (\Talea\Core\PageTree::sorted($pages) as $page) {
-            $inMenu = \Talea\Core\Menu::hasPage($this->db, (int) $page['page_id'], '', (string) $page['slug']) ?? (bool) $page['in_menu'];
-            $groups[$inMenu ? 'menu' : 'other'][] = $page + ['home' => (int) $page['page_id'] === $home];
+            $inMain = $inMenu((int) $page['page_id'], '', (string) $page['slug']) ?? (bool) $page['in_menu'];
+            $groups[$inMain ? 'menu' : 'other'][] = $page + ['home' => (int) $page['page_id'] === $home];
         }
         $chosen = $this->idParam('id', null, true);
         // the full row: a language version opens here too (from the Page tab), it is only not in the tree
@@ -278,6 +410,20 @@ final class Pages extends Module
         // the draft where there is one; a hidden page is seen only as a preview, and the marks only on one
         $preview = $current['build_draft'] !== null || !$current['visible'] || $marksOn ? $url . '?build=draft' : $url;
 
+        // the language versions the page form offered: each additional language with this page's translation or a way to create it
+        $translations = [];
+        if ($tab === 'page' && $language === '' && ($additional = \Talea\Core\Language::additional($this->app->settings())) !== []) {
+            $byLanguage = [];
+            foreach ($this->db->allIn('SELECT language, public_id, visible FROM {pages} WHERE language IN (:in) AND translation_of = ? AND deleted_at IS NULL', $additional, [$id]) as $row) {
+                $byLanguage[(string) $row['language']] ??= ['public_id' => $row['public_id'], 'visible' => $row['visible']];
+            }
+            $translations = array_map(fn (string $code): array => [
+                'code' => $code,
+                'name' => \Talea\Core\Language::AVAILABLE[$code][0] ?? $code,
+                'page' => $byLanguage[$code] ?? null,
+            ], $additional);
+        }
+
         return $this->view('website', '', [
             'page' => $current, 'url' => $url, 'tab' => $tab, 'home' => $id === $home, 'scored' => $scored,
             'preview' => $marksOn ? $preview . '&seo_marks=1' : $preview,
@@ -288,10 +434,8 @@ final class Pages extends Module
             'hasBuild' => $build !== null,
             'parents' => $tab !== 'page' ? [] : array_values(array_filter($this->db->all('SELECT page_id, public_id, title, slug FROM {pages} WHERE language = ? AND deleted_at IS NULL AND page_id <> ? ORDER BY slug', [$language, $id]),
                 fn (array $s): bool => !str_starts_with($s['slug'] . '/', $current['slug'] . '/'))),
-            'inMenu' => \Talea\Core\Menu::hasPage($this->db, $id, $language) ?? (bool) $current['in_menu'],
-            // the language versions the page form offered: each additional language with this page's translation or a way to create it
-            'translations' => $tab !== 'page' || $language !== '' ? [] : array_map(fn (string $code): array => ['code' => $code, 'name' => \Talea\Core\Language::AVAILABLE[$code][0] ?? $code,
-                'page' => $this->db->one('SELECT public_id, visible FROM {pages} WHERE translation_of = ? AND language = ? AND deleted_at IS NULL', [$id, $code])], \Talea\Core\Language::additional($this->app->settings())),
+            'inMenu' => $inMenu($id, $language, (string) $current['slug']) ?? (bool) $current['in_menu'],
+            'translations' => $translations,
             'versions' => $tab !== 'publishing' || $build !== null ? [] : $this->db->all('SELECT r.revision_id, r.created_at, r.title, CASE WHEN u.name = \'\' THEN u.username ELSE u.name END AS user_id FROM {page_revisions} r LEFT JOIN {users} u ON u.user_id = r.user_id WHERE r.page_id = ? ORDER BY r.revision_id DESC LIMIT 30', [$id]),
             // the draft the Advanced tab's "Add a type" builds on (BuilderActions' version check)
             'version' => $tab !== 'advanced' ? '' : self::computeBuildVersion($current['build_draft'] ?? $current['build']),
@@ -351,35 +495,69 @@ final class Pages extends Module
         return \Talea\Core\ContentCheck::enabled($this->app->settings());
     }
 
-    /** The tabs of Website mode's settings sidebar and the fields each one saves (pages/settings_save). */
+    /** The tabs of Website mode's settings sidebar and the Pages side panel (pages/settings_save). */
     private const array SETTINGS_TABS = [
         'seo' => ['seo_title', 'description', 'focus_keywords', 'key_page'],
         'page' => ['title', 'slug', 'parent_id', 'in_menu', 'sort_order'],
         'publishing' => ['visible', 'publish_at', 'valid_until', 'review_by', 'page_password', 'remove_password', 'member_groups_present', 'member_groups'],
         'sharing' => ['share_title', 'share_description', 'image'],
         'advanced' => ['noindex', 'robots', 'canonical_url', 'breadcrumb_title', 'head_code'],
+        'panel' => ['title', 'description', 'focus_keywords'],
     ];
 
     /**
-     * Saves one tab of the settings sidebar: its fields over the page's stored values, so a field the tab does not show is
-     * never cleared. Visibility, dates and the password, like a changed address, need the permission to publish.
+     * Saves one tab of the settings sidebar or the Pages side panel: its fields over the page's stored values, so a field
+     * the tab does not show is never cleared. Visibility, dates and the password, like a changed address, need the permission
+     * to publish. Supports optimistic concurrency via expected_updated_at (409 Conflict) and JSON responses.
      */
     protected function actionSettingsSave(): Response
     {
+        $json = $this->wantsJson();
         $page = $this->request->isPost() ? $this->loadPage($this->idParam()) : null;
         $tab = $this->request->post('tab');
         if ($page === null || !isset(self::SETTINGS_TABS[$tab])) {
-            return $this->back('Page does not exist.', 'website', [], 'error');
+            return $json
+                ? Response::json(['ok' => false, 'error' => t('Page does not exist.')], 404)
+                : $this->back('Page does not exist.', 'website', [], 'error');
         }
-        $in = array_intersect_key($_POST, array_flip(self::SETTINGS_TABS[$tab])) + $this->formValues($page);
+        $in = array_intersect_key($this->request->postAll(), array_flip(self::SETTINGS_TABS[$tab])) + $this->formValues($page);
         // only the Page tab places the page; a new address there (the slug or the parent persist() will store differs from
         // the stored one) needs the permission to publish
         $keepPlace = $tab !== 'page';
         $place = $keepPlace ? null : $this->placement((int) $page['page_id'], $in);
         $moved = $place !== null && ($place['slug'] !== (string) $page['slug'] || (int) ($place['parent']['page_id'] ?? 0) !== (int) $page['parent_id']);
         $back = ['id' => (string) $page['public_id'], 'tab' => $tab];
-        if (($refusal = $this->requirePublishPermission($page, $back)) !== null || (($tab === 'publishing' || $moved) && ($refusal = $this->requirePublishPermission(null, $back)) !== null)) {
-            return $refusal;
+        $forbidden = !$this->canEditPage($page) || (($tab === 'publishing' || $moved) && !$this->app->auth()->canPublish());
+        if ($forbidden) {
+            $message = 'Only an editor or administrator edits, publishes and deletes published pages. You can prepare a new hidden page.';
+            if ($json) {
+                return Response::json(['ok' => false, 'error' => t($message)], 403);
+            }
+
+            return $tab === 'panel'
+                ? $this->back($message, '', $this->panelReturnParams($page), 'error')
+                : $this->back($message, 'website', $back, 'error');
+        }
+        // Optimistic concurrency check: refuse to overwrite when the page changed since it was loaded (409 Conflict)
+        if ($this->request->hasPost('expected_updated_at')) {
+            $expected = $this->request->post('expected_updated_at');
+            $current = (string) ($page['updated_at'] ?? '');
+            if ($expected !== $current) {
+                $message = 'This page was changed elsewhere in the meantime. Reload to see the current state.';
+                if ($json) {
+                    return Response::json([
+                        'ok' => false,
+                        'conflict' => true,
+                        'error' => t($message),
+                        'updated_at' => $current,
+                        'page' => $this->panelItem($page),
+                    ], 409);
+                }
+
+                return $tab === 'panel'
+                    ? $this->back($message, '', $this->panelReturnParams($page), 'error')
+                    : $this->back($message, 'website', $back, 'error');
+            }
         }
         if ($tab === 'advanced') {
             // the page's own address is no override: stored empty, so the page keeps following its address
@@ -391,12 +569,34 @@ final class Pages extends Module
         }
         ['errors' => $errors, 'data' => $data] = $this->persist($page, $in, $keepPlace);
         if ($errors !== []) {
-            return $this->back((string) reset($errors), 'website', $back, 'error');
+            if ($json) {
+                return Response::json([
+                    'ok' => false,
+                    'error' => t((string) reset($errors)),
+                    'errors' => array_map(t(...), $errors),
+                ], 422);
+            }
+
+            return $tab === 'panel'
+                ? $this->back((string) reset($errors), '', $this->panelReturnParams($page), 'error')
+                : $this->back((string) reset($errors), 'website', $back, 'error');
         }
         \Talea\Core\Menu::setPage($this->db, (int) $page['page_id'], $data['language'], (bool) $data['in_menu']);
-        \Talea\Admin\ChangeLog::write($this->app, 'pages', 'settings edited (' . $tab . ')', mb_substr($page['title'], 0, 80));
+        \Talea\Admin\ChangeLog::write($this->app, 'pages', 'settings edited (' . $tab . ')', mb_substr((string) $data['title'], 0, 80));
 
-        return $this->back('Saved.', 'website', $back);
+        if ($json) {
+            $fresh = $this->loadPage((int) $page['page_id']) ?? ($data + $page);
+
+            return Response::json([
+                'ok' => true,
+                'message' => t('Saved.'),
+                'page' => $this->panelItem($fresh),
+            ]);
+        }
+
+        return $tab === 'panel'
+            ? $this->back('Saved.', '', $this->panelReturnParams($page))
+            : $this->back('Saved.', 'website', $back);
     }
 
     /** The page's stored values as its form posts them: what settings_save lays one tab's fields over. @return array<string, mixed> */
@@ -405,7 +605,7 @@ final class Pages extends Module
         return array_intersect_key($page, array_flip(['title', 'slug', 'description', 'seo_title', 'image', 'noindex', 'visible', 'sort_order', 'language', 'valid_until', 'review_by', 'head_code', ...\Talea\Core\SeoFields::COLUMNS])) + [
             'parent_id' => $this->publicId((int) $page['parent_id']),
             'translation_of' => $this->publicId((int) $page['translation_of']),
-            'in_menu' => \Talea\Core\Menu::hasPage($this->db, (int) $page['page_id'], (string) $page['language']) ?? (bool) $page['in_menu'],
+            'in_menu' => \Talea\Core\Menu::hasPage($this->db, (int) $page['page_id'], (string) $page['language'], (string) $page['slug']) ?? (bool) $page['in_menu'],
         ];
     }
 
@@ -664,6 +864,13 @@ final class Pages extends Module
             ? ['language' => (string) $page['language'], 'parent' => (int) $page['parent_id'] > 0 ? ['page_id' => (int) $page['parent_id']] : null, 'slug' => (string) $page['slug']]
             : $this->placement($id, $in);
         $sortOrder = is_int($in['sort_order'] ?? null) || preg_match('/^-?\d{1,18}$/', $post('sort_order')) ? (int) $in['sort_order'] : 100;
+        $updatedAt = time();
+        if ($id > 0 && is_string($page['updated_at'] ?? null) && $page['updated_at'] !== '') {
+            $prevTime = strtotime($page['updated_at']);
+            if ($prevTime !== false && $prevTime === $updatedAt) {
+                $updatedAt = $prevTime + 1;
+            }
+        }
         $data = [
             'title' => mb_substr($post('title'), 0, 200),
             'slug' => $slug,
@@ -675,7 +882,7 @@ final class Pages extends Module
             'visible' => (int) $bool('visible'),
             'in_menu' => (int) $bool('in_menu'),
             'sort_order' => max(0, min(65535, $sortOrder)),
-            'updated_at' => date('Y-m-d H:i:s'),
+            'updated_at' => date('Y-m-d H:i:s', $updatedAt),
             'language' => $language,
             // true until and review by (2.10, Core\Validity): empty or not a date = none
             'valid_until' => \Talea\Core\Validity::date($post('valid_until')),

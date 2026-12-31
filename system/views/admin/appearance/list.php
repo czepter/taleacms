@@ -69,7 +69,7 @@ $familyChildren = Talea\Core\LookFamily::childCount($app->db());
 	</button>
 <?php endforeach ?>
 </div>
-<p class="help"><?= e(t('You do not have to put a look for your brand together by hand: connect Claude and write, for example, “Set the look of the site to our brand – primary colour #0E6E6E, serif headings, subtle rounding”. It saves the colours and fonts to the design system, and you see the result here.')) ?> <a href="<?= e($app->url('admin.php?module=claude')) ?>"><?= e(t('How to connect the AI')) ?></a></p>
+<p class="help"><?= e(t('You do not have to put a look for your brand together by hand: connect an AI tool and write, for example, “Set the look of the site to our brand – primary colour #0E6E6E, serif headings, subtle rounding”. It saves the colours and fonts to the design system, and you see the result here.')) ?> <a href="<?= e($app->url('admin.php?module=claude')) ?>"><?= e(t('How to connect the AI')) ?></a></p>
 </fieldset>
 </div>
 
@@ -166,8 +166,8 @@ $pairings = array_filter(DesignSystem::PAIRINGS, fn (array $p): bool => isset($l
 <p class="notice notice-warning"><?= e(Talea\Builder\FontScripts::message($problem)) ?></p>
 <?php endforeach ?>
 <div class="font-sample" aria-live="polite">
-	<strong data-font-sample="ds[font_heading]" class="font-sample-heading" style="font-family:<?= e(DesignSystem::fontFamily($ds, $ds['font_heading'], true)) ?>"><?= e('Handsome headlines, set with care') ?></strong>
-	<p data-font-sample="ds[font_body]" style="font-family:<?= e(DesignSystem::fontFamily($ds, $ds['font_body'], false)) ?>"><?= e('The quick brown fox jumps over the lazy dog. 0123456789 € &') ?></p>
+	<strong data-font-sample="ds[font_heading]" class="font-sample-heading" style="font-family:<?= e(DesignSystem::fontFamily($ds, $ds['font_heading'], true)) ?>"><?= e(t('Handsome headlines, set with care')) ?></strong>
+	<p data-font-sample="ds[font_body]" style="font-family:<?= e(DesignSystem::fontFamily($ds, $ds['font_body'], false)) ?>"><?= e(t('The quick brown fox jumps over the lazy dog. 0123456789 € &')) ?></p>
 </div>
 <?php if ($pairings !== []): ?>
 <div class="row">
@@ -248,6 +248,23 @@ $pairings = array_filter(DesignSystem::PAIRINGS, fn (array $p): bool => isset($l
 <?php endforeach ?>
 </div>
 <p class="help"><?= e(t('Buttons, cards, images and form fields across the site get this radius.')) ?></p>
+</fieldset>
+<fieldset>
+<legend><?= e(t('Button corners')) ?></legend>
+<div class="appearance-radius">
+	<label><input type="radio" name="ds[button_radius]" value=""<?= ($ds['button_radius'] ?? '') === '' ? ' checked' : '' ?>><i style="border-radius:<?= e(DesignSystem::RADII[$ds['radius']]) ?>"></i><?= e(t('As site')) ?></label>
+<?php foreach (['0' => 'sharp', 's' => 'subtle', 'm' => 'medium', 'l' => 'large', 'full' => 'round'] as $key => $name): ?>
+	<label><input type="radio" name="ds[button_radius]" value="<?= e($key) ?>"<?= ($ds['button_radius'] ?? '') === $key ? ' checked' : '' ?>><i style="border-radius:<?= e($key === 'full' ? '999px' : DesignSystem::RADII[$key]) ?>"></i><?= e(t($name)) ?></label>
+<?php endforeach ?>
+</div>
+</fieldset>
+<fieldset>
+<legend><?= e(t('Button style')) ?></legend>
+<div class="options">
+<?php foreach (DesignSystem::BUTTON_STYLES as $key => $name): ?>
+	<label><input type="radio" name="ds[button_style]" value="<?= e($key) ?>"<?= ($ds['button_style'] ?? 'filled') === $key ? ' checked' : '' ?>> <?= e(t($name)) ?></label><br>
+<?php endforeach ?>
+</div>
 </fieldset>
 </div>
 

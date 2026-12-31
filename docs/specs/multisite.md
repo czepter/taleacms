@@ -114,6 +114,19 @@ so a migration file is written once, as before. Raw SQL in a migration that touc
   them): `list_owner_sites` (read), `create_site`, `update_site` (name, status, redirect target), `trash_site` (destructive: `claude_destructive = 0` refuses it, and it routes through `run_destructive_tool`), `restore_site`, `add_site_domain`,
   `update_site_domain` (primary, redirect), `remove_site_domain` (destructive). `list_sites` and `get_site` belong to the fleet console.
   Results carry public ids only. The server instructions mention the `site` argument.
+- **Per-connection site selection (`allowed_sites` on `oauth_codes` and `api_tokens`, migration `20261228100000`, TALEA-183):**
+  When multisite is enabled, OAuth consent and personal-token creation require choosing at least one site among those the signed-in person may manage
+  (only the called site is pre-selected); existing OAuth connections and personal tokens can be re-scoped in My account → AI connection with CSRF
+  protection, effective on the next call, and never via MCP. Narrowing works directly; expanding the selection requires fresh password or passkey
+  confirmation (`Auth::confirmOwn`). Connected OAuth apps show the union across all active logins of that client and apply updates to all of them
+  (and pending codes) under a per-connection advisory lock (`ClaudeConnection::withConnectionLock`) shared with OAuth token refresh and code exchange.
+  `NULL` keeps legacy/non-multisite connections unrestricted; any non-null empty or malformed
+  value fails closed to no sites. Every MCP path enforces the intersection of the connection's selection and the user's current `Sites::limitedTo()` rights:
+  `Server::user()` (401 on an unselected called site), `Server::onSite()` and `run_*` runners (unselected site answers like an unknown site),
+  `list_owner_sites` (only selected sites), `SiteTools` (restricted connections cannot create or transfer sites and cannot read or manage unselected sites),
+  `UploadLinks::receive` (403 once a site is removed), `MediaUsage` / `list_media_without_alt` (still protects files in use on other sites while redacting
+  unselected site names), `AgentJournal` sessions/undo (hides and refuses sessions touching unselected sites), and `get_monthly_report` (filters unselected
+  sites out of site 1's combined report). Refresh tokens preserve `allowed_sites`.
 
 ## Solopreneur additions (stage S)
 
@@ -215,10 +228,8 @@ Decisions of the night build, marked **Proposed** for the owner's review. Needs 
   use (`Sites::claimHandoff`). It signs in the operator's row in the target owner (`Owners::operatorRow`), made on first use. It lands on the site's
   **preview host** when `TALEA_PREVIEW_DOMAIN` is set (the install controls that DNS), else on a **verified** host of the site; with neither there is
   nothing to open. Documented risk: with no preview domain the landing host is the client's own verified name.
-- **Handoff tokens (every handoff, also inside one owner) are bound to the network of whoever asked** (`handoff_tokens.network_hash`, sha256 of
-  `Antispam::visitorKey`, i.e. REMOTE_ADDR or the address behind `TALEA_TRUSTED_PROXIES`/Cloudflare, an IPv6 address by its /64). A claim from another
-  network is refused and does not use the token up. Behind a CDN whose edge address changes between two requests of the same person, set
-  `TALEA_TRUSTED_PROXIES` so the visitor's own address counts.
+- **Handoff tokens (every handoff, including central sign-in, site switcher, cross-owner operator access, primary-site passkey setup and remote passkey proofs) are bound to the target host, the initiating browser and the visitor network** (`handoff_tokens.target_host`, `flow_hash`, `network_hash`, `purpose`, `proof_kind`, `landing`, `context`; migration `20261229100000`). The target site first sets a first-party `HttpOnly; SameSite=Lax` flow cookie (`__Host-tl_auth_flow` on HTTPS at root path, else `tl_auth_flow`) and passes only its sha256 (`flow_hash`). The handoff token travels solely in a POST body (never in URLs, logs or Referer), is stored briefly in a `SameSite=Lax` claim cookie (`__Host-tl_handoff_claim` / `tl_handoff_claim`) and redeemed atomically on the target endpoint (`GET /admin/handoff` for login/switch/proof, or `step=save` / `step=verify` on `/admin/passkey_setup` and `/admin/proof`). A `proof` token can only be claimed when the exact same user is already signed in on the target site, and ceremony tokens (`passkey_setup`, `proof_start`) can never be redeemed on `/admin/handoff`.
+- **Centralized sign-in via the primary website** (`Admin\CentralAuth`): in multisite, unauthenticated top-level visits to `/admin` on non-primary sites redirect (`303`, `Referrer-Policy: no-referrer`) to site 1's confirmed primary host after setting the target flow cookie. Signing in on the primary website for another site leaves no session and no `tl_remember` cookie on the primary website; a pre-existing primary session stays intact and requires an explicit CSRF-protected POST confirmation (`admin/central_confirm`). One passkey registered on the primary website signs in across all sites and provides remote passkey confirmation (`admin/proof_central`) for fresh-proof actions on non-primary sites. Legacy passkeys of other hosts remain usable locally during transition, and `/admin/local` provides local emergency access with identical authentication requirements (2FA, passkey-only, lockout, rate limits). Changing site 1's primary host warns and requires fresh confirmation in admin (and is refused via MCP while passkeys depend on it). Members (`Core\Members`) remain local per site.
 - **"Stay signed in" goes along.** The `tl_remember` cookie is host-only, so a switch hands the right over: when the asking browser holds a
   valid one of the signed-in account (`Auth::rememberGrant`), the token row keeps its expiry (UTC, the sites may differ in time zone) and
   the account's fingerprint (`handoff_tokens.remember`, never in the address). The target sets a token and cookie of its own with that expiry,

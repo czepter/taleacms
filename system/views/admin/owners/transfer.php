@@ -71,7 +71,7 @@ $none = e(t('none'));
 <tr><th scope="row"><?= e(t('People not found (cleared from authors and revisions)')) ?></th><td><?= $report['people']['unmapped'] === [] ? $none : bdi(implode(', ', array_map(fn (array $p): string => $p['name'] . ($p['email'] !== '' ? ' <' . $p['email'] . '>' : ''), $report['people']['unmapped']))) ?></td></tr>
 <tr><th scope="row"><?= e(t('People with several accounts of that e-mail in the new owner (cleared)')) ?></th><td><?= ($report['people']['ambiguous'] ?? []) === [] ? $none : bdi(implode(', ', array_map(fn (array $p): string => $p['name'] . ' <' . $p['email'] . '>', $report['people']['ambiguous']))) ?></td></tr>
 <tr><th scope="row"><?= e(t('People who lose access')) ?></th><td><?= $report['lose_access'] === [] ? $none : bdi(implode(', ', $report['lose_access'])) ?></td></tr>
-<tr><th scope="row"><?= e(t('Claude sessions whose undo ends')) ?></th><td><?= (int) $report['claude_sessions'] ?></td></tr>
+<tr><th scope="row"><?= e(t('AI sessions whose undo ends')) ?></th><td><?= (int) $report['claude_sessions'] ?></td></tr>
 </tbody>
 </table></div>
 <p class="small-text"><?= e(t('The old site goes to the trash for 30 days and is restored without its host names. The signing keys are made new, so open preview links end.')) ?></p>

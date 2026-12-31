@@ -81,9 +81,9 @@ final class Postgres extends Dialect
         return sprintf('INSERT INTO {%s} (%s) %s ON CONFLICT DO NOTHING', $this->identifier($table), $this->quoteAll($columns), $select);
     }
 
-    public function insertIgnore(string $table, array $columns): string
+    public function insertIgnore(string $table, array $columns, int $rows = 1): string
     {
-        return sprintf('INSERT INTO {%s} (%s) VALUES (%s) ON CONFLICT DO NOTHING', $this->identifier($table), $this->quoteAll($columns), implode(', ', array_fill(0, count($columns), '?')));
+        return sprintf('INSERT INTO {%s} (%s) VALUES %s ON CONFLICT DO NOTHING', $this->identifier($table), $this->quoteAll($columns), $this->valuePlaceholders(count($columns), $rows));
     }
 
     public function jsonExtract(string $column, string $path): string
@@ -136,6 +136,14 @@ final class Postgres extends Dialect
         return $column . ' COLLATE ' . $this->quote(self::COLLATION) . ' LIKE ' . $placeholder; // nondeterministic collations support LIKE since PostgreSQL 18
     }
 
+    public function hasPlaceholder(string $expression): string
+    {
+        $primitive = '(?:true|false|null|-?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)';
+        $pattern = '\\[(?!\\s*' . $primitive . '(?:\\s*,\\s*' . $primitive . ')*\\s*\\])[^\\[\\]{}<>"\\r\\n]{0,60}[[:alpha:]][^\\[\\]{}<>"\\r\\n]{0,60}\\]';
+
+        return '(' . $expression . ") ~ '" . $pattern . "'";
+    }
+
     /** pg_advisory_lock has no timeout, so the try-version is repeated until the time is up. */
     public function lock(PDO $pdo, string $name, int $timeout): bool
     {
@@ -166,6 +174,11 @@ final class Postgres extends Dialect
     public function tableExistsSql(): string
     {
         return 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?';
+    }
+
+    public function listTablesSql(): string
+    {
+        return 'SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name LIKE ?';
     }
 
     public function autoKeyColumn(): string

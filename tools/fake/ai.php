@@ -13,7 +13,10 @@ if ($path === '/ai/v1/models' && $method === 'GET') {
 if ($path !== '/ai/v1/messages' || $method !== 'POST') {
     return false;
 }
-$system = (string) ($json['system'] ?? '');
+$rawSystem = $json['system'] ?? '';
+$system = is_array($rawSystem)
+    ? implode("\n", array_map(fn (mixed $b): string => is_array($b) ? (string) ($b['text'] ?? '') : (string) $b, $rawSystem))
+    : (string) $rawSystem;
 $user = (string) ($json['messages'][0]['content'] ?? '');
 $answer = fn (string $text): bool => $reply(200, ['content' => [['type' => 'text', 'text' => $text]], 'stop_reason' => 'end_turn']);
 // the part of the message the words steer: for the Ask box the request only (the page and the instructions contain words like "add" too)
@@ -70,6 +73,9 @@ if ($task === 'plan') {
     return $answer(json_encode(['blueprint' => 'craftsman', 'look' => 'atelier', 'pages' => [['title' => 'Home', 'brief' => 'A welcome with the main services.'], ['title' => 'About us', 'brief' => 'Who we are.'], ['title' => 'Contact', 'brief' => 'How to reach us.']]]));
 }
 if ($task === 'page') {
+    if (str_contains($said, 'FAILPAGE')) {
+        return $reply(502, ['error' => ['message' => 'Simulated page failure']]);
+    }
     if ($hostile) {
         return $answer('<section onclick="alert(1)"><h2>Welcome</h2><script>alert(1)</script><p style="color:red">Text <a href="javascript:alert(1)">link</a></p></section>');
     }

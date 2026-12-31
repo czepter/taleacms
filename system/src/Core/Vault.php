@@ -101,8 +101,10 @@ final class Vault
 
     /**
      * Seals what is still stored in plain text on this site: the secret settings, and the seeds of the authenticator app of the owner's
-     * accounts. Only with an install key. Idempotent. It runs under a lock, and every write only replaces the plain value it read: a
-     * password saved at the same moment (or a seed enrolled) is not overwritten with the old one.
+     * accounts. Only with an install key. Idempotent. An unlocked pre-check inspects Vault::SETTINGS via Settings::raw() and checks
+     * {users} for any plain totp_secret, returning 0 early without acquiring the lock when nothing is in plain text.
+     * When plain values are found, the locked pass re-reads from the database before sealing, and every write only replaces the plain
+     * value it read: a password saved at the same moment (or a seed enrolled) is not overwritten with the old one.
      * With $wait = 0 (a page request) a pass that is already running is left to finish; a backup or the daily job waits up to $wait
      * seconds for it, so that no dump is taken while rows are still plain.
      *
@@ -112,6 +114,17 @@ final class Vault
     {
         $settings ??= new Settings($db);
         if (self::installKey($settings) === null) {
+            return 0;
+        }
+        $hasPlain = false;
+        foreach (self::SETTINGS as $name) {
+            $stored = $settings->raw($name);
+            if ($stored !== '' && !self::isSealed($stored)) {
+                $hasPlain = true;
+                break;
+            }
+        }
+        if (!$hasPlain && $db->value("SELECT 1 FROM {users} WHERE totp_secret <> '' AND totp_secret NOT LIKE 'sealed:%' LIMIT 1") === null) {
             return 0;
         }
         $lock = 'vault-seal-' . $db->prefix;

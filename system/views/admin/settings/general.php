@@ -3,15 +3,17 @@
 <legend><?= e(t('Website')) ?></legend>
 <?php
 $field('site_name', 'Site name', 'text', '', 'maxlength="150" required');
-if (Talea\Core\SiteUrl::locked($app->db())) {
-    // the server sets the address (TALEA_SITE_URL, applied when the site starts): shown, not saved
-    $field('site_url', 'Site address', 'url', 'Set by the server (TALEA_SITE_URL). It is applied when the site starts: change it in the hosting and restart the site.', 'readonly');
-} else {
-    $field('site_url', 'Site address', 'url', 'For example https://www.example.com, without a trailing slash. Change it here after moving to another domain.', 'required placeholder="https://"');
-}
-if (in_array('site_url', $invalidFields, true) && !Talea\Core\SiteUrl::locked($app->db())) {
-    echo '<div class="row"><span class="caption"></span><div><label><input type="checkbox" name="site_url_confirm" value="1"> ', e(t('Change the host name anyway')), '</label></div></div>';
-}
+$siteAddress = $app->settings()->get('site_url');
+$addressLocked = Talea\Core\SiteUrl::locked($app->db());
+?>
+<div class="row">
+	<span class="caption"><?= e(t('Site address')) ?></span>
+	<div>
+		<code id="site_url"><?= e($siteAddress !== '' ? $siteAddress : '–') ?></code>
+		<span class="help"><?php if ($addressLocked): ?><?= e(t('Set by the server (TALEA_SITE_URL). It is applied when the site starts: change it in the hosting and restart the site.')) ?><?php else: ?><?= e(t('Derived from the primary host name. Change it in')) ?> <a href="<?= e($module->url('list', ['tab' => 'address'])) ?>#host-names"><?= e(t('Address and visibility')) ?></a>.<?php endif ?></span>
+	</div>
+</div>
+<?php
 $field('site_description', 'Site description', 'lines', 'One or two sentences – a motto, a description for search engines and RSS.');
 $field('site_email', 'Site email', 'email', 'System notifications are sent to it.');
 ?>
@@ -24,14 +26,14 @@ $field('site_email', 'Site email', 'email', 'System notifications are sent to it
 	</select><span class="help"><?= e(t('Anyone who must have it and has not turned it on yet can only reach My account after signing in until they set it up.')) ?></span></div>
 </div>
 <?php $field('passkey_only', 'Passkey-only sign-in', 'flag', 'Accounts with a passkey sign in only with it, or with the password and a backup code. Accounts without a passkey are not affected.'); ?>
-<?php $protected = ['site_url', 'redirect_to_site_url', 'require_2fa', 'passkey_only']; ?>
+<?php $protected = ['require_2fa', 'passkey_only']; ?>
 <?= $app->view->render('admin/reauth_dialog', ['app' => $app, 'id' => 'weaken-confirm', 'action' => 'save', 'submitter' => ':not([formaction])', 'watch' => $protected, 'unsaved' => array_values(array_intersect($protected, $proofFields ?? [])), 'title' => t('Confirm the change'), 'text' => t('These settings are especially protected.')]) ?>
 <?php $autoSuspend = explode(',', $values['auto_suspend'] ?? ''); ?>
 <div class="row">
 	<span class="caption"><?= e(t('Suspend automatically')) ?></span>
 	<div class="options">
 		<label><input type="checkbox" name="auto_suspend[]" value="<?= e(Talea\Core\SecurityHygiene::SUSPEND_ACCOUNTS) ?>"<?= in_array(Talea\Core\SecurityHygiene::SUSPEND_ACCOUNTS, $autoSuspend, true) ? ' checked' : '' ?>> <?= e(t('block accounts nobody has used for %d days (never the last administrator)', Talea\Core\SecurityHygiene::ACCOUNT_DAYS)) ?></label><br>
-		<label><input type="checkbox" name="auto_suspend[]" value="<?= e(Talea\Core\SecurityHygiene::SUSPEND_CONNECTIONS) ?>"<?= in_array(Talea\Core\SecurityHygiene::SUSPEND_CONNECTIONS, $autoSuspend, true) ? ' checked' : '' ?>> <?= e(t('revoke Claude connections nobody has used for %d days', Talea\Core\SecurityHygiene::CONNECTION_DAYS)) ?></label>
+		<label><input type="checkbox" name="auto_suspend[]" value="<?= e(Talea\Core\SecurityHygiene::SUSPEND_CONNECTIONS) ?>"<?= in_array(Talea\Core\SecurityHygiene::SUSPEND_CONNECTIONS, $autoSuspend, true) ? ' checked' : '' ?>> <?= e(t('revoke AI connections nobody has used for %d days', Talea\Core\SecurityHygiene::CONNECTION_DAYS)) ?></label>
 		<span class="help"><?= e(t('Checked daily. Off = only report, block nothing. An administrator can reactivate blocked accounts, revoked connections have to be connected again.')) ?></span>
 	</div>
 </div>
@@ -62,7 +64,7 @@ $field('site_email', 'Site email', 'email', 'System notifications are sent to it
 		<option value=""<?= ($values['trusted_proxy'] ?? '') === '' ? ' selected' : '' ?>><?= e(t('nothing else – visitors connect directly or through my own proxy')) ?></option>
 		<option value="cloudflare"<?= ($values['trusted_proxy'] ?? '') === 'cloudflare' ? ' selected' : '' ?>>Cloudflare</option>
 	</select>
-	<span class="help"><?= e(t('Your address as the site sees it: %s.', Talea\Core\Antispam::visitorIp($app->request->serverValues(), $values['trusted_proxy'] ?? ''))) ?> <?= e(t('The sign-in, password reset and Claude connection limits and the limits of the public site (forms, newsletter, bookings, search) count visitors by it; behind Cloudflare choose Cloudflare. A reverse proxy in front of the container is set with the TALEA_TRUSTED_PROXIES environment variable (see docs/DEPLOYMENT.md), otherwise all visitors look alike.')) ?></span></div>
+	<span class="help"><?= e(t('Your address as the site sees it: %s.', Talea\Core\Antispam::visitorIp($app->request->serverValues(), $values['trusted_proxy'] ?? ''))) ?> <?= e(t('The sign-in, password reset and AI connection limits and the limits of the public site (forms, newsletter, bookings, search) count visitors by it; behind Cloudflare choose Cloudflare. A reverse proxy in front of the container is set with the TALEA_TRUSTED_PROXIES environment variable (see docs/DEPLOYMENT.md), otherwise all visitors look alike.')) ?></span></div>
 </div>
 <div class="row">
 	<label for="site_language"><?= e(t('Site language')) ?></label>

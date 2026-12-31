@@ -245,26 +245,41 @@ final class AgentJournal
 
     /* ---------- sessions and undo ---------- */
 
-    /** @return list<array<string, mixed>> the newest sessions with their counts */
-    public static function sessions(Db $db, int $limit = 50): array
+    /**
+     * @param list<string>|null $allowedPrefixes null = all sites; otherwise only sessions whose journal entries all belong to these site_prefix values
+     * @return list<array<string, mixed>> the newest sessions with their counts
+     */
+    public static function sessions(Db $db, int $limit = 50, ?array $allowedPrefixes = null): array
     {
+        if ($allowedPrefixes === []) {
+            return [];
+        }
+        $where = '';
+        $params = [];
+        if ($allowedPrefixes !== null) {
+            $marks = implode(', ', array_fill(0, count($allowedPrefixes), '?'));
+            $where = ' WHERE NOT EXISTS (SELECT 1 FROM {agent_journal} jx WHERE jx.session_id = s.id AND jx.site_prefix NOT IN (' . $marks . '))';
+            $params = $allowedPrefixes;
+        }
         $entry = '{agent_journal} j WHERE j.session_id = s.id AND j.tool <> \'' . self::SNAPSHOT_TOOL . '\'';
 
         return $db->all('SELECT s.*, (SELECT CASE WHEN u.name = \'\' THEN u.username ELSE u.name END FROM {users} u WHERE u.user_id = s.user_id) AS person, (SELECT COUNT(*) FROM ' . $entry . ' AND j.untracked IS NULL) AS rows_changed,
             (SELECT COUNT(*) FROM ' . $entry . ' AND j.untracked IS NOT NULL) AS rows_untracked,
             (SELECT COUNT(*) FROM {agent_journal} j WHERE j.session_id = s.id AND j.tool = \'' . self::SNAPSHOT_TOOL . '\' AND j.untracked IS NULL) AS rows_left,
             (SELECT ' . $db->dialect()->groupConcat('j.tool', ', ', 'j.tool', true) . ' FROM ' . $entry . ') AS tools
-            FROM {agent_sessions} s ORDER BY s.id DESC LIMIT ' . max(1, min(200, $limit)));
+            FROM {agent_sessions} s' . $where . ' ORDER BY s.id DESC LIMIT ' . max(1, min(200, $limit)), $params);
     }
 
     /**
      * Takes a session back. Returns what happened: rows restored, rows of the session deleted, conflicts left alone (with
      * table, key and reason) and writes it could not follow. An undone session with rows left can be undone again: only those.
      * $keepConsentPeriod (MCP): a shorter cookies_log_months is not put back.
+     * $allowedPrefixes (MCP multisite): when non-null, a session touching any prefix outside this list is refused as unknown.
      *
+     * @param list<string>|null $allowedPrefixes
      * @return array{restored: int, removed: int, conflicts: list<array{table: string, key: array<string, mixed>|string, reason: string}>, untracked: list<string>, undone: bool}
      */
-    public static function undo(App $app, int $sessionId, bool $force = false, bool $keepConsentPeriod = false): array
+    public static function undo(App $app, int $sessionId, bool $force = false, bool $keepConsentPeriod = false, ?array $allowedPrefixes = null): array
     {
         $db = $app->db();
         $session = $db->one('SELECT * FROM {agent_sessions} WHERE id = ?', [$sessionId]) ?? throw new \InvalidArgumentException('The session does not exist.');
@@ -272,6 +287,9 @@ final class AgentJournal
         $entries = [];
         $snapshots = [];
         foreach ($db->all('SELECT * FROM {agent_journal} WHERE session_id = ? ORDER BY id', [$sessionId]) as $e) {
+            if ($allowedPrefixes !== null && !in_array((string) $e['site_prefix'], $allowedPrefixes, true)) {
+                throw new \InvalidArgumentException('The session does not exist.');
+            }
             if ($e['tool'] !== self::SNAPSHOT_TOOL) {
                 $entries[] = $e;
             } elseif ($e['untracked'] === null) { // not one redacted by forget()
@@ -338,7 +356,7 @@ final class AgentJournal
         array_diff(array_column($rows, 'prefix'), [$host]) === [] ? \Talea\Front\Cache::clear() : \Talea\Front\Cache::clearAll(); // rows of another site: its pages go too
         ClaudeInstructions::changed($app, $instructionsBefore, $instructions());
         \Talea\Admin\ChangeLog::write($app, 'changelog', 'undo_session', '#' . $sessionId . ' ' . $session['connection'] . ': ' . $result['restored'] . '/' . $result['removed'] . '/' . count($result['conflicts']));
-        Events::record($db, 'claude.session_undone', 'info', t('A Claude session was undone: %d rows restored, %d removed, %d left as they are.', $result['restored'], $result['removed'], count($result['conflicts'])),
+        Events::record($db, 'claude.session_undone', 'info', t('An AI session was undone: %d rows restored, %d removed, %d left as they are.', $result['restored'], $result['removed'], count($result['conflicts'])),
             ['session' => $sessionId, 'restored' => $result['restored'], 'removed' => $result['removed'], 'conflicts' => count($result['conflicts'])]);
 
         return $result;

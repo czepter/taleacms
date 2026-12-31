@@ -276,6 +276,67 @@ final class LookFamiliesTest extends DatabaseTestCase
         $this->assertSame(2, (int) $this->site('tl3_')->value("SELECT COUNT(*) FROM {change_log} WHERE action = 'leave look family'"));
     }
 
+    public function testLookFamilyChildOnboardingSkipsLookAndIsolatesPreviewSession(): void
+    {
+        $this->join('tl3_');
+        $this->publishDesign('#112233');
+        $childApp = $this->app('tl3_');
+        $parentApp = $this->app('tl2_');
+        $sessionProp = new \ReflectionProperty(\Talea\Core\Session::class, 'started');
+        $sessionProp->setValue($childApp->session, true);
+        $sessionProp->setValue($parentApp->session, true);
+        foreach ([$childApp, $parentApp] as $a) {
+            (new \ReflectionProperty(\Talea\Core\Auth::class, 'user'))->setValue($a->auth(), ['user_id' => 1, 'admin' => 2, 'username' => 'admin']);
+        }
+        $_SESSION = [];
+
+        // Preview state on parent (tl2_) must never bleed into child (tl3_)
+        \Talea\Core\OnboardingPreview::save($parentApp, ['name' => 'Parent Preview', 'look' => 'noir']);
+        $this->assertNull(\Talea\Core\OnboardingPreview::read($childApp), 'child site never reads parent preview session');
+
+        // Applying onboarding on look-family child skips Look::apply and keeps parent's design system
+        $result = \Talea\Core\Onboarding::apply($childApp, '', 0, 0, ['services'], [], 'Child Branch', null);
+        $this->assertNotNull($result);
+        $this->assertSame('', $result['look'], 'look-family child applies no look of its own');
+        $this->assertSame('Child Branch', $childApp->settings()->get('site_name'));
+        $this->assertSame('#112233', DesignSystem::load($childApp->settings())['colors']['primary'], 'parent look stays untouched');
+        $this->assertFalse(Look::hasDraft($childApp->settings()), 'no look draft created on child');
+        $_SESSION = [];
+    }
+
+    public function testLookFamilyChildBackOnFinalStepReturnsToStepOneWithoutSaving(): void
+    {
+        $this->join('tl3_');
+        $childDb = $this->site('tl3_');
+        $originalName = (new Settings($childDb))->get('site_name');
+        $pagesBefore = (int) $childDb->value('SELECT COUNT(*) FROM {pages}');
+
+        $_POST = ['_csrf' => 'test-csrf', 'step' => '2', 'go' => 'back', 'features_present' => '1', 'features' => ['news']];
+        $req = new Request(
+            ['module' => 'wizard', 'action' => 'use'],
+            $_POST,
+            ['REQUEST_METHOD' => 'POST', 'REQUEST_URI' => '/admin.php?module=wizard&action=use', 'HTTP_HOST' => 'three.test', 'SCRIPT_NAME' => '/admin.php'],
+        );
+        $childApp = new App(['db' => $this->dbConfig() + ['site_prefix' => 'tl3_']], $req);
+        $childApp->request->setOrigin('https://three.test');
+        (new \ReflectionProperty(App::class, 'db'))->setValue($childApp, $childDb);
+        (new \ReflectionProperty(\Talea\Core\Session::class, 'started'))->setValue($childApp->session, true);
+        $_SESSION = ['_csrf' => 'test-csrf'];
+        (new \ReflectionProperty(\Talea\Core\Auth::class, 'user'))->setValue($childApp->auth(), ['user_id' => 1, 'admin' => 2, 'username' => 'admin']);
+        \Talea\Core\OnboardingPreview::save($childApp, ['name' => 'Unsaved Child Name']);
+
+        try {
+            $resp = (new \Talea\Admin\Modules\Wizard(new \Talea\Admin\Kernel($childApp)))->handle('use');
+            $this->assertSame(302, $resp->status);
+            $this->assertStringContainsString('step=1', (string) ($resp->headers['Location'] ?? ''));
+            $this->assertSame($originalName, (new Settings($childDb))->get('site_name'), 'Back on final step of look-family child does not save site_name');
+            $this->assertSame($pagesBefore, (int) $childDb->value('SELECT COUNT(*) FROM {pages}'), 'Back on final step of look-family child creates no pages');
+        } finally {
+            $_POST = [];
+            $_SESSION = [];
+        }
+    }
+
     public function testOutsideMultisiteNothingIsLocked(): void
     {
         $this->join('tl3_');

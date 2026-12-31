@@ -179,7 +179,7 @@ final class Company
             'logo' => $s->get('logo') !== '' ? $absoluteUrl($s->get('logo')) : null,
             'image' => $s->get('logo') !== '' && $type !== 'Organization' ? $absoluteUrl($s->get('logo')) : null,
             'description' => $s->get('site_description'),
-            'email' => $s->get('company_email'),
+            'email' => ($companyEmail = $s->get('company_email')) !== '' && \Talea\Core\Mail::isValidAddress($companyEmail) ? $companyEmail : '',
             'telephone' => $s->get('company_phone'),
             'vatID' => $s->get('company_vat_id'),
             'identifier' => $s->get('company_id') !== '' ? ['@type' => 'PropertyValue', 'propertyID' => 'Company ID', 'value' => $s->get('company_id')] : null,

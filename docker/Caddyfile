@@ -75,16 +75,29 @@
 		file_server
 	}
 
-	# static files carry ?v=version in their URLs; sw.js must always be revalidated. Only files that exist: a missing media/
-	# file goes to index.php, which shows a file waiting for approval privately (Core\MediaStaging)
+	# static files; /media/* keeps a 30-day non-immutable header because replace_media and shrink overwrite files in place at the
+	# same URL. Only files that exist: a missing media/ file goes to index.php, which shows a file waiting for approval privately (Core\MediaStaging)
 	@static {
 		path_regexp (?i)\.(css|js|woff2|svg|jpe?g|png|gif|webp|avif|ico)$
 		file
 	}
 	header @static Cache-Control "public, max-age=2592000"
+	# versioned app assets (?v=...) and bundled font files are safe to cache for a year as immutable;
+	# declared after @static so their Cache-Control value wins, while /sw.js and /image/builder/* path matchers sort after them
+	@versioned {
+		path_regexp ^/image/(?:[^/]+\.(?:css|js)|languages/[^/]+\.js|vendor/.+)$
+		query v=*
+		file
+	}
+	header @versioned Cache-Control "public, max-age=31536000, immutable"
+	@fonts {
+		path_regexp ^/image/fonts/.+\.woff2$
+		file
+	}
+	header @fonts Cache-Control "public, max-age=31536000, immutable"
 	header /sw.js Cache-Control no-cache
 	# the builder's ES modules import each other without ?v=version: revalidated (ETag) every time, so an old part never meets a new one;
-	# like /sw.js, the path matcher is sorted after @static, so its value wins
+	# like /sw.js, the path matcher is sorted after @static/@versioned, so its value wins
 	header /image/builder/* Cache-Control no-cache
 
 	# everything else: existing file as is, otherwise index.php (pretty URLs)

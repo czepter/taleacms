@@ -22,14 +22,14 @@ final class ScriptsTest extends TestCase
                 $nativeDialogs[] = $path . ': ' . implode(', ', array_unique($m[1]));
             }
         }
-        $this->assertSame([], $nativeDialogs, 'Skripty bez window.alert/prompt/confirm');
+        $this->assertSame([], $nativeDialogs, 'Scripts must not call window.alert/prompt/confirm');
     }
 
     /** scripts: must not look for an element (data attribute) that is never created – that is how the Media dialog broke */
     public function testSearchedDataAttributesAreRendered(): void
     {
         $whereCreated = [
-            'image/editor.js' => ['system/views/admin'], 'image/admin.js' => ['system/views/admin', 'system/src/Admin'], 'image/navigation.js' => ['system/views/admin', 'system/src/Admin'], 'image/admin-forms.js' => ['system/views/admin', 'system/src/Admin'], 'image/helper.js' => ['system/views/admin'], 'image/appearance.js' => ['system/views/admin'], 'image/media.js' => ['system/views/admin'], 'image/picker.js' => ['system/views/admin'],
+            'image/editor.js' => ['system/views/admin'], 'image/admin.js' => ['system/views/admin', 'system/src/Admin'], 'image/side-panel.js' => ['system/views/admin', 'system/src/Admin'], 'image/pages-panel.js' => ['system/views/admin', 'system/src/Admin'], 'image/enquiries.js' => ['system/views/admin', 'system/src/Admin'], 'image/navigation.js' => ['system/views/admin', 'system/src/Admin'], 'image/admin-forms.js' => ['system/views/admin', 'system/src/Admin'], 'image/helper.js' => ['system/views/admin'], 'image/appearance.js' => ['system/views/admin'], 'image/media.js' => ['system/views/admin'], 'image/picker.js' => ['system/views/admin'],
             'image/web.js' => ['system/views/front', 'system/src/Front', 'system/src/Builder/Elements'],
             'image/answer.js' => ['system/src/Builder/Elements'],
             'image/slider.js' => ['system/src/Builder/Elements'],
@@ -39,7 +39,9 @@ final class ScriptsTest extends TestCase
             'image/captcha.js' => ['system/src/Core', 'system/src/Builder/Elements'],
             'image/lists.js' => ['system/src/Builder/Elements'],
             'image/passkeys.js' => ['system/views/admin'],
+            'image/handoff.js' => ['system/views/admin'],
             'image/admin-account.js' => ['system/views/admin'],
+            'image/onboarding.js' => ['system/views/admin/wizard'],
             'image/print.js' => ['system/views/admin/settings'],
         ];
         foreach ($whereCreated as $script => $folders) {

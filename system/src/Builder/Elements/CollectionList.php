@@ -112,10 +112,23 @@ final class CollectionList extends Element
         // – not the whole collection (a component's empty property has no item behind it and stays unfiltered)
         $unfilled = $filterField !== '' && $selected === '' && str_contains((string) ($p['filter_written'] ?? $o['filter_value']), '{{') && $filterValue === '' && $custom !== null && ($k->inLoop === 0 || isset($custom['_item_id']));
         [$items, $total] = $unfilled ? [[], 0]
-            : Collections::items($db, (int) $collection['collection_id'], Language::siteColumn(), (int) $o['count'], (string) $o['sort'], $filter, $pageNumber, (string) $o['sort_field'], $period, $exceptId);
+            : Collections::items($db, (int) $collection['collection_id'], Language::siteColumn(), (int) $o['count'], (string) $o['sort'], $filter, $pageNumber, (string) $o['sort_field'], $period, $exceptId, (bool) $o['pagination']);
         $k->surroundings[$p['id']] = ['before' => self::filters($filterValues, $selected, $filterParam, $k, $labels), 'after' => $o['pagination'] ? self::pagination($total, (int) $o['count'], $pageNumber, $pageParam, $selected !== '' ? [$filterParam => $selected] : [], $k) : ''];
+        $courseCounts = null;
+        if ($items !== [] && \Talea\Core\Calendar::fields($collection) !== null) {
+            $slugs = [];
+            foreach ($items as $item) {
+                $course = \Talea\Core\Registrations::course($collection, $item);
+                if ($course !== null && $course['capacity'] > 0 && ($item['slug'] ?? '') !== '') {
+                    $slugs[] = (string) $item['slug'];
+                }
+            }
+            if ($slugs !== []) {
+                $courseCounts = \Talea\Core\Registrations::countsMany($db, (int) $collection['collection_id'], $slugs);
+            }
+        }
         // a document library (2.11) adds {{latest}} – the stable address of the current file – to every card
-        $values = array_map(fn (array $item): array => Collections::values($collection, $item, $k->url(...), $db) + \Talea\Core\Documents::values($k->app, $collection, $item, false), $items);
+        $values = array_map(fn (array $item): array => Collections::values($collection, $item, $k->url(...), $db, $courseCounts) + \Talea\Core\Documents::values($k->app, $collection, $item, false), $items);
         if ($values === []) {
             if (!$k->editor) {
                 return $o['empty_text'] !== '' ? '<p>' . e($o['empty_text']) . '</p>' : '';

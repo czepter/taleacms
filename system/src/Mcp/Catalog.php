@@ -387,7 +387,7 @@ final class Catalog
             return 'Only a connection with full access makes the site download from an address. Send the file itself instead: data (base64) in upload_file or upload_files, or an upload link from request_upload.';
         }
 
-        return 'Only a connection with full access makes the site fetch another address (' . $name . '). The user can do it in the administration, or connect Claude with full access.';
+        return 'Only a connection with full access makes the site fetch another address (' . $name . '). The user can do it in the administration, or connect an AI tool with full access.';
     }
 
     /** Is this a tool of the system or of an add-on (3.0)? */

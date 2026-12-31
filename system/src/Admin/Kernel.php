@@ -16,13 +16,25 @@ use Talea\Core\Extensions;
 final class Kernel
 {
     /** Actions that belong to no module: /admin/account, /admin/oauth … (no module ident may take these names). */
-    public const array OWN_ACTIONS = ['account', 'oauth', 'token', 'logout', 'password', 'hide_first_steps', 'skip_first_step', 'waiting', 'site_counts'];
+    public const array OWN_ACTIONS = ['account', 'oauth', 'token', 'logout', 'password', 'waiting', 'site_counts', 'handoff', 'local', 'proof', 'passkey_setup'];
 
     /**
      * The editors' ongoing requests (unsaved state, assistant, build draft, the SEO tab's live check): they do not change the site, so they neither clear the
      * page cache (it would be cold all the time during work) nor publish files waiting for approval (Core\MediaStaging).
      */
-    public const array DRAFT_ACTIONS = ['draft', 'assistant', 'build_save', 'preview', 'build_ai_text', 'build_ask', 'seo_check', 'proof'];
+    public const array DRAFT_ACTIONS = ['draft', 'assistant', 'build_save', 'preview', 'preview_state', 'upload_logo', 'remove_logo', 'logo', 'build_ai_text', 'build_ask', 'seo_check', 'proof', 'handoff', 'passkey_setup'];
+
+    /** Session key caching that no migrations are pending for the current prefix, version and migrations directory mtime. */
+    public const string MIGRATIONS_CLEAN_SESSION_KEY = '_migrations_clean';
+
+    /** Non-HTML GET/AJAX actions that do not render the admin layout or flash banner. */
+    private const array MIGRATION_CHECK_SKIP_ACTIONS = ['token', 'waiting', 'site_counts', 'panel', ...self::DRAFT_ACTIONS];
+
+    /** Clears the cached "no pending migrations" mark from the session (e.g. after restoring a backup). */
+    public static function forgetMigrationsCheck(\Talea\Core\Session $session): void
+    {
+        $session->remove(self::MIGRATIONS_CLEAN_SESSION_KEY);
+    }
 
     /** A path segment that may stand for a module, an action or an id (anything else stays in the query). */
     private const string SEGMENT = '[A-Za-z0-9_.-]+';
@@ -147,9 +159,6 @@ final class Kernel
     /** Sections of the sidebar in their order (Module::GROUP); Settings is the gear at the bottom, not a section of the list. */
     public const array SECTIONS = ['Website', 'Search engines', 'Content', 'Enquiries', 'Customers', 'E-mail', 'Analytics', 'AI'];
 
-    /** The periods "At a glance" on Home offers (days; Core\Report::PERIODS has a year too, Analytics shows that). */
-    public const array GLANCE_PERIODS = [7, 30, 90];
-
     /**
      * The sidebar of the Settings area (the gear), grouped (docs/specs/settings-ux.md section 4): group => list of
      * [module ident, settings tab ('' = the module's own screen), label, optional minimum Deployment level]. Adding a screen to
@@ -169,11 +178,11 @@ final class Kernel
      * The label is the form's own text, so it is translated already; the link jumps to the field (#id).
      */
     public const array SETTINGS_SEARCH = [
-        ['settings', 'general', 'site_name', 'Site name'], ['settings', 'general', 'site_url', 'Site address'], ['settings', 'general', 'site_email', 'Site email'],
+        ['settings', 'general', 'site_name', 'Site name'], ['settings', 'general', 'site_email', 'Site email'],
         ['settings', 'general', 'site_description', 'Site description'], ['settings', 'general', 'time_zone', 'Time zone'], ['settings', 'general', 'site_language', 'Site language'],
         ['settings', 'general', 'home_page', 'Site home page'], ['settings', 'general', 'footer_text', 'Footer text'], ['settings', 'general', 'require_2fa', 'Two-factor sign-in'], ['settings', 'general', 'passkey_only', 'Passkey-only sign-in'],
         ['settings', 'general', 'news_per_page', 'News items per page'], ['settings', 'general', 'page_cache', 'Page cache'],
-        ['settings', 'address', 'indexing', 'Allow the site in search engines'], ['settings', 'address', 'redirect_to_site_url', 'Redirect other addresses to the site address'], ['settings', 'address', 'short_link_domain', 'Short-link domain'],
+        ['settings', 'address', 'site_url', 'Site address'], ['settings', 'address', 'indexing', 'Allow the site in search engines'], ['settings', 'address', 'redirect_to_site_url', 'Redirect other addresses to the site address'], ['settings', 'address', 'short_link_domain', 'Short-link domain'],
         ['settings', 'seo', 'share_image', 'Sharing image'], ['settings', 'seo', 'robots_extra', 'Custom robots.txt rules'], ['settings', 'seo', 'ai_crawlers', 'AI search engines and assistants'],
         ['settings', 'seo', 'llms_txt', 'llms.txt file'],
         ['settings', 'cookies', 'cookies_text', 'Banner text'], ['settings', 'cookies', 'captcha_provider', 'Extra spam check'], ['settings', 'cookies', 'accessibility_toolbar', 'Accessibility toolbar for visitors'],
@@ -241,13 +250,6 @@ final class Kernel
         return $menu;
     }
 
-    /** Home: the first steps in collapsible groups (step name => group); every step of firstSteps() is listed. */
-    private const array FIRST_STEP_GROUPS = [
-        'Set up your site' => 'Build your website', 'Give your site a face' => 'Build your website', 'Prepare your pages' => 'Build your website',
-        'Complete the privacy policy' => 'Build your website', 'Fill in company details' => 'Describe your business', 'Your kind of business' => 'Describe your business',
-        'Connect Claude' => 'Connect Claude and e-mail', 'Set up e-mail' => 'Connect Claude and e-mail',
-    ];
-
     /**
      * The menu entries of each section: section => [ident => class], without the modules that sit under a parent.
      *
@@ -283,7 +285,13 @@ final class Kernel
         if ($counts === []) {
             return [];
         }
-        $row = (array) $app->db()->one('SELECT ' . implode(', ', array_map(fn (string $ident, string $count): string => $count . ' AS ' . $ident, array_keys($counts), $counts)));
+        try {
+            $row = (array) $app->db()->one('SELECT ' . implode(', ', array_map(fn (string $ident, string $count): string => $count . ' AS ' . $ident, array_keys($counts), $counts)));
+        } catch (\Throwable $e) {
+            \Talea\Core\ErrorReport::log($e, \Talea\Core\ErrorReport::capture($e, 'error', ['tags' => ['admin' => 'waiting']]));
+
+            return [];
+        }
 
         return array_filter(array_map(intval(...), $row));
     }
@@ -297,6 +305,9 @@ final class Kernel
 
     /** The request changes things: the page cache is cleared a second time once it is done. */
     private bool $changes = false;
+
+    /** @var array<string, int>|null memo of waiting() for this request, shared between desktop() and page() */
+    private ?array $waiting = null;
 
     public function handle(): Response
     {
@@ -318,53 +329,101 @@ final class Kernel
 
         // admin language: the user's choice (My account); the sign-in page follows the site language. It is set first so that even the message about an expired form is translated
         // (a regional site language such as de-at gives the administration of its language)
-        \Talea\Core\Language::setAdminRegister((string) ($app->auth()->user()['register'] ?? ''));
+        \Talea\Core\Language::setAdminRegister(\Talea\Core\Language::adminRegister($app->auth()->user(), $app->settings()));
         \Talea\Core\Language::setSiteRegister($app->settings()->get('german_register'));
         \Talea\Core\Language::set(\Talea\Core\Language::adminCode($app->auth()->user(), $app->settings()), 'admin-');
+        $action = $request->get('action');
         if (\Talea\Core\Files::bodyTooLarge($request)) {
             return $this->page('Invalid request', $app->view->render('admin/error', ['app' => $app,
                 'text' => t('The upload is larger than the server allows (at most %s), so nothing arrived. Upload a smaller file or raise post_max_size on the server.', \Talea\Core\Files::size(\Talea\Core\Files::iniBytes((string) ini_get('post_max_size')))),
             ]), 413);
         }
-        if ($request->isPost() && !$app->session->csrfValid($request)) {
+        // cross-site POST /admin/handoff (and initial token-only POST to /admin/passkey_setup or /admin/proof) carries only
+        // a one-time handoff token in the POST body (never URLs) and sets a short-lived SameSite=Lax claim cookie without
+        // mutating state; subsequent same-origin GET/POST steps remain fully CSRF-protected and browser-bound via flow_hash
+        $isHandoffPost = $request->isPost() && $request->get('module') === '' && (
+            $action === 'handoff'
+            || (in_array($action, ['passkey_setup', 'proof'], true) && $request->post('token') !== '' && $request->post('step') === '')
+        );
+        if ($request->isPost() && !$isHandoffPost && !$app->session->csrfValid($request)) {
             return $this->page('Invalid request', $app->view->render('admin/error', ['app' => $app,
                 'text' => 'Nothing was saved. Go back and copy what you wrote before you reload the page. Then send it again.',
             ]), 400)->withHeader('X-Talea-Refused', 'form-token'); // nothing was done: a script may send it again with a new token
         }
 
         // every change in the admin invalidates the site page cache, except the editors' ongoing requests (DRAFT_ACTIONS)
-        if ($request->isPost() && !in_array($request->get('action'), self::DRAFT_ACTIONS, true)) {
+        if ($request->isPost() && !in_array($action, self::DRAFT_ACTIONS, true)) {
             \Talea\Front\Cache::clear();
             $this->changes = true;
         }
-        $action = $request->get('action'); $app->auth()->ageRefusal($request); // a refused proof is shown by the next page only
-        // site URL: older installs do not have it yet - it is written from the URL the signed-in administrator works on
+        $app->auth()->ageRefusal($request); // a refused proof is shown by the next page only
+        // site URL: derive an empty address only from a server-locked TALEA_SITE_URL or a verified primary domain host in the database,
+        // never from a preview subdomain or an unconfirmed HTTP_HOST header
         if ($app->settings()->get('site_url') === '' && $app->auth()->isAdmin()) {
-            $app->settings()->set('site_url', $request->origin());
+            $db = $app->db();
+            $siteId = \Talea\Core\Sites::enabled() ? (int) ($app->site['site_id'] ?? 1) : 1;
+            if (\Talea\Core\SiteUrl::lockedForSite($db, $siteId) && \Talea\Core\SiteUrl::isValid($envUrl = \Talea\Core\SiteUrl::fromEnvironment())) {
+                \Talea\Core\SiteUrl::change($app, $envUrl, 'TALEA_SITE_URL');
+            } elseif (($primaryHost = \Talea\Core\Sites::primaryDomainHost($db, $siteId)) !== null) {
+                \Talea\Core\SiteUrl::syncForSite($db, $siteId, $primaryHost, $app, 'primary host', onlyWhenEmpty: true);
+            }
         }
         $request->setOrigin($app->settings()->get('site_url'));
         $app->applyTimezone();
-        if ($app->site !== null && $request->get('handoff') !== '' && !$request->isPost()) {
-            // multisite: an administrator sent over from another site of the owner (Modules\Sites::actionHandoff). The token is used up
-            // here and the address is left at once, so it is not kept in the browser's history; a failure ends at the sign-in page.
-            $user = \Talea\Core\Sites::claimHandoff($app->db(), $request->get('handoff'), (int) $app->site['site_id'], \Talea\Core\Antispam::visitorKey($request, $app->settings()));
-            if ($user !== null) {
-                $app->auth()->signInFromHandoff($user, \Talea\Core\Sites::handoffRemember($app->db(), $request->get('handoff')));
-            }
-
-            $to = $user !== null ? \Talea\Core\Sites::landing($request->get('to')) : null;
-
-            return Response::redirect($app->url('admin.php' . ($to !== null ? '?' . $to : '')));
+        $central = new CentralAuth($this);
+        if ($action === 'handoff' && $request->get('module') === '') {
+            return $central->handleHandoff();
+        }
+        // primary website: remote passkey proof and primary passkey registration initiated from a non-primary site (browser-bound POST handoff, no primary login required)
+        if ($action === 'proof' && $request->get('module') === '' && (!$request->isPost() || $request->post('central_proof') === '1' || ($request->post('token') !== '' && $request->post('step') === ''))) {
+            return $central->handlePrimaryProof();
+        }
+        if ($action === 'passkey_setup' && $request->get('module') === '') {
+            return $central->handlePrimaryPasskeySetup();
         }
         // a password link opened in a browser that is signed in: the page ends that sign-in when the link is for another account
         $passwordLink = $action === 'password' && ($request->isPost() ? $request->post('token') : $request->get('token')) !== '';
+        // centralized sign-in request arriving on the primary website (target + flow)
+        $centralTarget = $action === '' && $request->get('module') === '' ? $central->centralTarget() : null;
+        if ($centralTarget === 'invalid') {
+            return $central->invalidRequest();
+        }
         if ($app->auth()->user() === null || $passwordLink) {
-            return $action === 'password' ? (new PasswordReset($app))->handle() : $this->login()->withHeader('X-Talea-Refused', 'signed-out');
+            if ($action === 'password') {
+                return (new PasswordReset($app))->handle();
+            }
+            if (\Talea\Core\Sites::enabled() && $app->site !== null && !\Talea\Core\Sites::isPrimaryLoginHost($app)) {
+                $local = $action === 'local' || $request->get('local') === '1' || $request->post('local_login') === '1';
+                if ($local) {
+                    return $this->login(local: true)->withHeader('X-Talea-Refused', 'signed-out');
+                }
+                if ($request->get('signed_out') === '1' && !$request->isPost()) {
+                    return $central->signedOutPage()->withHeader('X-Talea-Refused', 'signed-out');
+                }
+                $dest = strtolower((string) ($request->serverValues()['HTTP_SEC_FETCH_DEST'] ?? ''));
+                $accept = strtolower((string) ($request->serverValues()['HTTP_ACCEPT'] ?? ''));
+                $isBackground = $action === 'token' || $request->isPost()
+                    || ($dest !== '' && !in_array($dest, ['document', 'iframe', 'frame'], true))
+                    || (str_contains($accept, 'application/json') && !str_contains($accept, 'text/html'));
+                if ($isBackground) {
+                    return Response::json(['error' => t('The sign-in has expired, please start again.')], 401)->withHeader('X-Talea-Refused', 'signed-out');
+                }
+
+                return $central->redirectToPrimary();
+            }
+
+            return $this->login(centralTarget: is_array($centralTarget) ? $centralTarget : null)->withHeader('X-Talea-Refused', 'signed-out');
+        }
+        if (is_array($centralTarget)) {
+            return $central->handleSignedInConfirm($centralTarget);
         }
         if ($action === 'logout' && $request->isPost()) {
             $app->auth()->logout();
+            $redirect = \Talea\Core\Sites::enabled() && $app->site !== null && !\Talea\Core\Sites::isPrimaryLoginHost($app)
+                ? 'admin.php?signed_out=1'
+                : 'admin.php';
 
-            return Response::redirect($app->url('admin.php'));
+            return Response::redirect($app->url($redirect));
         }
         // a running Talea import owns the site: until it is done the administration shows only its progress (Core\SiteImport::work)
         if (($import = \Talea\Core\SiteImport::running()) !== null && !($request->get('module') === 'transfer' && $action === 'talea')) {
@@ -373,9 +432,17 @@ final class Kernel
                 : $this->page('Import in progress', $app->view->render('admin/error', ['app' => $app, 'text' => 'The site is being imported. The administration is locked until the import is done – try again in a few minutes.']), 503);
         }
 
-        // migrations never run on a page request (bin/migrate does, e.g. in the Docker entrypoint); the administrator is told when some wait
-        if ($app->auth()->isAdmin() && Migrator::pending($app->db()) !== []) {
-            $app->session->flash('error', t('The database is behind the code: run "php bin/migrate" on the server.'));
+        // migrations never run on a page request (bin/migrate does, e.g. in the Docker entrypoint); the administrator is told when some wait.
+        // Skipped on POST and non-HTML/AJAX actions; on HTML GETs, only an empty pending list is cached in the session so running bin/migrate clears the warning on the very next refresh.
+        if ($app->auth()->isAdmin() && !$request->isPost() && !in_array($action, self::MIGRATION_CHECK_SKIP_ACTIONS, true)) {
+            $migrationsStamp = [$app->db()->prefix, TALEA_VERSION, (int) @filemtime(Migrator::FOLDER)];
+            if ($app->session->get(self::MIGRATIONS_CLEAN_SESSION_KEY) !== $migrationsStamp) {
+                if (Migrator::pending($app->db()) !== []) {
+                    $app->session->flash('error', t('The database is behind the code: run "php bin/migrate" on the server.'));
+                } else {
+                    $app->session->set(self::MIGRATIONS_CLEAN_SESSION_KEY, $migrationsStamp);
+                }
+            }
         }
 
         if ($app->auth()->isAdmin() && !\Talea\Core\Demo::active() && !$request->isPost()) {
@@ -435,20 +502,6 @@ final class Kernel
         if ($action === 'oauth') {
             return $this->handleOAuthConsent();
         }
-        if ($action === 'hide_first_steps' && $request->isPost() && $app->auth()->isAdmin()) {
-            $app->settings()->set('first_steps_hidden', '1');
-
-            return Response::redirect($app->url('admin.php'));
-        }
-        // one step skipped (not wanted, or done elsewhere) or brought back
-        if ($action === 'skip_first_step' && $request->isPost() && $app->auth()->isAdmin() && array_key_exists($request->post('step'), self::FIRST_STEP_GROUPS)) {
-            $step = $request->post('step');
-            $skipped = $this->skippedFirstSteps();
-            $skipped = in_array($step, $skipped, true) ? array_diff($skipped, [$step]) : [...$skipped, $step];
-            $app->settings()->set('first_steps_skipped', (string) json_encode(array_values($skipped)));
-
-            return Response::redirect($app->url('admin.php'));
-        }
         if ($ident === '') {
             return $this->page('', $app->view->render('admin/dashboard', $this->desktop()));
         }
@@ -456,9 +509,19 @@ final class Kernel
         if ($class === null) {
             // a mistyped section is not a matter of access
             $known = array_filter(self::MODULES, fn (string $c): bool => $c::IDENT === $ident) !== [];
+            if ($known) {
+                $text = $ident === Modules\Enquiries::IDENT
+                    ? 'You do not have access to Enquiries.'
+                    : 'You do not have access to this module.';
+                $accept = strtolower((string) ($request->serverValues()['HTTP_ACCEPT'] ?? ''));
+                if (str_contains($accept, 'application/json') && !str_contains($accept, 'text/html')) {
+                    return Response::json(['error' => t($text)], 403);
+                }
 
-            return $known ? $this->page('Error', $app->view->render('admin/error', ['app' => $app, 'text' => 'You do not have access to this module.']), 403)
-                : $this->page('Error', $app->view->render('admin/error', ['app' => $app, 'text' => 'This page does not exist.']), 404);
+                return $this->page('Error', $app->view->render('admin/error', ['app' => $app, 'text' => $text]), 403);
+            }
+
+            return $this->page('Error', $app->view->render('admin/error', ['app' => $app, 'text' => 'This page does not exist.']), 404);
         }
 
         $response = (new $class($this))->handle($action === '' ? 'list' : $action);
@@ -517,6 +580,7 @@ final class Kernel
             'username' => $app->auth()->user(),
             'flashes' => $app->session->takeFlashes(),
             'sidebar' => $this->sidebar,
+            'waiting' => $app->auth()->user() !== null ? ($this->waiting ??= self::waiting($app, $modules)) : [],
         ]), $status, $headers);
     }
 
@@ -585,111 +649,23 @@ final class Kernel
     }
 
     /**
-     * Data of the start screen: site overview.
+     * Data of the start screen (TALEA-206).
      *
      * @return array<string, mixed>
      */
     private function desktop(): array
     {
-        $data = ['app' => $this->app, 'modules' => $this->modules()];
-        $db = $this->app->db();
-        $aliasedScope = ' AND c.deleted_at IS NULL' . $this->app->auth()->articleScope('c.');  // for queries with the alias c
-
         $modules = $this->modules();
-        $warnings = [];
-        if (isset($modules['missing_pages'])) {
-            // only addresses that still end in 404 and nobody ignored (Core\NotFound cleans the rest up)
-            $missing = count(\Talea\Core\NotFound::pending($this->app));
-            if ($missing > 0) {
-                $warnings[] = [t('Addresses on your site that repeatedly ended with “page not found” this week: %d. Visitors came from an old link or a typo – send each one to the right page with a redirect, or ignore it.', $missing),
-                    $this->app->url('admin.php?module=missing_pages'), t('Review the addresses'), $this->app->url('admin.php?module=missing_pages&action=ignore_all')];
-            }
-        }
-        if ($this->app->auth()->isAdmin()) {
-            $backup = \Talea\Core\Backup::listAll()[0]['time'] ?? 0;
-            if (($backup === 0 || days_ago($backup) > 8) && \Talea\Core\Owners::isFirst($this->app->db())) { // the backups are the install's, not a further owner's
-                $warnings[] = [$backup === 0 ? t('The site has no database backup yet.') : t('The last database backup is from %s.', format_date(date('Y-m-d H:i:s', $backup))), $this->app->url('admin.php?module=settings&tab=backups')];
-            }
-            // the instructions steer every Claude connection and a connection may rewrite them: shown until an administrator checked them (#149)
-            if (($change = \Talea\Core\ClaudeInstructions::pending($this->app)) !== null) {
-                $warnings[] = [\Talea\Core\ClaudeInstructions::who($change) . ' ' . t('Check them.'), $this->app->url('admin.php?module=settings&tab=ai#instructions-change'), t('Check the instructions')];
-            }
-        }
-        // recently edited content: pages and news together
-        $edited = [];
-        if (isset($modules['pages'])) {
-            foreach ($db->all('SELECT public_id, title, updated_at, visible, build_draft IS NOT NULL AS has_draft FROM {pages} WHERE deleted_at IS NULL AND updated_at IS NOT NULL ORDER BY updated_at DESC LIMIT 6') as $r) {
-                $edited[] = ['kind' => t('Page'), 'title' => $r['title'], 'edited' => (string) $r['updated_at'], 'url' => $this->app->url('admin.php?module=pages&action=edit&id=' . $r['public_id']),
-                    'status' => !$r['visible'] ? t('hidden') : ($r['has_draft'] ? t('unpublished changes') : '')];
-            }
-        }
-        if (isset($modules['news'])) {
-            foreach ($db->all('SELECT c.public_id, c.title, COALESCE(c.edited_at, c.published_at) AS edited, c.visible, c.published_at > NOW() AS plan FROM {news} c WHERE 1 = 1' . $aliasedScope . ' ORDER BY COALESCE(c.edited_at, c.published_at) DESC LIMIT 6') as $r) {
-                $edited[] = ['kind' => t('News item'), 'title' => $r['title'], 'edited' => (string) $r['edited'], 'url' => $this->app->url('admin.php?module=news&action=edit&id=' . $r['public_id']),
-                    'status' => !$r['visible'] ? t('draft') : ($r['plan'] ? t('scheduled') : '')];
-            }
-        }
-        usort($edited, fn (array $a, array $b): int => strcmp($b['edited'], $a['edited']));
 
-        // Home shows the box only once Claude is connected; until then it stays above the requests with the note how to connect
-        $ask = $this->askClaude();
-
-        return $data + [
-            'ask' => $ask !== null && $ask['connected'] ? $ask : null,
-            // "Waiting for you" (3.2): drafts and proposals that wait for a person – only what this person may open
-            'pending' => [
-                // drafts of news authors wait for an editor – a row only when there are some
-                ...(isset($modules['news']) && ($awaiting = Modules\News::countAwaitingPublication($this->app)) > 0
-                    ? [['kind' => 'news_awaiting', 'label' => 'News from authors awaiting publication', 'count' => $awaiting, 'url' => 'admin.php?module=news&status=awaiting_publication', 'examples' => []]] : []),
-                ...\Talea\Core\PendingReview::all($this->app, $modules),
-            ],
-            'firstSteps' => $this->firstSteps(),
-            'warnings' => $warnings,
-            // the site card: what the site is called, where it lives and what waits for publishing
-            'site' => [
-                'name' => $this->app->settings()->get('site_name'),
-                'url' => rtrim($this->app->settings()->get('site_url') ?: $this->app->request->origin(), '/') . rtrim($this->app->url(''), '/'),
-                'drafts' => isset($modules['pages']) ? (int) $db->value('SELECT COUNT(*) FROM {pages} WHERE build_draft IS NOT NULL AND deleted_at IS NULL') : 0,
-                'look' => $this->app->auth()->isAdmin() && \Talea\Core\Look::hasDraft($this->app->settings()),
-            ],
-            'edited' => array_slice($edited, 0, 6),
-            'glance' => $this->glance($modules),
+        return [
+            'app' => $this->app,
+            'modules' => $modules,
+            'dashboard' => Dashboard::load($this->app, $modules),
         ];
     }
 
     /**
-     * "At a glance" on Home: visits, enquiries, bookings and pages of a period (?days=7|30|90) – each part only for whoever
-     * may open its section; null when there is none of them.
-     *
-     * @param array<string, class-string<Module>> $modules
-     * @return array<string, mixed>|null
-     */
-    private function glance(array $modules): ?array
-    {
-        $parts = array_intersect_key($modules, array_flip(['stats', 'enquiries', 'bookings', 'pages']));
-        if ($parts === []) {
-            return null;
-        }
-        $db = $this->app->db();
-        $days = in_array($this->app->request->getInt('days'), self::GLANCE_PERIODS, true) ? $this->app->request->getInt('days') : 30;
-        $report = \Talea\Core\Report::glance($db, $days);
-        $since = date('Y-m-d 00:00:00', strtotime('-' . ($days - 1) . ' days'));
-        $before = date('Y-m-d 00:00:00', strtotime('-' . (2 * $days - 1) . ' days'));
-
-        return ['days' => $days, 'parts' => array_keys($parts), 'report' => $report]
-            + (isset($parts['enquiries']) ? ['unread' => (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE status = 0 AND category <> \'spam\' AND deleted_at IS NULL')] : [])
-            + (isset($parts['bookings']) ? ['bookings' => [
-                'count' => (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ?', [$since]),
-                'previous' => (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ? AND created_at < ?', [$before, $since]),
-                'upcoming' => (int) $db->value("SELECT COUNT(*) FROM {bookings} WHERE status IN ('pending', 'confirmed') AND starts_at >= NOW()"),
-                'next' => (string) $db->value("SELECT MIN(starts_at) FROM {bookings} WHERE status IN ('pending', 'confirmed') AND starts_at >= NOW()"),
-            ]] : [])
-            + (isset($parts['pages']) ? ['pages' => array_map(intval(...), $db->one('SELECT SUM(CASE WHEN visible = TRUE THEN 1 ELSE 0 END) AS published, SUM(CASE WHEN visible = FALSE THEN 1 ELSE 0 END) AS hidden,
-                SUM(CASE WHEN build_draft IS NOT NULL THEN 1 ELSE 0 END) AS drafts FROM {pages} WHERE deleted_at IS NULL') ?? [])] : []);
-    }
-
-    /**
-     * "Ask Claude" (3.1): a front door to the requests inbox, on Home and above the requests (#113) – only with the section and the
+     * "Ask Claude" (3.1): a front door to the requests inbox, above the requests (#113) – only with the section and the
      * Claude connection on (not in the public demo, where the Claude connection is refused); it knows whether Claude was
      * connected at all (3.1.1). null = no box.
      *
@@ -711,84 +687,45 @@ final class Kernel
         ] : null;
     }
 
-    /**
-     * First steps after installation: what is already done is recognized from the data, a step the administrator skipped
-     * counts as done. Only the administrator sees them, until they hide or complete them.
-     *
-     * @return array<int, array{name: string, description: string, url: string, done: bool, skipped: bool, group: string}>
-     */
-    private function firstSteps(): array
-    {
-        $app = $this->app;
-        $s = $app->settings();
-        if (!$app->auth()->isAdmin() || $s->bool('first_steps_hidden')) {
-            return [];
-        }
-        $db = $app->db();
-        $steps = [
-            // done only after the user's own choice: appearance and pages from the starter site do not count
-            ['Give your site a face', 'Logo, main colour and fonts.', 'admin.php?module=appearance', $s->get('logo') !== '' || $s->bool('appearance_saved')],
-            ['Fill in company details', 'Address, phone and opening hours appear on the contact page, in the footer and to search engines.', 'admin.php?module=business', $s->get('company_street') !== '' && ($s->get('company_phone') !== '' || $s->get('company_email') !== '' || $s->get('site_email') !== '')],
-            ['Prepare your pages', 'About us, Services, Contact – and pick the home page in Settings.', 'admin.php?module=pages', (int) $db->value('SELECT COUNT(*) FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE') >= 3 && $s->int('home_page') > 0
-                && $db->value('SELECT 1 FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE AND updated_at IS NOT NULL LIMIT 1') !== null],
-            ['Complete the privacy policy', 'The enquiry form collects personal data – visitors must know how you handle it. The page is prepared as a hidden draft: fill in the details in square brackets and publish it.', 'admin.php?module=pages',
-                // done once the page exists and no longer contains the square brackets of the skeleton from the installation ([COMPANY NAME]…)
-                $db->value("SELECT 1 FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE AND (" . implode(' OR ', array_map(fn (string $w): string => "slug LIKE '%" . $w . "%'", ['soukromi', 'osobni', 'osobnych', 'gdpr', 'dsgvo', 'privacy', 'datenschutz', 'privacidad', 'confidentialite', 'riservatezza', 'prywatnosc', 'prywatnosci'])) . ") AND text NOT LIKE '%[%]%' LIMIT 1") !== null],
-            ['Set up e-mail', 'Where the site sends e-mail from (forms, password reset).', 'admin.php?module=settings&tab=mail', $s->get('mail_mode') === 'smtp' || $s->get('mail_from') !== ''],
-            // 3.2: a suggestion, not an installer question – done once a blueprint is applied
-            ['Your kind of business', 'Twenty blueprints – from a software company or a restaurant to a clinic or a trade – add the collections, facts and checks such a business needs; Claude can make one for any other.', 'admin.php?module=blueprints',
-                $db->value('SELECT 1 FROM {blueprints} LIMIT 1') !== null],
-        ];
-        // #31, #46: setting up the site – three questions, then a look or the AI wizard, all as drafts; done once either has run
-        array_unshift($steps, ['Set up your site', 'Three questions, then a look tried on your own site, the features and first pages you need – all as drafts. With your own AI key the assistant can write the texts.', 'admin.php?module=wizard',
-            $db->value("SELECT 1 FROM {change_log} WHERE (module = 'assistant' AND action = 'wizard') OR (module = 'wizard' AND action = 'onboarding') LIMIT 1") !== null]);
-        // 2.2: Claude is the main way to build and edit a Talea site – done once any user has connected it; the first step
-        // since 3.1.1, because "Ask Claude" on the dashboard and the scheduled runs depend on it
-        if (\Talea\Core\Extensions::isEnabled($s, 'claude')) {
-            array_unshift($steps, ['Connect Claude', 'Build and edit the site by talking to Claude. In the Claude app, add a custom connector with your site address followed by /mcp – My account shows the exact address.',
-                'admin.php?action=account&tab=claude', \Talea\Core\AskClaude::connected($db, $s)]);
-        }
-        $skipped = $this->skippedFirstSteps();
-        $result = array_map(fn (array $k): array => ['name' => $k[0], 'description' => $k[1], 'url' => $app->url($k[2]), 'done' => (bool) $k[3] || in_array($k[0], $skipped, true),
-            'skipped' => !$k[3] && in_array($k[0], $skipped, true), 'group' => self::FIRST_STEP_GROUPS[$k[0]]], $steps);
-        // Home shows the groups in the order of FIRST_STEP_GROUPS, the steps keep their order within a group
-        $order = array_flip(array_values(array_unique(self::FIRST_STEP_GROUPS)));
-        usort($result, fn (array $a, array $b): int => $order[$a['group']] <=> $order[$b['group']]);
-
-        return array_filter($result, fn (array $k): bool => !$k['done']) === [] ? [] : $result;
-    }
-
-    /** @return list<string> names of the first steps the administrator skipped */
-    private function skippedFirstSteps(): array
-    {
-        $skipped = json_decode($this->app->settings()->get('first_steps_skipped'), true);
-
-        return is_array($skipped) ? array_values(array_filter($skipped, 'is_string')) : [];
-    }
-
     /** Where to go after sign-in: if an app connection via OAuth (the Claude connector) is waiting, straight to the consent, otherwise to the overview. */
     private function resolveAfterSignIn(): string
     {
         return $this->app->url(is_array($this->app->session->get('pending_oauth')) ? 'admin.php?action=oauth' : 'admin.php');
     }
 
-    private function login(): Response
+    /**
+     * @param bool $local true when explicitly signing in locally on a non-primary site (/admin/local emergency or legacy passkey)
+     * @param array{site_id: int, public_id: string, name: string, prefix: string, host: string, origin: string, flow: string, to: ?string, local_url: string}|null $centralTarget
+     */
+    private function login(bool $local = false, ?array $centralTarget = null): Response
     {
         $app = $this->app;
         $error = null;
+        $forSiteId = $centralTarget['site_id'] ?? null;
+        $central = new CentralAuth($this);
         // the sign-in limits count the visitor's address behind the configured proxy, an IPv6 address by its /64 (3.3.3, N54)
         $address = \Talea\Core\Antispam::visitorKey($app->request, $app->settings());
+        // passkey origin/rpId: on the primary website in multisite, bind to the confirmed primary host; elsewhere site_url / origin
+        $primaryHost = \Talea\Core\Sites::enabled() ? \Talea\Core\Sites::primaryLoginHost($app->db()) : null;
+        $passkeyUrl = $primaryHost !== null && \Talea\Core\Sites::isPrimaryLoginHost($app)
+            ? \Talea\Core\Sites::confirmedOrigin($app->db(), 1, $primaryHost)
+            : ($app->settings()->get('site_url') ?: $app->request->origin());
         // a passkey (fingerprint, Face ID) on the first step or as the second: the script image/passkeys.js asks for a challenge and sends the device signature
         if ($app->request->isPost() && in_array($app->request->post('step'), ['passkey_options', 'key'], true)) {
-            $url = $app->settings()->get('site_url') ?: $app->request->origin();
             if ($app->request->post('step') === 'passkey_options') {
-                $options = $app->auth()->keyChallenge($url);
+                $options = $app->auth()->keyChallenge($passkeyUrl);
 
                 return Response::json($options ?? ['error' => t('The sign-in has expired, please start again.')], $options === null ? 400 : 200);
             }
-            $error = $app->auth()->verifyKey((array) json_decode((string) ($_POST['answer'] ?? ''), true), $url, $address, $app->request->postBool('remember'));
+            $error = $app->auth()->verifyKey((array) json_decode((string) ($_POST['answer'] ?? ''), true), $passkeyUrl, $address, $app->request->postBool('remember'), $forSiteId);
             if ($error === null) {
+                if ($centralTarget !== null && ($authResult = $app->auth()->takeCentralAuth()) !== null) {
+                    return $central->completeCentralPasskeyJson($centralTarget, $authResult);
+                }
                 ChangeLog::write($app, 'signed_in', 'login', 'passkey');
+                if ($local && $primaryHost !== null && \Talea\Core\Passkey::rpId($passkeyUrl) !== $primaryHost) {
+                    $app->session->flash('info', t('You signed in with a passkey registered only for this website. Register a passkey on the primary website (%s) in My account so it works for all websites.', $primaryHost));
+                }
             }
 
             return Response::json($error === null ? ['ok' => true, 'redirect' => $this->resolveAfterSignIn()] : ['error' => $error], $error === null ? 200 : 401);
@@ -796,9 +733,12 @@ final class Kernel
         if ($app->request->isPost()) {
             $secondStep = $app->request->post('code') !== '' || $app->request->post('step') === 'code';
             $error = $secondStep
-                ? $app->auth()->verifyCode($app->request->post('code'), $address)
+                ? $app->auth()->verifyCode($app->request->post('code'), $address, $forSiteId)
                 // the password as typed, not trimmed – as every place that sets one reads it (3.3.3, N61)
-                : $app->auth()->login($app->request->post('username'), is_string($_POST['password'] ?? null) ? $_POST['password'] : '', $address, $app->request->postBool('remember'));
+                : $app->auth()->login($app->request->post('username'), is_string($_POST['password'] ?? null) ? $_POST['password'] : '', $address, $app->request->postBool('remember'), $forSiteId);
+            if ($error === null && $centralTarget !== null && ($authResult = $app->auth()->takeCentralAuth()) !== null) {
+                return $central->completeCentralLogin($centralTarget, $authResult);
+            }
             if ($error === null && $app->auth()->user() !== null) {
                 // the escape (TALEA_PASSKEY_ONLY_OFF) let an account with two-factor sign-in in with the password alone: the log says so
                 ChangeLog::write($app, 'signed_in', 'login', $secondStep ? 'two-step' : (\Talea\Core\Auth::passkeyOnlyOff() && $app->auth()->hasTwoStep((array) $app->auth()->user()) ? 'TALEA_PASSKEY_ONLY_OFF' : ''));
@@ -813,28 +753,56 @@ final class Kernel
             }
         }
 
-        return Response::html($app->view->render('admin/login', [
+        $rpId = \Talea\Core\Passkey::rpId($passkeyUrl);
+        $hasKeys = $app->auth()->isAwaitingCode()
+            ? $app->auth()->isAwaitingKey($rpId)
+            : ($rpId !== '' && \Talea\Core\Sites::enabled()
+                ? (int) $app->db()->value("SELECT COUNT(*) FROM {user_passkeys} WHERE rp_id = ? OR rp_id = ''", [$rpId]) > 0
+                : (int) $app->db()->value('SELECT COUNT(*) FROM {user_passkeys}') > 0);
+        $legacyTargetKey = $app->auth()->isAwaitingCode()
+            && $centralTarget !== null
+            && !$hasKeys
+            && $app->auth()->awaitingKeysForHost($centralTarget['host']);
+
+        $response = Response::html($app->view->render('admin/login', [
             'app' => $app,
             'error' => $error,
             'login' => $app->request->post('username'),
             'remember' => $app->request->postBool('remember'),
             'code' => $app->auth()->isAwaitingCode(),
             'appCode' => !$app->auth()->isAwaitingCode() || $app->auth()->awaitingApp(),
-            // the passkey button: after the password when the account has keys, on the first step when any account has one
-            'keys' => $app->auth()->isAwaitingCode() ? $app->auth()->isAwaitingKey() : (int) $app->db()->value('SELECT COUNT(*) FROM {user_passkeys}') > 0,
+            // the passkey button: after the password when the account has keys for this host, on the first step when any matching key exists
+            'keys' => $hasKeys,
+            'legacyTargetKey' => $legacyTargetKey,
+            'local' => $local,
+            'primaryHost' => $primaryHost,
+            'centralTarget' => $centralTarget,
         ]), $error === null ? 200 : 401);
+
+        return $centralTarget !== null
+            ? $response->withHeader('X-Talea-Form-Action', $centralTarget['origin'])->withHeader('Referrer-Policy', 'no-referrer')
+            : $response;
     }
 
     /**
-     * "Confirm with your passkey" (image/passkeys.js, button[data-passkey-confirm]): a signed-in person proves it is them with a passkey
-     * instead of typing the password; the proof counts for ten minutes (Auth::requireFresh). step=options asks for a challenge,
-     * step=verify sends the device's signature. Answers JSON.
+     * "Confirm with your passkey" (image/passkeys.js, button[data-passkey-confirm] / [data-passkey-confirm-remote]):
+     * local WebAuthn verification (step=options|verify) or remote primary-website proof (step=remote_start|remote_status).
      */
     private function proof(): Response
     {
         $app = $this->app;
-        $url = $app->settings()->get('site_url') ?: $app->request->origin();
-        if ($app->request->post('step') === 'options') {
+        $step = $app->request->post('step');
+        if ($step === 'remote_start') {
+            return (new CentralAuth($this))->startRemoteProof();
+        }
+        if ($step === 'remote_status') {
+            return Response::json(['fresh' => $app->auth()->ownFreshSeconds() > 0]);
+        }
+        $primaryHost = \Talea\Core\Sites::enabled() ? \Talea\Core\Sites::primaryLoginHost($app->db()) : null;
+        $url = $primaryHost !== null && \Talea\Core\Sites::isPrimaryLoginHost($app)
+            ? \Talea\Core\Sites::confirmedOrigin($app->db(), 1, $primaryHost)
+            : ($app->settings()->get('site_url') ?: $app->request->origin());
+        if ($step === 'options') {
             $options = $app->auth()->proofChallenge($url);
 
             return Response::json($options ?? ['error' => t('This account has no passkey for this site.')], $options === null ? 400 : 200);
@@ -859,6 +827,13 @@ final class Kernel
             return $this->page('Connect an application', $app->view->render('admin/error', ['app' => $app, 'text' => 'The request to connect the application has expired or does not exist. Start connecting again in the application.']), 400);
         }
         $oauth = new \Talea\Front\OAuth($app);
+        $user = (array) $app->auth()->user();
+        $multisite = \Talea\Core\Sites::enabled();
+        $selectableSites = \Talea\Core\ClaudeConnection::selectableSites($app->db(), $user);
+        $selectedSites = array_values(array_map(static fn (array $s): string => $s['public_id'], array_filter($selectableSites, static fn (array $s): bool => $s['current'])));
+        $selectedAccess = 'drafts';
+        $selectedToolSet = 'essentials';
+        $allowedSiteIds = null;
         $error = null;
         if ($app->request->isPost()) {
             // a page shown for an earlier request (another application authorized in between) is refused; the pending request stays so the current page still works
@@ -871,24 +846,32 @@ final class Kernel
 
                 return Response::redirect($oauth->deny($pending));
             }
+            $selectedAccess = \Talea\Front\OAuth::access($app->request->post('access') ?: 'drafts');
+            $postedToolSet = \Talea\Mcp\Catalog::toolSet($app->request->post('tool_set') ?: 'all');
+            $selectedToolSet = in_array($postedToolSet, \Talea\Mcp\Catalog::offered($app->settings()), true) ? $postedToolSet : 'all';
+            if ($multisite) {
+                $selectedSites = $app->request->postList('sites');
+                [$allowedSiteIds, $error] = \Talea\Core\ClaudeConnection::validateSiteSelection($app->db(), $user, $selectedSites);
+            }
             // a connection keeps working without the person present (refresh tokens): like a personal token, it needs the current password (N56)
             // the pending request stays and the form is shown again; a wrong password counts like a wrong sign-in
-            $error = $app->auth()->confirmOwn($app->request);
+            if ($error === null) {
+                $error = $app->auth()->confirmOwn($app->request);
+            }
         }
         if ($error === null && $app->request->isPost()) {
             $app->session->set('pending_oauth', null);
-            $access = \Talea\Front\OAuth::access($app->request->post('access') ?: 'drafts'); // no choice sent: drafts only, the default of the page
-            $toolSet = \Talea\Mcp\Catalog::toolSet($app->request->post('tool_set')); // none sent: all tools, as before
-            $toolSet = in_array($toolSet, \Talea\Mcp\Catalog::offered($app->settings()), true) ? $toolSet : 'all'; // a set this site does not offer (Fleet) is all
-            ChangeLog::write($app, 'claude', 'connect_app', mb_substr((string) $pending['name'] . ' (' . $access . ($toolSet !== 'all' ? ', ' . $toolSet : '') . ')', 0, 100));
+            $allowedSites = $multisite ? \Talea\Core\ClaudeConnection::encodeAllowedSites($allowedSiteIds) : null;
+            ChangeLog::write($app, 'claude', 'connect_app', mb_substr((string) $pending['name'] . ' (' . $selectedAccess . ($selectedToolSet !== 'all' ? ', ' . $selectedToolSet : '') . ')', 0, 100));
 
-            return Response::redirect($oauth->issueCode($pending, $app->auth()->id(), $access, $toolSet));
+            return Response::redirect($oauth->issueCode($pending, $app->auth()->id(), $selectedAccess, $selectedToolSet, $allowedSites));
         }
 
         // a focused frame without the admin menu and the draft-look bar – a stray Publish has no place here
         $page = Response::html($app->view->render('admin/bare', ['app' => $app, 'heading' => t('Connect an application'), 'content' => $app->view->render('admin/oauth', [
-            'app' => $app, 'csrf' => $app->session->csrfField(), 'pending' => $pending, 'nonce' => (string) ($pending['nonce'] ?? ''), 'error' => $error, 'username' => $app->auth()->user(),
+            'app' => $app, 'csrf' => $app->session->csrfField(), 'pending' => $pending, 'nonce' => (string) ($pending['nonce'] ?? ''), 'error' => $error, 'username' => $user,
             'url' => (string) parse_url((string) $pending['redirect_uri'], PHP_URL_HOST), 'connected' => $oauth->isConnectedClient((string) $pending['client_id']),
+            'selectableSites' => $selectableSites, 'selectedSites' => $selectedSites, 'selectedAccess' => $selectedAccess, 'selectedToolSet' => $selectedToolSet,
         ])]));
         // sending the consent ends with a redirect to the app – CSP form-action must allow it (admin.php)
         $target = parse_url((string) $pending['redirect_uri']);

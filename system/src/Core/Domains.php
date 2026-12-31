@@ -39,6 +39,13 @@ final class Domains
         return $host !== '' && in_array($host, array_map('trim', explode(',', strtolower(Config::env('VERIFIED_HOSTS')))), true);
     }
 
+    /** Is a {site_domains} row verified (verified_at set, or an owner 1 host listed in TALEA_VERIFIED_HOSTS)? @param array<string, mixed> $domain */
+    public static function isVerified(Db $db, array $domain): bool
+    {
+        return ($domain['verified_at'] ?? null) !== null
+            || (Owners::isFirst($db) && self::envVerified((string) ($domain['host'] ?? '')));
+    }
+
     /** Must a host that this person adds be verified first? Only with several owners, and not for operators; one owner's install keeps adding hosts at once. @param array<string, mixed>|null $user */
     public static function needsVerification(Db $db, ?array $user): bool
     {
@@ -157,9 +164,14 @@ final class Domains
      */
     private static function verify(Db $owner, int $siteId, int $domainId): ?string
     {
-        $host = (string) $owner->value('SELECT host FROM {site_domains} WHERE domain_id = ? AND site_id = ?', [$domainId, $siteId]);
+        $row = $owner->one('SELECT host, is_primary, kind FROM {site_domains} WHERE domain_id = ? AND site_id = ?', [$domainId, $siteId]);
+        $host = (string) ($row['host'] ?? '');
         if ($host === '') {
             return 'The host name does not exist.';
+        }
+        if (!empty($row['is_primary']) && (string) ($row['kind'] ?? 'domain') === 'domain'
+            && SiteUrl::lockedForSite($owner, $siteId) && $host !== SiteUrl::hostOf(SiteUrl::fromEnvironment())) {
+            return SiteUrl::LOCKED_MESSAGE;
         }
         foreach (Owners::enabled() ? Owners::readyPrefixes($owner) : [] as $prefix) {
             if ($prefix !== $owner->ownerPrefix && $owner->forOwner($prefix)->value('SELECT 1 FROM {site_domains} WHERE host = ? AND verified_at IS NOT NULL', [$host]) !== null) {
@@ -168,6 +180,9 @@ final class Domains
         }
         $owner->update('site_domains', ['verified_at' => date('Y-m-d H:i:s'), 'token' => null], ['domain_id' => $domainId, 'site_id' => $siteId]);
         self::dropUnverified($owner, $host);
+        if (!empty($row['is_primary']) && (string) ($row['kind'] ?? 'domain') === 'domain') {
+            SiteUrl::syncForSite($owner, $siteId, $host, null, 'primary host', onlyWhenEmpty: true);
+        }
 
         return null;
     }

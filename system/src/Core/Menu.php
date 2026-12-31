@@ -110,13 +110,66 @@ final class Menu
      */
     public static function items(App $app, string $location, string $language, int $home): array
     {
+        return self::itemsByLocations($app, [$location], $language, $home)[$location] ?? [];
+    }
+
+    /**
+     * Items to render for several locations of one language, sharing a single {pages} query and at most one {menus} query.
+     * Checks Look::activeMenu() independently per location before falling back to the preloaded database rows.
+     *
+     * @param list<string> $locations
+     * @return array<string, list<array{text: string, url: string, new_window: bool, children: list<array<string, mixed>>, news?: bool, auto?: bool, icon?: string, description?: string}>>
+     */
+    public static function itemsByLocations(App $app, array $locations, string $language, int $home): array
+    {
+        if ($locations === []) {
+            return [];
+        }
         $db = $app->db();
         $pages = [];
         foreach ($db->all('SELECT page_id, title, slug, in_menu FROM {pages} WHERE visible = TRUE AND deleted_at IS NULL AND language = ? ORDER BY sort_order, title', [$language]) as $s) {
             $pages[(int) $s['page_id']] = $s;
         }
+        /** @var array<string, array{0: bool, 1: ?array}> $drafts */
+        $drafts = [];
+        $needDb = [];
+        foreach ($locations as $loc) {
+            [$inDraft, $draftItems] = Look::activeMenu($loc, $language);
+            $drafts[$loc] = [$inDraft, $draftItems];
+            if (!$inDraft) {
+                $needDb[] = $loc;
+            }
+        }
+        /** @var array<string, string> $rawRows */
+        $rawRows = [];
+        if ($needDb !== []) {
+            $placeholders = implode(', ', array_fill(0, count($needDb), '?'));
+            foreach ($db->all('SELECT location, items FROM {menus} WHERE location IN (' . $placeholders . ') AND language = ?', [...$needDb, $language]) as $row) {
+                $rawRows[(string) $row['location']] = (string) $row['items'];
+            }
+        }
+        $result = [];
+        foreach ($locations as $loc) {
+            [$inDraft, $draftItems] = $drafts[$loc];
+            $saved = match (true) {
+                $inDraft => $draftItems === null ? null : self::sanitize($draftItems),
+                array_key_exists($loc, $rawRows) => self::sanitize(json_decode($rawRows[$loc], true)),
+                default => null,
+            };
+            $result[$loc] = self::resolveItems($app, $loc, $home, $pages, $saved);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $pages
+     * @param list<array<string, mixed>>|null $saved
+     * @return list<array{text: string, url: string, new_window: bool, children: list<array<string, mixed>>, news?: bool, auto?: bool, icon?: string, description?: string}>
+     */
+    private static function resolveItems(App $app, string $location, int $home, array $pages, ?array $saved): array
+    {
         $url = fn (array $s): string => $app->url((int) $s['page_id'] === $home ? '' : $s['slug']);
-        $saved = self::load($db, $location, $language);
         if ($saved === null) {
             if ($location !== 'main') {
                 return [];
@@ -253,8 +306,8 @@ final class Menu
     }
 
     /**
-     * Is the page in the saved main menu – as a page, or as a link to its URL (/sluzby, /de/leistungen)?
-     * null = the menu is automatic (the v_menu column applies).
+     * Is the page in the saved main menu – as a page, or as a link to its URL (/services, /de/leistungen)?
+     * null = the menu is automatic (the in_menu column applies).
      */
     public static function hasPage(Db $db, int $ids, string $language, ?string $seo = null): ?bool
     {
@@ -271,6 +324,57 @@ final class Menu
         }
 
         return false;
+    }
+
+    /**
+     * Preloads every saved main menu in one query for checking many pages (Pages list, Website mode) without a query per row.
+     * Returns `(int $pageId, string $language, string $slug): ?bool` with the same semantics as hasPage(), including draft
+     * menus of an active Look.
+     *
+     * @return \Closure(int, string, string): ?bool
+     */
+    public static function mainMenuLookup(Db $db): \Closure
+    {
+        $raw = [];
+        foreach ($db->all("SELECT language, items FROM {menus} WHERE location = 'main'") as $row) {
+            $raw[(string) $row['language']] = (string) $row['items'];
+        }
+        /** @var array<string, array{pages: array<int, true>, urls: array<string, true>}|null> */
+        $index = [];
+
+        return static function (int $pageId, string $language, string $slug) use ($raw, &$index): ?bool {
+            if (!array_key_exists($language, $index)) {
+                [$inDraft, $draftItems] = Look::activeMenu('main', $language);
+                $items = match (true) {
+                    $inDraft => $draftItems === null ? null : self::sanitize($draftItems),
+                    array_key_exists($language, $raw) => self::sanitize(json_decode($raw[$language], true)),
+                    default => null,
+                };
+                if ($items === null) {
+                    $index[$language] = null;
+                } else {
+                    $pages = [];
+                    $urls = [];
+                    foreach (self::flatten($items) as $item) {
+                        if ($item['type'] === 'page') {
+                            $pages[(int) $item['page_id']] = true;
+                        } elseif ($item['type'] === 'link') {
+                            $urls[rtrim((string) $item['url'], '/')] = true;
+                        }
+                    }
+                    $index[$language] = ['pages' => $pages, 'urls' => $urls];
+                }
+            }
+            $entry = $index[$language];
+            if ($entry === null) {
+                return null;
+            }
+            if (isset($entry['pages'][$pageId])) {
+                return true;
+            }
+
+            return $slug !== '' && isset($entry['urls']['/' . ($language !== '' ? $language . '/' : '') . $slug]);
+        };
     }
 
     /**

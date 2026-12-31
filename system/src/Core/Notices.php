@@ -152,7 +152,7 @@ final class Notices
     public static function actor(App $app): string
     {
         if ($app->auth()->connection() !== null) {
-            return 'Claude';
+            return t('AI');
         }
         $user = $app->auth()->user();
         $name = (string) ($user['name'] ?? '') ?: (string) ($user['username'] ?? '');
@@ -279,7 +279,7 @@ final class Notices
         $today = date('Y-m-d');
         $posted = 0;
         $takenDown = 0;
-        foreach (Collections::all($db) as $collection) {
+        foreach (Collections::meta($db) as $collection) {
             if (!self::isBoard($collection)) {
                 continue;
             }

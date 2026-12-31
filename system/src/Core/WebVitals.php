@@ -114,11 +114,12 @@ final class WebVitals
             return new Response('', 204);
         }
         $antispam->write($visitor, 'vitals', 0);
+        $today = date('Y-m-d');
+        $yesterday = date('Y-m-d', strtotime('-1 day'));
         // only pages the statistics have seen (the page view is counted before the beacon arrives) – no rows for made-up addresses
-        if ((int) $db->value('SELECT COUNT(*) FROM {stats_pages} WHERE path = ? AND day >= CURRENT_DATE - INTERVAL 1 DAY', [$path]) === 0) {
+        if ($db->value('SELECT 1 FROM {stats_pages} WHERE day IN (?, ?) AND path = ? LIMIT 1', [$today, $yesterday, $path]) === null) {
             return new Response('', 204);
         }
-        $today = date('Y-m-d');
         foreach ($values as $metric => $value) {
             $db->upsert('web_vitals', ['day' => $today, 'path' => $path, 'metric' => $metric, 'bucket' => self::bucket($metric, $value), 'samples' => 1], ['day', 'path', 'metric', 'bucket'], ['samples' => '{old.samples} + 1']);
         }

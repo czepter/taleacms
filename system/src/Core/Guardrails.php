@@ -154,15 +154,15 @@ final class Guardrails
             }
         }
         if ($access === 'destructive' && !$settings->bool('claude_destructive')) {
-            return 'The site owner switched off deleting and discarding for Claude (Settings → AI → Guardrails for the AI). Tell the user what you wanted to remove – they can do it in the admin.';
+            return 'The site owner switched off deleting and discarding for AI connections (Settings → AI → Guardrails for the AI). Tell the user what you wanted to remove – they can do it in the admin.';
         }
         $page = array_values(array_intersect(self::targetPages($app->db(), $tool, $arguments), self::protectedPages($settings)))[0] ?? null;
         if ($page !== null) {
-            return 'Page ' . $page . ' is protected from changes by Claude (Settings → AI → Guardrails for the AI). Suggest the change to the user instead.';
+            return 'Page ' . $page . ' is protected from changes by AI connections (Settings → AI → Guardrails for the AI). Suggest the change to the user instead.';
         }
         $limit = $settings->int('claude_change_limit');
         if ($limit > 0 && (int) $app->db()->value("SELECT COUNT(*) FROM {change_log} WHERE module = 'claude' AND via <> '' AND action <> ? AND user_id = ? AND created_at > NOW() - INTERVAL 1 HOUR", [self::STOP_ACTION, $app->auth()->id()]) >= $limit) {
-            return 'Your Claude connections reached the limit of ' . $limit . ' changes an hour that the site owner set (Settings → AI → Guardrails for the AI). Stop here and tell the user what is done and what is left.';
+            return 'Your AI connections reached the limit of ' . $limit . ' changes an hour that the site owner set (Settings → AI → Guardrails for the AI). Stop here and tell the user what is done and what is left.';
         }
 
         return null;

@@ -18,9 +18,11 @@ final class SiteHealth
     /** @return array{enquiries: int, broken_links: int} open enquiries (not resolved, not spam, not in the trash) and the links that do not work, of the site $siteDb is connected to */
     public static function site(Db $siteDb): array
     {
+        $row = $siteDb->one("SELECT (SELECT COUNT(*) FROM {enquiries} WHERE status <> 2 AND deleted_at IS NULL AND category <> 'spam') AS enquiries, (SELECT COUNT(*) FROM {broken_links}) AS broken_links") ?? [];
+
         return [
-            'enquiries' => (int) $siteDb->value("SELECT COUNT(*) FROM {enquiries} WHERE status <> 2 AND deleted_at IS NULL AND category <> 'spam'"),
-            'broken_links' => (int) $siteDb->value('SELECT COUNT(*) FROM {broken_links}'),
+            'enquiries' => (int) ($row['enquiries'] ?? 0),
+            'broken_links' => (int) ($row['broken_links'] ?? 0),
         ];
     }
 
@@ -57,7 +59,7 @@ final class SiteHealth
     /**
      * The first day of each of the last $months months, newest first (this month included).
      *
-     * @return list<string> 'Y-m-01'
+     * @return non-empty-list<string> 'Y-m-01'
      */
     public static function months(int $months): array
     {
@@ -81,20 +83,53 @@ final class SiteHealth
     {
         $rows = [];
         $list = self::months($months);
+        $ranges = [];
+        foreach ($list as $first) {
+            $ranges[] = [$first . ' 00:00:00', date('Y-m-d 00:00:00', (int) strtotime($first . ' +1 month'))];
+        }
+        $rangeStart = $ranges[count($ranges) - 1][0];
+        $rangeEnd = $ranges[0][1];
+
         foreach ($ownerDb->all("SELECT name, slug, prefix FROM {sites} WHERE ready_at IS NOT NULL AND status <> 'trashed' ORDER BY site_id") as $s) {
             $db = $ownerDb->forSite((string) $s['prefix']);
             $name = $s['name'] !== '' ? (string) $s['name'] : (string) $s['slug'];
+            $size = $db->tablesSize();
+            $mail = self::monthlyCounts($db, 'mail', 'sent_at', '', $ranges, $rangeStart, $rangeEnd);
+            $bookings = self::monthlyCounts($db, 'bookings', 'created_at', '', $ranges, $rangeStart, $rangeEnd);
+            $enquiries = self::monthlyCounts($db, 'enquiries', 'created_at', "category <> 'spam'", $ranges, $rangeStart, $rangeEnd);
             foreach ($list as $i => $first) {
-                $from = $first . ' 00:00:00';
-                $to = date('Y-m-d 00:00:00', (int) strtotime($first . ' +1 month'));
-                $rows[] = [$ownerName, $name, substr($first, 0, 7), $i === 0 ? $db->tablesSize() : '',
-                    (int) $db->value('SELECT COUNT(*) FROM {mail} WHERE sent_at >= ? AND sent_at < ?', [$from, $to]),
-                    (int) $db->value('SELECT COUNT(*) FROM {bookings} WHERE created_at >= ? AND created_at < ?', [$from, $to]),
-                    (int) $db->value('SELECT COUNT(*) FROM {enquiries} WHERE category <> \'spam\' AND created_at >= ? AND created_at < ?', [$from, $to])];
+                $rows[] = [$ownerName, $name, substr($first, 0, 7), $i === 0 ? $size : '', $mail[$i], $bookings[$i], $enquiries[$i]];
             }
         }
 
         return $rows;
+    }
+
+    /**
+     * Counts rows per month window in one portable conditional-sum query (no string functions on timestamp columns).
+     *
+     * @param list<array{0: string, 1: string}> $ranges [from, to) per month
+     * @return list<int>
+     */
+    private static function monthlyCounts(Db $db, string $table, string $column, string $extraWhere, array $ranges, string $rangeStart, string $rangeEnd): array
+    {
+        $selects = [];
+        $params = [];
+        foreach ($ranges as $i => [$from, $to]) {
+            $selects[] = "COALESCE(SUM(CASE WHEN {$column} >= ? AND {$column} < ? THEN 1 ELSE 0 END), 0) AS m{$i}";
+            $params[] = $from;
+            $params[] = $to;
+        }
+        $params[] = $rangeStart;
+        $params[] = $rangeEnd;
+        $where = ($extraWhere !== '' ? $extraWhere . ' AND ' : '') . "{$column} >= ? AND {$column} < ?";
+        $row = $db->one('SELECT ' . implode(', ', $selects) . " FROM {{$table}} WHERE {$where}", $params) ?? [];
+        $counts = [];
+        foreach (array_keys($ranges) as $i) {
+            $counts[] = (int) ($row['m' . $i] ?? 0);
+        }
+
+        return $counts;
     }
 
     /** The usage file of the owner $ownerDb is connected to (Sites area). */

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Talea\Builder;
 
+use Talea\Core\App;
 use Talea\Core\Db;
+use Talea\Core\Members;
 
 /**
  * A product catalogue without a checkout (2.11): products with parameters to compare, variants, a datasheet and an
@@ -149,7 +151,7 @@ final class Products
      *
      * @return list<string>|null
      */
-    public static function basketLines(Db $db, string $json): ?array
+    public static function basketLines(Db $db, string $json, ?App $app = null): ?array
     {
         if (trim($json) === '' || trim($json) === '[]') {
             return [];
@@ -158,27 +160,75 @@ final class Products
         if (!is_array($lines) || !array_is_list($lines) || count($lines) > self::MAX_BASKET) {
             return null;
         }
-        $out = [];
+        $parsed = [];
+        $collectionSlugs = [];
         foreach ($lines as $line) {
             $quantity = is_array($line) && is_int($line['q'] ?? null) ? $line['q'] : 0;
-            $collection = is_array($line) && is_string($line['c'] ?? null) && preg_match('/^[a-z0-9-]{1,110}$/', $line['c']) === 1 ? Collections::bySlug($db, $line['c']) : null;
-            $fields = $collection !== null ? self::fields($collection) : null;
-            if ($fields === null || $quantity < 1 || $quantity > 9999 || !is_string($line['i'] ?? null) || preg_match('/^[a-z0-9-]{1,160}$/', $line['i']) !== 1) {
+            if ($quantity < 1 || $quantity > 9999
+                || !is_string($line['c'] ?? null) || preg_match('/^[a-z0-9-]{1,110}$/', $line['c']) !== 1
+                || !is_string($line['i'] ?? null) || preg_match('/^[a-z0-9-]{1,160}$/', $line['i']) !== 1) {
                 return null;
             }
-            $item = $db->one('SELECT name, data FROM {collection_items} WHERE collection_id = ? AND slug = ? AND visible = TRUE AND deleted_at IS NULL LIMIT 1', [(int) $collection['collection_id'], $line['i']]);
+            $parsed[] = [
+                'c' => $line['c'],
+                'i' => $line['i'],
+                'v' => is_string($line['v'] ?? null) ? $line['v'] : '',
+                'q' => $quantity,
+            ];
+            $collectionSlugs[$line['c']] = true;
+        }
+        $slugList = array_keys($collectionSlugs);
+        $inCollections = implode(',', array_fill(0, count($slugList), '?'));
+        $collections = [];
+        $fieldsBySlug = [];
+        foreach ($db->all('SELECT collection_id, slug, fields, preset FROM {collections} WHERE slug IN (' . $inCollections . ')', $slugList) as $row) {
+            $row['fields'] = json_decode((string) $row['fields'], true) ?: [];
+            $slug = strtolower((string) $row['slug']);
+            $fields = self::fields($row);
+            if ($fields !== null) {
+                $collections[$slug] = (int) $row['collection_id'];
+                $fieldsBySlug[$slug] = $fields;
+            }
+        }
+        if (count($collections) !== count($slugList)) {
+            return null;
+        }
+        $slugsByCollection = [];
+        foreach ($parsed as $entry) {
+            $slugsByCollection[$collections[$entry['c']]][$entry['i']] = true;
+        }
+        $items = [];
+        foreach ($slugsByCollection as $collectionId => $slugMap) {
+            $itemSlugs = array_keys($slugMap);
+            $inItems = implode(',', array_fill(0, count($itemSlugs), '?'));
+            foreach ($db->all(
+                'SELECT slug, name, data FROM {collection_items} WHERE collection_id = ? AND slug IN (' . $inItems . ') AND visible = TRUE AND deleted_at IS NULL AND ' . Members::accessible($app, 'item', 'item_id') . ' ORDER BY item_id ASC',
+                [$collectionId, ...$itemSlugs],
+            ) as $row) {
+                $key = $collectionId . '|' . strtolower((string) $row['slug']);
+                $items[$key] ??= [
+                    'name' => (string) $row['name'],
+                    'data' => json_decode((string) $row['data'], true) ?: [],
+                ];
+            }
+        }
+        $out = [];
+        foreach ($parsed as $entry) {
+            $collectionId = $collections[$entry['c']];
+            $item = $items[$collectionId . '|' . $entry['i']] ?? null;
             if ($item === null) {
                 return null;
             }
-            $data = json_decode((string) $item['data'], true) ?: [];
-            $variant = is_string($line['v'] ?? null) ? $line['v'] : '';
+            $fields = $fieldsBySlug[$entry['c']];
+            $data = $item['data'];
+            $variant = $entry['v'];
             $known = $fields['variants'] !== '' ? self::variants((string) ($data[$fields['variants']] ?? '')) : [];
             $match = array_values(array_filter($known, fn (array $v): bool => $v['name'] === $variant))[0] ?? null;
             if ($variant !== '' && $match === null) {
                 return null;
             }
             $code = $match !== null ? $match['code'] : ($fields['code'] !== '' ? (string) ($data[$fields['code']] ?? '') : '');
-            $out[] = $quantity . ' × ' . $item['name'] . ($variant !== '' ? ' – ' . $variant : '') . ($code !== '' ? ' (' . $code . ')' : '');
+            $out[] = $entry['q'] . ' × ' . $item['name'] . ($variant !== '' ? ' – ' . $variant : '') . ($code !== '' ? ' (' . $code . ')' : '');
         }
 
         return $out;

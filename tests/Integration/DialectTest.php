@@ -144,7 +144,9 @@ final class DialectTest extends DatabaseTestCase
         gc_collect_cycles();
 
         $other = Db::fromConfig($this->dbConfig());
-        $this->assertTrue($other->lock('talea-dialect-gone', 0), 'a connection that is gone holds nothing');
+        // Closing a client socket (COM_QUIT / Terminate) has no server reply, so the server may finish tearing down the
+        // dropped session a few milliseconds later under load; waiting briefly avoids that race while still failing if the lock is held.
+        $this->assertTrue($other->lock('talea-dialect-gone', 5), 'a connection that is gone holds nothing');
         $other->unlock('talea-dialect-gone');
     }
 
@@ -158,9 +160,14 @@ final class DialectTest extends DatabaseTestCase
 
     public function testTableExistsAndDatabaseName(): void
     {
-        $this->assertTrue($this->db()->tableExists('users'));
-        $this->assertFalse($this->db()->tableExists('no_such_table'));
-        $this->assertStringStartsWith('talea_phpunit_', basename($this->db()->databaseName()), 'SQLite: the path of the file');
+        $db = $this->db();
+        $this->assertTrue($db->tableExists('users'));
+        $this->assertFalse($db->tableExists('no_such_table'));
+        $listed = array_column($db->all($db->dialect()->listTablesSql(), [addcslashes($db->prefix, '_%\\') . '%']), 'name');
+        $this->assertContains($db->table('users'), $listed);
+        $this->assertContains($db->table('pages'), $listed);
+        $this->assertNotContains($db->table('no_such_table'), $listed);
+        $this->assertStringStartsWith('talea_phpunit_', basename($db->databaseName()), 'SQLite: the path of the file');
     }
 
     public function testUpsertWithExpressionsCountsOnTheExistingRow(): void
@@ -238,5 +245,64 @@ final class DialectTest extends DatabaseTestCase
         $db->run("INSERT INTO {categories} (category_id, name, slug, description, public_id) VALUES (500, 'X', 'x500', '', ?)", [\Talea\Core\Uuid::v4()]);
         $db->syncSequences('categories');
         $this->assertGreaterThan(500, $db->insert('categories', ['name' => 'Y', 'slug' => 'y501', 'description' => '']));
+    }
+
+    public function testHasPlaceholderMatchesSquareBracketPlaceholdersAndIgnoresJsonArrays(): void
+    {
+        $db = $this->db();
+        $expr = $db->dialect()->hasPlaceholder("COALESCE(build_draft, build, text, '')");
+
+        $draftWithPlaceholder = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'classes' => ['hero'],
+                'children' => [['id' => 't1', 'type' => 'text', 'content' => ['html' => '<p>Open [Öffnungszeiten]</p>']]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $cleanDraft = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'classes' => ['hero', 'wide'],
+                'children' => [['id' => 't1', 'type' => 'text', 'content' => ['html' => '<p>No placeholders [123] here.</p>']]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        $db->insert('pages', ['slug' => 'ph-draft', 'title' => 'Draft PH', 'text' => '', 'build' => null, 'build_draft' => $draftWithPlaceholder]);
+        $db->insert('pages', ['slug' => 'ph-clean', 'title' => 'Clean Draft', 'text' => '', 'build' => null, 'build_draft' => $cleanDraft]);
+        $db->insert('pages', ['slug' => 'ph-text', 'title' => 'Text PH', 'text' => '<p>[Company name]</p>', 'build' => null, 'build_draft' => null]);
+        $db->insert('pages', ['slug' => 'ph-cleared', 'title' => 'Cleared in Draft', 'text' => '<p>[old]</p>', 'build' => $draftWithPlaceholder, 'build_draft' => $cleanDraft]);
+
+        $jsonPrimitivesDraft = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'flags' => [true, false],
+                'only_true' => [true],
+                'only_false' => [false],
+                'only_null' => [null],
+                'mixed' => [1, null, true, false, -2.5],
+                'children' => [['id' => 't1', 'type' => 'text', 'content' => ['html' => '<p>Complete page without placeholders.</p>']]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $jsonPrimitivesPlusPlaceholder = (string) json_encode([
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'flags' => [true, false],
+                'empty' => [null],
+                'children' => [['id' => 't1', 'type' => 'text', 'content' => ['html' => '<p>See [true story] here.</p>']]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $db->insert('pages', ['slug' => 'ph-json-primitives', 'title' => 'JSON Primitives', 'text' => '', 'build' => null, 'build_draft' => $jsonPrimitivesDraft]);
+        $db->insert('pages', ['slug' => 'ph-json-plus-real', 'title' => 'JSON Primitives Plus Real', 'text' => '', 'build' => null, 'build_draft' => $jsonPrimitivesPlusPlaceholder]);
+
+        $matched = array_column($db->all('SELECT slug FROM {pages} WHERE slug LIKE ? AND ' . $expr . ' ORDER BY slug', ['ph-%']), 'slug');
+        $this->assertSame(['ph-draft', 'ph-json-plus-real', 'ph-text'], $matched);
     }
 }

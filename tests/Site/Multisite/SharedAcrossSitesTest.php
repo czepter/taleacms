@@ -91,8 +91,24 @@ final class SharedAcrossSitesTest extends SiteTestCase
         $r = $this->firstPost('/admin.php?module=sites&action=handoff', ['id' => $second]);
         $this->assertSame(303, $r->status);
         self::$second = $site->client('second');
-        $this->assertSame(302, self::$second->get(substr($r->headers['location'], strpos($r->headers['location'], '/admin?')), $this->onSecond())->status);
+        $landed = $this->completeSwitchHandoff($site->admin(), self::$second, $r->headers['location']);
+        $this->assertSame(303, $landed->status);
         $this->assertSame(200, $this->secondGet('/admin.php?module=components')->status, 'signed in on the second site');
+    }
+
+    /** Follows the browser-bound site-switcher handoff: target /admin/handoff?start= -> source /admin/handoff?finish= -> POST /admin/handoff -> GET /admin/handoff. */
+    private function completeSwitchHandoff(\Talea\Tests\Site\Support\Http $source, \Talea\Tests\Site\Support\Http $target, string $startLocation): \Talea\Tests\Site\Support\Response
+    {
+        $pathOf = static fn (string $url): string => (string) parse_url($url, PHP_URL_PATH) . (($q = parse_url($url, PHP_URL_QUERY)) ? '?' . $q : '');
+        $start = $target->get($pathOf($startLocation), $this->onSecond());
+        $this->assertSame(303, $start->status, 'target sets flow cookie and bounces back to source');
+        $finish = $source->get($pathOf($start->headers['location']));
+        $this->assertSame(200, $finish->status, 'source returns auto-POST handoff form');
+        $this->assertSame(1, preg_match('/name="token"\s+value="([a-f0-9]{64})"/', $finish->body, $m));
+        $post = $target->post('/admin/handoff', ['token' => $m[1]], $this->onSecond());
+        $this->assertSame(303, $post->status);
+
+        return $target->get('/admin/handoff', $this->onSecond());
     }
 
     public function testASharedComponentShowsOnTheOtherSiteAndALocalOneDoesNot(): void
@@ -284,15 +300,18 @@ final class SharedAcrossSitesTest extends SiteTestCase
         $this->assertSame(303, $r->status);
         $url = $r->headers['location'];
         $this->assertStringContainsString('second.test', $url);
+        $this->assertStringNotContainsString('handoff=', $url, 'token never appears in URLs');
         $browser = $site->client('lander');
-        $landed = $browser->get(substr($url, strpos($url, '/admin?')), $this->onSecond());
-        $this->assertSame(302, $landed->status);
+        $landed = $this->completeSwitchHandoff($site->admin(), $browser, $url);
+        $this->assertSame(303, $landed->status);
         $this->assertStringContainsString($public, $landed->headers['location'], 'lands on the enquiry');
         $this->assertStringContainsString('two@example.com', $browser->get(substr($landed->headers['location'], (int) strpos($landed->headers['location'], '/admin')), $this->onSecond())->body);
 
         foreach (['to=https://evil.example/', 'to=module%3D..%2F..%2Fx', 'module=a&action=' . str_repeat('x', 60)] as $bad) {
             $r = $this->firstPost('/admin.php?module=sites&action=handoff', ['id' => $second, 'to' => $bad]);
-            $this->assertStringNotContainsString('&to=', $r->headers['location'], 'only an administration address is a landing');
+            $badBrowser = $site->client('bad-lander-' . random_int(1, 99999));
+            $badLanded = $this->completeSwitchHandoff($site->admin(), $badBrowser, $r->headers['location']);
+            $this->assertSame('/admin', $badLanded->headers['location'], 'invalid landing falls back to plain /admin');
         }
     }
 

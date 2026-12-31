@@ -322,7 +322,7 @@ final class AgentSchedules
             }
             $runId = $db->insert('agent_runs', ['schedule_id' => (int) $schedule['id'], 'due_at' => (string) $schedule['next_due'], 'finished_at' => $now->format('Y-m-d H:i:s'), 'status' => 'missed']);
             $db->update('agent_schedules', ['next_due' => self::nextDue((string) $schedule['cadence'], (int) $schedule['day'], (string) $schedule['time'], $now)->format('Y-m-d H:i:s')], ['id' => (int) $schedule['id']]);
-            Events::record($db, 'agent_run.missed', 'warning', t('The scheduled Claude run “%s” was not picked up – check the routine in Claude (Scheduled runs).', (string) $schedule['name']),
+            Events::record($db, 'agent_run.missed', 'warning', t('The scheduled AI run “%s” was not picked up – check the AI routine (Scheduled runs).', (string) $schedule['name']),
                 ['schedule' => (int) $schedule['id'], 'run' => $runId, 'due_at' => (string) $schedule['next_due']]);
             $missed++;
         }

@@ -15,7 +15,7 @@ $extensionSettings = [
     'redirects' => [[$adminUrl('module=redirects'), 'Redirects']],
     'languages' => [[$adminUrl('module=settings&tab=general#additional_languages'), 'Choose languages']],
     'assistant' => [[$adminUrl('module=settings&tab=ai#assistant'), 'Provider, key and model']],
-    'claude' => [[$adminUrl('module=claude'), 'Claude connection'], [$adminUrl('module=settings&tab=ai'), 'AI settings']],
+    'claude' => [[$adminUrl('module=claude'), 'AI connections'], [$adminUrl('module=settings&tab=ai'), 'AI settings']],
 ];
 ?>
 <div class="extensions-list">

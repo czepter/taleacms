@@ -363,7 +363,7 @@ final class Forms
             }
             if ($field['type'] === 'basket') {
                 // the enquiry basket (2.11): every line is rebuilt from the products in the database, nothing the visitor typed
-                $lines = \Talea\Builder\Products::basketLines($this->app->db(), mb_substr($r->post($name), 0, 20000));
+                $lines = \Talea\Builder\Products::basketLines($this->app->db(), mb_substr($r->post($name), 0, 20000), $this->app);
                 if ($lines === null || ($field['required'] && $lines === [])) {
                     return $redirectUri('field', $i);
                 }
@@ -390,7 +390,7 @@ final class Forms
             $value = trim(str_replace("\r\n", "\n", $r->post($name)));
             $value = match ($field['type']) {
                 'textarea' => mb_substr($value, 0, 5000),
-                'email' => filter_var($value, FILTER_VALIDATE_EMAIL) !== false ? mb_substr($value, 0, 190) : ($value === '' ? '' : null),
+                'email' => $value === '' ? '' : (Mail::isValidAddress($value) && mb_strlen($value) <= 190 ? $value : null),
                 'tel' => $value === '' || preg_match('/^[+()\d\s\/.-]{6,30}$/', $value) ? $value : null,
                 'select', 'radio' => $value === '' || in_array($value, Form::options($field), true) ? $value : null,
                 'date' => $value === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) && checkdate((int) substr($value, 5, 2), (int) substr($value, 8, 2), (int) substr($value, 0, 4))) ? $value : null,

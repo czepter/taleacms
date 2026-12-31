@@ -62,6 +62,7 @@ $categories = [
     'auto_increment' => ['AUTO_INCREMENT / ENGINE= / ON UPDATE CURRENT_TIMESTAMP', '/AUTO_INCREMENT|\bENGINE\s*=|ON\s+UPDATE\s+CURRENT_TIMESTAMP/', 'only in migrations (Phinx identity)'],
     'ddl_maintenance' => ['OPTIMIZE / ANALYZE / FOREIGN_KEY_CHECKS / ALTER TABLE (TRUNCATE works on both)', '/\b(?:OPTIMIZE|ANALYZE|REPAIR)\s+TABLE\b|FOREIGN_KEY_CHECKS|\bALTER\s+TABLE\b/i', 'per case (SET session_replication_role, TRUNCATE ... CASCADE)'],
     'boolean_literal' => ['boolean column compared or summed as a number (= 1, = 0, SUM(col))', '/\b' . $booleanColumn . '\s*(?:=|<>|!=)\s*[01]\b|\b(?:SUM|AVG|MAX|MIN)\s*\(\s*' . $booleanColumn . '\s*\)/', 'compare with TRUE/FALSE or cast; (col)::int in sums'],
+    'uuid_aggregate' => ['MIN/MAX on native UUID public_id column (PostgreSQL has no min/max(uuid))', '/\b(?:MIN|MAX)\s*\(\s*(?:\w+\.)?public_id\s*\)/i', 'aggregate the integer key instead or load public_id in a detail query'],
     'collation_like' => ['COLLATE in SQL (LIKE on user-facing text goes through Dialect::likeInsensitive(), the lookup columns carry talea_ci)', '/\bCOLLATE\b/', 'Dialect::likeInsensitive()'],
     'mysql_client' => ['MySQL PHP / command line specifics (mysqldump, MYSQL_ATTR, mysqli)', '/mysqldump|MYSQL_ATTR|mysqli|\bmysql\s+-/i', 'Backup and restore need a pg_dump counterpart'],
 ];

@@ -56,15 +56,17 @@ final class Sites
      */
     public static function resolve(Db $db, string $host): ?array
     {
-        $owners = Owners::enabled() ? Owners::readyPrefixes($db) : [$db->ownerPrefix];
-        $statuses = Owners::enabled() ? array_column(Owners::all($db), 'status', 'prefix') : [];
-        $publicIds = Owners::enabled() ? array_column(Owners::all($db), 'public_id', 'prefix') : [];
+        $multiOwner = Owners::enabled();
+        $allOwners = $multiOwner ? Owners::all($db) : [];
+        $owners = $multiOwner ? array_map('strval', array_column(array_filter($allOwners, fn (array $o): bool => $o['ready_at'] !== null), 'prefix')) : [$db->ownerPrefix];
+        $statuses = array_column($allOwners, 'status', 'prefix');
+        $publicIds = array_column($allOwners, 'public_id', 'prefix');
         $selects = [];
         foreach ($owners as $i => $owner) {
             $o = $db->forOwner($owner);
             $sites = $db->dialect()->quote($o->table('sites'));
             $domains = $db->dialect()->quote($o->table('site_domains'));
-            $selects[] = 'SELECT ' . $i . ' AS owner_idx, s.site_id, s.public_id, s.prefix, s.status, s.transfer_to, s.redirect_to_site_id, s.ready_at, s.template, d.is_primary, d.redirect_to_primary, d.verified_at, d.kind,
+            $selects[] = 'SELECT ' . $i . ' AS owner_idx, s.site_id, s.public_id, s.prefix, s.status, s.transfer_to, s.redirect_to_site_id, s.ready_at, s.template, d.host, d.is_primary, d.redirect_to_primary, d.verified_at, d.kind,
                 (SELECT p.host FROM ' . $domains . ' p WHERE p.site_id = s.site_id AND p.is_primary = TRUE ORDER BY p.domain_id LIMIT 1) AS primary_host
              FROM ' . $domains . ' d JOIN ' . $sites . ' s ON s.site_id = d.site_id WHERE d.host = ?';
         }
@@ -76,7 +78,7 @@ final class Sites
         return $r === null ? null : [
             'site_id' => (int) $r['site_id'], 'public_id' => (string) $r['public_id'], 'prefix' => (string) $r['prefix'], 'owner_prefix' => $owners[(int) $r['owner_idx']], 'owner_status' => (string) ($statuses[$owners[(int) $r['owner_idx']]] ?? 'live'), 'owner_public_id' => $owners[(int) $r['owner_idx']] === $db->installPrefix ? '' : (string) ($publicIds[$owners[(int) $r['owner_idx']]] ?? ''), 'status' => (string) $r['status'], 'transferring' => $r['transfer_to'] !== null,
             'redirect_to_site_id' => $r['redirect_to_site_id'] === null ? null : (int) $r['redirect_to_site_id'],
-            'is_primary' => (bool) $r['is_primary'], 'redirect_to_primary' => (bool) $r['redirect_to_primary'], 'primary_host' => $r['primary_host'] === null ? null : (string) $r['primary_host'], 'ready' => $r['ready_at'] !== null,
+            'host' => (string) $r['host'], 'is_primary' => (bool) $r['is_primary'], 'redirect_to_primary' => (bool) $r['redirect_to_primary'], 'primary_host' => $r['primary_host'] === null ? null : (string) $r['primary_host'], 'ready' => $r['ready_at'] !== null,
             'verified' => $r['verified_at'] !== null || ($owners[(int) $r['owner_idx']] === $db->installPrefix && Domains::envVerified($host)), 'kind' => (string) $r['kind'], 'template' => $r['template'] === null ? null : (string) $r['template'], // the site template waiting for an administrator's first visit
         ];
     }
@@ -110,6 +112,63 @@ final class Sites
     /** @var array<string, int> memo of currentId(): table prefix => site_id */
     private static array $current = [];
 
+    /** Bumped whenever sites.status or a site's maintenance setting is written so in-process memos (e.g. site switcher) see the change immediately. */
+    private static int $statusGeneration = 0;
+
+    /** Monotonic counter incremented when any site's effective status may have changed in this process. */
+    public static function statusGeneration(): int
+    {
+        return self::$statusGeneration;
+    }
+
+    /** Marks in-process effective-status memos stale (called on sites.status and maintenance writes). */
+    public static function touchStatus(): void
+    {
+        self::$statusGeneration++;
+    }
+
+    /**
+     * Effective visibility status of a site: live only when neither sites.status pauses/archives/trashes it
+     * nor the site's own maintenance setting is active.
+     */
+    public static function effectiveStatus(string $siteStatus, bool $maintenance): string
+    {
+        return $siteStatus === 'live' && $maintenance ? 'paused' : $siteStatus;
+    }
+
+    /**
+     * Effective visibility status (site_id => status) for a list of rows from {sites}, reading the maintenance
+     * setting of every ready live site in one portable UNION ALL query (chunked for SQLite's compound-select limit).
+     *
+     * @param list<array<string, mixed>> $sites
+     * @return array<int, string>
+     */
+    public static function effectiveStatuses(Db $db, array $sites): array
+    {
+        $selects = [];
+        foreach ($sites as $s) {
+            $ready = array_key_exists('ready', $s) ? (bool) $s['ready'] : ($s['ready_at'] ?? null) !== null;
+            if (!$ready || (string) $s['status'] !== 'live') {
+                continue;
+            }
+            $table = $db->dialect()->quote($db->forSite((string) $s['prefix'])->table('settings'));
+            $selects[] = 'SELECT ' . (int) $s['site_id'] . " AS site_id, value FROM {$table} WHERE name = 'maintenance'";
+        }
+        $maintenance = [];
+        foreach (array_chunk($selects, 100) as $chunk) {
+            foreach ($db->all(implode(' UNION ALL ', $chunk)) as $row) {
+                $maintenance[(int) $row['site_id']] = (string) $row['value'] === '1';
+            }
+        }
+        $out = [];
+        foreach ($sites as $s) {
+            $id = (int) $s['site_id'];
+            $out[$id] = self::effectiveStatus((string) $s['status'], $maintenance[$id] ?? false);
+        }
+
+        return $out;
+    }
+
     /** The number of the site a connection works on (its prefix in {sites}); 1 for the owner's prefix and while the registry does not exist; an unregistered further prefix throws. */
     public static function currentId(Db $db): int
     {
@@ -132,6 +191,7 @@ final class Sites
     public static function forgetCurrent(): void
     {
         self::$current = [];
+        self::touchStatus();
     }
 
     /**
@@ -187,7 +247,9 @@ final class Sites
     /** May this person work on the site $db is the connection of? A signed-in person who may not is treated as signed out (Auth::user, Mcp\Server). @param array<string, mixed>|null $user */
     public static function allowsHere(Db $db, ?array $user): bool
     {
-        return self::limitedTo($db, $user) === null || self::allows($db, $user, self::currentId($db));
+        $limit = self::limitedTo($db, $user);
+
+        return $limit === null || in_array(self::currentId($db), $limit, true);
     }
 
     /**
@@ -239,6 +301,17 @@ final class Sites
     public static function primaryHost(Db $db, int $siteId): ?string
     {
         $host = $db->value('SELECT host FROM {site_domains} WHERE site_id = ? ORDER BY CASE WHEN verified_at IS NULL THEN 1 ELSE 0 END, is_primary DESC, domain_id LIMIT 1', [$siteId]);
+
+        return $host === null || $host === false ? null : (string) $host;
+    }
+
+    /** The primary domain host of $siteId (kind = 'domain' and is_primary = TRUE), or null when the site has none yet. */
+    public static function primaryDomainHost(Db $db, int $siteId): ?string
+    {
+        if (!$db->tableExists('site_domains')) {
+            return null;
+        }
+        $host = $db->value("SELECT host FROM {site_domains} WHERE site_id = ? AND kind = 'domain' AND is_primary = TRUE ORDER BY domain_id LIMIT 1", [$siteId]);
 
         return $host === null || $host === false ? null : (string) $host;
     }
@@ -298,9 +371,10 @@ final class Sites
 
     /**
      * Registers a further site (paused: not public yet) and returns its prefix. Its tables come from the next Migrator::migrate(), its
-     * settings (and with $clone its content) from provision(); until then ready_at is NULL.
+     * settings (and with $clone its content) from provision(); until then ready_at is NULL. Mail transport settings are copied only when
+     * $mailSource explicitly names a ready site of this owner; sender address and name always stay empty.
      */
-    public static function add(Db $db, string $name, string $slug, int $source = 1, bool $clone = false, string $sourceOwner = '', int $lookParent = 0): string
+    public static function add(Db $db, string $name, string $slug, int $source = 1, bool $clone = false, string $sourceOwner = '', int $lookParent = 0, int $mailSource = 0): string
     {
         // the next number whose prefix has no tables yet: after restoring an older backup or on a database shared with something else
         // the tables of a site that is not registered may still exist, and a new site must not take them over
@@ -310,9 +384,139 @@ final class Sites
         }
         self::forgetCurrent(); // a dropped site's prefix may be handed out again with a new number
         $db->insert('sites', ['name' => $name, 'slug' => $slug, 'prefix' => $prefix, 'status' => 'paused', 'source_site_id' => $source, 'source_owner' => $sourceOwner, 'clone' => $clone,
-            'look_parent_id' => $lookParent > 0 ? $lookParent : null, 'created_at' => date('Y-m-d H:i:s')]);
+            'look_parent_id' => $lookParent > 0 ? $lookParent : null, 'mail_source_site_id' => $mailSource > 0 ? $mailSource : null, 'created_at' => date('Y-m-d H:i:s')]);
 
         return $prefix;
+    }
+
+    /**
+     * Whether $user may manage mail credentials on $siteId of this owner (and thus copy them into a new site).
+     * Requires administrator rights, access to that site, and an active, ready, non-transferring site of this owner.
+     *
+     * @param array<string, mixed>|null $user a row of {users}
+     */
+    public static function canManageMail(Db $db, ?array $user, int $siteId): bool
+    {
+        if ($user === null || (int) ($user['admin'] ?? -1) !== Auth::ADMIN || !self::allows($db, $user, $siteId)) {
+            return false;
+        }
+        $row = $db->one('SELECT site_id, status, ready_at, transfer_to, transfer_by FROM {sites} WHERE site_id = ?', [$siteId]);
+
+        return $row !== null && $row['ready_at'] !== null && $row['status'] !== 'trashed' && $row['transfer_to'] === null && $row['transfer_by'] === null;
+    }
+
+    /** Whether a ready site of this owner has SMTP sending configured (mail_mode = smtp and non-empty smtp_host). */
+    public static function hasSmtpSettings(Db $owner, string $prefix): bool
+    {
+        $site = $owner->forSite($prefix);
+        if (!$site->tableExists('settings')) {
+            return false;
+        }
+        $pair = $site->pairs("SELECT name, value FROM {settings} WHERE name IN ('mail_mode', 'smtp_host')");
+
+        return ($pair['mail_mode'] ?? '') === 'smtp' && trim((string) ($pair['smtp_host'] ?? '')) !== '';
+    }
+
+    /**
+     * Sites of this owner whose SMTP transport settings $user may copy into a new site: ready, not trashed, not being moved,
+     * accessible to $user (administrator with rights on that site), and configured for SMTP sending.
+     *
+     * @param array<string, mixed>|null $user a row of {users}
+     * @return list<array{site_id: int, public_id: string, name: string}>
+     */
+    public static function mailSources(Db $db, ?array $user): array
+    {
+        if ($user === null || (int) ($user['admin'] ?? -1) !== Auth::ADMIN) {
+            return [];
+        }
+        $out = [];
+        foreach (self::overview($db, false) as $s) {
+            $siteId = (int) $s['site_id'];
+            if (!$s['ready'] || $s['status'] === 'trashed' || ($s['transfer_to'] ?? null) !== null || ($s['transfer_by'] ?? null) !== null) {
+                continue;
+            }
+            if (!self::allows($db, $user, $siteId) || !self::hasSmtpSettings($db, (string) $s['prefix'])) {
+                continue;
+            }
+            $out[] = ['site_id' => $siteId, 'public_id' => (string) $s['public_id'], 'name' => $s['name'] !== '' ? (string) $s['name'] : (string) $s['slug']];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Validates a chosen mail-source site public id for $user in this owner.
+     *
+     * @param array<string, mixed>|null $user a row of {users}
+     * @return array{0: array<string, mixed>|null, 1: string|null} [site row or null, untranslated error or null]
+     */
+    public static function checkMailSource(Db $db, ?array $user, string $publicId): array
+    {
+        $row = $publicId !== '' ? $db->byPublicId('sites', $publicId) : null;
+        if ($row === null || !self::canManageMail($db, $user, (int) $row['site_id'])) {
+            return [null, 'Choose a site whose e-mail settings you may manage.'];
+        }
+        if (!self::hasSmtpSettings($db, (string) $row['prefix'])) {
+            return [null, 'The chosen site has no SMTP settings to copy.'];
+        }
+
+        return [$row, null];
+    }
+
+    /**
+     * Copies only the SMTP transport settings (Settings::MAIL_TRANSPORT) from $mailSourceSiteId of the same owner into $new.
+     * Sender address, sender name and reply-to are never copied and stay empty. Returns false when the source is no longer eligible.
+     */
+    public static function copyMailTransport(Db $owner, Db $new, int $mailSourceSiteId, int $newSiteId): bool
+    {
+        if ($mailSourceSiteId <= 0 || $mailSourceSiteId === $newSiteId) {
+            return false;
+        }
+        $sourceRow = $owner->one('SELECT site_id, prefix, status, ready_at, transfer_to, transfer_by FROM {sites} WHERE site_id = ?', [$mailSourceSiteId]);
+        if ($sourceRow === null || $sourceRow['ready_at'] === null || $sourceRow['status'] === 'trashed' || $sourceRow['transfer_to'] !== null || $sourceRow['transfer_by'] !== null) {
+            return false;
+        }
+        $sourcePrefix = (string) $sourceRow['prefix'];
+        if ($sourcePrefix === $new->prefix) {
+            return false;
+        }
+        $source = $owner->forSite($sourcePrefix);
+        $marks = implode(', ', array_fill(0, count(Settings::MAIL_TRANSPORT), '?'));
+        $rows = $source->pairs('SELECT name, value FROM {settings} WHERE name IN (' . $marks . ')', Settings::MAIL_TRANSPORT);
+        if (($rows['mail_mode'] ?? '') !== 'smtp' || trim((string) ($rows['smtp_host'] ?? '')) === '') {
+            return false;
+        }
+        foreach ($rows as $name => $value) {
+            $new->upsert('settings', ['name' => (string) $name, 'value' => (string) $value], ['name']);
+        }
+        foreach (['mail_from', 'mail_from_name', 'mail_reply_to', 'mail_reply_to_name'] as $identity) {
+            $new->delete('settings', ['name' => $identity]);
+        }
+
+        return true;
+    }
+
+    /** Display name of the site this site adopted its SMTP settings from, or null when mail was set up separately. */
+    public static function mailSourceName(Db $db): ?string
+    {
+        if (!self::enabled() || !$db->tableExists('sites') || !in_array('mail_source_site_id', $db->columns('sites'), true)) {
+            return null;
+        }
+        $row = $db->one('SELECT m.name, m.slug FROM {sites} s JOIN {sites} m ON m.site_id = s.mail_source_site_id WHERE s.site_id = ?', [self::currentId($db)]);
+        if ($row === null) {
+            return null;
+        }
+
+        return (string) ($row['name'] !== '' ? $row['name'] : $row['slug']);
+    }
+
+    /** Clears the adopted-mail marker on the current site once its administrator changes SMTP transport settings. */
+    public static function clearMailSource(Db $db): void
+    {
+        if (!self::enabled() || !$db->tableExists('sites') || !in_array('mail_source_site_id', $db->columns('sites'), true)) {
+            return;
+        }
+        $db->update('sites', ['mail_source_site_id' => null], ['site_id' => self::currentId($db)]);
     }
 
     /** A free address slug for a site name ("main", "main-2" …). */
@@ -381,7 +585,7 @@ final class Sites
      * prefix because it is unique and a site name is not: two sites named alike must both be counted. For what lives once per owner but
      * is used per site (the media clean-up reads more sites than these: Core\MediaUsage).
      *
-     * @return array<string, array{name: string, db: Db}>
+     * @return array<string, array{site_id: int, name: string, db: Db}>
      */
     public static function otherReady(Db $db): array
     {
@@ -389,8 +593,8 @@ final class Sites
             return [];
         }
         $others = [];
-        foreach ($db->all("SELECT name, prefix FROM {sites} WHERE ready_at IS NOT NULL AND status <> 'trashed' AND prefix <> ? ORDER BY site_id", [$db->prefix]) as $r) {
-            $others[(string) $r['prefix']] = ['name' => (string) $r['name'], 'db' => $db->forSite((string) $r['prefix'])];
+        foreach ($db->all("SELECT site_id, name, prefix FROM {sites} WHERE ready_at IS NOT NULL AND status <> 'trashed' AND prefix <> ? ORDER BY site_id", [$db->prefix]) as $r) {
+            $others[(string) $r['prefix']] = ['site_id' => (int) $r['site_id'], 'name' => (string) $r['name'], 'db' => $db->forSite((string) $r['prefix'])];
         }
 
         return $others;
@@ -468,8 +672,8 @@ final class Sites
                 self::copyOwnRows($db, $new, (int) ($site['source_site_id'] ?? 1), (int) $site['site_id']);
             }
             // an allow-list: only the settings that may move to another site (SiteExport::SETTINGS, with their language variants) and, inside
-            // one owner, the account settings stay; the rest (secrets, tokens, keys) is made again on first use. Across owners the account
-            // settings (SMTP, mail identity, AI key) belong to the source owner and are never copied.
+            // one owner, the non-mail account settings stay; the rest (mail credentials, sender identity, secrets, tokens, keys) is not copied.
+            // Across owners the account settings (AI key, etc.) belong to the source owner and are never copied.
             foreach ($new->all('SELECT name FROM {settings}') as $r) {
                 $name = (string) $r['name'];
                 $base = (string) preg_replace('/_' . Language::TAG . '$/D', '', $name);
@@ -484,7 +688,16 @@ final class Sites
                 $new->upsert('settings', ['name' => $r['name'], 'value' => $r['value']], ['name']);
             }
         }
+        if (!$cross && ($site['mail_source_site_id'] ?? null) !== null) {
+            if (!self::copyMailTransport($db, $new, (int) $site['mail_source_site_id'], (int) $site['site_id'])) {
+                $db->update('sites', ['mail_source_site_id' => null], ['site_id' => (int) $site['site_id']]);
+            }
+        }
         $db->update('sites', ['ready_at' => date('Y-m-d H:i:s')], ['site_id' => (int) $site['site_id']]);
+        $primary = self::primaryDomainHost($db, (int) $site['site_id']);
+        if ($primary !== null) {
+            SiteUrl::syncForSite($db, (int) $site['site_id'], $primary, onlyWhenEmpty: true);
+        }
         Domains::addPreview($db, (int) $site['site_id'], (string) $site['slug']);
         LookFamily::pushTo($db, $site); // a child made with a look parent takes its look now that its tables exist
     }
@@ -694,6 +907,7 @@ final class Sites
             return 'Choose another site that is set up as the target.';
         }
         $db->update('sites', ['name' => $name, 'status' => $status, 'redirect_to_site_id' => $status === 'archived' ? $redirectTo : null], ['site_id' => $siteId]);
+        self::touchStatus();
         if ($status === 'archived') {
             LookFamily::detachChildren($db, $siteId, 'The parent site was archived.');
         }
@@ -732,10 +946,24 @@ final class Sites
      */
     public static function hubCards(Db $db, int $exceptSiteId): array
     {
+        $rows = $db->all("SELECT site_id, name, slug, card_summary, card_image FROM {sites} WHERE ready_at IS NOT NULL AND status = 'live' AND show_in_hub = TRUE AND site_id <> ? ORDER BY site_id", [$exceptSiteId]);
+        if ($rows === []) {
+            return [];
+        }
+        $ids = array_map(static fn (array $r): int => (int) $r['site_id'], $rows);
+        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+        $hosts = [];
+        foreach ($db->all('SELECT site_id, host FROM {site_domains} WHERE site_id IN (' . $placeholders . ') ORDER BY CASE WHEN verified_at IS NULL THEN 1 ELSE 0 END, is_primary DESC, domain_id', $ids) as $d) {
+            $siteId = (int) $d['site_id'];
+            if (!isset($hosts[$siteId])) {
+                $hosts[$siteId] = (string) $d['host'];
+            }
+        }
         $cards = [];
-        foreach ($db->all("SELECT site_id, name, slug, card_summary, card_image FROM {sites} WHERE ready_at IS NOT NULL AND status = 'live' AND show_in_hub = TRUE AND site_id <> ? ORDER BY site_id", [$exceptSiteId]) as $r) {
-            if (($host = self::primaryHost($db, (int) $r['site_id'])) !== null) {
-                $cards[] = ['name' => $r['name'] !== '' ? (string) $r['name'] : (string) $r['slug'], 'summary' => (string) $r['card_summary'], 'image' => (string) $r['card_image'], 'host' => $host];
+        foreach ($rows as $r) {
+            $siteId = (int) $r['site_id'];
+            if (isset($hosts[$siteId])) {
+                $cards[] = ['name' => $r['name'] !== '' ? (string) $r['name'] : (string) $r['slug'], 'summary' => (string) $r['card_summary'], 'image' => (string) $r['card_image'], 'host' => $hosts[$siteId]];
             }
         }
 
@@ -776,10 +1004,11 @@ final class Sites
     }
 
     /**
-     * Adds a host to a site (the first one becomes primary). With $verify the host starts unverified and gets a token (Core\Domains: it
-     * routes once the owner has shown it points here); without, it is verified at once. Returns an error text, null = added.
+     * Adds a host to a site (the first one becomes primary and derives site_url only when site_url is empty and the host is verified).
+     * With $verify the host starts unverified and gets a token (Core\Domains: it routes once the owner has shown it points here);
+     * without, it is verified at once. Returns an error text, null = added.
      */
-    public static function addDomain(Db $db, int $siteId, string $input, bool $verify = false): ?string
+    public static function addDomain(Db $db, int $siteId, string $input, bool $verify = false, ?App $app = null): ?string
     {
         if (self::transferRefusal($db, $siteId) !== null) {
             return 'This site is being moved to another owner.';
@@ -795,18 +1024,28 @@ final class Sites
             return 'This host name is already used by a site.';
         }
         $first = $db->value("SELECT 1 FROM {site_domains} WHERE site_id = ? AND kind = 'domain'", [$siteId]) === null;
+        if ($first && SiteUrl::lockedForSite($db, $siteId) && $host !== SiteUrl::hostOf(SiteUrl::fromEnvironment())) {
+            return SiteUrl::LOCKED_MESSAGE;
+        }
         $db->insert('site_domains', ['site_id' => $siteId, 'host' => $host, 'is_primary' => $first, 'redirect_to_primary' => false,
             'verified_at' => $verify ? null : date('Y-m-d H:i:s'), 'token' => $verify ? Domains::newToken() : null, 'created_at' => date('Y-m-d H:i:s')]);
         if (!$verify) {
             Domains::dropUnverified($db, $host); // the name is proven now: another owner's earlier, unproven claim goes
+        }
+        if ($first && (!$verify || (Owners::isFirst($db) && Domains::envVerified($host)))) {
+            SiteUrl::syncForSite($db, $siteId, $host, $app, 'primary host', onlyWhenEmpty: true);
         }
         \Talea\Front\Cache::clearAll(); // the Projects cards of the other sites show state and host
 
         return null;
     }
 
-    /** Removes a host; when it was the primary one, the oldest remaining host takes over. Returns an error text, null = removed. */
-    public static function removeDomain(Db $db, int $siteId, int $domainId, string $currentHost): ?string
+    /**
+     * Removes a host; when it was the primary one, the oldest remaining verified host (else oldest host) takes over.
+     * Updates site_url only when the promoted host is verified and site_url was empty or matched the removed primary
+     * (never overwrites a diverged site_url, never writes from an unverified host). Returns an error text, null = removed.
+     */
+    public static function removeDomain(Db $db, int $siteId, int $domainId, string $currentHost, ?App $app = null): ?string
     {
         if (self::transferRefusal($db, $siteId) !== null) {
             return 'This site is being moved to another owner.';
@@ -815,29 +1054,129 @@ final class Sites
         if ($domain === null) {
             return 'The host name does not exist.';
         }
+        if (!empty($domain['is_primary']) && SiteUrl::lockedForSite($db, $siteId)) {
+            return SiteUrl::LOCKED_MESSAGE;
+        }
         if ($domain['host'] === $currentHost) {
             return 'This is the host name you are using right now – remove it from another one.';
         }
         $db->delete('site_domains', ['domain_id' => $domainId]);
         \Talea\Front\Cache::clearAll(); // the Projects cards of the other sites show state and host
         if ($domain['is_primary']) {
-            $next = $db->value("SELECT domain_id FROM {site_domains} WHERE site_id = ? AND kind = 'domain' ORDER BY domain_id LIMIT 1", [$siteId]);
+            $next = $db->one("SELECT domain_id, host, verified_at FROM {site_domains} WHERE site_id = ? AND kind = 'domain' ORDER BY CASE WHEN verified_at IS NULL THEN 1 ELSE 0 END, domain_id LIMIT 1", [$siteId]);
             if ($next !== null) {
-                $db->update('site_domains', ['is_primary' => true, 'redirect_to_primary' => false], ['domain_id' => (int) $next]);
+                $db->update('site_domains', ['is_primary' => true, 'redirect_to_primary' => false], ['domain_id' => (int) $next['domain_id']]);
+                if (Domains::isVerified($db, $next)) {
+                    $prefix = $siteId === 1 ? $db->ownerPrefix : (string) ($db->value('SELECT prefix FROM {sites} WHERE site_id = ?', [$siteId]) ?? '');
+                    $siteDb = $prefix !== '' ? $db->forSite($prefix) : null;
+                    $urlHost = $siteDb !== null && $siteDb->tableExists('settings')
+                        ? SiteUrl::hostOf((string) ($siteDb->value("SELECT value FROM {settings} WHERE name = 'site_url'") ?? ''))
+                        : '';
+                    if ($urlHost === '' || $urlHost === (string) $domain['host']) {
+                        SiteUrl::syncForSite($db, $siteId, (string) $next['host'], $app, 'primary host');
+                    }
+                }
             }
         }
 
         return null;
     }
 
-    /** Makes a host the primary one of its site. */
-    public static function makePrimary(Db $db, int $siteId, int $domainId): void
+    /** Makes a verified host the primary one of its site and derives site_url from it. Returns false when refused (missing, unverified or server-locked). */
+    public static function makePrimary(Db $db, int $siteId, int $domainId, ?App $app = null): bool
     {
-        if ($db->value("SELECT 1 FROM {site_domains} WHERE domain_id = ? AND site_id = ? AND kind = 'domain'", [$domainId, $siteId]) === null) {
-            return;
+        $domain = $db->one("SELECT domain_id, host, verified_at FROM {site_domains} WHERE domain_id = ? AND site_id = ? AND kind = 'domain'", [$domainId, $siteId]);
+        if ($domain === null || SiteUrl::lockedForSite($db, $siteId) || !Domains::isVerified($db, $domain)) {
+            return false;
         }
         $db->run('UPDATE {site_domains} SET is_primary = CASE WHEN domain_id = ? THEN TRUE ELSE FALSE END, redirect_to_primary = CASE WHEN domain_id = ? THEN FALSE ELSE redirect_to_primary END WHERE site_id = ?', [$domainId, $domainId, $siteId]);
+        SiteUrl::syncForSite($db, $siteId, (string) $domain['host'], $app, 'primary host');
         \Talea\Front\Cache::clearAll(); // the Projects cards of the other sites show state and host
+
+        return true;
+    }
+
+    /**
+     * Single-site installation (TALEA_MULTISITE off): sets site 1's primary host name and derives site_url from it.
+     * Returns an error text, null = updated.
+     */
+    public static function setSinglePrimaryHost(Db $db, string $input, ?App $app = null): ?string
+    {
+        if (SiteUrl::lockedForSite($db, 1)) {
+            return SiteUrl::LOCKED_MESSAGE;
+        }
+        $host = self::normalizeHost($input);
+        if ($host === null) {
+            return 'Enter a host name such as www.example.com – no http://, no port, no path.';
+        }
+        if (Domains::inPreviewZone($host)) {
+            return 'This host name belongs to the installation\'s preview addresses. Use your own domain.';
+        }
+        $existing = $db->one("SELECT domain_id, verified_at FROM {site_domains} WHERE site_id = 1 AND host = ? AND kind = 'domain'", [$host]);
+        if ($existing === null || $existing['verified_at'] === null) {
+            if (self::hostHeldElsewhere($db, $host)) {
+                return 'This host name is already used by a site.';
+            }
+        }
+        if ($existing !== null) {
+            if ($existing['verified_at'] === null) {
+                $db->update('site_domains', ['verified_at' => date('Y-m-d H:i:s'), 'token' => null], ['domain_id' => (int) $existing['domain_id']]);
+                self::dropUnverifiedInOtherOwners($db, $host);
+            }
+            self::makePrimary($db, 1, (int) $existing['domain_id'], $app);
+
+            return null;
+        }
+        $domains = $db->all("SELECT domain_id, is_primary FROM {site_domains} WHERE site_id = 1 AND kind = 'domain' ORDER BY is_primary DESC, domain_id");
+        if (count($domains) === 1) {
+            $db->update('site_domains', ['host' => $host, 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null], ['domain_id' => (int) $domains[0]['domain_id']]);
+            self::dropUnverifiedInOtherOwners($db, $host);
+            SiteUrl::syncForSite($db, 1, $host, $app, 'primary host');
+        } elseif ($domains === []) {
+            $db->insert('site_domains', ['site_id' => 1, 'host' => $host, 'is_primary' => true, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null, 'created_at' => date('Y-m-d H:i:s')]);
+            self::dropUnverifiedInOtherOwners($db, $host);
+            SiteUrl::syncForSite($db, 1, $host, $app, 'primary host');
+        } else {
+            $newId = $db->insert('site_domains', ['site_id' => 1, 'host' => $host, 'is_primary' => false, 'redirect_to_primary' => false, 'verified_at' => date('Y-m-d H:i:s'), 'token' => null, 'created_at' => date('Y-m-d H:i:s')]);
+            self::dropUnverifiedInOtherOwners($db, $host);
+            self::makePrimary($db, 1, $newId, $app);
+        }
+        \Talea\Front\Cache::clearAll();
+
+        return null;
+    }
+
+    /** Whether $host is already held by another site of this owner or held verified by any other ready owner. */
+    private static function hostHeldElsewhere(Db $db, string $host): bool
+    {
+        if ($db->value('SELECT 1 FROM {site_domains} WHERE host = ? AND site_id <> 1', [$host]) !== null) {
+            return true;
+        }
+        foreach ($db->tableExists('owners') ? Owners::readyPrefixes($db) : [] as $prefix) {
+            if ($prefix === $db->ownerPrefix) {
+                continue;
+            }
+            $other = $db->forOwner($prefix);
+            if ($other->tableExists('site_domains') && $other->value('SELECT 1 FROM {site_domains} WHERE host = ? AND verified_at IS NOT NULL', [$host]) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Removes unverified rows for $host in every other ready owner once site 1 holds $host verified. */
+    private static function dropUnverifiedInOtherOwners(Db $db, string $host): void
+    {
+        foreach ($db->tableExists('owners') ? Owners::readyPrefixes($db) : [] as $prefix) {
+            if ($prefix === $db->ownerPrefix) {
+                continue;
+            }
+            $other = $db->forOwner($prefix);
+            if ($other->tableExists('site_domains')) {
+                $other->run('DELETE FROM {site_domains} WHERE host = ? AND verified_at IS NULL', [$host]);
+            }
+        }
     }
 
     /** Whether a secondary host answers with a 301 to the primary one (the primary host never does). */

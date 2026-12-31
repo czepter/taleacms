@@ -67,6 +67,33 @@ final class Audit
     /** @var array<string, list<array<string, mixed>>>|null slug => fields of every collection, loaded once per run (the display conditions on a field's value) */
     private ?array $collectionFields = null;
 
+    /** @var list<array<string, mixed>>|null non-deleted pages with parsed builds, loaded once per run */
+    private ?array $cachedPages = null;
+
+    /** @var list<array<string, mixed>>|null visible news items, loaded once per run */
+    private ?array $cachedNews = null;
+
+    /** @var list<array<string, mixed>>|null visible collection items with their collections, loaded once per run */
+    private ?array $cachedItems = null;
+
+    /** @var array<string, true>|null lowercased "language|slug" of visible non-deleted pages */
+    private ?array $visiblePageSlugs = null;
+
+    /** @var array<string, true>|null lowercased "language|collection|slug" of visible detail collection items */
+    private ?array $detailItemSlugs = null;
+
+    /** @var array<string, true>|null lowercased slugs of visible non-deleted news items */
+    private ?array $visibleNewsSlugs = null;
+
+    /** @var array<string, true>|null lowercased "language|slug" of news categories */
+    private ?array $categorySlugs = null;
+
+    /** @var array<string, true>|null lowercased slugs of news tags */
+    private ?array $tagSlugs = null;
+
+    /** @var array<string, true>|null lowercased from_path of active exact redirects */
+    private ?array $exactRedirects = null;
+
     public function __construct(private readonly App $app)
     {
     }
@@ -77,7 +104,17 @@ final class Audit
     public function run(): array
     {
         $this->findings = [];
+        $this->resolved = [];
         $this->collectionFields = null;
+        $this->cachedPages = null;
+        $this->cachedNews = null;
+        $this->cachedItems = null;
+        $this->visiblePageSlugs = null;
+        $this->detailItemSlugs = null;
+        $this->visibleNewsSlugs = null;
+        $this->categorySlugs = null;
+        $this->tagSlugs = null;
+        $this->exactRedirects = null;
         $this->pages();
         $this->parts();
         $this->forms();
@@ -168,17 +205,21 @@ final class Audit
         $home = (int) $this->app->settings()->get('home_page');
         $titles = [];
         $components = Components::builds($db);
-        foreach ($db->all('SELECT page_id, title, seo_title, slug, description, text, build, visible, noindex, language FROM {pages} WHERE deleted_at IS NULL') as $p) {
+        // Load visible items before scanning page links so resolves() can index cached items without a duplicate query.
+        $visibleItems = $this->visibleItems();
+        foreach ($this->activePages() as $p) {
             $where = t('Page “%s”', $p['title']);
             $target = ['page' => (int) $p['page_id']];
             $url = (int) $p['page_id'] === $home ? '' : (string) $p['slug'];
-            $edit = 'admin.php?module=pages&action=edit&id=' . $this->app->db()->publicId('pages', (int) $p['page_id']);
-            $build = $p['build'] !== null ? Build::fromJson((string) $p['build']) : null;
-            $this->links($p['build'] ?? (string) $p['text'], $where, $build !== null ? 'admin.php?module=pages&action=builder&id=' . $this->app->db()->publicId('pages', (int) $p['page_id']) : $edit, $url, $target);
+            $publicId = (string) $p['public_id'];
+            $edit = 'admin.php?module=pages&action=edit&id=' . $publicId;
+            $builder = 'admin.php?module=pages&action=builder&id=' . $publicId;
+            /** @var array<string, mixed>|null $build */
+            $build = $p['_build'];
+            $this->links($p['build'] ?? (string) $p['text'], $where, $build !== null ? $builder : $edit, $url, $target);
             if (!$p['visible']) {
                 continue; // a hidden page is not in search engines – only its links matter (it may be published later)
             }
-            $builder = 'admin.php?module=pages&action=builder&id=' . $this->app->db()->publicId('pages', (int) $p['page_id']);
             $sample = $build !== null ? SampleContent::find($build) : [];
             if ($sample !== []) {
                 $this->add('sample', $where, SampleContent::summary($sample), $builder, $url, $target, $sample[0]['id']);
@@ -187,7 +228,7 @@ final class Audit
             }
             if ($build !== null) {
                 foreach ([...Check::builds($build, true, 50, $components, siteEmail: $this->app->settings()->get('site_email')), ...Check::choiceConditions($build, null, $this->collectionFields(...))] as $c) {
-                    $this->add('build', $where, $c['message'], 'admin.php?module=pages&action=builder&id=' . $this->app->db()->publicId('pages', (int) $p['page_id']), $url, $target, $c['id']);
+                    $this->add('build', $where, $c['message'], $builder, $url, $target, $c['id']);
                 }
             }
             if ($p['noindex']) {
@@ -198,20 +239,30 @@ final class Audit
             }
             $titles[$p['language'] . '|' . mb_strtolower(trim($p['seo_title'] !== '' ? (string) $p['seo_title'] : (string) $p['title']))][] = [$where, $edit, $url, $target];
         }
-        foreach ($db->all('SELECT p.item_id, p.collection_id, p.name, p.slug, p.seo_title, p.description, p.data, p.language, k.slug AS collection, k.fields, k.name AS collection_name FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.detail = TRUE AND p.visible = TRUE AND p.noindex = FALSE AND p.deleted_at IS NULL') as $p) {
+        $decodedFields = [];
+        foreach ($visibleItems as $p) {
+            if (!$p['detail'] || $p['noindex']) {
+                continue;
+            }
             $where = t('Item “%s” (%s)', $p['name'], $p['collection_name']);
-            $edit = 'admin.php?module=collections&action=item&id=' . $this->app->db()->publicId('collections', (int) $p['collection_id']) . '&item=' . $this->app->db()->publicId('collection_items', (int) $p['item_id']);
+            $edit = 'admin.php?module=collections&action=item&id=' . $p['collection_public_id'] . '&item=' . $p['public_id'];
             $url = ($p['language'] !== '' ? $p['language'] . '/' : '') . $p['collection'] . '/' . $p['slug'];
             $target = ['collection' => (string) $p['collection'], 'item' => (int) $p['item_id']];
             $values = [];
-            $data = json_decode((string) $p['data'], true) ?: [];
+            $rawData = json_decode((string) $p['data'], true);
+            $data = is_array($rawData) ? $rawData : [];
             array_walk_recursive($data, static function (mixed $v) use (&$values): void {
                 $values[] = is_string($v) ? $v : '';
             });
             if (($found = SampleContent::inText(implode(' ', $values))) !== []) {
                 $this->add('sample', $where, t('The item still has placeholders in square brackets (%s) – fill them in or delete them.', implode(', ', array_slice($found, 0, 3))), $edit, $url, $target);
             }
-            if (trim((string) $p['description']) === '' && !$this->hasLongerText((string) $p['data'], (string) $p['fields'])) {
+            $collectionId = (int) $p['collection_id'];
+            if (!isset($decodedFields[$collectionId])) {
+                $rawFields = json_decode((string) $p['fields'], true);
+                $decodedFields[$collectionId] = is_array($rawFields) ? $rawFields : [];
+            }
+            if (trim((string) $p['description']) === '' && !$this->hasLongerText($data, $decodedFields[$collectionId])) {
                 $this->add('description', $where, t('No description for search engines and no longer text to take one from.'), $edit, $url, $target);
             }
             $titles[$p['language'] . '|' . mb_strtolower(trim($p['seo_title'] !== '' ? (string) $p['seo_title'] : (string) $p['name']))][] = [$where, $edit, $url, $target];
@@ -251,13 +302,13 @@ final class Audit
                 $this->add('build', $where, $f['message'], $edit, null, ['part' => (string) $c['type']], $f['id']);
             }
         }
-        foreach ($db->all('SELECT component_id, name, build, properties FROM {components} WHERE build IS NOT NULL AND ' . Sites::visible($db)) as $c) {
-            $edit = 'admin.php?module=components&action=builder&id=' . $this->app->db()->publicId('components', (int) $c['component_id']);
+        foreach ($db->all('SELECT component_id, public_id, name, build, properties FROM {components} WHERE build IS NOT NULL AND ' . Sites::visible($db)) as $c) {
+            $edit = 'admin.php?module=components&action=builder&id=' . $c['public_id'];
             $this->links((string) $c['build'], t('Component “%s”', $c['name']), $edit, null, ['component' => (int) $c['component_id']]);
             $this->choiceConditions((string) $c['build'], json_decode((string) $c['properties'], true) ?: [], t('Component “%s”', $c['name']), $edit, ['component' => (int) $c['component_id']]);
         }
-        foreach ($db->all('SELECT popup_id, name, build FROM {popups} WHERE build IS NOT NULL AND active = TRUE') as $c) {
-            $edit = 'admin.php?module=popups&action=builder&id=' . $this->app->db()->publicId('popups', (int) $c['popup_id']);
+        foreach ($db->all('SELECT popup_id, public_id, name, build FROM {popups} WHERE build IS NOT NULL AND active = TRUE') as $c) {
+            $edit = 'admin.php?module=popups&action=builder&id=' . $c['public_id'];
             $this->links((string) $c['build'], t('Pop-up “%s”', $c['name']), $edit, null, ['popup' => (int) $c['popup_id']]);
             $this->choiceConditions((string) $c['build'], null, t('Pop-up “%s”', $c['name']), $edit, ['popup' => (int) $c['popup_id']]);
         }
@@ -266,22 +317,36 @@ final class Audit
     private function collections(): void
     {
         $db = $this->app->db();
-        foreach ($db->all('SELECT collection_id, name, slug, detail, build, fields FROM {collections}') as $k) {
+        $collections = $db->all('SELECT collection_id, public_id, name, slug, detail, build, fields FROM {collections}');
+        $templatesByCollection = [];
+        if (array_filter($collections, static fn (array $k): bool => (bool) $k['detail']) !== []) {
+            foreach ($db->all('SELECT collection_id, language, build FROM {collection_templates} WHERE build IS NOT NULL ORDER BY language') as $t) {
+                $templatesByCollection[(int) $t['collection_id']][] = $t;
+            }
+        }
+        foreach ($collections as $k) {
+            $fields = null;
             if ($k['detail'] && $k['build'] !== null) {
-                $edit = 'admin.php?module=collections&action=builder&id=' . $this->app->db()->publicId('collections', (int) $k['collection_id']);
+                $edit = 'admin.php?module=collections&action=builder&id=' . $k['public_id'];
+                $rawFields = json_decode((string) $k['fields'], true);
+                $fields = is_array($rawFields) ? $rawFields : [];
                 $this->links((string) $k['build'], t('Item template of “%s”', $k['name']), $edit, null, ['collection' => (string) $k['slug']]);
-                $this->choiceConditions((string) $k['build'], json_decode((string) $k['fields'], true) ?: [], t('Item template of “%s”', $k['name']), $edit, ['collection' => (string) $k['slug']]);
+                $this->choiceConditions((string) $k['build'], $fields, t('Item template of “%s”', $k['name']), $edit, ['collection' => (string) $k['slug']]);
             }
             if ($k['detail']) {
                 // the templates of the language versions (the default language has its own in collections)
-                foreach ($db->all('SELECT language, build FROM {collection_templates} WHERE collection_id = ? AND build IS NOT NULL ORDER BY language', [(int) $k['collection_id']]) as $t) {
-                    $this->choiceConditions((string) $t['build'], json_decode((string) $k['fields'], true) ?: [], t('Item template of “%s”', $k['name']) . ' (' . $t['language'] . ')',
-                        'admin.php?module=collections&action=builder&id=' . $this->app->db()->publicId('collections', (int) $k['collection_id']) . '&language=' . rawurlencode((string) $t['language']), ['collection' => (string) $k['slug']]);
+                foreach ($templatesByCollection[(int) $k['collection_id']] ?? [] as $t) {
+                    if ($fields === null) {
+                        $rawFields = json_decode((string) $k['fields'], true);
+                        $fields = is_array($rawFields) ? $rawFields : [];
+                    }
+                    $this->choiceConditions((string) $t['build'], $fields, t('Item template of “%s”', $k['name']) . ' (' . $t['language'] . ')',
+                        'admin.php?module=collections&action=builder&id=' . $k['public_id'] . '&language=' . rawurlencode((string) $t['language']), ['collection' => (string) $k['slug']]);
                 }
             }
         }
-        foreach ($db->all('SELECT p.item_id, p.collection_id, p.name, p.data, k.slug AS collection, k.name AS collection_name FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.visible = TRUE AND p.deleted_at IS NULL') as $p) {
-            $this->links((string) $p['data'], t('Item “%s” (%s)', $p['name'], $p['collection_name']), 'admin.php?module=collections&action=item&id=' . $this->app->db()->publicId('collections', (int) $p['collection_id']) . '&item=' . $this->app->db()->publicId('collection_items', (int) $p['item_id']), null,
+        foreach ($this->visibleItems() as $p) {
+            $this->links((string) $p['data'], t('Item “%s” (%s)', $p['name'], $p['collection_name']), 'admin.php?module=collections&action=item&id=' . $p['collection_public_id'] . '&item=' . $p['public_id'], null,
                 ['collection' => (string) $p['collection'], 'item' => (int) $p['item_id']]);
         }
     }
@@ -325,10 +390,9 @@ final class Audit
         if (!Extensions::isEnabled($this->app->settings(), 'news')) {
             return;
         }
-        $db = $this->app->db();
-        foreach ($db->all('SELECT news_id, title, slug, language, intro, text FROM {news} WHERE visible = TRUE AND deleted_at IS NULL ORDER BY published_at DESC LIMIT 500') as $c) {
+        foreach ($this->visibleNews() as $c) {
             $where = t('News item “%s”', $c['title']);
-            $edit = 'admin.php?module=news&action=edit&id=' . $this->app->db()->publicId('news', (int) $c['news_id']);
+            $edit = 'admin.php?module=news&action=edit&id=' . $c['public_id'];
             $url = $this->relative($this->app->newsItemUrl((string) $c['slug'], (string) $c['language']));
             $this->links($c['intro'] . ' ' . $c['text'], $where, $edit, $url, ['news' => (int) $c['news_id']]);
             if (($found = SampleContent::inText($c['intro'] . ' ' . $c['text'])) !== []) {
@@ -346,10 +410,62 @@ final class Audit
         if (!Extensions::isEnabled($this->app->settings(), 'short_links')) {
             return;
         }
-        foreach ($this->app->db()->all('SELECT * FROM {short_links} ORDER BY short_link_id') as $link) {
+        $db = $this->app->db();
+        $links = $db->all('SELECT * FROM {short_links} ORDER BY short_link_id');
+        if ($links === []) {
+            return;
+        }
+        $now = date('Y-m-d H:i:s');
+        $expired = [];
+        $newsIds = [];
+        $itemIds = [];
+        foreach ($links as $i => $link) {
+            if (ShortLinks::isExpired($link, $now)) {
+                $expired[$i] = true;
+                continue;
+            }
+            $id = (int) $link['target_id'];
+            if ($id <= 0) {
+                continue;
+            }
+            if ($link['target_type'] === 'news') {
+                $newsIds[$id] = $id;
+            } elseif ($link['target_type'] === 'item') {
+                $itemIds[$id] = $id;
+            }
+        }
+        $visiblePages = [];
+        foreach ($this->activePages() as $p) {
+            if ($p['visible']) {
+                $visiblePages[(int) $p['page_id']] = true;
+            }
+        }
+        $reachableNews = [];
+        foreach (array_chunk(array_values($newsIds), 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            foreach ($db->all('SELECT news_id FROM {news} WHERE news_id IN (' . $placeholders . ') AND visible = TRUE AND published_at <= NOW() AND deleted_at IS NULL', $chunk) as $r) {
+                $reachableNews[(int) $r['news_id']] = true;
+            }
+        }
+        $reachableItems = [];
+        foreach (array_chunk(array_values($itemIds), 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            foreach ($db->all('SELECT i.item_id FROM {collection_items} i JOIN {collections} c ON c.collection_id = i.collection_id WHERE i.item_id IN (' . $placeholders . ") AND c.detail = TRUE AND ((i.visible = TRUE AND i.deleted_at IS NULL) OR c.hidden_redirect <> '')", $chunk) as $r) {
+                $reachableItems[(int) $r['item_id']] = true;
+            }
+        }
+        foreach ($links as $i => $link) {
+            $id = (int) $link['target_id'];
+            $reachable = match ((string) $link['target_type']) {
+                'url' => true,
+                'page' => isset($visiblePages[$id]),
+                'news' => isset($reachableNews[$id]),
+                'item' => isset($reachableItems[$id]),
+                default => false,
+            };
             $problem = match (true) {
-                ShortLinks::isExpired($link) => t('The short link has expired – visitors land on the home page. Set a new date, or delete the link if it is no longer needed.'),
-                ShortLinks::targetUrl($this->app, $link) === null => t('The short link leads to content that is no longer public – visitors land on the home page. Point it at something else.'),
+                isset($expired[$i]) => t('The short link has expired – visitors land on the home page. Set a new date, or delete the link if it is no longer needed.'),
+                !$reachable => t('The short link leads to content that is no longer public – visitors land on the home page. Point it at something else.'),
                 default => null,
             };
             if ($problem !== null) {
@@ -373,7 +489,7 @@ final class Audit
     {
         $where = ['news' => 'News item “%s”', 'page' => 'Page “%s”', 'item' => 'Item “%s”'];
         foreach (InternalLinks::orphans($this->app) as $o) {
-            $this->add('orphan', t($where[$o['kind']], $o['title']), t('No published page, menu or text links here – visitors and search engines reach it only by its address. Add a link from a related page (Claude: suggest_internal_links).'),
+            $this->add('orphan', t($where[$o['kind']], $o['title']), t('No published page, menu or text links here – visitors and search engines reach it only by its address. Add a link from a related page (AI: suggest_internal_links).'),
                 $o['edit'], $o['path'], $o['target']);
         }
     }
@@ -383,23 +499,24 @@ final class Audit
     {
         $db = $this->app->db();
         $home = (int) $this->app->settings()->get('home_page');
+        $today = date('Y-m-d');
         $message = fn (string $day): string => t('Asked for a review by %s.', format_date($day));
-        foreach ($db->all('SELECT page_id, title, slug, language, review_by FROM {pages} WHERE review_by IS NOT NULL AND review_by <= CURRENT_DATE AND deleted_at IS NULL ORDER BY review_by') as $p) {
-            $this->add('review', t('Page “%s”', $p['title']), $message((string) $p['review_by']), 'admin.php?module=pages&action=edit&id=' . $this->app->db()->publicId('pages', (int) $p['page_id']),
+        foreach ($db->all('SELECT page_id, public_id, title, slug, language, review_by FROM {pages} WHERE review_by IS NOT NULL AND review_by <= ? AND deleted_at IS NULL ORDER BY review_by', [$today]) as $p) {
+            $this->add('review', t('Page “%s”', $p['title']), $message((string) $p['review_by']), 'admin.php?module=pages&action=edit&id=' . $p['public_id'],
                 (int) $p['page_id'] === $home ? '' : ($p['language'] !== '' ? $p['language'] . '/' : '') . $p['slug'], ['page' => (int) $p['page_id']]);
         }
         if (Extensions::isEnabled($this->app->settings(), 'news')) {
-            foreach ($db->all('SELECT news_id, title, slug, language, review_by FROM {news} WHERE review_by IS NOT NULL AND review_by <= CURRENT_DATE AND deleted_at IS NULL ORDER BY review_by') as $c) {
-                $this->add('review', t('News item “%s”', $c['title']), $message((string) $c['review_by']), 'admin.php?module=news&action=edit&id=' . $this->app->db()->publicId('news', (int) $c['news_id']),
+            foreach ($db->all('SELECT news_id, public_id, title, slug, language, review_by FROM {news} WHERE review_by IS NOT NULL AND review_by <= ? AND deleted_at IS NULL ORDER BY review_by', [$today]) as $c) {
+                $this->add('review', t('News item “%s”', $c['title']), $message((string) $c['review_by']), 'admin.php?module=news&action=edit&id=' . $c['public_id'],
                     $this->relative($this->app->newsItemUrl((string) $c['slug'], (string) $c['language'])), ['news' => (int) $c['news_id']]);
             }
         }
-        foreach ($db->all('SELECT p.item_id, p.collection_id, p.name, p.slug, p.language, p.review_by, k.slug AS collection, k.name AS collection_name, k.detail FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.review_by IS NOT NULL AND p.review_by <= CURRENT_DATE AND p.deleted_at IS NULL ORDER BY p.review_by') as $p) {
-            $this->add('review', t('Item “%s” (%s)', $p['name'], $p['collection_name']), $message((string) $p['review_by']), 'admin.php?module=collections&action=item&id=' . $this->app->db()->publicId('collections', (int) $p['collection_id']) . '&item=' . $this->app->db()->publicId('collection_items', (int) $p['item_id']),
+        foreach ($db->all('SELECT p.item_id, p.public_id, p.collection_id, p.name, p.slug, p.language, p.review_by, k.public_id AS collection_public_id, k.slug AS collection, k.name AS collection_name, k.detail FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.review_by IS NOT NULL AND p.review_by <= ? AND p.deleted_at IS NULL ORDER BY p.review_by', [$today]) as $p) {
+            $this->add('review', t('Item “%s” (%s)', $p['name'], $p['collection_name']), $message((string) $p['review_by']), 'admin.php?module=collections&action=item&id=' . $p['collection_public_id'] . '&item=' . $p['public_id'],
                 $p['detail'] ? ($p['language'] !== '' ? $p['language'] . '/' : '') . $p['collection'] . '/' . $p['slug'] : null, ['collection' => (string) $p['collection'], 'item' => (int) $p['item_id']]);
         }
-        foreach ($db->all('SELECT popup_id, name, review_by FROM {popups} WHERE review_by IS NOT NULL AND review_by <= CURRENT_DATE ORDER BY review_by') as $c) {
-            $this->add('review', t('Pop-up “%s”', $c['name']), $message((string) $c['review_by']), 'admin.php?module=popups&action=edit&id=' . $this->app->db()->publicId('popups', (int) $c['popup_id']), null, ['popup' => (int) $c['popup_id']]);
+        foreach ($db->all('SELECT popup_id, public_id, name, review_by FROM {popups} WHERE review_by IS NOT NULL AND review_by <= ? ORDER BY review_by', [$today]) as $c) {
+            $this->add('review', t('Pop-up “%s”', $c['name']), $message((string) $c['review_by']), 'admin.php?module=popups&action=edit&id=' . $c['public_id'], null, ['popup' => (int) $c['popup_id']]);
         }
     }
 
@@ -411,7 +528,7 @@ final class Audit
     private function jobs(): void
     {
         $person = \Talea\Front\Company::type($this->app->settings()) === 'Person';
-        foreach ($this->app->db()->all('SELECT p.item_id, p.collection_id, p.name, p.slug, p.language, p.valid_until, k.slug AS collection, k.name AS collection_name, k.detail FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id'
+        foreach ($this->app->db()->all('SELECT p.item_id, p.public_id, p.collection_id, p.name, p.slug, p.language, p.valid_until, k.public_id AS collection_public_id, k.slug AS collection, k.name AS collection_name, k.detail FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id'
             . ' WHERE k.preset = ? AND p.visible = TRUE AND p.deleted_at IS NULL ORDER BY p.name', [Jobs::PRESET]) as $p) {
             $messages = array_filter([
                 $person ? t('Job opening on a personal site – search engines need a hiring organisation, so the job gets no job posting data. If you hire as a business, choose a business type in Settings → Business details.') : '',
@@ -419,7 +536,7 @@ final class Audit
             ]);
             foreach ($messages as $message) {
                 $this->add('job', t('Item “%s” (%s)', $p['name'], $p['collection_name']), $message,
-                    'admin.php?module=collections&action=item&id=' . $this->app->db()->publicId('collections', (int) $p['collection_id']) . '&item=' . $this->app->db()->publicId('collection_items', (int) $p['item_id']),
+                    'admin.php?module=collections&action=item&id=' . $p['collection_public_id'] . '&item=' . $p['public_id'],
                     $p['detail'] ? ($p['language'] !== '' ? $p['language'] . '/' : '') . $p['collection'] . '/' . $p['slug'] : null, ['collection' => (string) $p['collection'], 'item' => (int) $p['item_id']]);
             }
         }
@@ -428,10 +545,12 @@ final class Audit
     /** Document library (2.11, Core\Documents): visible documents whose true-until day comes within 30 days – a new edition is due, or the date needs moving. */
     private function documents(): void
     {
-        foreach ($this->app->db()->all('SELECT p.item_id, p.collection_id, p.name, p.slug, p.language, p.valid_until, k.slug AS collection, k.name AS collection_name, k.detail FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id'
-            . ' WHERE k.preset = ? AND p.visible = TRUE AND p.deleted_at IS NULL AND p.valid_until IS NOT NULL AND p.valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL ? DAY ORDER BY p.valid_until', [Documents::PRESET, Documents::EXPIRY_WARNING_DAYS]) as $p) {
+        $today = date('Y-m-d');
+        $horizon = date('Y-m-d', strtotime('+' . Documents::EXPIRY_WARNING_DAYS . ' days'));
+        foreach ($this->app->db()->all('SELECT p.item_id, p.public_id, p.collection_id, p.name, p.slug, p.language, p.valid_until, k.public_id AS collection_public_id, k.slug AS collection, k.name AS collection_name, k.detail FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id'
+            . ' WHERE k.preset = ? AND p.visible = TRUE AND p.deleted_at IS NULL AND p.valid_until IS NOT NULL AND p.valid_until BETWEEN ? AND ? ORDER BY p.valid_until', [Documents::PRESET, $today, $horizon]) as $p) {
             $this->add('document', t('Item “%s” (%s)', $p['name'], $p['collection_name']), t('The document is valid until %s – upload the new edition or move the date; the day after, it hides itself and its download address stops working.', format_date((string) $p['valid_until'])),
-                'admin.php?module=collections&action=item&id=' . $this->app->db()->publicId('collections', (int) $p['collection_id']) . '&item=' . $this->app->db()->publicId('collection_items', (int) $p['item_id']),
+                'admin.php?module=collections&action=item&id=' . $p['collection_public_id'] . '&item=' . $p['public_id'],
                 $p['detail'] ? ($p['language'] !== '' ? $p['language'] . '/' : '') . $p['collection'] . '/' . $p['slug'] : null, ['collection' => (string) $p['collection'], 'item' => (int) $p['item_id']]);
         }
     }
@@ -446,7 +565,6 @@ final class Audit
 
     private function accessibility(): void
     {
-        $db = $this->app->db();
         $s = $this->app->settings();
         // the design system: text and buttons in light and (when the site has it) dark mode
         $ds = \Talea\Builder\DesignSystem::load($s);
@@ -465,15 +583,19 @@ final class Audit
         }
         $home = (int) $s->get('home_page');
         $statement = false;
-        foreach ($db->all('SELECT page_id, title, slug, text, build FROM {pages} WHERE deleted_at IS NULL AND visible = TRUE') as $p) {
+        foreach ($this->activePages() as $p) {
+            if (!$p['visible']) {
+                continue;
+            }
             $statement = $statement || preg_match(self::STATEMENT, (string) $p['slug']) === 1;
-            $build = $p['build'] !== null ? Build::fromJson((string) $p['build']) : null;
-            $edit = $build !== null ? 'admin.php?module=pages&action=builder&id=' . $this->app->db()->publicId('pages', (int) $p['page_id']) : 'admin.php?module=pages&action=edit&id=' . $this->app->db()->publicId('pages', (int) $p['page_id']);
+            /** @var array<string, mixed>|null $build */
+            $build = $p['_build'];
+            $edit = $build !== null ? 'admin.php?module=pages&action=builder&id=' . $p['public_id'] : 'admin.php?module=pages&action=edit&id=' . $p['public_id'];
             $this->accessibleContent($build, (string) $p['text'], t('Page “%s”', $p['title']), $edit, (int) $p['page_id'] === $home ? '' : (string) $p['slug'], ['page' => (int) $p['page_id']]);
         }
         if (Extensions::isEnabled($s, 'news')) {
-            foreach ($db->all('SELECT news_id, title, slug, language, intro, text FROM {news} WHERE visible = TRUE AND deleted_at IS NULL ORDER BY published_at DESC LIMIT 500') as $c) {
-                $this->accessibleContent(null, $c['intro'] . ' ' . $c['text'], t('News item “%s”', $c['title']), 'admin.php?module=news&action=edit&id=' . $this->app->db()->publicId('news', (int) $c['news_id']),
+            foreach ($this->visibleNews() as $c) {
+                $this->accessibleContent(null, $c['intro'] . ' ' . $c['text'], t('News item “%s”', $c['title']), 'admin.php?module=news&action=edit&id=' . $c['public_id'],
                     $this->relative($this->app->newsItemUrl((string) $c['slug'], (string) $c['language'])), ['news' => (int) $c['news_id']]);
             }
         }
@@ -575,19 +697,24 @@ final class Audit
         $check($s->get('security_contact') !== '', t('No security contact – add who takes reports of security problems (published as security.txt).'), 'admin.php?module=settings&tab=seo', 'security_contact');
         // accounts and access (2.8): the same findings as System status, each with the user to fix
         $hygiene = SecurityHygiene::findings($this->app);
+        $userPublicIds = $this->userPublicIds([
+            ...array_column($hygiene['two_step'], 'user_id'),
+            ...array_column($hygiene['unused_accounts'], 'user_id'),
+            ...array_column($hygiene['unused_connections'], 'user_id'),
+        ]);
         foreach ($hygiene['two_step'] as $u) {
             $this->add('handover', $site, t('The administrator %s signs in without two-step sign-in or a passkey.', SecurityHygiene::displayName($u)),
-                'admin.php?module=users&action=edit&id=' . $this->app->db()->publicId('users', (int) $u['user_id']), null, ['handover' => 'two_step', 'username' => (int) $u['user_id']]);
+                'admin.php?module=users&action=edit&id=' . ($userPublicIds[(int) $u['user_id']] ?? ''), null, ['handover' => 'two_step', 'username' => (int) $u['user_id']]);
         }
         foreach ($hygiene['unused_accounts'] as $u) {
             $this->add('handover', $site, t('The account %s has not been used for %d days (last activity %s) – block it, or let the automatic suspension do it.', SecurityHygiene::displayName($u), SecurityHygiene::daysAgo((string) $u['last']), format_date((string) $u['last'])),
-                'admin.php?module=users&action=edit&id=' . $this->app->db()->publicId('users', (int) $u['user_id']), null, ['handover' => 'unused_account', 'username' => (int) $u['user_id']]);
+                'admin.php?module=users&action=edit&id=' . ($userPublicIds[(int) $u['user_id']] ?? ''), null, ['handover' => 'unused_account', 'username' => (int) $u['user_id']]);
         }
         foreach ($hygiene['unused_connections'] as $c) {
-            $this->add('handover', $site, t('The Claude connection “%s” of %s has not been used for %d days – revoke it, or let the automatic suspension do it.', (string) $c['name'], (string) $c['username'], SecurityHygiene::daysAgo((string) $c['last'])),
-                'admin.php?module=users&action=edit&id=' . $this->app->db()->publicId('users', (int) $c['user_id']) . '#connections', null, ['handover' => 'unused_connection', 'username' => (int) $c['user_id'], 'connection' => (string) $c['name']]);
+            $this->add('handover', $site, t('The AI connection “%s” of %s has not been used for %d days – revoke it, or let the automatic suspension do it.', (string) $c['name'], (string) $c['username'], SecurityHygiene::daysAgo((string) $c['last'])),
+                'admin.php?module=users&action=edit&id=' . ($userPublicIds[(int) $c['user_id']] ?? '') . '#connections', null, ['handover' => 'unused_connection', 'username' => (int) $c['user_id'], 'connection' => (string) $c['name']]);
         }
-        $check(SecurityHygiene::autoSuspend($s) !== [], t('Unused accounts and Claude connections are only reported – switch on the automatic suspension (Settings → General) so that leftover access closes itself.'), 'admin.php?module=settings&tab=general', 'auto_suspend');
+        $check(SecurityHygiene::autoSuspend($s) !== [], t('Unused accounts and AI connections are only reported – switch on the automatic suspension (Settings → General) so that leftover access closes itself.'), 'admin.php?module=settings&tab=general', 'auto_suspend');
         $check((int) $db->value('SELECT COUNT(*) FROM {users} WHERE admin < 2 AND blocked = FALSE') > 0, t('The client has no account of their own yet – create one with the Client role (Users → Roles).'), 'admin.php?module=users', 'client_account');
         Agency::visible($s) && $check($s->get('agency_name') !== '' && ($s->get('agency_email') !== '' || $s->get('agency_phone') !== ''), t('Your contact is not set – the client will not see whom to ask (Settings → General → Built and looked after by).'), 'admin.php?module=settings&tab=general', 'agency');
         if (Extensions::isEnabled($s, 'newsletter_signup')) {
@@ -698,8 +825,6 @@ final class Audit
         }
         // /en/contact and /contact may be two pages: the lookup stays in the link's version, and a redirect may be stored
         // with the prefix (en/old) or, from before, without it (Front\Kernel looks up both)
-        [$sameLanguage, $languageParams] = Slug::scope($language);
-        [$sameItemLanguage] = Slug::scope($language, 'p.language');
         $rest = '/' . implode('/', $segments);
         $redirects = array_values(array_unique([trim($path, '/'), trim($rest, '/')]));
         [$internal] = Routes::internalPath($rest, $db);
@@ -710,10 +835,10 @@ final class Audit
             // like /@fs/../../proc/self/environ
             Files::isFile(ltrim($path, '/')) || Files::isFile(ltrim($path, '/'), MediaStaging::root(true)) => true,
             in_array($s[0], ['search', 'rss.xml', 'feed.json', 'sitemap.xml', 'robots.txt', 'llms.txt', 'admin.php', 'admin', 'mcp'], true) => true,
-            $s[0] === 'news' => $this->newsPathExists(array_slice($s, 1), $sameLanguage, $languageParams),
-            $db->value('SELECT 1 FROM {pages} WHERE slug = ? AND visible = TRUE AND deleted_at IS NULL' . $sameLanguage, [implode('/', $s), ...$languageParams]) !== null => true,
-            count($s) === 2 && $db->value('SELECT 1 FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.slug = ? AND k.detail = TRUE AND p.slug = ? AND p.visible = TRUE AND p.deleted_at IS NULL' . $sameItemLanguage, [$s[0], $s[1], ...$languageParams]) !== null => true,
-            $db->value('SELECT 1 FROM {redirects} WHERE from_path IN (' . implode(',', array_fill(0, count($redirects), '?')) . ') AND active = TRUE AND match_type = \'exact\'', $redirects) !== null => true,
+            $s[0] === 'news' => $this->newsPathExists(array_slice($s, 1), $language),
+            $this->hasVisiblePage($language, implode('/', $s)) => true,
+            count($s) === 2 && $this->hasDetailItem($language, $s[0], $s[1]) => true,
+            $this->hasExactRedirect($redirects) => true,
             default => false,
         };
 
@@ -745,27 +870,195 @@ final class Audit
 
     /**
      * @param list<string> $s the path after /news
-     * @param list<string> $languageParams
      */
-    private function newsPathExists(array $s, string $sameLanguage = '', array $languageParams = []): bool
+    private function newsPathExists(array $s, string $language = ''): bool
     {
-        $db = $this->app->db();
-
         return match (true) {
             $s === [] => true,
-            count($s) === 1 => $db->value('SELECT 1 FROM {news} WHERE slug = ? AND visible = TRUE AND deleted_at IS NULL', [$s[0]]) !== null,
-            count($s) === 2 && $s[0] === 'category' => $db->value('SELECT 1 FROM {categories} WHERE slug = ?' . $sameLanguage, [$s[1], ...$languageParams]) !== null,
-            count($s) === 2 && $s[0] === 'tag' => $db->value('SELECT 1 FROM {tags} WHERE slug = ?', [$s[1]]) !== null,
+            count($s) === 1 => $this->hasVisibleNews($s[0]),
+            count($s) === 2 && $s[0] === 'category' => $this->hasCategory($language, $s[1]),
+            count($s) === 2 && $s[0] === 'tag' => $this->hasTag($s[1]),
             default => false,
         };
     }
 
+    private function hasVisiblePage(string $language, string $slug): bool
+    {
+        if ($this->visiblePageSlugs === null) {
+            $set = [];
+            if ($this->cachedPages !== null) {
+                foreach ($this->cachedPages as $row) {
+                    if ((int) $row['visible'] === 1) {
+                        $set[mb_strtolower((string) $row['language'], 'UTF-8') . '|' . mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+                    }
+                }
+            } else {
+                foreach ($this->app->db()->all('SELECT language, slug FROM {pages} WHERE visible = TRUE AND deleted_at IS NULL') as $row) {
+                    $set[mb_strtolower((string) $row['language'], 'UTF-8') . '|' . mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+                }
+            }
+            $this->visiblePageSlugs = $set;
+        }
+
+        return isset($this->visiblePageSlugs[mb_strtolower($language, 'UTF-8') . '|' . mb_strtolower($slug, 'UTF-8')]);
+    }
+
+    private function hasDetailItem(string $language, string $collection, string $slug): bool
+    {
+        if ($this->detailItemSlugs === null) {
+            $set = [];
+            if ($this->cachedItems !== null) {
+                foreach ($this->cachedItems as $row) {
+                    if (!empty($row['detail'])) {
+                        $set[mb_strtolower((string) $row['language'], 'UTF-8') . '|' . mb_strtolower((string) $row['collection'], 'UTF-8') . '|' . mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+                    }
+                }
+            } else {
+                foreach ($this->app->db()->all('SELECT p.language, k.slug AS collection, p.slug FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE k.detail = TRUE AND p.visible = TRUE AND p.deleted_at IS NULL') as $row) {
+                    $set[mb_strtolower((string) $row['language'], 'UTF-8') . '|' . mb_strtolower((string) $row['collection'], 'UTF-8') . '|' . mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+                }
+            }
+            $this->detailItemSlugs = $set;
+        }
+
+        return isset($this->detailItemSlugs[mb_strtolower($language, 'UTF-8') . '|' . mb_strtolower($collection, 'UTF-8') . '|' . mb_strtolower($slug, 'UTF-8')]);
+    }
+
+    private function hasVisibleNews(string $slug): bool
+    {
+        if ($this->visibleNewsSlugs === null) {
+            $set = [];
+            foreach ($this->app->db()->all('SELECT slug FROM {news} WHERE visible = TRUE AND deleted_at IS NULL') as $row) {
+                $set[mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+            }
+            $this->visibleNewsSlugs = $set;
+        }
+
+        return isset($this->visibleNewsSlugs[mb_strtolower($slug, 'UTF-8')]);
+    }
+
+    private function hasCategory(string $language, string $slug): bool
+    {
+        if ($this->categorySlugs === null) {
+            $set = [];
+            foreach ($this->app->db()->all('SELECT language, slug FROM {categories}') as $row) {
+                $set[mb_strtolower((string) $row['language'], 'UTF-8') . '|' . mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+            }
+            $this->categorySlugs = $set;
+        }
+
+        return isset($this->categorySlugs[mb_strtolower($language, 'UTF-8') . '|' . mb_strtolower($slug, 'UTF-8')]);
+    }
+
+    private function hasTag(string $slug): bool
+    {
+        if ($this->tagSlugs === null) {
+            $set = [];
+            foreach ($this->app->db()->all('SELECT slug FROM {tags}') as $row) {
+                $set[mb_strtolower((string) $row['slug'], 'UTF-8')] = true;
+            }
+            $this->tagSlugs = $set;
+        }
+
+        return isset($this->tagSlugs[mb_strtolower($slug, 'UTF-8')]);
+    }
+
+    /**
+     * @param list<string> $candidates
+     */
+    private function hasExactRedirect(array $candidates): bool
+    {
+        if ($this->exactRedirects === null) {
+            $set = [];
+            foreach ($this->app->db()->all("SELECT from_path FROM {redirects} WHERE active = TRUE AND match_type = 'exact'") as $row) {
+                $set[mb_strtolower((string) $row['from_path'], 'UTF-8')] = true;
+            }
+            $this->exactRedirects = $set;
+        }
+        foreach ($candidates as $candidate) {
+            if (isset($this->exactRedirects[mb_strtolower($candidate, 'UTF-8')])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /* ---------- helpers ---------- */
 
-    private function hasLongerText(string $data, string $fields): bool
+    /**
+     * Non-deleted pages with their decoded build trees, loaded once per run and shared between pages(), shortLinks() and accessibility().
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function activePages(): array
     {
-        $values = json_decode($data, true) ?: [];
-        foreach (json_decode($fields, true) ?: [] as $f) {
+        if ($this->cachedPages === null) {
+            $rows = $this->app->db()->all('SELECT page_id, public_id, title, seo_title, slug, description, text, build, visible, noindex, language FROM {pages} WHERE deleted_at IS NULL');
+            foreach ($rows as &$row) {
+                $row['_build'] = $row['build'] !== null ? Build::fromJson((string) $row['build']) : null;
+            }
+            unset($row);
+            $this->cachedPages = $rows;
+        }
+
+        return $this->cachedPages;
+    }
+
+    /**
+     * Visible news items, loaded once per run and shared between news() and accessibility().
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function visibleNews(): array
+    {
+        return $this->cachedNews ??= $this->app->db()->all('SELECT news_id, public_id, title, slug, language, intro, text FROM {news} WHERE visible = TRUE AND deleted_at IS NULL ORDER BY published_at DESC LIMIT 500');
+    }
+
+    /**
+     * Visible collection items with their collection metadata, loaded once per run and shared between pages() and collections().
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function visibleItems(): array
+    {
+        return $this->cachedItems ??= $this->app->db()->all('SELECT p.item_id, p.public_id, p.collection_id, p.name, p.slug, p.seo_title, p.description, p.data, p.language, p.noindex, k.public_id AS collection_public_id, k.slug AS collection, k.fields, k.name AS collection_name, k.detail FROM {collection_items} p JOIN {collections} k ON k.collection_id = p.collection_id WHERE p.visible = TRUE AND p.deleted_at IS NULL');
+    }
+
+    /**
+     * Resolves user public ids in batches for handover findings.
+     *
+     * @param list<mixed> $ids
+     * @return array<int, string>
+     */
+    private function userPublicIds(array $ids): array
+    {
+        $unique = [];
+        foreach ($ids as $id) {
+            $intId = (int) $id;
+            if ($intId > 0) {
+                $unique[$intId] = $intId;
+            }
+        }
+        $out = [];
+        $db = $this->app->db();
+        foreach (array_chunk(array_values($unique), 500) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            foreach ($db->all('SELECT user_id, public_id FROM {users} WHERE user_id IN (' . $placeholders . ')', $chunk) as $r) {
+                $out[(int) $r['user_id']] = (string) $r['public_id'];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $values
+     * @param list<array<string, mixed>> $fields
+     */
+    private function hasLongerText(array $values, array $fields): bool
+    {
+        foreach ($fields as $f) {
             if (in_array($f['type'] ?? '', ['lines', 'html'], true) && trim(strip_tags((string) ($values[$f['key']] ?? ''))) !== '') {
                 return true;
             }

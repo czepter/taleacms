@@ -87,7 +87,7 @@ final class Documents
             return;
         }
         $user = $app->auth()->user();
-        $who = $user === null ? '' : (string) (($user['name'] ?? '') !== '' ? $user['name'] : ($user['username'] ?? '')) . ($app->auth()->connection() !== null ? ' (Claude)' : '');
+        $who = $user === null ? '' : (string) (($user['name'] ?? '') !== '' ? $user['name'] : ($user['username'] ?? '')) . ($app->auth()->connection() !== null ? ' (AI)' : '');
         $db->insert('document_versions', ['item_id' => (int) $previous['item_id'], 'file' => mb_substr($replaced[0], 0, 500), 'version' => mb_substr($replaced[1], 0, 100),
             'replaced_at' => date('Y-m-d H:i:s'), 'replaced_by' => mb_substr(trim($who), 0, 100)]);
     }
@@ -153,9 +153,9 @@ final class Documents
         if ($collection === null || $fileKey === null) {
             return null;
         }
-        // the hourly job hides an expired document a little later – the address stops working on the day itself
-        $item = $db->one('SELECT item_id, data FROM {collection_items} WHERE collection_id = ? AND slug = ? AND language = ? AND visible = TRUE AND deleted_at IS NULL AND (valid_until IS NULL OR valid_until >= CURRENT_DATE) AND ' . \Talea\Core\Members::notGated('item', 'item_id'),
-            [$collection['collection_id'], $seo, Language::siteColumn()]);
+        // the hourly job hides an expired document a little later – the address stops working on the day itself (in the site's time zone)
+        $item = $db->one('SELECT item_id, data FROM {collection_items} WHERE collection_id = ? AND slug = ? AND language = ? AND visible = TRUE AND deleted_at IS NULL AND (valid_until IS NULL OR valid_until >= ?) AND ' . \Talea\Core\Members::notGated('item', 'item_id'),
+            [$collection['collection_id'], $seo, Language::siteColumn(), date('Y-m-d')]);
         $file = $item === null ? '' : (string) ((json_decode((string) $item['data'], true) ?: [])[$fileKey] ?? '');
         if ($file === '') {
             return Collections::hiddenRedirect($app, $collection, $seo);
