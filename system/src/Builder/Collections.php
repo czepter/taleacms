@@ -390,18 +390,16 @@ final class Collections
      * @param list<array{key: string, label: string, type: string, collection?: string, options?: list<string>}> $field
      * @param array<string, string> $errors
      * @param array<string, mixed>|null $collection collection row (null for component properties, where collection email heuristics do not apply)
-     * @param bool $trimEmail true for admin, MCP and imports (trims edge whitespace before validating); false for public forms
+     * @param bool $factLinks whether a link may be "mailto:{{fact.…}}": true for admin, MCP and imports, false for what a visitor sends
      * @return array<string, string>
      */
-    public static function sanitizeData(array $field, array $input, array &$errors = [], ?array $collection = null, bool $trimEmail = true): array
+    public static function sanitizeData(array $field, array $input, array &$errors = [], ?array $collection = null, bool $factLinks = true): array
     {
         $data = [];
         foreach ($field as $p) {
-            $raw = is_scalar($input[$p['key']] ?? null) ? (string) $input[$p['key']] : '';
-            $h = trim($raw);
+            $h = trim(is_scalar($input[$p['key']] ?? null) ? (string) $input[$p['key']] : '');
             if ($collection !== null && self::isEmailField($collection, $p)) {
-                $candidate = $trimEmail ? $h : $raw;
-                $clean = $candidate === '' ? '' : (\Talea\Core\Mail::isValidAddress($candidate) && mb_strlen($candidate) <= 190 ? $candidate : null);
+                $clean = $h === '' ? '' : (\Talea\Core\Mail::isValidAddress($h) && mb_strlen($h) <= 190 ? $h : null);
             } else {
                 $clean = match ($p['type']) {
                     'gallery' => self::cleanGallery($input[$p['key']] ?? ''), // a list of photos (from MCP or an import) or lines
@@ -409,7 +407,7 @@ final class Collections
                     'lines' => mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000),
                     'html' => WpContent::safeHtml(mb_substr($h, 0, 100000)),
                     'image' => $h === '' || preg_match('#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300})$#', $h) ? $h : null,
-                    'link' => self::cleanLink($raw, $h, $trimEmail),
+                    'link' => self::cleanLink($h, $factLinks),
                     'number' => $h === '' || is_numeric(str_replace([' ', ','], ['', '.'], $h)) ? str_replace(' ', '', $h) : null,
                     'date' => $h === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $h) && strtotime($h) !== false) ? $h : null,
                     'datetime' => self::cleanDateTime($h),
@@ -432,20 +430,25 @@ final class Collections
         return $data;
     }
 
-    /** Validates a collection link field value; mailto: values must match Mail::isValidAddress() without whitespace/control characters in the scheme or query parts. */
-    private static function cleanLink(string $raw, string $trimmed, bool $trimMailto = true): ?string
+    /**
+     * Validates a trimmed collection link field value; mailto: values must match Mail::isValidAddress() without whitespace/control characters in the scheme or query parts.
+     * With $factLinks a business fact may stand for the whole address.
+     */
+    private static function cleanLink(string $candidate, bool $factLinks): ?string
     {
-        if ($trimmed === '') {
+        if ($candidate === '') {
             return '';
         }
-        $candidate = $trimMailto ? $trimmed : $raw;
         if (\Talea\Core\Mail::isMailtoScheme($candidate)) {
-            return stripos($candidate, 'mailto:') === 0 && \Talea\Core\Mail::isValidAddress(substr($candidate, 7)) && mb_strlen($candidate) <= 500
+            $address = substr($candidate, 7);
+
+            return stripos($candidate, 'mailto:') === 0 && mb_strlen($candidate) <= 500
+                && (\Talea\Core\Mail::isValidAddress($address) || $factLinks && \Talea\Core\Mail::isFactAddress($address))
                 ? $candidate
                 : null;
         }
 
-        return WpContent::isSafeUrl($trimmed) && !preg_match('/[\s"<>]/', $trimmed) ? mb_substr($trimmed, 0, 500) : null;
+        return WpContent::isSafeUrl($candidate) && !preg_match('/[\s"<>]/', $candidate) ? mb_substr($candidate, 0, 500) : null;
     }
 
     /** Columns of a collection item for public listings: omits the search_text blob and admin-only SEO/audit fields. */
@@ -833,7 +836,7 @@ final class Collections
         $result = $replace($text);
         if ($target === 'link' && $result !== '') {
             if (\Talea\Core\Mail::isMailtoScheme($result)) {
-                $encoded = stripos($result, 'mailto:') === 0 ? \Talea\Core\Mail::mailtoAddress(substr($result, 7)) : '';
+                $encoded = stripos($result, 'mailto:') === 0 ? \Talea\Core\Mail::mailtoTarget(substr($result, 7)) : '';
 
                 return $encoded === '' ? '' : 'mailto:' . $encoded;
             }

@@ -311,31 +311,6 @@ final class Forms
         // the first estimate field is the form's result (FormLogic::evaluate, Front\FormResult); another one would store it twice
         $firstEstimate = array_search('estimate', array_column($fields, 'type'), true);
         $newsWording = ''; // the news box, when it was ticked
-        $collectionEmailLabels = [];
-        $collectionRawLabels = [];
-        if (($element['content']['destination'] ?? 'enquiry') === 'collection'
-            && ($targetCollection = \Talea\Core\CollectionSubmission::collection($this->app->db(), $element['content'])) !== null) {
-            $collectionByKey = array_column((array) $targetCollection['fields'], null, 'key');
-            foreach ((array) ($element['content']['mapping'] ?? []) as $row) {
-                $colField = $collectionByKey[(string) ($row['target'] ?? '')] ?? null;
-                if (!is_array($colField)) {
-                    continue;
-                }
-                $isEmailTarget = \Talea\Builder\Collections::isEmailField($targetCollection, $colField);
-                $isLinkTarget = ($colField['type'] ?? '') === 'link';
-                if (!$isEmailTarget && !$isLinkTarget) {
-                    continue;
-                }
-                $template = (string) ($row['template'] ?? '');
-                if ($isEmailTarget && preg_match('/^\s*\{([^{}]{1,200})\}\s*$/u', $template, $m) === 1) {
-                    $collectionEmailLabels[mb_strtolower(trim($m[1]))] = true;
-                } elseif (preg_match_all('/\{([^{}]{1,200})\}/u', $template, $all) > 0) {
-                    foreach ($all[1] as $label) {
-                        $collectionRawLabels[mb_strtolower(trim($label))] = true;
-                    }
-                }
-            }
-        }
         foreach ($element['content']['fields'] as $i => $field) {
             // the estimate is stored even when a rule hides it: the result link needs it (Front\FormResult)
             if ($field['type'] === 'step' || ($field['type'] === 'estimate' && $i !== $firstEstimate) || (!($visible[$i] ?? true) && !($field['type'] === 'estimate' && $calculation['after_contact']))) {
@@ -412,24 +387,17 @@ final class Forms
                 $data[] = [$field['label'], implode(', ', $ticked), 'name' => $name];
                 continue;
             }
-            $labelKey = mb_strtolower(trim((string) ($field['label'] ?? '')));
-            if ($field['type'] === 'email' || (in_array($field['type'], ['text', 'textarea'], true) && isset($collectionEmailLabels[$labelKey]))) {
-                $rawEmail = $r->postRaw($name);
-                $value = $rawEmail === '' ? '' : (Mail::isValidAddress($rawEmail) && mb_strlen($rawEmail) <= 190 ? $rawEmail : null);
-            } elseif (in_array($field['type'], ['text', 'textarea'], true) && isset($collectionRawLabels[$labelKey])) {
-                $value = mb_substr($r->postRaw($name), 0, $field['type'] === 'textarea' ? 5000 : 300);
-            } else {
-                $value = trim(str_replace("\r\n", "\n", $r->post($name)));
-                $value = match ($field['type']) {
-                    'textarea' => mb_substr($value, 0, 5000),
-                    'tel' => $value === '' || preg_match('/^[+()\d\s\/.-]{6,30}$/', $value) ? $value : null,
-                    'select', 'radio' => $value === '' || in_array($value, Form::options($field), true) ? $value : null,
-                    'date' => $value === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) && checkdate((int) substr($value, 5, 2), (int) substr($value, 8, 2), (int) substr($value, 0, 4))) ? $value : null,
-                    'number' => $value === '' || preg_match('/^-?\d{1,12}([.,]\d{1,6})?$/', $value) ? $value : null,
-                    'checkbox', 'news' => $value === '1' ? t('yes') : '',
-                    default => mb_substr(str_replace("\n", ' ', $value), 0, 300),
-                };
-            }
+            $value = trim(str_replace("\r\n", "\n", $r->post($name)));
+            $value = match ($field['type']) {
+                'textarea' => mb_substr($value, 0, 5000),
+                'email' => $value === '' ? '' : (Mail::isValidAddress($value) && mb_strlen($value) <= 190 ? $value : null),
+                'tel' => $value === '' || preg_match('/^[+()\d\s\/.-]{6,30}$/', $value) ? $value : null,
+                'select', 'radio' => $value === '' || in_array($value, Form::options($field), true) ? $value : null,
+                'date' => $value === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) && checkdate((int) substr($value, 5, 2), (int) substr($value, 8, 2), (int) substr($value, 0, 4))) ? $value : null,
+                'number' => $value === '' || preg_match('/^-?\d{1,12}([.,]\d{1,6})?$/', $value) ? $value : null,
+                'checkbox', 'news' => $value === '1' ? t('yes') : '',
+                default => mb_substr(str_replace("\n", ' ', $value), 0, 300),
+            };
             if ($value === null || ($field['required'] && $value === '' && $field['type'] !== 'news')) {
                 return $redirectUri('field', $i);
             }

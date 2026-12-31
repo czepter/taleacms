@@ -108,7 +108,7 @@ final class Booking
         [$fixedService, $fixedStaff] = Element::fixed($this->app->db(), $o);
         $serviceId = $fixedService !== null ? $fixedService['id'] : $this->app->db()->internalId('booking_services', $r->post('service'));
         $staffId = $fixedStaff !== null ? $fixedStaff['id'] : $this->app->db()->internalId('booking_staff', $r->post('staff'));
-        [$booking, $error] = Bookings::book($this->app, ['service_id' => $serviceId, 'staff_id' => $staffId, 'slot' => $r->post('slot'), 'name' => $r->post('name'), 'email' => $r->postRaw('email'),
+        [$booking, $error] = Bookings::book($this->app, ['service_id' => $serviceId, 'staff_id' => $staffId, 'slot' => $r->post('slot'), 'name' => $r->post('name'), 'email' => $r->post('email'),
             'phone' => $r->post('phone'), 'note' => $r->post('note'), 'source' => $back, 'language' => \Talea\Core\Language::siteColumn(), 'by' => 'customer']);
         if ($booking === null) {
             return $redirect($error === 'taken' ? 'taken' : (string) $error);

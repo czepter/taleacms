@@ -329,6 +329,9 @@ final class EmailValidationFlowTest extends DatabaseTestCase
 
         $seq = 0;
         foreach (self::INVALID_CASES as $invalid) {
+            if (trim($invalid) !== $invalid) {
+                continue; // spaces around an input are removed, so these are valid ones (below)
+            }
             $seq++;
             $res = $submit($invalid, $seq);
             $location = (string) ($res->headers['Location'] ?? '');
@@ -337,6 +340,9 @@ final class EmailValidationFlowTest extends DatabaseTestCase
             $this->assertStringContainsString('result=field&field=0', $location, 'contact form rejects ' . $label . ' with existing field error (got ' . $location . ')');
         }
         $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {enquiries}'), 'no enquiry stored for invalid addresses');
+
+        $this->assertStringContainsString('result=ok', (string) ($submit(" \tedge@example.de \r\n", ++$seq)->headers['Location'] ?? ''), 'contact form trims the address');
+        $this->assertSame('edge@example.de', $db->value('SELECT email FROM {enquiries} WHERE email LIKE ?', ['%edge@%']));
 
         foreach (array_keys(self::VALID_CASES) as $valid) {
             $seq++;
@@ -439,6 +445,9 @@ final class EmailValidationFlowTest extends DatabaseTestCase
 
             $seq = 0;
             foreach (self::INVALID_CASES as $invalid) {
+                if (trim($invalid) !== $invalid) {
+                    continue; // spaces around an input are removed, so these are valid ones (below)
+                }
                 $seq++;
                 $res = $submit($invalid, $seq, $day . ' 09:00');
                 $location = (string) ($res->headers['Location'] ?? '');
@@ -460,6 +469,10 @@ final class EmailValidationFlowTest extends DatabaseTestCase
                 $stored = $db->value('SELECT email FROM {bookings} WHERE service_id = ? AND email = ?', [$serviceId, $valid]);
                 $this->assertSame($valid, $stored, 'booking form stores valid address ' . $label);
             }
+
+            $res = $submit(" \tedge@example.de \r\n", ++$seq, $day . ' 15:00');
+            $this->assertMatchesRegularExpression('/result=(ok|pending)/', (string) ($res->headers['Location'] ?? ''), 'booking form trims the address');
+            $this->assertSame('edge@example.de', $db->value('SELECT email FROM {bookings} WHERE service_id = ? AND email LIKE ?', [$serviceId, '%edge@%']));
         } finally {
             if ($db->pdo()->inTransaction()) {
                 $db->pdo()->rollBack();

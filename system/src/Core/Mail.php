@@ -103,6 +103,18 @@ final class Mail
         return rawurlencode(substr($email, 0, $at)) . '@' . rawurlencode(substr($email, $at + 1));
     }
 
+    /** Whether an address is one business fact and nothing else ({{fact.company_email}}): Facts::fill() puts the value in and checks it then. */
+    public static function isFactAddress(string $address): bool
+    {
+        return preg_match('/\\A\\{\\{\\s*fact\\.[a-z][a-z0-9_]{1,39}\\s*\\}\\}\\z/', $address) === 1;
+    }
+
+    /** The address part of a mailto: URI that is still being put together: a lone fact as written, anything else as mailtoAddress() gives it. */
+    public static function mailtoTarget(string $address): string
+    {
+        return self::isFactAddress($address) ? $address : self::mailtoAddress($address);
+    }
+
     /** Whether a value uses the mailto: scheme as browsers parse it (ignoring embedded ASCII whitespace and control characters). */
     public static function isMailtoScheme(string $value): bool
     {
@@ -121,7 +133,7 @@ final class Mail
         if (stripos($template, 'mailto:') === 0) {
             $qPos = strpos($template, '?');
             $address = $fillAddress($qPos === false ? substr($template, 7) : substr($template, 7, $qPos - 7));
-            $encoded = self::mailtoAddress($address);
+            $encoded = self::mailtoTarget($address);
             if ($encoded === '') {
                 return '';
             }
@@ -133,7 +145,7 @@ final class Mail
             return $query === '' ? 'mailto:' . $encoded : 'mailto:' . $encoded . '?' . $query;
         }
         $filled = $fillAddress($template);
-        $encoded = stripos($filled, 'mailto:') === 0 ? self::mailtoAddress(substr($filled, 7)) : '';
+        $encoded = stripos($filled, 'mailto:') === 0 ? self::mailtoTarget(substr($filled, 7)) : '';
 
         return $encoded === '' ? '' : 'mailto:' . $encoded;
     }

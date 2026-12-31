@@ -46,7 +46,7 @@ final class CollectionSubmission
      *
      * @param list<array<int|string, mixed>> $data [label, answer, …] per field as the form collected them
      */
-    public static function fill(string $template, array $data, bool $trim = true): string
+    public static function fill(string $template, array $data, bool $separators = true): string
     {
         $answers = [];
         foreach ($data as $entry) {
@@ -54,7 +54,8 @@ final class CollectionSubmission
         }
         $text = (string) preg_replace_callback('/\{([^{}]{1,200})\}/u', static fn (array $m): string => $answers[mb_strtolower(trim($m[1]))] ?? '', $template);
 
-        return $trim ? trim((string) preg_replace('/^[\s,]+|[\s,]+$/u', '', $text)) : $text;
+        // an address keeps its commas, so that a stray one is refused and not cleaned away
+        return trim($separators ? (string) preg_replace('/^[\s,]+|[\s,]+$/u', '', $text) : $text);
     }
 
     /**
@@ -142,8 +143,8 @@ final class CollectionSubmission
                 $answer = self::fill($template, $data);
                 $input[$key] = array_values(array_filter((array) ($colField['options'] ?? []), static fn (mixed $o): bool => mb_strtolower(trim((string) $o)) === mb_strtolower($answer)))[0] ?? $answer;
             } elseif (in_array($type, self::FILLABLE, true)) {
-                $keepEdge = is_array($colField) && (Collections::isEmailField($collection, $colField) || $type === 'link');
-                $input[$key] = self::fill($template, $data, !$keepEdge);
+                $isAddress = is_array($colField) && (Collections::isEmailField($collection, $colField) || $type === 'link');
+                $input[$key] = self::fill($template, $data, !$isAddress);
             }
         }
 
@@ -184,7 +185,8 @@ final class CollectionSubmission
         $data = [];
         foreach ((array) ($content['fields'] ?? []) as $f) {
             $answer = $answers[(string) ($f['key'] ?? '')] ?? '';
-            $raw = is_array($answer) ? implode(', ', array_map('strval', array_filter($answer, 'is_scalar'))) : (is_scalar($answer) ? (string) $answer : '');
+            // trimmed like a sent form's (Core\Request::post), so that the preview says what sending would do
+            $raw = trim(str_replace("\r\n", "\n", is_array($answer) ? implode(', ', array_map('strval', array_filter($answer, 'is_scalar'))) : (is_scalar($answer) ? (string) $answer : '')));
             if (($f['type'] ?? '') === 'email' && $raw !== '' && (!Mail::isValidAddress($raw) || mb_strlen($raw) > 190)) {
                 $invalidEmailLabels[mb_strtolower(trim((string) ($f['label'] ?? '')))] = (string) ($f['key'] ?? '');
             }

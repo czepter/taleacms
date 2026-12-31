@@ -102,6 +102,8 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
         ];
         $app = new App(['db' => $this->dbConfig(), 'debug' => false], new Request([], $post, $server), null, $this->db());
         $app->request->setOrigin('https://example.test');
+        $_SESSION = ['_csrf' => 'test-csrf']; // no PHP session in the test process: an earlier test's one stays untouched
+        (new \ReflectionProperty($app->session, 'started'))->setValue($app->session, true);
 
         return $app;
     }
@@ -251,6 +253,9 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
 
         $seq = 0;
         foreach (self::INVALID_EMAILS as $invalid) {
+            if (trim($invalid) !== $invalid) {
+                continue; // spaces around an input are removed, so these are valid ones (below)
+            }
             $seq++;
             $res = $submit('Bad Branch ' . $seq, $invalid, $seq);
             $location = (string) ($res->headers['Location'] ?? '');
@@ -285,6 +290,14 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
             $this->assertSame(0, (int) $row['visible'], 'stored collection item stays a hidden draft');
             $storedData = json_decode((string) $row['data'], true, 512, JSON_THROW_ON_ERROR);
             $this->assertSame($valid, (string) ($storedData['email'] ?? ''), 'stored email matches ' . $label);
+        }
+
+        foreach ([' max@example.de', 'max@example.de ', "max@example.de\n"] as $edge) {
+            $seq++;
+            $res = $submit('Edge Branch ' . $seq, $edge, $seq);
+            $this->assertStringContainsString('result=ok', (string) ($res->headers['Location'] ?? ''), 'collection form trims ' . json_encode($edge));
+            $data = json_decode((string) $db->value('SELECT data FROM {collection_items} WHERE collection_id = ? AND name = ?', [$collectionId, 'Edge Branch ' . $seq]), true);
+            $this->assertSame('max@example.de', $data['email'] ?? null);
         }
     }
 
@@ -351,7 +364,7 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
         $sigTxt = hash_hmac('sha256', 'form|' . $source . '|ftxt1|' . $signedTime, $antispam->key());
         $sigCmp = hash_hmac('sha256', 'form|' . $source . '|fcmp1|' . $signedTime, $antispam->key());
 
-        $edgeBad = [' max@example.de ', ',max@example.de,', "max@example.de\n", 'alice&bob@example.test'];
+        $edgeBad = ['max @example.de', ',max@example.de,', "max@exam\nple.de", 'alice&bob@example.test'];
         $seq = 120;
         foreach ($edgeBad as $bad) {
             $seq++;
@@ -373,10 +386,10 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
         }
 
         $compositeBad = [
-            [' max@', 'example.de '],
+            ['max @', 'example.de'],
             [',max@', 'example.de,'],
             ['alice&', 'bob@example.test'],
-            ['max@', "example.de\n"],
+            ['max@exa mple.', 'de'],
         ];
         foreach ($compositeBad as [$p1, $p2]) {
             $seq++;
@@ -649,23 +662,23 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
         $sig = hash_hmac('sha256', 'form|' . $source . '|fpar1|' . $signedTime, $antispam->key());
 
         $seq = 160;
-        // 1) link field with mailto: + edge whitespace is rejected in BOTH live form and try_form
-        foreach ([' mailto:max@example.de ', 'mailto:max@example.de ', "mailto:max@example.de\n"] as $badLink) {
+        // 1) link field with mailto: + whitespace inside is rejected in BOTH live form and try_form
+        foreach (['mailto: max@example.de', 'mailto:max @example.de', "mailto:max@exam\nple.de"] as $badLink) {
             $seq++;
             $res = (new FrontForms($this->makeApp([
                 'source' => $source, 'element' => 'fpar1', 'back' => '/directory-parity',
                 'as_time' => $signedTime, 'as_signature' => $sig, 'website' => '',
                 'kname' => 'Link ' . $seq, 'klink' => $badLink, 'kcont' => '',
             ], ['REMOTE_ADDR' => '203.0.113.' . $seq])))->process();
-            $this->assertStringContainsString('result=field&field=1', (string) ($res->headers['Location'] ?? ''), 'live form rejects link mailto with edge whitespace: ' . json_encode($badLink));
+            $this->assertStringContainsString('result=field&field=1', (string) ($res->headers['Location'] ?? ''), 'live form rejects link mailto with whitespace inside: ' . json_encode($badLink));
 
             $preview = CollectionSubmission::preview($db, $formContent, ['kname' => 'Link', 'klink' => $badLink, 'kcont' => '']);
             $this->assertNotNull($preview);
-            $this->assertContains('website', $preview['refused'], 'try_form refuses link mailto with edge whitespace: ' . json_encode($badLink));
+            $this->assertContains('website', $preview['refused'], 'try_form refuses link mailto with whitespace inside: ' . json_encode($badLink));
         }
 
         // 2) type=email mapped to non-email collection field ('note') is rejected in BOTH live form and try_form
-        foreach (['alice&bob@example.test', ' max@example.de '] as $badMail) {
+        foreach (['alice&bob@example.test', 'max @example.de'] as $badMail) {
             $seq++;
             $res = (new FrontForms($this->makeApp([
                 'source' => $source, 'element' => 'fpar1', 'back' => '/directory-parity',
@@ -691,6 +704,46 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
             'kname' => 'Valid', 'klink' => 'mailto:max.muster+tag@example.de', 'kcont' => 'info@müller.de',
         ], ['REMOTE_ADDR' => '203.0.113.' . $seq])))->process();
         $this->assertStringContainsString('result=ok', (string) ($resOk->headers['Location'] ?? ''));
+    }
+
+    public function testRequiredFieldMappedToEmailOrLinkRefusesWhitespaceOnly(): void
+    {
+        $db = $this->db();
+        $collectionId = $db->insert('collections', [
+            'name' => 'Blank', 'slug' => 'blank-required', 'preset' => '', 'detail' => 0,
+            'fields' => json_encode([['key' => 'email', 'label' => 'Email', 'type' => 'text'], ['key' => 'website', 'label' => 'Website', 'type' => 'link']]),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $content = [
+            'name' => 'Blank Submit', 'recipient' => '', 'destination' => 'collection', 'collection' => $db->publicId('collections', $collectionId),
+            'item_name' => '{Name}',
+            'mapping' => [['target' => 'email', 'template' => '{Local}{Domain}'], ['target' => 'website', 'template' => '{Link}']],
+            'fields' => [
+                ['key' => 'kname', 'label' => 'Name', 'type' => 'text', 'required' => true],
+                ['key' => 'klocal', 'label' => 'Local', 'type' => 'textarea', 'required' => true],
+                ['key' => 'kdomain', 'label' => 'Domain', 'type' => 'text', 'required' => false],
+                ['key' => 'klink', 'label' => 'Link', 'type' => 'text', 'required' => true],
+            ],
+        ];
+        $pageId = $db->insert('pages', [
+            'slug' => 'blank-required', 'title' => 'Blank', 'text' => '', 'visible' => 1, 'updated_at' => date('Y-m-d H:i:s'),
+            'build' => json_encode(['v' => 1, 'children' => [['id' => 's1', 'type' => 'section', 'children' => [['id' => 'fblank', 'type' => 'form', 'content' => $content]]]]]),
+        ]);
+        $source = 'page:' . $db->publicId('pages', $pageId);
+        $signedTime = (string) (time() - 10);
+        $signature = hash_hmac('sha256', 'form|' . $source . '|fblank|' . $signedTime, (new Antispam($db, new Settings($db)))->key());
+        $send = fn (array $answers, int $visitor): string => (string) ((new FrontForms($this->makeApp([
+            'source' => $source, 'element' => 'fblank', 'back' => '/blank-required', 'as_time' => $signedTime, 'as_signature' => $signature, 'website' => '',
+        ] + $answers, ['REMOTE_ADDR' => '203.0.113.' . $visitor])))->process()->headers['Location'] ?? '');
+
+        $filled = ['kname' => 'Valid', 'klocal' => 'anna@example.test', 'kdomain' => '', 'klink' => 'https://example.test/'];
+        foreach ([1 => 'klocal', 3 => 'klink'] as $index => $key) {
+            foreach (['   ', "\t", "\r\n"] as $n => $blank) {
+                $this->assertStringContainsString('result=field&field=' . $index, $send([$key => $blank] + $filled, 210 + $index * 10 + $n), $key . ' ' . json_encode($blank));
+            }
+        }
+        $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE collection_id = ?', [$collectionId]));
+        $this->assertStringContainsString('result=ok', $send($filled, 250));
     }
 
     public function testAdminSaveAndBookingStaffTrimValidEmailsAndKeepNonEmailFields(): void
