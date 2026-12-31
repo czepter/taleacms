@@ -134,7 +134,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/php-composer
       - name: PHPUnit (integration and whole installed sites; the unit suite runs in Repository checks)
-        run: vendor/bin/paratest --processes 4 --testsuite integration,site
+        # two workers, not four: each worker holds database connections while it installs and drops whole sites, and four
+        # together reached the service's limit of 151 connections (Too many connections in the installer and site tests)
+        run: vendor/bin/paratest --processes 2 --testsuite integration,site
         env: { TALEA_CI_NETWORK: "${{ job.services.db.network }}", TALEA_TEST_DB_HOST: db, TALEA_TEST_DB_PORT: 3306, TALEA_TEST_DB_USER: root, TALEA_TEST_DB_PASSWORD: root }
 
   browser:

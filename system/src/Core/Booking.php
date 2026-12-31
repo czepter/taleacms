@@ -838,7 +838,7 @@ final class Booking
         }
         $by = in_array($input['by'] ?? '', ['admin', 'claude'], true) ? (string) $input['by'] : 'customer';
         // a visitor must leave an e-mail (the confirmation and the cancel link go there); a booking taken by phone may have none
-        $email = (string) ($input['email'] ?? '');
+        $email = trim((string) ($input['email'] ?? ''));
         if (($email === '' && $by === 'customer') || ($email !== '' && (!Mail::isValidAddress($email) || mb_strlen($email) > 190))) {
             return [null, 'email'];
         }

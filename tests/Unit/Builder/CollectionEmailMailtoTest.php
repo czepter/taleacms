@@ -452,6 +452,13 @@ final class CollectionEmailMailtoTest extends TestCase
                 $collection,
                 false,
             );
+            $this->assertNull(SettingValues::sanitize('email', $bad, false), 'SettingValues rejects invalid email ' . $label);
+            if (trim($bad) !== $bad && Mail::isValidAddress(trim($bad))) {
+                $inner = ltrim($bad) !== $bad; // in "mailto: max@…" the space is inside the link
+                $this->assertSame($inner ? ['website'] : [], array_keys($errors), 'spaces around an input are removed ' . $label);
+                $this->assertSame([trim($bad), trim($bad), $inner ? '' : 'mailto:' . trim($bad)], [$clean['contact'], $clean['email'], $clean['website']], $label);
+                continue;
+            }
             $this->assertSame('', $clean['contact'], 'strict sanitizeData clears invalid schema-mapped email ' . $label);
             $this->assertSame('', $clean['email'], 'strict sanitizeData clears invalid named email ' . $label);
             $this->assertSame('', $clean['website'], 'strict sanitizeData clears invalid mailto link ' . $label);
@@ -459,7 +466,6 @@ final class CollectionEmailMailtoTest extends TestCase
             $this->assertArrayHasKey('email', $errors, 'strict sanitizeData reports invalid named email ' . $label);
             $this->assertArrayHasKey('website', $errors, 'strict sanitizeData reports invalid mailto link ' . $label);
 
-            $this->assertNull(SettingValues::sanitize('email', $bad, false), 'SettingValues rejects invalid email ' . $label);
             if (trim($bad) === $bad) {
                 $this->assertNull(Facts::clean('email', $bad), 'Facts::clean rejects invalid email ' . $label);
             }
@@ -577,16 +583,15 @@ final class CollectionEmailMailtoTest extends TestCase
         $this->assertSame('info@müller.de', Facts::clean('email', ' info@müller.de '));
         $this->assertNull(Facts::clean('email', 'alice&bob@example.test'));
 
-        // Strict public-form mode ($trim = false) still rejects leading/trailing whitespace
-        $strictErrors = [];
-        $strictClean = Collections::sanitizeData($collection['fields'], [
+        // what a visitor sends is trimmed the same way
+        $publicErrors = [];
+        $public = Collections::sanitizeData($collection['fields'], [
             'email' => ' info@example.de ',
             'website' => ' mailto:info@example.de ',
-        ], $strictErrors, $collection, false);
-        $this->assertSame('', $strictClean['email']);
-        $this->assertSame('', $strictClean['website']);
-        $this->assertArrayHasKey('email', $strictErrors);
-        $this->assertArrayHasKey('website', $strictErrors);
+        ], $publicErrors, $collection, false);
+        $this->assertSame([], $publicErrors);
+        $this->assertSame('info@example.de', $public['email']);
+        $this->assertSame('mailto:info@example.de', $public['website']);
     }
 
     public function testCollectionsFillValidatesAllUrlAttributesAndPreservesFixedMailtoLinks(): void

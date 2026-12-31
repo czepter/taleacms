@@ -381,7 +381,8 @@ final class Facts
                             fn (string $s): string => self::replace($s, $app, fn (string $v): string => $v),
                             fn (string $s): string => self::replace($s, $app, rawurlencode(...)),
                         );
-                        if ($value === '') {
+                        // the facts are in: a token left in the address is no address
+                        if ($value === '' || str_contains(explode('?', $value, 2)[0], '{{')) {
                             $value = ($lower === 'href' || str_ends_with($lower, ':href')) ? '#' : '';
                         }
                     } else {

@@ -66,6 +66,7 @@ final class Notifications
         $db = $app->db();
         $failed = self::runEach([
             'events' => fn () => Events::prune($db),
+            'change log' => fn () => $db->run('DELETE FROM {change_log} WHERE created_at < NOW() - INTERVAL 180 DAY'),
             'search statistics' => fn () => SearchStats::prune($db), // what visitors searched for, 400 days
             'webhooks' => fn () => Webhook::prune($db), // delivery payloads may carry enquiry data, 30 days
             'connectors' => fn () => Connectors::prune($db), // queued payloads may carry personal data, 30 days
