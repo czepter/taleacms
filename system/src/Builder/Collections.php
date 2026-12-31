@@ -389,31 +389,38 @@ final class Collections
      *
      * @param list<array{key: string, label: string, type: string, collection?: string, options?: list<string>}> $field
      * @param array<string, string> $errors
+     * @param array<string, mixed>|null $collection optional collection row (with schema_org) so schema-mapped email fields are also recognized
      * @return array<string, string>
      */
-    public static function sanitizeData(array $field, array $input, array &$errors = []): array
+    public static function sanitizeData(array $field, array $input, array &$errors = [], ?array $collection = null): array
     {
+        $collectionMeta = $collection ?? ['fields' => $field];
         $data = [];
         foreach ($field as $p) {
-            $h = trim((string) (is_scalar($input[$p['key']] ?? null) ? $input[$p['key']] : ''));
-            $clean = match ($p['type']) {
-                'gallery' => self::cleanGallery($input[$p['key']] ?? ''), // a list of photos (from MCP or an import) or lines
-                'text' => mb_substr(strip_tags(str_replace(["\r", "\n"], ' ', $h)), 0, 500),
-                'lines' => mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000),
-                'html' => WpContent::safeHtml(mb_substr($h, 0, 100000)),
-                'image' => $h === '' || preg_match('#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300})$#', $h) ? $h : null,
-                'link' => $h === '' || (WpContent::isSafeUrl($h) && !preg_match('/[\s"<>]/', $h)) ? mb_substr($h, 0, 500) : null,
-                'number' => $h === '' || is_numeric(str_replace([' ', ','], ['', '.'], $h)) ? str_replace(' ', '', $h) : null,
-                'date' => $h === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $h) && strtotime($h) !== false) ? $h : null,
-                'datetime' => self::cleanDateTime($h),
-                'file' => $h === '' || (preg_match(self::MEDIA_PATTERN, $h) === 1 && !str_contains($h, '..')) ? $h : null,
-                'location' => self::cleanLocation($h),
-                'radio' => $h === '' || in_array($h, (array) ($p['options'] ?? []), true) ? $h : null,
-                'parameters' => \Talea\Builder\Products::cleanParameters($h),
-                'variants' => \Talea\Builder\Products::cleanVariants($h),
-                'item' => $h === '' || preg_match(self::ITEM_LINK_PATTERN, $h) === 1 ? $h : null,
-                default => '',
-            };
+            $raw = is_scalar($input[$p['key']] ?? null) ? (string) $input[$p['key']] : '';
+            $h = trim($raw);
+            if ($p['type'] === 'text' && self::isEmailField($collectionMeta, $p)) {
+                $clean = $raw === '' ? '' : (\Talea\Core\Mail::isValidAddress($raw) && mb_strlen($raw) <= 190 ? $raw : null);
+            } else {
+                $clean = match ($p['type']) {
+                    'gallery' => self::cleanGallery($input[$p['key']] ?? ''), // a list of photos (from MCP or an import) or lines
+                    'text' => mb_substr(strip_tags(str_replace(["\r", "\n"], ' ', $h)), 0, 500),
+                    'lines' => mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000),
+                    'html' => WpContent::safeHtml(mb_substr($h, 0, 100000)),
+                    'image' => $h === '' || preg_match('#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300})$#', $h) ? $h : null,
+                    'link' => self::cleanLink($raw, $h),
+                    'number' => $h === '' || is_numeric(str_replace([' ', ','], ['', '.'], $h)) ? str_replace(' ', '', $h) : null,
+                    'date' => $h === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $h) && strtotime($h) !== false) ? $h : null,
+                    'datetime' => self::cleanDateTime($h),
+                    'file' => $h === '' || (preg_match(self::MEDIA_PATTERN, $h) === 1 && !str_contains($h, '..')) ? $h : null,
+                    'location' => self::cleanLocation($h),
+                    'radio' => $h === '' || in_array($h, (array) ($p['options'] ?? []), true) ? $h : null,
+                    'parameters' => \Talea\Builder\Products::cleanParameters($h),
+                    'variants' => \Talea\Builder\Products::cleanVariants($h),
+                    'item' => $h === '' || preg_match(self::ITEM_LINK_PATTERN, $h) === 1 ? $h : null,
+                    default => '',
+                };
+            }
             if ($clean === null) {
                 $errors[$p['key']] = $p['label'];
                 $clean = '';
@@ -422,6 +429,22 @@ final class Collections
         }
 
         return $data;
+    }
+
+    /** Validates a collection link field value; mailto: values must match Mail::isValidAddress() without whitespace/control characters in the scheme or query parts. */
+    private static function cleanLink(string $raw, string $trimmed): ?string
+    {
+        if ($trimmed === '') {
+            return '';
+        }
+        $compact = (string) preg_replace('/[\x00-\x20]+/', '', $raw);
+        if (stripos($compact, 'mailto:') === 0) {
+            return stripos($raw, 'mailto:') === 0 && \Talea\Core\Mail::isValidAddress(substr($raw, 7)) && mb_strlen($raw) <= 500
+                ? $raw
+                : null;
+        }
+
+        return WpContent::isSafeUrl($trimmed) && !preg_match('/[\s"<>]/', $trimmed) ? mb_substr($trimmed, 0, 500) : null;
     }
 
     /** Columns of a collection item for public listings: omits the search_text blob and admin-only SEO/audit fields. */
@@ -819,11 +842,14 @@ final class Collections
 
             return $query === '' ? 'mailto:' . $encoded : 'mailto:' . $encoded . '?' . $query;
         }
+        if (in_array($target, ['html', 'inline_text', 'code'], true) && stripos($text, 'href') !== false) {
+            $text = self::fillHtmlMailtoHrefs($text, $values, $knownOnly);
+        }
         $result = $replace($text);
         if ($target === 'link' && $result !== '') {
-            $trimmed = ltrim($result, "\x00..\x20");
-            if (stripos($trimmed, 'mailto:') === 0) {
-                $encoded = $trimmed === $result ? \Talea\Core\Mail::mailtoAddress(substr($result, 7)) : '';
+            $compact = (string) preg_replace('/[\x00-\x20]+/', '', $result);
+            if (stripos($compact, 'mailto:') === 0) {
+                $encoded = stripos($result, 'mailto:') === 0 ? \Talea\Core\Mail::mailtoAddress(substr($result, 7)) : '';
 
                 return $encoded === '' ? '' : 'mailto:' . $encoded;
             }
@@ -836,6 +862,48 @@ final class Collections
         }
 
         return $result;
+    }
+
+    /**
+     * Validates and encodes mailto: href attributes in HTML, inline_text and code templates before the remaining placeholders run.
+     *
+     * @param array<string, array{0: string, 1: string}> $values
+     */
+    private static function fillHtmlMailtoHrefs(string $html, array $values, bool $knownOnly): string
+    {
+        $changed = false;
+        $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($values, $knownOnly, &$changed): void {
+            foreach (iterator_to_array($body->querySelectorAll('[href]')) as $el) {
+                $rawHref = (string) $el->getAttribute('href');
+                if (!str_contains($rawHref, '{{')) {
+                    continue;
+                }
+                if ($knownOnly && !(preg_match_all(self::PLACEHOLDER_PATTERN, $rawHref, $used) && array_intersect($used[1], array_keys($values)) !== [])) {
+                    continue;
+                }
+                $compactRaw = (string) preg_replace('/[\x00-\x20]+/', '', $rawHref);
+                $compactFilled = (string) preg_replace('/[\x00-\x20]+/', '', self::fill($rawHref, 'text', $values, $knownOnly));
+                if (stripos($compactRaw, 'mailto:') !== 0 && stripos($compactFilled, 'mailto:') !== 0) {
+                    continue;
+                }
+                $changed = true;
+                $safeHref = self::fill($rawHref, 'link', $values, $knownOnly);
+                if ($safeHref !== '') {
+                    $el->setAttribute('href', $safeHref);
+                    continue;
+                }
+                if ($el->localName === 'a' && $el->parentNode !== null) {
+                    while ($el->firstChild !== null) {
+                        $el->parentNode->insertBefore($el->firstChild, $el);
+                    }
+                    $el->remove();
+                } else {
+                    $el->removeAttribute('href');
+                }
+            }
+        });
+
+        return $changed ? $output : $html;
     }
 
     /**

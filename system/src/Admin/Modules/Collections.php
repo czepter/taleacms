@@ -565,7 +565,7 @@ final class Collections extends Module
             return $this->back('The item needs a name.', 'item', ['id' => $k['public_id'], 'item' => $this->publicId($idp, 'collection_items')], 'error');
         }
         $errors = [];
-        $data = KolekceObsahu::sanitizeData($k['fields'], is_array($_POST['data'] ?? null) ? $_POST['data'] : [], $errors);
+        $data = KolekceObsahu::sanitizeData($k['fields'], is_array($_POST['data'] ?? null) ? $_POST['data'] : [], $errors, $k);
         // the browser asks for a required field first; formatted text and a gallery have no input of their own to ask with
         if (($missing = KolekceObsahu::missingRequired($k['fields'], $data)) !== []) {
             return $this->back(t('Fill in the required fields: %s', implode(', ', $missing)), 'item', $idp > 0 ? ['id' => $k['public_id'], 'item' => $this->publicId($idp, 'collection_items')] : ['id' => $k['public_id']], 'error');

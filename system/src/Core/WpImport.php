@@ -543,7 +543,8 @@ final class WpImport
         if (isset($collection['types']['excerpt']) && !$collection['product']) {
             $input['excerpt'] = trim(html_entity_decode(strip_tags($p['excerpt']), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         }
-        $data = \Talea\Builder\Collections::sanitizeData($collection['fields'], $input);
+        $errors = [];
+        $data = \Talea\Builder\Collections::sanitizeData($collection['fields'], $input, $errors, $collection);
         $title = mb_substr($p['title'] !== '' ? $p['title'] : t('(untitled)'), 0, 200);
         $idk = (int) $collection['collection_id'];
         // items in two languages are each other's translation when they have the same address in the same collection (the switcher
@@ -614,26 +615,28 @@ final class WpImport
         arsort($t['prefixes']);
         $wanted = (string) (array_key_first($t['prefixes']) ?? '') ?: slugify($type, 100);
         $earlier = $this->convertedId('collection', $type, 'collections', 'collection_id');
-        $existing = $earlier !== null ? $this->db->one('SELECT collection_id, slug, fields FROM {collections} WHERE collection_id = ?', [$earlier]) : null;
+        $existing = $earlier !== null ? $this->db->one('SELECT collection_id, slug, fields, schema_org FROM {collections} WHERE collection_id = ?', [$earlier]) : null;
         if ($existing !== null) {
             $idk = (int) $existing['collection_id']; // the same collection from an earlier run of this import
             $seo = (string) $existing['slug'];
             $fields = json_decode((string) $existing['fields'], true) ?: $fields;
+            $schemaJson = $existing['schema_org'] ?? null;
         } else {
             $seo = self::availableSlug($wanted, fn (string $url): bool => in_array($url, \Talea\Front\Kernel::reservedSlugs(), true) || isset(Language::AVAILABLE[$url])
                 || $this->db->value('SELECT collection_id FROM {collections} WHERE slug = ?', [$url]) !== null || $this->db->value('SELECT page_id FROM {pages} WHERE slug = ?', [$url]) !== null || ShortLinks::takesName($this->db, $url));
             // a product catalogue keeps the preset (the enquiry basket and the comparison find its fields), its structured data and item template
             $schema = $preset !== null && is_array($preset['schema']) ? \Talea\Builder\CollectionSchema::sanitize($preset['schema'], $fields) : null;
+            $schemaJson = $schema === null ? null : (string) json_encode($schema, JSON_UNESCAPED_UNICODE);
             $idk = $this->db->insert('collections', ['name' => mb_substr($preset !== null ? t((string) $preset['name']) : WpTypes::label($type), 0, 100), 'slug' => $seo, 'detail' => 1,
                 'fields' => (string) json_encode($fields, JSON_UNESCAPED_UNICODE), 'updated_at' => date('Y-m-d H:i:s')] + ($preset === null ? [] : [
-                    'preset' => WpWooCommerce::PRESET, 'schema_org' => $schema === null ? null : (string) json_encode($schema, JSON_UNESCAPED_UNICODE),
+                    'preset' => WpWooCommerce::PRESET, 'schema_org' => $schemaJson,
                     'build' => \Talea\Builder\Build::toJson(\Talea\Builder\Presets::itemTemplate($preset, $fields)),
                 ]));
             $this->writeMap('collection', $type, $idk);
             $state['result']['collections'] = ($state['result']['collections'] ?? 0) + 1;
         }
 
-        return $state['collections'][$type] = ['collection_id' => $idk, 'slug' => $seo, 'fields' => $fields, 'map' => $map,
+        return $state['collections'][$type] = ['collection_id' => $idk, 'slug' => $seo, 'fields' => $fields, 'schema_org' => $schemaJson, 'map' => $map,
             'types' => array_column($fields, 'type', 'key'), 'product' => $preset !== null];
     }
 

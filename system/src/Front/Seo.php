@@ -54,7 +54,10 @@ final class Seo
      */
     public static function securityTxt(string $contact, string $siteUrl, array $languages, int $now): string
     {
-        return 'Contact: ' . (str_contains($contact, '@') && !str_starts_with($contact, 'https://') ? 'mailto:' . $contact : $contact) . "\n"
+        $isEmail = str_contains($contact, '@') && !str_starts_with($contact, 'https://');
+        $contactValue = $isEmail ? (($encoded = \Talea\Core\Mail::mailtoAddress($contact)) !== '' ? 'mailto:' . $encoded : '') : $contact;
+
+        return ($contactValue !== '' ? 'Contact: ' . $contactValue . "\n" : '')
             . 'Expires: ' . gmdate('Y-m-d\T00:00:00\Z', $now + 183 * 86400) . "\n"
             . ($languages !== [] ? 'Preferred-Languages: ' . implode(', ', $languages) . "\n" : '')
             . 'Canonical: ' . rtrim($siteUrl, '/') . "/.well-known/security.txt\n";

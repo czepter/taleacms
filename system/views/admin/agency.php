@@ -12,8 +12,10 @@ if ($name === '' || !Talea\Core\Agency::visible($s)) {
     return;
 }
 $logo = $s->get('agency_logo');
+$agencyEmail = $s->get('agency_email');
+$agencyEmailHref = Talea\Core\Mail::mailtoAddress($agencyEmail);
 $contacts = array_filter([
-    $s->get('agency_email') !== '' ? '<a href="mailto:' . e($s->get('agency_email')) . '">' . e($s->get('agency_email')) . '</a>' : '',
+    $agencyEmail !== '' ? ($agencyEmailHref !== '' ? '<a href="mailto:' . e($agencyEmailHref) . '">' . e($agencyEmail) . '</a>' : e($agencyEmail)) : '',
     $s->get('agency_phone') !== '' ? '<a href="tel:' . e(preg_replace('/[^+\d]/', '', $s->get('agency_phone'))) . '">' . e($s->get('agency_phone')) . '</a>' : '',
 ]);
 $nameHtml = $s->get('agency_url') !== '' ? '<a href="' . e($s->get('agency_url')) . '" target="_blank" rel="noopener">' . e($name) . '</a>' : e($name);

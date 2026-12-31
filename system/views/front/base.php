@@ -104,8 +104,8 @@ $pageTitle = Talea\Core\SeoTitle::compose($web, (string) ($meta['seo_kind'] ?? '
 <?php if ($web->get('footer_text') !== ''): ?>
 			<p><?= e($web->get('footer_text')) ?></p>
 <?php endif ?>
-<?php if ($web->get('company_email') !== ''): ?>
-			<p><a href="mailto:<?= e($web->get('company_email')) ?>"><?= e($web->get('company_email')) ?></a></p>
+<?php if (($companyEmail = $web->get('company_email')) !== ''): $companyEmailHref = Talea\Core\Mail::mailtoAddress($companyEmail); ?>
+			<p><?= $companyEmailHref !== '' ? '<a href="mailto:' . e($companyEmailHref) . '">' . e($companyEmail) . '</a>' : e($companyEmail) ?></p>
 <?php endif ?>
 		</div>
 		<nav aria-label="<?= e(t('Footer links')) ?>">

@@ -55,7 +55,7 @@ final class CompanyDetails extends Element
             'name' => $wrapper(e($siteSettings->get('site_name'))),
             'description' => $wrapper(e($siteSettings->get('site_description'))),
             'footer_text' => $wrapper(e($siteSettings->get('footer_text'))),
-            'email' => $wrapper(($mail = $siteSettings->get('company_email')) !== '' ? '<a href="mailto:' . e($mail) . '">' . e($mail) . '</a>' : ''),
+            'email' => $wrapper(self::emailHtml($siteSettings->get('company_email'))),
             'rss' => \Talea\Core\Extensions::isEnabled($siteSettings, 'news') ? $wrapper('<a href="' . e($k->url('rss.xml')) . '">RSS</a>') : '', // no RSS without news
             'address' => $wrapper(implode('<br>', array_map(e(...), \Talea\Front\Company::address($siteSettings)))),
             'phone' => $wrapper($siteSettings->get('company_phone') !== '' ? '<a href="tel:' . e((string) preg_replace('/[^\d+]/', '', $siteSettings->get('company_phone'))) . '">' . e($siteSettings->get('company_phone')) . '</a>' : ''),
@@ -109,7 +109,7 @@ final class CompanyDetails extends Element
             t('Commercial register') => e($siteSettings->get('company_register')),
             t('Represented by') => e($siteSettings->get('company_representative')),
             t('Phone') => $phone !== '' ? '<a href="tel:' . e((string) preg_replace('/[^\d+]/', '', $phone)) . '">' . e($phone) . '</a>' : '',
-            t('Email') => $mail !== '' ? '<a href="mailto:' . e($mail) . '">' . e($mail) . '</a>' : '',
+            t('Email') => self::emailHtml($mail),
         ], fn (string $h): bool => $h !== '');
         if (count($rows) < 2 && $k->editor) {
             return '<p' . $a . '>' . e(t('(fill in under Business details)')) . '</p>';
@@ -126,5 +126,16 @@ final class CompanyDetails extends Element
         }
 
         return '<ul' . Text::withClass($a, 'tl-site') . '>' . implode('', array_map(fn (string $n, string $u): string => '<li><a href="' . e($u) . '" rel="me noopener" target="_blank">' . e($n) . '</a></li>', array_keys($networks), $networks)) . '</ul>';
+    }
+
+    /** Formats a stored email address as a mailto: link via Mail::mailtoAddress(), or escaped plain text if invalid. */
+    private static function emailHtml(string $mail): string
+    {
+        if ($mail === '') {
+            return '';
+        }
+        $href = \Talea\Core\Mail::mailtoAddress($mail);
+
+        return $href !== '' ? '<a href="mailto:' . e($href) . '">' . e($mail) . '</a>' : e($mail);
     }
 }

@@ -194,7 +194,11 @@ final class Facts
     /** A value checked by the type of the fact; null = not valid. */
     public static function clean(string $type, string $value): ?string
     {
+        $raw = $value;
         $value = trim($value);
+        if ($type === 'email') {
+            return $raw === '' ? '' : (Mail::isValidAddress($raw) && mb_strlen($raw) <= 190 ? $raw : null);
+        }
         if ($value === '' || str_contains($value, '{{')) {
             return $value === '' ? '' : null; // a fact never contains another token
         }
@@ -205,7 +209,6 @@ final class Facts
             'date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) && strtotime($value) !== false ? $value : null,
             'year' => preg_match('/^\d{4}$/', $value) ? $value : null,
             'phone' => preg_match('/^[+()\d\s\/.-]{3,30}$/', $value) ? $value : null,
-            'email' => filter_var($value, FILTER_VALIDATE_EMAIL) !== false ? $value : null,
             'url' => preg_match('#^https?://[^\s"<>]{3,400}$#i', $value) ? $value : null,
             default => mb_substr(strip_tags($value), 0, 500),
         };
@@ -372,12 +375,22 @@ final class Facts
             } elseif (!$isAddress && $quote !== '') {
                 $out .= $attribute . substr($html, $after, $start + 1 - $after) . self::replace($raw, $app, e(...)) . $quote;
             } else {
-                $value = self::replace(html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $app, fn (string $s): string => $s);
+                $decodedRaw = html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $value = self::replace($decodedRaw, $app, fn (string $s): string => $s);
                 if ($isAddress) {
-                    $value = trim($value);
-                    $safe = in_array($lower, ['srcset', 'imagesrcset'], true) ? self::isSafeSrcset($value) : WpContent::isSafeUrl($value);
-                    if ($value !== '' && (str_contains($value, '{{') || !$safe)) {
-                        $value = in_array($lower, ['href', 'xlink:href'], true) ? '#' : '';
+                    $compactRaw = (string) preg_replace('/[\x00-\x20]+/', '', $decodedRaw);
+                    $compactVal = (string) preg_replace('/[\x00-\x20]+/', '', $value);
+                    if (stripos($compactRaw, 'mailto:') === 0 || stripos($compactVal, 'mailto:') === 0) {
+                        $value = self::fillMailtoHref($decodedRaw, $app);
+                        if ($value === '') {
+                            $value = in_array($lower, ['href', 'xlink:href'], true) ? '#' : '';
+                        }
+                    } else {
+                        $value = trim($value);
+                        $safe = in_array($lower, ['srcset', 'imagesrcset'], true) ? self::isSafeSrcset($value) : WpContent::isSafeUrl($value);
+                        if ($value !== '' && (str_contains($value, '{{') || !$safe)) {
+                            $value = in_array($lower, ['href', 'xlink:href'], true) ? '#' : '';
+                        }
                     }
                 }
                 $out .= $attribute . '="' . e($value) . '"';
@@ -385,6 +398,29 @@ final class Facts
         }
 
         return [strtolower($name), $pos, $out, $attributes];
+    }
+
+    /** Validates and encodes a mailto: attribute filled with fact tokens via Mail::mailtoAddress(), preserving template queries. */
+    private static function fillMailtoHref(string $raw, App $app): string
+    {
+        if (stripos($raw, 'mailto:') === 0) {
+            $qPos = strpos($raw, '?');
+            $address = self::replace($qPos === false ? substr($raw, 7) : substr($raw, 7, $qPos - 7), $app, fn (string $s): string => $s);
+            $encoded = Mail::mailtoAddress($address);
+            if ($encoded === '') {
+                return '';
+            }
+            if ($qPos === false) {
+                return 'mailto:' . $encoded;
+            }
+            $query = self::replace(substr($raw, $qPos + 1), $app, rawurlencode(...));
+
+            return $query === '' ? 'mailto:' . $encoded : 'mailto:' . $encoded . '?' . $query;
+        }
+        $filled = self::replace($raw, $app, fn (string $s): string => $s);
+        $encoded = stripos($filled, 'mailto:') === 0 ? Mail::mailtoAddress(substr($filled, 7)) : '';
+
+        return $encoded === '' ? '' : 'mailto:' . $encoded;
     }
 
     /**

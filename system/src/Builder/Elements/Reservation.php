@@ -118,9 +118,15 @@ final class Reservation extends Element
         if ($contact === '') {
             return $escaped;
         }
-        $href = str_contains($contact, '@') ? 'mailto:' . $contact : 'tel:' . preg_replace('/[^+\d]/', '', $contact);
+        if (str_contains($contact, '@')) {
+            $mailto = \Talea\Core\Mail::mailtoAddress($contact);
+            $replacement = $mailto !== '' ? '<a href="mailto:' . e($mailto) . '">' . e($contact) . '</a>' : e($contact);
+        } else {
+            $href = 'tel:' . preg_replace('/[^+\d]/', '', $contact);
+            $replacement = '<a href="' . e($href) . '">' . e($contact) . '</a>';
+        }
 
-        return str_replace('{{contact}}', '<a href="' . e($href) . '">' . e($contact) . '</a>', $escaped);
+        return str_replace('{{contact}}', $replacement, $escaped);
     }
 
     /** "up to 2 hours": the lead time in whole hours (at least one). */

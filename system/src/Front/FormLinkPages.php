@@ -85,9 +85,11 @@ final class FormLinkPages
         $text = \Talea\Core\FormLinks::status($link) === 'used'
             ? t('You already sent this form – thank you! If you want to change something, just get in touch with us.')
             : t('This link no longer works. If you still want to send the form, get in touch with us and we will send you a new link.');
-        $email = trim((string) $settings->get('company_email')); // the public contact; the site e-mail is never shown
+        $rawEmail = (string) $settings->get('company_email'); // the public contact; the site e-mail is never shown
+        $email = trim($rawEmail);
+        $emailHref = \Talea\Core\Mail::mailtoAddress($rawEmail);
         $phone = trim((string) $settings->get('company_phone'));
-        $contact = ($email !== '' ? '<li><a href="mailto:' . e($email) . '">' . e($email) . '</a></li>' : '')
+        $contact = ($email !== '' ? '<li>' . ($emailHref !== '' ? '<a href="mailto:' . e($emailHref) . '">' . e($email) . '</a>' : e($email)) . '</li>' : '')
             . ($phone !== '' ? '<li><a href="tel:' . e((string) preg_replace('/[^+\d]/', '', $phone)) . '">' . e($phone) . '</a></li>' : '');
         $k = $this->frame->context();
         $k->types['form'] = true; // the note's style
