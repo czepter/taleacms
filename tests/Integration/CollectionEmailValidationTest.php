@@ -763,11 +763,103 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
         $this->assertSame('max.muster+tag@example.de', $goodStaff['email'] ?? null);
     }
 
-    public function testSiteImportAndWpImportPreserveNonEmailFieldsTrimEmailsAndNeverDropSilently(): void
+    public function testImportPreservesItemsWithInitiallyEmptyRequiredFields(): void
     {
         $db = $this->db();
 
-        // 1) SiteImport: required email invalid -> skipped + reported; optional email invalid -> reported; valid with whitespace -> trimmed; non-email fields -> kept
+        // 1) SiteImport: item whose required field was already empty in the archive stays imported with its visibility and no error
+        $colPid = Uuid::v4();
+        $colId = $db->insert('collections', [
+            'public_id' => $colPid,
+            'name' => 'Legacy Branches',
+            'slug' => 'legacy-branches',
+            'preset' => '',
+            'detail' => 0,
+            'fields' => json_encode([
+                ['key' => 'email', 'label' => 'Email', 'type' => 'text', 'required' => true],
+                ['key' => 'price', 'label' => 'Price', 'type' => 'number', 'required' => true],
+                ['key' => 'email_subject', 'label' => 'E-Mail-Betreff', 'type' => 'text'],
+            ]),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $import = new SiteImport($db, new Settings($db), 0);
+        (new \ReflectionProperty($import, 'ids'))->setValue($import, ['collections' => [$colPid => $colId]]);
+        $insert = new \ReflectionMethod($import, 'insert');
+        $keepNotes = new \ReflectionMethod($import, 'keepNotes');
+        $state = SiteImport::newState('legacy.json');
+
+        $okEmpty = $insert->invoke($import, 'collection_items', [
+            'public_id' => Uuid::v4(),
+            'collection_id' => $colPid,
+            'name' => 'Empty Required Branch',
+            'slug' => 'empty-required-branch',
+            'data' => [
+                'email' => '',
+                'price' => '',
+                'email_subject' => 'Legacy Betreff',
+            ],
+            'visible' => 1,
+        ], 911);
+        $keepNotes->invokeArgs($import, [&$state]);
+
+        $this->assertTrue($okEmpty, 'SiteImport keeps existing item when required field was already empty');
+        $emptyRow = $db->one('SELECT visible, data FROM {collection_items} WHERE collection_id = ? AND slug = ?', [$colId, 'empty-required-branch']);
+        $this->assertIsArray($emptyRow);
+        $this->assertSame(1, (int) $emptyRow['visible']);
+        $this->assertSame('Legacy Betreff', json_decode((string) $emptyRow['data'], true)['email_subject'] ?? null);
+        $this->assertSame([], $state['errors']);
+
+        // 2) WpImport: item whose required field was already empty in the WP XML stays imported with its visibility and no error
+        $wpColId = $db->insert('collections', [
+            'name' => 'Legacy Offices',
+            'slug' => 'legacy-offices',
+            'preset' => '',
+            'detail' => 1,
+            'fields' => json_encode([
+                ['key' => 'email', 'label' => 'Email', 'type' => 'text', 'required' => true],
+                ['key' => 'email_subject', 'label' => 'E-Mail-Betreff', 'type' => 'text'],
+            ]),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $db->insert('import_map', ['source' => 'https://old.example', 'type' => 'collection', 'source_id' => 'legacy_office', 'local_id' => $wpColId]);
+
+        $tmpXml = sys_get_temp_dir() . '/talea-wp-empty-req-' . bin2hex(random_bytes(4)) . '.xml';
+        $xml = '<?xml version="1.0" encoding="UTF-8"?>'
+            . '<rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/">'
+            . '<channel><title>WP</title><link>https://old.example</link>'
+            . '<item><title>Office Empty</title><link>https://old.example/legacy-offices/office-empty/</link><wp:post_id>601</wp:post_id><wp:post_type>legacy_office</wp:post_type><wp:status>publish</wp:status>'
+            . '<wp:postmeta><wp:meta_key>email_subject</wp:meta_key><wp:meta_value><![CDATA[Ohne Mail]]></wp:meta_value></wp:postmeta>'
+            . '</item>'
+            . '</channel></rss>';
+        file_put_contents($tmpXml, $xml);
+        try {
+            $wpState = WpImport::newState(basename($tmpXml));
+            WpImport::analyze($wpState, 30, $tmpXml);
+            $wpImport = new WpImport($db, new Settings($db), '', 0);
+            $wpFile = new WpFile($tmpXml);
+            (new \ReflectionProperty($wpImport, 'header'))->setValue($wpImport, $wpFile->header());
+            (new \ReflectionProperty($wpImport, 'source'))->setValue($wpImport, 'https://old.example');
+            $wpItem = new \ReflectionMethod($wpImport, 'collectionItem');
+            foreach ($wpFile->items(0) as $p) {
+                $wpItem->invokeArgs($wpImport, [$p, &$wpState]);
+            }
+
+            $officeEmptyRow = $db->one('SELECT visible, data FROM {collection_items} WHERE collection_id = ? AND name = ?', [$wpColId, 'Office Empty']);
+            $this->assertIsArray($officeEmptyRow, 'WpImport keeps item when required field was already empty');
+            $this->assertSame(1, (int) $officeEmptyRow['visible']);
+            $this->assertSame('Ohne Mail', json_decode((string) $officeEmptyRow['data'], true)['email_subject'] ?? null);
+            $this->assertSame([], $wpState['errors']);
+        } finally {
+            @unlink($tmpXml);
+        }
+    }
+
+    public function testSiteImportAndWpImportPreserveNonEmailFieldsTrimEmailsAndHideInvalidRequiredItems(): void
+    {
+        $db = $this->db();
+
+        // 1) SiteImport: invalid required email -> imported hidden + reported; invalid optional email -> imported visible + reported; valid with whitespace -> trimmed; non-email fields -> kept
         $colPid = Uuid::v4();
         $colId = $db->insert('collections', [
             'public_id' => $colPid,
@@ -814,11 +906,11 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
             'slug' => 'invalid-required-branch',
             'data' => [
                 'email' => 'alice&bob@example.test',
-                'email_subject' => 'Betreff',
+                'email_subject' => 'Betreff bleibt erhalten',
             ],
             'visible' => 1,
-        ], 902);
-        $this->assertFalse($badRequired, 'SiteImport skips collection item when required email field is invalid');
+        ], 903);
+        $this->assertTrue($badRequired, 'SiteImport keeps item when required email field is invalid instead of dropping the whole row');
 
         $badOptional = $insert->invoke($import, 'collection_items', [
             'public_id' => Uuid::v4(),
@@ -830,7 +922,7 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
                 'secondary_email' => 'alice&bob@example.test',
             ],
             'visible' => 1,
-        ], 903);
+        ], 904);
         $this->assertTrue($badOptional);
         $keepNotes->invokeArgs($import, [&$state]);
 
@@ -840,10 +932,39 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
         $this->assertSame('Standardbetreff', $trimmedRow['email_subject'] ?? null);
         $this->assertSame('Freitext', $trimmedRow['mail_note'] ?? null);
         $this->assertSame('Ja', $trimmedRow['online_mailing'] ?? null);
-        $this->assertNull($db->value('SELECT item_id FROM {collection_items} WHERE collection_id = ? AND slug = ?', [$colId, 'invalid-required-branch']), 'Skipped required-invalid item is not inserted');
-        $this->assertCount(2, $state['errors'], 'Both skipped required item and cleared optional email are reported in SiteImport errors');
 
-        // 2) WpImport: trims CDATA edge whitespace on email, preserves non-email meta fields, reports invalid email
+        $badReqRow = $db->one('SELECT visible, data FROM {collection_items} WHERE collection_id = ? AND slug = ?', [$colId, 'invalid-required-branch']);
+        $this->assertIsArray($badReqRow, 'Item with invalid required email is preserved on SiteImport');
+        $this->assertSame(0, (int) $badReqRow['visible'], 'Item with cleared required email is imported hidden');
+        $badReqData = json_decode((string) $badReqRow['data'], true);
+        $this->assertSame('', $badReqData['email'] ?? null);
+        $this->assertSame('Betreff bleibt erhalten', $badReqData['email_subject'] ?? null);
+
+        $badOptRow = $db->one('SELECT visible, data FROM {collection_items} WHERE collection_id = ? AND slug = ?', [$colId, 'invalid-optional-branch']);
+        $this->assertIsArray($badOptRow);
+        $this->assertSame(1, (int) $badOptRow['visible'], 'Item with cleared optional email keeps its visibility');
+        $this->assertCount(2, $state['errors'], 'Cleared required and optional emails are both reported in SiteImport errors');
+        $this->assertStringContainsString('Invalid Required Branch', $state['errors'][0]);
+        $this->assertStringContainsString('Email', $state['errors'][0]);
+        $this->assertStringContainsString('Invalid Optional Branch', $state['errors'][1]);
+        $this->assertStringContainsString('Secondary email', $state['errors'][1]);
+
+        // 2) WpImport: trims CDATA edge whitespace, preserves non-email meta fields, imports invalid required email hidden + renders notices in progress view
+        $wpColId = $db->insert('collections', [
+            'name' => 'Offices',
+            'slug' => 'offices',
+            'preset' => '',
+            'detail' => 1,
+            'fields' => json_encode([
+                ['key' => 'email', 'label' => 'Email', 'type' => 'text', 'required' => true],
+                ['key' => 'email_subject', 'label' => 'E-Mail-Betreff', 'type' => 'text'],
+                ['key' => 'mail_note', 'label' => 'Mail note', 'type' => 'text'],
+                ['key' => 'online_mailing', 'label' => 'Online mailing', 'type' => 'text'],
+            ]),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $db->insert('import_map', ['source' => 'https://old.example', 'type' => 'collection', 'source_id' => 'office', 'local_id' => $wpColId]);
+
         $tmpXml = sys_get_temp_dir() . '/talea-wp-email-' . bin2hex(random_bytes(4)) . '.xml';
         $xml = '<?xml version="1.0" encoding="UTF-8"?>'
             . '<rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/">'
@@ -854,7 +975,7 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
             . '<wp:postmeta><wp:meta_key>mail_note</wp:meta_key><wp:meta_value><![CDATA[Nur werktags]]></wp:meta_value></wp:postmeta>'
             . '<wp:postmeta><wp:meta_key>online_mailing</wp:meta_key><wp:meta_value><![CDATA[Aktiv]]></wp:meta_value></wp:postmeta>'
             . '</item>'
-            . '<item><title>Office B</title><link>https://old.example/offices/office-b/</link><wp:post_id>502</wp:post_id><wp:post_type>office</wp:post_type><wp:status>publish</wp:status>'
+            . '<item><title>Office B</title><link>https://old.example/offices/office-b/</link><wp:post_id>503</wp:post_id><wp:post_type>office</wp:post_type><wp:status>publish</wp:status>'
             . '<wp:postmeta><wp:meta_key>email</wp:meta_key><wp:meta_value><![CDATA[alice&bob@example.test]]></wp:meta_value></wp:postmeta>'
             . '<wp:postmeta><wp:meta_key>email_subject</wp:meta_key><wp:meta_value><![CDATA[Betreff B]]></wp:meta_value></wp:postmeta>'
             . '</item>'
@@ -866,22 +987,46 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
             $wpImport = new WpImport($db, new Settings($db), '', 0);
             $wpFile = new WpFile($tmpXml);
             (new \ReflectionProperty($wpImport, 'header'))->setValue($wpImport, $wpFile->header());
+            (new \ReflectionProperty($wpImport, 'source'))->setValue($wpImport, 'https://old.example');
             $wpItem = new \ReflectionMethod($wpImport, 'collectionItem');
             foreach ($wpFile->items(0) as $p) {
                 $wpItem->invokeArgs($wpImport, [$p, &$wpState]);
             }
 
-            $officeColId = (int) $db->value("SELECT collection_id FROM {collections} WHERE slug = 'offices' OR slug = 'office'");
-            $this->assertGreaterThan(0, $officeColId);
-            $officeA = json_decode((string) $db->value('SELECT data FROM {collection_items} WHERE collection_id = ? AND name = ?', [$officeColId, 'Office A']), true);
+            $officeARow = $db->one('SELECT visible, data FROM {collection_items} WHERE collection_id = ? AND name = ?', [$wpColId, 'Office A']);
+            $this->assertIsArray($officeARow);
+            $this->assertSame(1, (int) $officeARow['visible']);
+            $officeA = json_decode((string) $officeARow['data'], true);
             $this->assertSame('info@example.de', $officeA['email'] ?? null);
             $this->assertSame('Anfrage Betreff', $officeA['email_subject'] ?? null);
             $this->assertSame('Nur werktags', $officeA['mail_note'] ?? null);
             $this->assertSame('Aktiv', $officeA['online_mailing'] ?? null);
 
-            $officeB = json_decode((string) $db->value('SELECT data FROM {collection_items} WHERE collection_id = ? AND name = ?', [$officeColId, 'Office B']), true);
+            $officeBRow = $db->one('SELECT visible, data FROM {collection_items} WHERE collection_id = ? AND name = ?', [$wpColId, 'Office B']);
+            $this->assertIsArray($officeBRow, 'WpImport keeps item when required email field is invalid');
+            $this->assertSame(0, (int) $officeBRow['visible'], 'WpImport imports item with cleared required email as hidden');
+            $officeB = json_decode((string) $officeBRow['data'], true);
+            $this->assertSame('', $officeB['email'] ?? null);
             $this->assertSame('Betreff B', $officeB['email_subject'] ?? null);
-            $this->assertNotEmpty($wpState['errors'] ?? [], 'WpImport reports invalid email instead of clearing silently');
+            $this->assertCount(1, $wpState['errors'] ?? [], 'WpImport reports only the cleared invalid email');
+            $this->assertStringContainsString('Office B', $wpState['errors'][0]);
+            $this->assertStringContainsString('Email', $wpState['errors'][0]);
+
+            // WordPress import progress view renders $state['errors'] notices when done
+            $wpState['phase'] = 'done';
+            $appView = $this->makeApp();
+            $transferModule = new \Talea\Admin\Modules\Transfer(new \Talea\Admin\Kernel($appView));
+            $progressHtml = $appView->view->render('admin/transfer/progress', [
+                'module' => $transferModule,
+                'app' => $appView,
+                'csrf' => '',
+                'state' => $wpState,
+                'error' => '',
+                'canDownload' => false,
+                'domain' => 'old.example',
+            ]);
+            $this->assertStringContainsString('Office B', $progressHtml, 'WordPress import progress view renders $state[errors] notices');
+            $this->assertStringContainsString('Email', $progressHtml);
         } finally {
             @unlink($tmpXml);
         }

@@ -547,14 +547,15 @@ final class WpImport
         $errors = [];
         $data = \Talea\Builder\Collections::sanitizeData($collection['fields'], $input, $errors, $collection);
         $title = mb_substr($p['title'] !== '' ? $p['title'] : t('(untitled)'), 0, 200);
-        if (($missing = \Talea\Builder\Collections::missingRequired($collection['fields'], $data)) !== []) {
-            $state['result']['skipped']++;
-            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [sprintf('Item “%s”: skipped – required field(s) missing or invalid: %s', $title, implode(', ', $missing))]), -50);
-
-            return;
-        }
+        $clearedRequired = array_values(array_filter(
+            $collection['fields'],
+            static fn (array $f): bool => isset($errors[(string) ($f['key'] ?? '')]) && !empty($f['required']),
+        ));
         if ($errors !== []) {
-            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [sprintf('Item “%s”: invalid value(s) cleared: %s', $title, implode(', ', $errors))]), -50);
+            $note = $clearedRequired !== []
+                ? sprintf('Item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $title, implode(', ', $errors))
+                : sprintf('Item “%s”: invalid value(s) cleared: %s', $title, implode(', ', $errors));
+            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
         }
         $idk = (int) $collection['collection_id'];
         // items in two languages are each other's translation when they have the same address in the same collection (the switcher
@@ -569,7 +570,7 @@ final class WpImport
             'collection_id' => $idk, 'name' => $title, 'slug' => $seo, 'data' => (string) json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'seo_title' => $plugin['title'], 'description' => $plugin['description'], 'noindex' => $plugin['noindex'],
             'focus_keywords' => $plugin['focus_keywords'], 'canonical_url' => $plugin['canonical_url'],
-            'visible' => $articleStatus['visible'], 'language' => $language, 'created_at' => self::date($p), 'updated_at' => date('Y-m-d H:i:s'),
+            'visible' => $clearedRequired !== [] ? 0 : $articleStatus['visible'], 'language' => $language, 'created_at' => self::date($p), 'updated_at' => date('Y-m-d H:i:s'),
         ];
         $idp = $this->db->insert('collection_items', $row);
         $seo = Slug::fromId($this->db, 'collection_items', $idp); // a name with nothing to transliterate: item-<id>

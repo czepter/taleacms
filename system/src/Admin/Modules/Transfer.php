@@ -425,6 +425,7 @@ final class Transfer extends Module
         $state['phase'] = 'import';
         $state['position'] = 0;
         $state['result'] = WpImport::newState($state['file'])['result'];
+        $state['errors'] = [];
         WpImport::saveState($state);
 
         return $this->back('', 'progress', ['file' => $state['file']]);
