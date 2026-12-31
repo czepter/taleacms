@@ -549,7 +549,7 @@ final class WpImport
         $title = mb_substr($p['title'] !== '' ? $p['title'] : t('(untitled)'), 0, 200);
         $clearedRequired = array_values(array_filter(
             $collection['fields'],
-            static fn (array $f): bool => isset($errors[(string) ($f['key'] ?? '')]) && !empty($f['required']),
+            static fn (array $f): bool => isset($errors[$f['key']]) && !empty($f['required']),
         ));
         if ($errors !== []) {
             $note = $clearedRequired !== []
@@ -593,7 +593,7 @@ final class WpImport
      * The collection of a custom post type: created on first use, remembered in the state.
      *
      * @param array<string, mixed> $state
-     * @return array{collection_id: int, slug: string, fields: list<array{key: string, label: string, type: string}>, map: array<string, string>, types: array<string, string>, product: bool}
+     * @return array{collection_id: int, slug: string, fields: list<array{key: string, label: string, type: string, collection?: string, options?: list<string>, required?: bool}>, schema_org: ?string, map: array<string, string>, types: array<string, string>, product: bool}
      */
     private function collectionFor(string $type, array &$state): array
     {
