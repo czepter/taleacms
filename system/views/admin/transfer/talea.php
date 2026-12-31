@@ -97,7 +97,7 @@ $rowsDone = array_sum(array_map(fn (array $v): int => (int) ($v['ok'] ?? 0) + (i
 	<div class="tiles-item"><strong><?= (int) $state['media']['saved'] ?></strong><span><?= e(t('Files in media/')) ?></span></div>
 </div>
 <?php if ($state['errors'] !== []): ?>
-<details class="advanced"><summary><?= e(t('Files that could not be saved')) ?></summary><ul>
+<details class="advanced" open><summary><?= e(t('Import notices (%d)', count($state['errors']))) ?></summary><ul>
 <?php foreach ($state['errors'] as $row): ?>
 	<li><?= e($row) ?></li>
 <?php endforeach ?>

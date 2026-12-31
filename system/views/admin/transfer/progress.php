@@ -64,6 +64,13 @@ $running = in_array($state['phase'], ['analysis', 'import', 'images'], true);
 <?php endforeach ?>
 </ul></details>
 <?php endif ?>
+<?php if (($state['errors'] ?? []) !== []): ?>
+<details class="advanced" open><summary><?= e(t('Import notices (%d)', count($state['errors']))) ?></summary><ul>
+<?php foreach ($state['errors'] as $row): ?>
+	<li><?= e($row) ?></li>
+<?php endforeach ?>
+</ul></details>
+<?php endif ?>
 <?= $app->view->render('admin/transfer/starters', ['choices' => null, 'result' => $state['starters'] ?? null]) ?>
 <p class="navigation-row"><a class="navigation" href="<?= e($app->url('admin.php?module=news')) ?>"><?= e(t('Show news')) ?></a> <a class="navigation" href="<?= e($app->url('admin.php?module=pages')) ?>"><?= e(t('Show the pages')) ?></a><?php if ($app->auth()->hasModule('redirects')): // somewhere to go after the counts ?> <a class="navigation" href="<?= e($app->url('admin.php?module=redirects')) ?>"><?= e(t('Show the redirects')) ?></a><?php endif ?> <a class="navigation" href="<?= e($module->url()) ?>"><?= e(t('Back to Import and export')) ?></a></p>
 

@@ -9,12 +9,16 @@ use Talea\Admin\EnquiryInbox;
 use Talea\Admin\SettingValues;
 use Talea\Builder\CollectionSchema;
 use Talea\Builder\Collections;
+use Talea\Builder\Components;
 use Talea\Builder\Elements\Reservation as ReservationElement;
 use Talea\Builder\EmailSignature;
 use Talea\Builder\FormRecords;
+use Talea\Builder\StructuredData;
 use Talea\Core\Facts;
 use Talea\Core\Language;
 use Talea\Core\Mail;
+use Talea\Core\Request;
+use Talea\Core\SiteWizard;
 
 /**
  * Verifies unified email validation and RFC 6068 mailto encoding across collection sinks
@@ -446,16 +450,19 @@ final class CollectionEmailMailtoTest extends TestCase
                 ['title' => 'Item', 'contact' => $bad, 'email' => $bad, 'website' => 'mailto:' . $bad],
                 $errors,
                 $collection,
+                false,
             );
-            $this->assertSame('', $clean['contact'], 'sanitizeData clears invalid schema-mapped email ' . $label);
-            $this->assertSame('', $clean['email'], 'sanitizeData clears invalid named email ' . $label);
-            $this->assertSame('', $clean['website'], 'sanitizeData clears invalid mailto link ' . $label);
-            $this->assertArrayHasKey('contact', $errors, 'sanitizeData reports invalid schema-mapped email ' . $label);
-            $this->assertArrayHasKey('email', $errors, 'sanitizeData reports invalid named email ' . $label);
-            $this->assertArrayHasKey('website', $errors, 'sanitizeData reports invalid mailto link ' . $label);
+            $this->assertSame('', $clean['contact'], 'strict sanitizeData clears invalid schema-mapped email ' . $label);
+            $this->assertSame('', $clean['email'], 'strict sanitizeData clears invalid named email ' . $label);
+            $this->assertSame('', $clean['website'], 'strict sanitizeData clears invalid mailto link ' . $label);
+            $this->assertArrayHasKey('contact', $errors, 'strict sanitizeData reports invalid schema-mapped email ' . $label);
+            $this->assertArrayHasKey('email', $errors, 'strict sanitizeData reports invalid named email ' . $label);
+            $this->assertArrayHasKey('website', $errors, 'strict sanitizeData reports invalid mailto link ' . $label);
 
             $this->assertNull(SettingValues::sanitize('email', $bad, false), 'SettingValues rejects invalid email ' . $label);
-            $this->assertNull(Facts::clean('email', $bad), 'Facts::clean rejects invalid email ' . $label);
+            if (trim($bad) === $bad) {
+                $this->assertNull(Facts::clean('email', $bad), 'Facts::clean rejects invalid email ' . $label);
+            }
         }
 
         // Link field with control characters in mailto scheme or query parameters is rejected
@@ -493,5 +500,184 @@ final class CollectionEmailMailtoTest extends TestCase
             'Call alice&amp;bob@example.test.',
             ReservationElement::withContact('Call {{contact}}.', 'alice&bob@example.test'),
         );
+    }
+
+    public function testComponentPropertiesPreserveFreeTextFactPlaceholdersAndPreviewValues(): void
+    {
+        $properties = Components::sanitizeProperties([
+            ['key' => 'email_label', 'label' => 'E-Mail-Button-Text', 'type' => 'text', 'default' => 'Schreiben Sie uns eine E-Mail'],
+            ['key' => 'email', 'label' => 'Email', 'type' => 'text', 'default' => '{{fact.company_email}}'],
+            ['key' => 'mail_note', 'label' => 'Mail note', 'type' => 'text', 'default' => 'Antwort in 24h'],
+        ]);
+        $defaults = array_column($properties, 'default', 'key');
+        $this->assertSame('Schreiben Sie uns eine E-Mail', $defaults['email_label'] ?? null);
+        $this->assertSame('{{fact.company_email}}', $defaults['email'] ?? null);
+        $this->assertSame('Antwort in 24h', $defaults['mail_note'] ?? null);
+
+        $component = ['properties' => $properties];
+        $fromDefaults = Components::values($component, []);
+        $this->assertSame(['{{fact.company_email}}', 'text'], $fromDefaults['email'] ?? null);
+        $this->assertSame(['Schreiben Sie uns eine E-Mail', 'text'], $fromDefaults['email_label'] ?? null);
+
+        $preview = Components::values($component, ['email' => '[Email]', 'email_label' => 'Jetzt mailen']);
+        $this->assertSame(['[Email]', 'text'], $preview['email'] ?? null);
+        $this->assertSame(['Jetzt mailen', 'text'], $preview['email_label'] ?? null);
+    }
+
+    public function testCollectionEmailFieldRecognitionAndEdgeWhitespaceTrimming(): void
+    {
+        $collection = [
+            'fields' => [
+                ['key' => 'contact', 'label' => 'Contact', 'type' => 'text'],
+                ['key' => 'email', 'label' => 'Email', 'type' => 'text'],
+                ['key' => 'e_mail', 'label' => 'E-Mail', 'type' => 'text'],
+                ['key' => 'mail', 'label' => 'Mail', 'type' => 'text'],
+                ['key' => 'support_email', 'label' => 'Support Email', 'type' => 'text'],
+                ['key' => 'contact_mail', 'label' => 'Contact Mail', 'type' => 'text'],
+                ['key' => 'email_subject', 'label' => 'Betreff der E-Mail', 'type' => 'text'],
+                ['key' => 'mail_note', 'label' => 'Notiz zur E-Mail', 'type' => 'text'],
+                ['key' => 'online_mailing', 'label' => 'Online Mailing', 'type' => 'text'],
+                ['key' => 'email_label', 'label' => 'E-Mail-Button-Text', 'type' => 'text'],
+                ['key' => 'gmail', 'label' => 'Gmail', 'type' => 'text'],
+                ['key' => 'website', 'label' => 'Website', 'type' => 'link'],
+            ],
+            'schema_org' => json_encode(['type' => 'Person', 'fields' => ['email' => 'contact']]),
+        ];
+
+        $byKey = array_column($collection['fields'], null, 'key');
+        foreach (['contact', 'email', 'e_mail', 'mail', 'support_email', 'contact_mail'] as $emailKey) {
+            $this->assertTrue(Collections::isEmailField($collection, $byKey[$emailKey]), 'Exact/schema email field recognized: ' . $emailKey);
+        }
+        $this->assertTrue(Collections::isEmailField($collection, ['key' => 'custom_addr', 'label' => 'Addr', 'type' => 'email']));
+        foreach (['email_subject', 'mail_note', 'online_mailing', 'email_label', 'gmail'] as $nonEmailKey) {
+            $this->assertFalse(Collections::isEmailField($collection, $byKey[$nonEmailKey]), 'Non-email text field is not misclassified: ' . $nonEmailKey);
+        }
+
+        // Default sanitizeData (admin/MCP/import) keeps free text in non-email fields and trims valid edge whitespace
+        $errors = [];
+        $clean = Collections::sanitizeData($collection['fields'], [
+            'contact' => " max.muster+tag@example.de\n",
+            'email' => ' info@müller.de ',
+            'email_subject' => 'Rückfrage zum Angebot',
+            'mail_note' => 'Antwort folgt telefonisch',
+            'online_mailing' => 'Aktiviert',
+            'email_label' => 'Schreiben Sie uns',
+            'gmail' => 'Kein E-Mail-Feld',
+            'website' => " mailto:info@example.de\n",
+        ], $errors, $collection);
+        $this->assertSame([], $errors);
+        $this->assertSame('max.muster+tag@example.de', $clean['contact']);
+        $this->assertSame('info@müller.de', $clean['email']);
+        $this->assertSame('Rückfrage zum Angebot', $clean['email_subject']);
+        $this->assertSame('Antwort folgt telefonisch', $clean['mail_note']);
+        $this->assertSame('Aktiviert', $clean['online_mailing']);
+        $this->assertSame('Schreiben Sie uns', $clean['email_label']);
+        $this->assertSame('Kein E-Mail-Feld', $clean['gmail']);
+        $this->assertSame('mailto:info@example.de', $clean['website']);
+        $this->assertSame('info@müller.de', Facts::clean('email', ' info@müller.de '));
+        $this->assertNull(Facts::clean('email', 'alice&bob@example.test'));
+
+        // Strict public-form mode ($trim = false) still rejects leading/trailing whitespace
+        $strictErrors = [];
+        $strictClean = Collections::sanitizeData($collection['fields'], [
+            'email' => ' info@example.de ',
+            'website' => ' mailto:info@example.de ',
+        ], $strictErrors, $collection, false);
+        $this->assertSame('', $strictClean['email']);
+        $this->assertSame('', $strictClean['website']);
+        $this->assertArrayHasKey('email', $strictErrors);
+        $this->assertArrayHasKey('website', $strictErrors);
+    }
+
+    public function testCollectionsFillValidatesAllUrlAttributesAndPreservesFixedMailtoLinks(): void
+    {
+        $valid = ['email' => ['max.muster+tag@example.de', 'text'], 'note' => ['Frage & Test', 'text'], 'title' => ['Kontakt', 'text']];
+        $injected = ['email' => ['alice@example.de?cc=copy@example.org', 'text'], 'note' => ['Hi', 'text'], 'title' => ['Kontakt', 'text']];
+
+        // SVG xlink:href, form action, button formaction, and other URL attributes (area href, img src)
+        $svgTemplate = '<svg><a xlink:href="mailto:{{email}}?subject=Anfrage&amp;body={{note}}"><text>Mail</text></a></svg>';
+        $this->assertSame(
+            '<svg><a xlink:href="mailto:max.muster%2Btag@example.de?subject=Anfrage&amp;body=Frage%20%26%20Test"><text>Mail</text></a></svg>',
+            Collections::fill($svgTemplate, 'code', $valid),
+        );
+        $svgBad = Collections::fill($svgTemplate, 'code', $injected);
+        $this->assertStringNotContainsString('mailto:', $svgBad);
+        $this->assertStringNotContainsString('xlink:href', $svgBad);
+        $this->assertStringContainsString('<text>Mail</text>', $svgBad);
+
+        $formTemplate = '<form action="mailto:{{email}}"><button formaction="mailto:{{email}}?subject={{note}}">Send</button></form>';
+        $this->assertSame(
+            '<form action="mailto:max.muster%2Btag@example.de"><button formaction="mailto:max.muster%2Btag@example.de?subject=Frage%20%26%20Test">Send</button></form>',
+            Collections::fill($formTemplate, 'code', $valid),
+        );
+        $formBad = Collections::fill($formTemplate, 'code', $injected);
+        $this->assertStringNotContainsString('action=', $formBad);
+        $this->assertStringNotContainsString('formaction=', $formBad);
+        $this->assertStringNotContainsString('mailto:', $formBad);
+
+        $otherUrlBad = Collections::fill('<area href="mailto:{{email}}"><img src="mailto:{{email}}" alt="x">', 'code', $injected);
+        $this->assertStringNotContainsString('mailto:', $otherUrlBad);
+
+        // Fixed editor-typed mailto links with ?subject=&body= remain intact even when other placeholders are filled
+        $fixedTemplate = '<h2>{{title}}</h2><p><a href="mailto:info@example.de?subject=Anfrage&amp;body=Hallo">Mail</a></p><form action="mailto:info@example.de?subject=Hi&amp;body=Text"><button formaction="mailto:info@example.de?subject=A&amp;body=B">Go</button></form>';
+        $fixedOut = Collections::fill($fixedTemplate, 'code', $valid);
+        $this->assertStringContainsString('<h2>Kontakt</h2>', $fixedOut);
+        $this->assertStringContainsString('href="mailto:info@example.de?subject=Anfrage&amp;body=Hallo"', $fixedOut);
+        $this->assertStringContainsString('action="mailto:info@example.de?subject=Hi&amp;body=Text"', $fixedOut);
+        $this->assertStringContainsString('formaction="mailto:info@example.de?subject=A&amp;body=B"', $fixedOut);
+    }
+
+    public function testStructuredDataAndSiteWizardEnforceSharedEmailValidation(): void
+    {
+        $origin = static fn (string $u): string => str_starts_with($u, 'http') ? $u : 'https://example.test' . $u;
+
+        // Manual StructuredData element drops invalid email on sanitize (top-level and nested)
+        [$cleanBad, $notesBad] = StructuredData::sanitize([
+            'type' => 'Person',
+            'fields' => ['name' => 'Alex', 'email' => 'alice&bob@example.test'],
+        ]);
+        $this->assertIsArray($cleanBad);
+        $this->assertArrayNotHasKey('email', $cleanBad['fields']);
+        $this->assertNotEmpty($notesBad);
+
+        [$cleanNested, $notesNested] = StructuredData::sanitize([
+            'type' => 'Organization',
+            'fields' => [
+                'name' => 'Acme',
+                'contactPoint' => ['type' => 'ContactPoint', 'fields' => ['email' => 'mailto:bad@example.test']],
+            ],
+        ]);
+        $this->assertIsArray($cleanNested);
+        $this->assertArrayNotHasKey('contactPoint', $cleanNested['fields']);
+        $this->assertNotEmpty($notesNested);
+
+        // Trims valid email on sanitize and keeps placeholders for templates
+        [$cleanGood, $notesGood] = StructuredData::sanitize([
+            'type' => 'LocalBusiness',
+            'fields' => ['name' => 'HQ', 'email' => ' info@müller.de '],
+        ]);
+        $this->assertSame([], $notesGood);
+        $this->assertSame('info@müller.de', $cleanGood['fields']['email'] ?? null);
+
+        [$cleanPlaceholder] = StructuredData::sanitize([
+            'type' => 'Person',
+            'fields' => ['name' => 'Alex', 'email' => '{{email}}'],
+        ]);
+        $this->assertSame('{{email}}', $cleanPlaceholder['fields']['email'] ?? null);
+
+        // Already-stored legacy invalid email is omitted during StructuredData::render()
+        $renderedLegacy = StructuredData::render(['type' => 'Person', 'fields' => ['name' => 'Alex', 'email' => 'alice&bob@example.test']], $origin);
+        $this->assertArrayNotHasKey('email', $renderedLegacy);
+        $renderedValid = StructuredData::render(['type' => 'Person', 'fields' => ['name' => 'Alex', 'email' => 'max.muster+tag@example.de']], $origin);
+        $this->assertSame('max.muster+tag@example.de', $renderedValid['email'] ?? null);
+
+        // SiteWizard::answers() uses Mail::isValidAddress() for company_email
+        $settingsRef = (new \ReflectionClass(\Talea\Core\Settings::class))->newInstanceWithoutConstructor();
+        (new \ReflectionProperty(\Talea\Core\Settings::class, 'values'))->setValue($settingsRef, ['site_language' => 'en', 'additional_languages' => '']);
+
+        $badWizard = SiteWizard::answers(new Request([], ['name' => 'Shop', 'company_email' => 'alice&bob@example.test'], []), $settingsRef);
+        $this->assertSame('', $badWizard['company_email']);
+        $goodWizard = SiteWizard::answers(new Request([], ['name' => 'Shop', 'company_email' => ' max.muster+tag@example.de '], []), $settingsRef);
+        $this->assertSame('max.muster+tag@example.de', $goodWizard['company_email']);
     }
 }

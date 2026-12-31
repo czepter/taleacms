@@ -485,13 +485,23 @@ trait SiteImportRows
         $data = is_array($r['data'] ?? null) ? $r['data'] : json_decode((string) ($r['data'] ?? ''), true);
         $collectionMeta = ['fields' => $fields, 'schema_org' => $colRow['schema_org'] ?? null];
         $errors = [];
+        $clean = Collections::sanitizeData($fields, is_array($data) ? $data : [], $errors, $collectionMeta);
+        $clearedRequired = array_values(array_filter(
+            $fields,
+            static fn (array $f): bool => isset($errors[(string) ($f['key'] ?? '')]) && !empty($f['required']),
+        ));
+        if ($errors !== []) {
+            $this->notes[] = $clearedRequired !== []
+                ? sprintf('Collection item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $name, implode(', ', $errors))
+                : sprintf('Collection item “%s”: invalid value(s) cleared: %s', $name, implode(', ', $errors));
+        }
 
         return ['item_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'collection_id' => $idk, 'name' => $name, 'slug' => self::slug($r['slug'] ?? '', $name, 160),
-            'data' => (string) json_encode(Collections::sanitizeData($fields, is_array($data) ? $data : [], $errors, $collectionMeta), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'sort_order' => (int) ($r['sort_order'] ?? 0), 'visible' => (int) !empty($r['visible']), 'language' => self::language($r['language'] ?? ''),
+            'data' => (string) json_encode($clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'sort_order' => (int) ($r['sort_order'] ?? 0), 'visible' => $clearedRequired !== [] ? 0 : (int) !empty($r['visible']), 'language' => self::language($r['language'] ?? ''),
             'created_at' => self::date($r['created_at'] ?? null) ?? date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
             'seo_title' => self::text($r['seo_title'] ?? '', 200), 'description' => self::text($r['description'] ?? '', 300), 'image' => self::file($r['image'] ?? ''),
-            'noindex' => (int) !empty($r['noindex']), 'publish_at' => self::date($r['publish_at'] ?? null), 'submitted_via' => $this->ref('forms', $r['submitted_via'] ?? null) ?: null]
+            'noindex' => (int) !empty($r['noindex']), 'publish_at' => $clearedRequired !== [] ? null : self::date($r['publish_at'] ?? null), 'submitted_via' => $this->ref('forms', $r['submitted_via'] ?? null) ?: null]
             + self::validity($r) + SeoFields::fromInput($r);
     }
 

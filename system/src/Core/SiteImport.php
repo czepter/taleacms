@@ -73,6 +73,9 @@ final class SiteImport
     /** @var list<string> media paths of the archive that were refused (not a file of the archive), reported in the state */
     private array $dropped = [];
 
+    /** @var list<string> row-level validation notes (skipped required items, cleared invalid fields), flushed into state['errors'] */
+    private array $notes = [];
+
     /** @var array<string, string>|null archive path => path in the owner's media folder (a site import) */
     private ?array $mediaMap = null;
 
@@ -475,7 +478,7 @@ final class SiteImport
             fseek($f, (int) $state['offset']);
             // the state says what is committed: the batch works on its own copy, taken over after the commit; what it noted beside the database goes back with a rollback
             $batch = $state;
-            $before = [$this->people, $this->dropped, $this->map];
+            $before = [$this->people, $this->dropped, $this->notes, $this->map];
             $ownerRows = $this->ownerRowsLength();
             try {
                 $next = $this->db->transaction(function () use ($f, $table, $batch, &$done, $start): array {
@@ -497,7 +500,7 @@ final class SiteImport
                     return $batch;
                 });
             } catch (\Throwable $e) {
-                [$this->people, $this->dropped, $this->map] = $before;
+                [$this->people, $this->dropped, $this->notes, $this->map] = $before;
                 $this->cutOwnerRows($ownerRows);
 
                 throw $e;
@@ -533,7 +536,9 @@ final class SiteImport
     {
         $state['people'] = $this->people;
         $state['refused_media'] = array_slice(array_merge((array) ($state['refused_media'] ?? []), $this->dropped), 0, 50);
+        $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), $this->notes), 0, 50);
         $this->dropped = [];
+        $this->notes = [];
     }
 
     private function ownerRowsFile(): string

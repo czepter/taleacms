@@ -2959,6 +2959,7 @@ return [
     'Import from a file' => 'Aus einer Datei importieren',
     'Import from a website' => 'Import von einer Website',
     'Import in progress' => 'Import läuft',
+    'Import notices (%d)' => 'Hinweise zum Import (%d)',
     'Import options' => 'Importoptionen',
     'Import page (JSON)' => 'Seite importieren (JSON)',
     'Imported content' => 'Importierte Inhalte',

@@ -318,11 +318,16 @@ final class Forms
             $collectionByKey = array_column((array) $targetCollection['fields'], null, 'key');
             foreach ((array) ($element['content']['mapping'] ?? []) as $row) {
                 $colField = $collectionByKey[(string) ($row['target'] ?? '')] ?? null;
-                if (!is_array($colField) || !\Talea\Builder\Collections::isEmailField($targetCollection, $colField)) {
+                if (!is_array($colField)) {
+                    continue;
+                }
+                $isEmailTarget = \Talea\Builder\Collections::isEmailField($targetCollection, $colField);
+                $isLinkTarget = ($colField['type'] ?? '') === 'link';
+                if (!$isEmailTarget && !$isLinkTarget) {
                     continue;
                 }
                 $template = (string) ($row['template'] ?? '');
-                if (preg_match('/^\s*\{([^{}]{1,200})\}\s*$/u', $template, $m) === 1) {
+                if ($isEmailTarget && preg_match('/^\s*\{([^{}]{1,200})\}\s*$/u', $template, $m) === 1) {
                     $collectionEmailLabels[mb_strtolower(trim($m[1]))] = true;
                 } elseif (preg_match_all('/\{([^{}]{1,200})\}/u', $template, $all) > 0) {
                     foreach ($all[1] as $label) {

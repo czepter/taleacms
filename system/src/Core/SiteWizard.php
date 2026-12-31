@@ -50,7 +50,7 @@ final class SiteWizard
             'services' => $line('services', 600),
             'tone' => self::TONES[$request->post('tone')] ?? self::TONES['friendly'],
             'language' => in_array($request->post('language'), $languages, true) ? $request->post('language') : $languages[0],
-            'company_email' => filter_var($email, FILTER_VALIDATE_EMAIL) !== false ? $email : '',
+            'company_email' => Mail::isValidAddress($email) ? $email : '',
             'company_phone' => $line('company_phone', 50),
             'company_street' => $line('company_street', 150),
             'company_postcode' => $line('company_postcode', 20),

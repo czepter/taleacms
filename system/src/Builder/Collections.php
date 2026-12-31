@@ -389,18 +389,19 @@ final class Collections
      *
      * @param list<array{key: string, label: string, type: string, collection?: string, options?: list<string>}> $field
      * @param array<string, string> $errors
-     * @param array<string, mixed>|null $collection optional collection row (with schema_org) so schema-mapped email fields are also recognized
+     * @param array<string, mixed>|null $collection collection row (null for component properties, where collection email heuristics do not apply)
+     * @param bool $trimEmail true for admin, MCP and imports (trims edge whitespace before validating); false for public forms
      * @return array<string, string>
      */
-    public static function sanitizeData(array $field, array $input, array &$errors = [], ?array $collection = null): array
+    public static function sanitizeData(array $field, array $input, array &$errors = [], ?array $collection = null, bool $trimEmail = true): array
     {
-        $collectionMeta = $collection ?? ['fields' => $field];
         $data = [];
         foreach ($field as $p) {
             $raw = is_scalar($input[$p['key']] ?? null) ? (string) $input[$p['key']] : '';
             $h = trim($raw);
-            if ($p['type'] === 'text' && self::isEmailField($collectionMeta, $p)) {
-                $clean = $raw === '' ? '' : (\Talea\Core\Mail::isValidAddress($raw) && mb_strlen($raw) <= 190 ? $raw : null);
+            if ($collection !== null && self::isEmailField($collection, $p)) {
+                $candidate = $trimEmail ? $h : $raw;
+                $clean = $candidate === '' ? '' : (\Talea\Core\Mail::isValidAddress($candidate) && mb_strlen($candidate) <= 190 ? $candidate : null);
             } else {
                 $clean = match ($p['type']) {
                     'gallery' => self::cleanGallery($input[$p['key']] ?? ''), // a list of photos (from MCP or an import) or lines
@@ -408,7 +409,7 @@ final class Collections
                     'lines' => mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000),
                     'html' => WpContent::safeHtml(mb_substr($h, 0, 100000)),
                     'image' => $h === '' || preg_match('#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300})$#', $h) ? $h : null,
-                    'link' => self::cleanLink($raw, $h),
+                    'link' => self::cleanLink($raw, $h, $trimEmail),
                     'number' => $h === '' || is_numeric(str_replace([' ', ','], ['', '.'], $h)) ? str_replace(' ', '', $h) : null,
                     'date' => $h === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $h) && strtotime($h) !== false) ? $h : null,
                     'datetime' => self::cleanDateTime($h),
@@ -432,15 +433,15 @@ final class Collections
     }
 
     /** Validates a collection link field value; mailto: values must match Mail::isValidAddress() without whitespace/control characters in the scheme or query parts. */
-    private static function cleanLink(string $raw, string $trimmed): ?string
+    private static function cleanLink(string $raw, string $trimmed, bool $trimMailto = true): ?string
     {
         if ($trimmed === '') {
             return '';
         }
-        $compact = (string) preg_replace('/[\x00-\x20]+/', '', $raw);
-        if (stripos($compact, 'mailto:') === 0) {
-            return stripos($raw, 'mailto:') === 0 && \Talea\Core\Mail::isValidAddress(substr($raw, 7)) && mb_strlen($raw) <= 500
-                ? $raw
+        $candidate = $trimMailto ? $trimmed : $raw;
+        if (\Talea\Core\Mail::isMailtoScheme($candidate)) {
+            return stripos($candidate, 'mailto:') === 0 && \Talea\Core\Mail::isValidAddress(substr($candidate, 7)) && mb_strlen($candidate) <= 500
+                ? $candidate
                 : null;
         }
 
@@ -742,15 +743,19 @@ final class Collections
     }
 
     /**
-     * Whether a short-text collection field holds an e-mail address: mapped as schema.org "email"
-     * on the collection, or named with "mail" / "email" in its key or label.
+     * Whether a collection field unambiguously holds an e-mail address: type "email",
+     * mapped as schema.org "email" on the collection, or exact key email / e_mail / mail / *_email / *_mail.
      *
      * @param array<string, mixed> $collection
      * @param array<string, mixed> $field
      */
     public static function isEmailField(array $collection, array $field): bool
     {
-        if (($field['type'] ?? '') !== 'text') {
+        $type = (string) ($field['type'] ?? '');
+        if ($type === 'email') {
+            return true;
+        }
+        if ($type !== 'text') {
             return false;
         }
         $key = (string) ($field['key'] ?? '');
@@ -761,18 +766,9 @@ final class Collections
         if ($schema !== null && ($schema['fields']['email'] ?? null) === $key) {
             return true;
         }
-        foreach ([$key, (string) ($field['label'] ?? '')] as $text) {
-            $ascii = str_replace('-', '_', slugify($text, 80));
-            $words = array_values(array_filter(explode('_', $ascii), static fn (string $w): bool => $w !== ''));
-            $words[] = str_replace('_', '', $ascii);
-            foreach ($words as $w) {
-                if ($w === 'mail' || str_contains($w, 'email')) {
-                    return true;
-                }
-            }
-        }
+        $normalized = strtolower(str_replace('-', '_', trim($key)));
 
-        return false;
+        return preg_match('/^(?:.+_)?(?:email|e_mail|mail)$/', $normalized) === 1;
     }
 
     /**
@@ -829,26 +825,14 @@ final class Collections
             }, $source);
         };
         if ($target === 'link' && stripos($text, 'mailto:') === 0) {
-            $qPos = strpos($text, '?');
-            $address = $replace($qPos === false ? substr($text, 7) : substr($text, 7, $qPos - 7));
-            $encoded = \Talea\Core\Mail::mailtoAddress($address);
-            if ($encoded === '') {
-                return '';
-            }
-            if ($qPos === false) {
-                return 'mailto:' . $encoded;
-            }
-            $query = $replace(substr($text, $qPos + 1), true);
-
-            return $query === '' ? 'mailto:' . $encoded : 'mailto:' . $encoded . '?' . $query;
+            return \Talea\Core\Mail::fillMailtoUri($text, $replace, static fn (string $q): string => $replace($q, true));
         }
-        if (in_array($target, ['html', 'inline_text', 'code'], true) && stripos($text, 'href') !== false) {
-            $text = self::fillHtmlMailtoHrefs($text, $values, $knownOnly);
+        if (in_array($target, ['html', 'inline_text', 'code'], true) && str_contains($text, '<')) {
+            $text = self::fillHtmlMailtoUrls($text, $values, $knownOnly);
         }
         $result = $replace($text);
         if ($target === 'link' && $result !== '') {
-            $compact = (string) preg_replace('/[\x00-\x20]+/', '', $result);
-            if (stripos($compact, 'mailto:') === 0) {
+            if (\Talea\Core\Mail::isMailtoScheme($result)) {
                 $encoded = stripos($result, 'mailto:') === 0 ? \Talea\Core\Mail::mailtoAddress(substr($result, 7)) : '';
 
                 return $encoded === '' ? '' : 'mailto:' . $encoded;
@@ -865,42 +849,64 @@ final class Collections
     }
 
     /**
-     * Validates and encodes mailto: href attributes in HTML, inline_text and code templates before the remaining placeholders run.
+     * Validates and encodes mailto: URL attributes (href, xlink:href, action, formaction, etc.) in HTML, inline_text and code templates before the remaining placeholders run.
      *
      * @param array<string, array{0: string, 1: string}> $values
      */
-    private static function fillHtmlMailtoHrefs(string $html, array $values, bool $knownOnly): string
+    private static function fillHtmlMailtoUrls(string $html, array $values, bool $knownOnly): string
     {
         $changed = false;
         $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($values, $knownOnly, &$changed): void {
-            foreach (iterator_to_array($body->querySelectorAll('[href]')) as $el) {
-                $rawHref = (string) $el->getAttribute('href');
-                if (!str_contains($rawHref, '{{')) {
-                    continue;
-                }
-                if ($knownOnly && !(preg_match_all(self::PLACEHOLDER_PATTERN, $rawHref, $used) && array_intersect($used[1], array_keys($values)) !== [])) {
-                    continue;
-                }
-                $compactRaw = (string) preg_replace('/[\x00-\x20]+/', '', $rawHref);
-                $compactFilled = (string) preg_replace('/[\x00-\x20]+/', '', self::fill($rawHref, 'text', $values, $knownOnly));
-                if (stripos($compactRaw, 'mailto:') !== 0 && stripos($compactFilled, 'mailto:') !== 0) {
-                    continue;
-                }
-                $changed = true;
-                $safeHref = self::fill($rawHref, 'link', $values, $knownOnly);
-                if ($safeHref !== '') {
-                    $el->setAttribute('href', $safeHref);
-                    continue;
-                }
-                if ($el->localName === 'a' && $el->parentNode !== null) {
-                    while ($el->firstChild !== null) {
-                        $el->parentNode->insertBefore($el->firstChild, $el);
+            $walk = static function (\Dom\Node $node) use (&$walk, $values, $knownOnly, &$changed): void {
+                foreach (iterator_to_array($node->childNodes) as $child) {
+                    if (!$child instanceof \Dom\Element) {
+                        continue;
                     }
-                    $el->remove();
-                } else {
-                    $el->removeAttribute('href');
+                    $walk($child);
+                    foreach (iterator_to_array($child->attributes) as $attr) {
+                        if (!\Talea\Core\Html::isUrlAttribute($attr->name)) {
+                            continue;
+                        }
+                        $rawVal = $attr->value;
+                        if (!str_contains($rawVal, '{{')) {
+                            continue;
+                        }
+                        if ($knownOnly && !(preg_match_all(self::PLACEHOLDER_PATTERN, $rawVal, $used) && array_intersect($used[1], array_keys($values)) !== [])) {
+                            continue;
+                        }
+                        $filledText = self::fill($rawVal, 'text', $values, $knownOnly);
+                        if (!\Talea\Core\Mail::isMailtoScheme($rawVal) && !\Talea\Core\Mail::isMailtoScheme($filledText)) {
+                            continue;
+                        }
+                        $changed = true;
+                        $safeHref = self::fill($rawVal, 'link', $values, $knownOnly);
+                        if ($safeHref !== '') {
+                            $attr->value = $safeHref;
+                            continue;
+                        }
+                        $attrLower = strtolower($attr->name);
+                        $child->removeAttributeNode($attr);
+                        if ($child->localName === 'a' && ($attrLower === 'href' || str_ends_with($attrLower, ':href')) && $child->parentNode !== null) {
+                            $hasOtherHref = false;
+                            foreach ($child->attributes as $remaining) {
+                                $remLower = strtolower($remaining->name);
+                                if ($remLower === 'href' || str_ends_with($remLower, ':href')) {
+                                    $hasOtherHref = true;
+                                    break;
+                                }
+                            }
+                            if (!$hasOtherHref) {
+                                while ($child->firstChild !== null) {
+                                    $child->parentNode->insertBefore($child->firstChild, $child);
+                                }
+                                $child->remove();
+                                break;
+                            }
+                        }
+                    }
                 }
-            }
+            };
+            $walk($body);
         });
 
         return $changed ? $output : $html;

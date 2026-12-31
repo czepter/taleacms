@@ -45,10 +45,8 @@ final class Facts
      * Attributes a browser follows as an address. A token in one is filled and the whole value is then checked like any
      * other link (3.3.2, N26): a text fact "javascript:…" behind {{fact.promo}} in a button, page text or Custom HTML must
      * never become a script link. The check runs on the filled-in value, never only on the token. srcset and imagesrcset
-     * hold a list of addresses; each one is checked (3.3.3, N64).
+     * hold a list of addresses; each one is checked (3.3.3, N64). Shared with Html::URL_ATTRIBUTES.
      */
-    private const array URL_ATTRIBUTES = ['href', 'src', 'srcset', 'imagesrcset', 'action', 'formaction', 'poster', 'cite', 'background', 'data', 'ping', 'xlink:href',
-        'longdesc', 'lowsrc', 'dynsrc', 'codebase', 'usemap', 'manifest', 'icon'];
 
     /** Any token fill() replaces, anchored where the reader stands – inside a tag it is one unit, as the browser sees the value that replaces it. */
     private const string ANY_TOKEN = '/\G\{\{\s*(?:fact\.[a-z][a-z0-9_]{1,39}|hours\.(?:status|today)|(?:years_since|count):\s*[a-z0-9][a-z0-9_.-]{0,120})\s*\}\}/';
@@ -194,10 +192,9 @@ final class Facts
     /** A value checked by the type of the fact; null = not valid. */
     public static function clean(string $type, string $value): ?string
     {
-        $raw = $value;
         $value = trim($value);
         if ($type === 'email') {
-            return $raw === '' ? '' : (Mail::isValidAddress($raw) && mb_strlen($raw) <= 190 ? $raw : null);
+            return $value === '' ? '' : (Mail::isValidAddress($value) && mb_strlen($value) <= 190 ? $value : null);
         }
         if ($value === '' || str_contains($value, '{{')) {
             return $value === '' ? '' : null; // a fact never contains another token
@@ -369,7 +366,7 @@ final class Facts
             $lower = strtolower($attribute);
             $attributes[$lower] ??= html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8');
             $pos = $end;
-            $isAddress = in_array($lower, self::URL_ATTRIBUTES, true);
+            $isAddress = Html::isUrlAttribute($lower);
             if (!$fill || !str_contains($raw, '{{')) {
                 $out .= $attribute . substr($html, $after, $end - $after);
             } elseif (!$isAddress && $quote !== '') {
@@ -378,18 +375,20 @@ final class Facts
                 $decodedRaw = html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8');
                 $value = self::replace($decodedRaw, $app, fn (string $s): string => $s);
                 if ($isAddress) {
-                    $compactRaw = (string) preg_replace('/[\x00-\x20]+/', '', $decodedRaw);
-                    $compactVal = (string) preg_replace('/[\x00-\x20]+/', '', $value);
-                    if (stripos($compactRaw, 'mailto:') === 0 || stripos($compactVal, 'mailto:') === 0) {
-                        $value = self::fillMailtoHref($decodedRaw, $app);
+                    if (Mail::isMailtoScheme($decodedRaw) || Mail::isMailtoScheme($value)) {
+                        $value = Mail::fillMailtoUri(
+                            $decodedRaw,
+                            fn (string $s): string => self::replace($s, $app, fn (string $v): string => $v),
+                            fn (string $s): string => self::replace($s, $app, rawurlencode(...)),
+                        );
                         if ($value === '') {
-                            $value = in_array($lower, ['href', 'xlink:href'], true) ? '#' : '';
+                            $value = ($lower === 'href' || str_ends_with($lower, ':href')) ? '#' : '';
                         }
                     } else {
                         $value = trim($value);
                         $safe = in_array($lower, ['srcset', 'imagesrcset'], true) ? self::isSafeSrcset($value) : WpContent::isSafeUrl($value);
                         if ($value !== '' && (str_contains($value, '{{') || !$safe)) {
-                            $value = in_array($lower, ['href', 'xlink:href'], true) ? '#' : '';
+                            $value = ($lower === 'href' || str_ends_with($lower, ':href')) ? '#' : '';
                         }
                     }
                 }
@@ -398,29 +397,6 @@ final class Facts
         }
 
         return [strtolower($name), $pos, $out, $attributes];
-    }
-
-    /** Validates and encodes a mailto: attribute filled with fact tokens via Mail::mailtoAddress(), preserving template queries. */
-    private static function fillMailtoHref(string $raw, App $app): string
-    {
-        if (stripos($raw, 'mailto:') === 0) {
-            $qPos = strpos($raw, '?');
-            $address = self::replace($qPos === false ? substr($raw, 7) : substr($raw, 7, $qPos - 7), $app, fn (string $s): string => $s);
-            $encoded = Mail::mailtoAddress($address);
-            if ($encoded === '') {
-                return '';
-            }
-            if ($qPos === false) {
-                return 'mailto:' . $encoded;
-            }
-            $query = self::replace(substr($raw, $qPos + 1), $app, rawurlencode(...));
-
-            return $query === '' ? 'mailto:' . $encoded : 'mailto:' . $encoded . '?' . $query;
-        }
-        $filled = self::replace($raw, $app, fn (string $s): string => $s);
-        $encoded = stripos($filled, 'mailto:') === 0 ? Mail::mailtoAddress(substr($filled, 7)) : '';
-
-        return $encoded === '' ? '' : 'mailto:' . $encoded;
     }
 
     /**

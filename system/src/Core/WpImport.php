@@ -90,6 +90,7 @@ final class WpImport
             'result' => ['articles' => 0, 'pages' => 0, 'categories' => 0, 'redirects' => 0, 'skipped' => 0, 'seo' => 0, 'items' => 0, 'translations' => 0, 'clashes' => 0],
             'starters' => ['replaced' => [], 'kept' => [], 'renamed' => []], // starter pages an imported page took the address of, or left alone (Core\StarterPages)
             'clashes' => [], // slugs another language version already has – [address it would have, address it got, the other one]
+            'errors' => [],
             'images' => ['type' => 'news', 'id' => 0, 'done' => 0, 'total' => 0, 'downloaded' => 0, 'failed' => 0, 'errors' => []],
         ];
     }
@@ -546,6 +547,16 @@ final class WpImport
         $errors = [];
         $data = \Talea\Builder\Collections::sanitizeData($collection['fields'], $input, $errors, $collection);
         $title = mb_substr($p['title'] !== '' ? $p['title'] : t('(untitled)'), 0, 200);
+        $clearedRequired = array_values(array_filter(
+            $collection['fields'],
+            static fn (array $f): bool => isset($errors[$f['key']]) && !empty($f['required']),
+        ));
+        if ($errors !== []) {
+            $note = $clearedRequired !== []
+                ? sprintf('Item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $title, implode(', ', $errors))
+                : sprintf('Item “%s”: invalid value(s) cleared: %s', $title, implode(', ', $errors));
+            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
+        }
         $idk = (int) $collection['collection_id'];
         // items in two languages are each other's translation when they have the same address in the same collection (the switcher
         // and hreflang pair them so): a translation takes the address of its original; its old address redirects
@@ -559,7 +570,7 @@ final class WpImport
             'collection_id' => $idk, 'name' => $title, 'slug' => $seo, 'data' => (string) json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'seo_title' => $plugin['title'], 'description' => $plugin['description'], 'noindex' => $plugin['noindex'],
             'focus_keywords' => $plugin['focus_keywords'], 'canonical_url' => $plugin['canonical_url'],
-            'visible' => $articleStatus['visible'], 'language' => $language, 'created_at' => self::date($p), 'updated_at' => date('Y-m-d H:i:s'),
+            'visible' => $clearedRequired !== [] ? 0 : $articleStatus['visible'], 'language' => $language, 'created_at' => self::date($p), 'updated_at' => date('Y-m-d H:i:s'),
         ];
         $idp = $this->db->insert('collection_items', $row);
         $seo = Slug::fromId($this->db, 'collection_items', $idp); // a name with nothing to transliterate: item-<id>
@@ -582,7 +593,7 @@ final class WpImport
      * The collection of a custom post type: created on first use, remembered in the state.
      *
      * @param array<string, mixed> $state
-     * @return array{collection_id: int, slug: string, fields: list<array{key: string, label: string, type: string}>, map: array<string, string>, types: array<string, string>, product: bool}
+     * @return array{collection_id: int, slug: string, fields: list<array{key: string, label: string, type: string, collection?: string, options?: list<string>, required?: bool}>, schema_org: ?string, map: array<string, string>, types: array<string, string>, product: bool}
      */
     private function collectionFor(string $type, array &$state): array
     {
