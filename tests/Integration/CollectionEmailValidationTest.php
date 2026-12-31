@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\Group;
+use Talea\Admin\Modules\Collections as AdminCollections;
 use Talea\Builder\Build;
 use Talea\Builder\Collections;
 use Talea\Builder\Context;
@@ -13,6 +14,7 @@ use Talea\Builder\Elements\StoreLocator;
 use Talea\Builder\Renderer;
 use Talea\Core\Antispam;
 use Talea\Core\App;
+use Talea\Core\Booking;
 use Talea\Core\CollectionSubmission;
 use Talea\Core\Extensions;
 use Talea\Core\Facts;
@@ -21,6 +23,10 @@ use Talea\Core\Language;
 use Talea\Core\Request;
 use Talea\Core\Response;
 use Talea\Core\Settings;
+use Talea\Core\SiteImport;
+use Talea\Core\Uuid;
+use Talea\Core\WpFile;
+use Talea\Core\WpImport;
 use Talea\Front\Cache;
 use Talea\Front\Company;
 use Talea\Front\Forms as FrontForms;
@@ -586,5 +592,298 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
         ]);
         $this->assertIsArray($tryOk);
         $this->assertSame([], $tryOk['item']['refused'] ?? null);
+    }
+
+    public function testLinkFieldAndFormTypeEmailParityBetweenLiveFormAndTryForm(): void
+    {
+        $db = $this->db();
+        $collectionId = $db->insert('collections', [
+            'name' => 'Directory',
+            'slug' => 'directory-parity',
+            'preset' => '',
+            'detail' => 0,
+            'fields' => json_encode([
+                ['key' => 'website', 'label' => 'Website', 'type' => 'link'],
+                ['key' => 'note', 'label' => 'Note', 'type' => 'text'],
+            ]),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $collectionPid = $db->publicId('collections', $collectionId);
+
+        // Form maps a text field to a collection link field, and a type=email field to a non-email text field ('note')
+        $formContent = [
+            'name' => 'Directory Submit',
+            'recipient' => '',
+            'destination' => 'collection',
+            'collection' => $collectionPid,
+            'item_name' => '{Name}',
+            'mapping' => [
+                ['target' => 'website', 'template' => '{Link}'],
+                ['target' => 'note', 'template' => '{Contact}'],
+            ],
+            'fields' => [
+                ['key' => 'kname', 'label' => 'Name', 'type' => 'text', 'required' => true],
+                ['key' => 'klink', 'label' => 'Link', 'type' => 'text', 'required' => false],
+                ['key' => 'kcont', 'label' => 'Contact', 'type' => 'email', 'required' => false],
+            ],
+        ];
+        $build = [
+            'v' => 1,
+            'children' => [[
+                'id' => 's1',
+                'type' => 'section',
+                'children' => [['id' => 'fpar1', 'type' => 'form', 'content' => $formContent]],
+            ]],
+        ];
+        $pageId = $db->insert('pages', [
+            'slug' => 'directory-parity',
+            'title' => 'Directory Parity',
+            'text' => '',
+            'visible' => 1,
+            'build' => json_encode($build, JSON_UNESCAPED_UNICODE),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $source = 'page:' . $db->publicId('pages', $pageId);
+        $antispam = new Antispam($db, new Settings($db));
+        $signedTime = (string) (time() - 10);
+        $sig = hash_hmac('sha256', 'form|' . $source . '|fpar1|' . $signedTime, $antispam->key());
+
+        $seq = 160;
+        // 1) link field with mailto: + edge whitespace is rejected in BOTH live form and try_form
+        foreach ([' mailto:max@example.de ', 'mailto:max@example.de ', "mailto:max@example.de\n"] as $badLink) {
+            $seq++;
+            $res = (new FrontForms($this->makeApp([
+                'source' => $source, 'element' => 'fpar1', 'back' => '/directory-parity',
+                'as_time' => $signedTime, 'as_signature' => $sig, 'website' => '',
+                'kname' => 'Link ' . $seq, 'klink' => $badLink, 'kcont' => '',
+            ], ['REMOTE_ADDR' => '203.0.113.' . $seq])))->process();
+            $this->assertStringContainsString('result=field&field=1', (string) ($res->headers['Location'] ?? ''), 'live form rejects link mailto with edge whitespace: ' . json_encode($badLink));
+
+            $preview = CollectionSubmission::preview($db, $formContent, ['kname' => 'Link', 'klink' => $badLink, 'kcont' => '']);
+            $this->assertNotNull($preview);
+            $this->assertContains('website', $preview['refused'], 'try_form refuses link mailto with edge whitespace: ' . json_encode($badLink));
+        }
+
+        // 2) type=email mapped to non-email collection field ('note') is rejected in BOTH live form and try_form
+        foreach (['alice&bob@example.test', ' max@example.de '] as $badMail) {
+            $seq++;
+            $res = (new FrontForms($this->makeApp([
+                'source' => $source, 'element' => 'fpar1', 'back' => '/directory-parity',
+                'as_time' => $signedTime, 'as_signature' => $sig, 'website' => '',
+                'kname' => 'Mail ' . $seq, 'klink' => '', 'kcont' => $badMail,
+            ], ['REMOTE_ADDR' => '203.0.113.' . $seq])))->process();
+            $this->assertStringContainsString('result=field&field=2', (string) ($res->headers['Location'] ?? ''), 'live form rejects invalid type=email on non-email target: ' . json_encode($badMail));
+
+            $preview = CollectionSubmission::preview($db, $formContent, ['kname' => 'Mail', 'klink' => '', 'kcont' => $badMail]);
+            $this->assertNotNull($preview);
+            $this->assertContains('note', $preview['refused'], 'try_form refuses invalid type=email on non-email target: ' . json_encode($badMail));
+        }
+        $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE collection_id = ?', [$collectionId]));
+
+        // Valid values pass in both live form and try_form
+        $previewOk = CollectionSubmission::preview($db, $formContent, ['kname' => 'Valid', 'klink' => 'mailto:max.muster+tag@example.de', 'kcont' => 'info@müller.de']);
+        $this->assertNotNull($previewOk);
+        $this->assertSame([], $previewOk['refused']);
+        $seq++;
+        $resOk = (new FrontForms($this->makeApp([
+            'source' => $source, 'element' => 'fpar1', 'back' => '/directory-parity',
+            'as_time' => $signedTime, 'as_signature' => $sig, 'website' => '',
+            'kname' => 'Valid', 'klink' => 'mailto:max.muster+tag@example.de', 'kcont' => 'info@müller.de',
+        ], ['REMOTE_ADDR' => '203.0.113.' . $seq])))->process();
+        $this->assertStringContainsString('result=ok', (string) ($resOk->headers['Location'] ?? ''));
+    }
+
+    public function testAdminSaveAndBookingStaffTrimValidEmailsAndKeepNonEmailFields(): void
+    {
+        $db = $this->db();
+        $collectionId = $db->insert('collections', [
+            'name' => 'Contacts',
+            'slug' => 'contacts-admin',
+            'preset' => '',
+            'detail' => 0,
+            'fields' => json_encode([
+                ['key' => 'email', 'label' => 'Email', 'type' => 'text'],
+                ['key' => 'email_subject', 'label' => 'E-Mail-Betreff', 'type' => 'text'],
+                ['key' => 'mail_note', 'label' => 'Mail-Notiz', 'type' => 'text'],
+                ['key' => 'online_mailing', 'label' => 'Online Mailing', 'type' => 'text'],
+            ]),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $collectionPid = $db->publicId('collections', $collectionId);
+
+        $userId = $db->insert('users', [
+            'username' => 'coladmin',
+            'email' => 'coladmin@example.test',
+            'password' => password_hash('secret', PASSWORD_DEFAULT),
+            'admin' => 2,
+            'name' => 'Col Admin',
+        ]);
+        $user = $db->one('SELECT * FROM {users} WHERE user_id = ?', [$userId]);
+        $this->assertIsArray($user);
+
+        $prevPost = $_POST;
+        try {
+            $_POST = [
+                'collection_id' => $collectionPid,
+                'item_id' => '',
+                'name' => 'Branch One',
+                'data' => [
+                    'email' => ' max.muster+tag@example.de ',
+                    'email_subject' => 'Anfrage zum Termin',
+                    'mail_note' => 'Rückruf erwünscht',
+                    'online_mailing' => 'Ja',
+                ],
+                'visible' => '1',
+                'sort_order' => '0',
+                'after_save' => 'stay',
+            ];
+            $app = $this->makeApp($_POST);
+            $app->auth()->signInAs($user);
+            $mod = new AdminCollections(new \Talea\Admin\Kernel($app));
+            (new \ReflectionMethod($mod, 'actionSaveItem'))->invoke($mod);
+        } finally {
+            $_POST = $prevPost;
+        }
+
+        $saved = $db->one('SELECT data FROM {collection_items} WHERE collection_id = ? AND name = ?', [$collectionId, 'Branch One']);
+        $this->assertIsArray($saved);
+        $data = json_decode((string) $saved['data'], true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('max.muster+tag@example.de', $data['email'] ?? null);
+        $this->assertSame('Anfrage zum Termin', $data['email_subject'] ?? null);
+        $this->assertSame('Rückruf erwünscht', $data['mail_note'] ?? null);
+        $this->assertSame('Ja', $data['online_mailing'] ?? null);
+
+        // Booking::saveStaff uses Mail::isValidAddress() after trimming
+        $appBooking = $this->makeApp();
+        $badStaff = Booking::saveStaff($appBooking, ['name' => 'Alex', 'email' => 'alice&bob@example.test']);
+        $this->assertIsString($badStaff, 'Booking::saveStaff rejects invalid email');
+
+        $goodStaff = Booking::saveStaff($appBooking, ['name' => 'Alex', 'email' => ' max.muster+tag@example.de ']);
+        $this->assertIsArray($goodStaff, 'Booking::saveStaff accepts trimmed valid email');
+        $this->assertSame('max.muster+tag@example.de', $goodStaff['email'] ?? null);
+    }
+
+    public function testSiteImportAndWpImportPreserveNonEmailFieldsTrimEmailsAndNeverDropSilently(): void
+    {
+        $db = $this->db();
+
+        // 1) SiteImport: required email invalid -> skipped + reported; optional email invalid -> reported; valid with whitespace -> trimmed; non-email fields -> kept
+        $colPid = Uuid::v4();
+        $colId = $db->insert('collections', [
+            'public_id' => $colPid,
+            'name' => 'Import Branches',
+            'slug' => 'import-branches',
+            'preset' => '',
+            'detail' => 0,
+            'fields' => json_encode([
+                ['key' => 'email', 'label' => 'Email', 'type' => 'text', 'required' => true],
+                ['key' => 'secondary_email', 'label' => 'Secondary email', 'type' => 'text'],
+                ['key' => 'email_subject', 'label' => 'E-Mail-Betreff', 'type' => 'text'],
+                ['key' => 'mail_note', 'label' => 'Mail note', 'type' => 'text'],
+                ['key' => 'online_mailing', 'label' => 'Online mailing', 'type' => 'text'],
+            ]),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $import = new SiteImport($db, new Settings($db), 0);
+        (new \ReflectionProperty($import, 'ids'))->setValue($import, ['collections' => [$colPid => $colId]]);
+        $insert = new \ReflectionMethod($import, 'insert');
+        $keepNotes = new \ReflectionMethod($import, 'keepNotes');
+        $state = SiteImport::newState('test.json');
+
+        $okTrimmed = $insert->invoke($import, 'collection_items', [
+            'public_id' => Uuid::v4(),
+            'collection_id' => $colPid,
+            'name' => 'Trimmed Branch',
+            'slug' => 'trimmed-branch',
+            'data' => [
+                'email' => " info@example.de\n",
+                'secondary_email' => ' max.muster+tag@example.de ',
+                'email_subject' => 'Standardbetreff',
+                'mail_note' => 'Freitext',
+                'online_mailing' => 'Ja',
+            ],
+            'visible' => 1,
+        ], 901);
+        $this->assertTrue($okTrimmed);
+
+        $badRequired = $insert->invoke($import, 'collection_items', [
+            'public_id' => Uuid::v4(),
+            'collection_id' => $colPid,
+            'name' => 'Invalid Required Branch',
+            'slug' => 'invalid-required-branch',
+            'data' => [
+                'email' => 'alice&bob@example.test',
+                'email_subject' => 'Betreff',
+            ],
+            'visible' => 1,
+        ], 902);
+        $this->assertFalse($badRequired, 'SiteImport skips collection item when required email field is invalid');
+
+        $badOptional = $insert->invoke($import, 'collection_items', [
+            'public_id' => Uuid::v4(),
+            'collection_id' => $colPid,
+            'name' => 'Invalid Optional Branch',
+            'slug' => 'invalid-optional-branch',
+            'data' => [
+                'email' => 'valid@example.de',
+                'secondary_email' => 'alice&bob@example.test',
+            ],
+            'visible' => 1,
+        ], 903);
+        $this->assertTrue($badOptional);
+        $keepNotes->invokeArgs($import, [&$state]);
+
+        $trimmedRow = json_decode((string) $db->value('SELECT data FROM {collection_items} WHERE collection_id = ? AND slug = ?', [$colId, 'trimmed-branch']), true);
+        $this->assertSame('info@example.de', $trimmedRow['email'] ?? null);
+        $this->assertSame('max.muster+tag@example.de', $trimmedRow['secondary_email'] ?? null);
+        $this->assertSame('Standardbetreff', $trimmedRow['email_subject'] ?? null);
+        $this->assertSame('Freitext', $trimmedRow['mail_note'] ?? null);
+        $this->assertSame('Ja', $trimmedRow['online_mailing'] ?? null);
+        $this->assertNull($db->value('SELECT item_id FROM {collection_items} WHERE collection_id = ? AND slug = ?', [$colId, 'invalid-required-branch']), 'Skipped required-invalid item is not inserted');
+        $this->assertCount(2, $state['errors'], 'Both skipped required item and cleared optional email are reported in SiteImport errors');
+
+        // 2) WpImport: trims CDATA edge whitespace on email, preserves non-email meta fields, reports invalid email
+        $tmpXml = sys_get_temp_dir() . '/talea-wp-email-' . bin2hex(random_bytes(4)) . '.xml';
+        $xml = '<?xml version="1.0" encoding="UTF-8"?>'
+            . '<rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/">'
+            . '<channel><title>WP</title><link>https://old.example</link>'
+            . '<item><title>Office A</title><link>https://old.example/offices/office-a/</link><wp:post_id>501</wp:post_id><wp:post_type>office</wp:post_type><wp:status>publish</wp:status>'
+            . '<wp:postmeta><wp:meta_key>email</wp:meta_key><wp:meta_value><![CDATA[ info@example.de' . "\n" . ']]></wp:meta_value></wp:postmeta>'
+            . '<wp:postmeta><wp:meta_key>email_subject</wp:meta_key><wp:meta_value><![CDATA[Anfrage Betreff]]></wp:meta_value></wp:postmeta>'
+            . '<wp:postmeta><wp:meta_key>mail_note</wp:meta_key><wp:meta_value><![CDATA[Nur werktags]]></wp:meta_value></wp:postmeta>'
+            . '<wp:postmeta><wp:meta_key>online_mailing</wp:meta_key><wp:meta_value><![CDATA[Aktiv]]></wp:meta_value></wp:postmeta>'
+            . '</item>'
+            . '<item><title>Office B</title><link>https://old.example/offices/office-b/</link><wp:post_id>502</wp:post_id><wp:post_type>office</wp:post_type><wp:status>publish</wp:status>'
+            . '<wp:postmeta><wp:meta_key>email</wp:meta_key><wp:meta_value><![CDATA[alice&bob@example.test]]></wp:meta_value></wp:postmeta>'
+            . '<wp:postmeta><wp:meta_key>email_subject</wp:meta_key><wp:meta_value><![CDATA[Betreff B]]></wp:meta_value></wp:postmeta>'
+            . '</item>'
+            . '</channel></rss>';
+        file_put_contents($tmpXml, $xml);
+        try {
+            $wpState = WpImport::newState(basename($tmpXml));
+            WpImport::analyze($wpState, 30, $tmpXml);
+            $wpImport = new WpImport($db, new Settings($db), '', 0);
+            $wpFile = new WpFile($tmpXml);
+            (new \ReflectionProperty($wpImport, 'header'))->setValue($wpImport, $wpFile->header());
+            $wpItem = new \ReflectionMethod($wpImport, 'collectionItem');
+            foreach ($wpFile->items(0) as $p) {
+                $wpItem->invokeArgs($wpImport, [$p, &$wpState]);
+            }
+
+            $officeColId = (int) $db->value("SELECT collection_id FROM {collections} WHERE slug = 'offices' OR slug = 'office'");
+            $this->assertGreaterThan(0, $officeColId);
+            $officeA = json_decode((string) $db->value('SELECT data FROM {collection_items} WHERE collection_id = ? AND name = ?', [$officeColId, 'Office A']), true);
+            $this->assertSame('info@example.de', $officeA['email'] ?? null);
+            $this->assertSame('Anfrage Betreff', $officeA['email_subject'] ?? null);
+            $this->assertSame('Nur werktags', $officeA['mail_note'] ?? null);
+            $this->assertSame('Aktiv', $officeA['online_mailing'] ?? null);
+
+            $officeB = json_decode((string) $db->value('SELECT data FROM {collection_items} WHERE collection_id = ? AND name = ?', [$officeColId, 'Office B']), true);
+            $this->assertSame('Betreff B', $officeB['email_subject'] ?? null);
+            $this->assertNotEmpty($wpState['errors'] ?? [], 'WpImport reports invalid email instead of clearing silently');
+        } finally {
+            @unlink($tmpXml);
+        }
     }
 }

@@ -90,6 +90,7 @@ final class WpImport
             'result' => ['articles' => 0, 'pages' => 0, 'categories' => 0, 'redirects' => 0, 'skipped' => 0, 'seo' => 0, 'items' => 0, 'translations' => 0, 'clashes' => 0],
             'starters' => ['replaced' => [], 'kept' => [], 'renamed' => []], // starter pages an imported page took the address of, or left alone (Core\StarterPages)
             'clashes' => [], // slugs another language version already has – [address it would have, address it got, the other one]
+            'errors' => [],
             'images' => ['type' => 'news', 'id' => 0, 'done' => 0, 'total' => 0, 'downloaded' => 0, 'failed' => 0, 'errors' => []],
         ];
     }
@@ -546,6 +547,15 @@ final class WpImport
         $errors = [];
         $data = \Talea\Builder\Collections::sanitizeData($collection['fields'], $input, $errors, $collection);
         $title = mb_substr($p['title'] !== '' ? $p['title'] : t('(untitled)'), 0, 200);
+        if (($missing = \Talea\Builder\Collections::missingRequired($collection['fields'], $data)) !== []) {
+            $state['result']['skipped']++;
+            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [sprintf('Item “%s”: skipped – required field(s) missing or invalid: %s', $title, implode(', ', $missing))]), -50);
+
+            return;
+        }
+        if ($errors !== []) {
+            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [sprintf('Item “%s”: invalid value(s) cleared: %s', $title, implode(', ', $errors))]), -50);
+        }
         $idk = (int) $collection['collection_id'];
         // items in two languages are each other's translation when they have the same address in the same collection (the switcher
         // and hreflang pair them so): a translation takes the address of its original; its old address redirects

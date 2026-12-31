@@ -485,9 +485,18 @@ trait SiteImportRows
         $data = is_array($r['data'] ?? null) ? $r['data'] : json_decode((string) ($r['data'] ?? ''), true);
         $collectionMeta = ['fields' => $fields, 'schema_org' => $colRow['schema_org'] ?? null];
         $errors = [];
+        $clean = Collections::sanitizeData($fields, is_array($data) ? $data : [], $errors, $collectionMeta);
+        if (($missing = Collections::missingRequired($fields, $clean)) !== []) {
+            $this->notes[] = sprintf('Collection item “%s”: skipped – required field(s) missing or invalid: %s', $name, implode(', ', $missing));
+
+            return null;
+        }
+        if ($errors !== []) {
+            $this->notes[] = sprintf('Collection item “%s”: invalid value(s) cleared: %s', $name, implode(', ', $errors));
+        }
 
         return ['item_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'collection_id' => $idk, 'name' => $name, 'slug' => self::slug($r['slug'] ?? '', $name, 160),
-            'data' => (string) json_encode(Collections::sanitizeData($fields, is_array($data) ? $data : [], $errors, $collectionMeta), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'data' => (string) json_encode($clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'sort_order' => (int) ($r['sort_order'] ?? 0), 'visible' => (int) !empty($r['visible']), 'language' => self::language($r['language'] ?? ''),
             'created_at' => self::date($r['created_at'] ?? null) ?? date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
             'seo_title' => self::text($r['seo_title'] ?? '', 200), 'description' => self::text($r['description'] ?? '', 300), 'image' => self::file($r['image'] ?? ''),

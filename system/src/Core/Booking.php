@@ -298,7 +298,7 @@ final class Booking
             return 'Enter the name of the person.';
         }
         $email = trim((string) ($data['email'] ?? ($existing['email'] ?? '')));
-        if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+        if ($email !== '' && (!Mail::isValidAddress($email) || mb_strlen($email) > 190)) {
             return 'Enter a valid e-mail address of the person, or leave it empty.';
         }
         $hours = null;

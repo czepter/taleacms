@@ -82,7 +82,7 @@ final class CollectionSubmission
         [$input, $files] = self::input($collection, $byKey, $content, $data, $uploads);
         // the link's fixed values (an image, the service) go over what the form maps; the person never saw them
         $errors = [];
-        $values = Collections::sanitizeData($fields, array_replace($input, array_intersect_key($fixed, $byKey)), $errors, $collection);
+        $values = Collections::sanitizeData($fields, array_replace($input, array_intersect_key($fixed, $byKey)), $errors, $collection, false);
         foreach (array_keys(array_diff_key($errors, $fixed)) as $key) {
             return self::refusedField($content, (string) $key);
         }
@@ -180,16 +180,45 @@ final class CollectionSubmission
         if ($collection === null) {
             return null;
         }
+        $invalidEmailLabels = [];
         $data = [];
         foreach ((array) ($content['fields'] ?? []) as $f) {
             $answer = $answers[(string) ($f['key'] ?? '')] ?? '';
-            $data[] = [(string) ($f['label'] ?? ''), is_array($answer) ? implode(', ', array_map('strval', array_filter($answer, 'is_scalar'))) : (is_scalar($answer) ? (string) $answer : '')];
+            $raw = is_array($answer) ? implode(', ', array_map('strval', array_filter($answer, 'is_scalar'))) : (is_scalar($answer) ? (string) $answer : '');
+            if (($f['type'] ?? '') === 'email' && $raw !== '' && (!Mail::isValidAddress($raw) || mb_strlen($raw) > 190)) {
+                $invalidEmailLabels[mb_strtolower(trim((string) ($f['label'] ?? '')))] = (string) ($f['key'] ?? '');
+            }
+            $data[] = [(string) ($f['label'] ?? ''), $raw];
         }
         $fields = (array) $collection['fields'];
         $byKey = array_column($fields, null, 'key');
         [$input] = self::input($collection, $byKey, $content, $data, []);
         $errors = [];
-        $values = Collections::sanitizeData($fields, $input, $errors, $collection);
+        $values = Collections::sanitizeData($fields, $input, $errors, $collection, false);
+        if ($invalidEmailLabels !== []) {
+            $matchedInvalid = [];
+            foreach ((array) ($content['mapping'] ?? []) as $row) {
+                $target = (string) ($row['target'] ?? '');
+                if ($target === '' || !isset($byKey[$target])) {
+                    continue;
+                }
+                if (preg_match_all('/\{([^{}]{1,200})\}/u', (string) ($row['template'] ?? ''), $used) > 0) {
+                    foreach ($used[1] as $label) {
+                        $labelKey = mb_strtolower(trim($label));
+                        if (isset($invalidEmailLabels[$labelKey])) {
+                            $errors[$target] = (string) ($byKey[$target]['label'] ?? $target);
+                            $values[$target] = '';
+                            $matchedInvalid[$labelKey] = true;
+                        }
+                    }
+                }
+            }
+            foreach ($invalidEmailLabels as $labelKey => $fieldKey) {
+                if (!isset($matchedInvalid[$labelKey]) && $fieldKey !== '') {
+                    $errors[$fieldKey] = $fieldKey;
+                }
+            }
+        }
         $mapped = array_values(array_unique(array_map(static fn (array $r): string => (string) ($r['target'] ?? ''), array_filter((array) ($content['mapping'] ?? []), 'is_array'))));
         $empty = array_values(array_filter($mapped, static fn (string $key): bool => isset($byKey[$key]) && !in_array($byKey[$key]['type'], self::UPLOADS, true) && ($values[$key] ?? '') === ''));
 

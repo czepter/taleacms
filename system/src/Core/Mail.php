@@ -103,6 +103,41 @@ final class Mail
         return rawurlencode(substr($email, 0, $at)) . '@' . rawurlencode(substr($email, $at + 1));
     }
 
+    /** Whether a value uses the mailto: scheme as browsers parse it (ignoring embedded ASCII whitespace and control characters). */
+    public static function isMailtoScheme(string $value): bool
+    {
+        return stripos((string) preg_replace('/[\x00-\x20]+/', '', $value), 'mailto:') === 0;
+    }
+
+    /**
+     * Resolves and validates a mailto: URI template using strict address validation and RFC 6068 encoding.
+     * Query parameters are only preserved when present in $template itself, never injected from substituted address values.
+     *
+     * @param callable(string): string $fillAddress
+     * @param callable(string): string $fillQuery
+     */
+    public static function fillMailtoUri(string $template, callable $fillAddress, callable $fillQuery): string
+    {
+        if (stripos($template, 'mailto:') === 0) {
+            $qPos = strpos($template, '?');
+            $address = $fillAddress($qPos === false ? substr($template, 7) : substr($template, 7, $qPos - 7));
+            $encoded = self::mailtoAddress($address);
+            if ($encoded === '') {
+                return '';
+            }
+            if ($qPos === false) {
+                return 'mailto:' . $encoded;
+            }
+            $query = $fillQuery(substr($template, $qPos + 1));
+
+            return $query === '' ? 'mailto:' . $encoded : 'mailto:' . $encoded . '?' . $query;
+        }
+        $filled = $fillAddress($template);
+        $encoded = stripos($filled, 'mailto:') === 0 ? self::mailtoAddress(substr($filled, 7)) : '';
+
+        return $encoded === '' ? '' : 'mailto:' . $encoded;
+    }
+
     /**
      * Sends the message right away. When that fails (SMTP outage), it stores it in the queue and retries later - so
      * a registration confirmation or a new password is not lost. Every message has a log entry ("Settings → Mail").
