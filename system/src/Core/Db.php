@@ -26,6 +26,9 @@ final class Db
     /** table => primary key column of the same tables (the integer key that never leaves the database layer). */
     public const array PRIMARY_KEYS = ['users' => 'user_id', 'categories' => 'category_id', 'news' => 'news_id', 'tags' => 'tag_id', 'media' => 'media_id', 'media_folders' => 'folder_id', 'pages' => 'page_id', 'collections' => 'collection_id', 'collection_items' => 'item_id', 'popups' => 'popup_id', 'components' => 'component_id', 'forms' => 'form_id', 'sections' => 'section_id', 'enquiries' => 'enquiry_id', 'subscribers' => 'subscriber_id', 'newsletters' => 'id', 'redirects' => 'redirect_id', 'short_links' => 'short_link_id', 'api_tokens' => 'token_id', 'user_passkeys' => 'passkey_id', 'bookings' => 'id', 'booking_services' => 'id', 'booking_staff' => 'id', 'reservations' => 'id', 'reservation_areas' => 'id', 'reservation_off' => 'id', 'requests' => 'id', 'fleet_sites' => 'id', 'experiments' => 'experiment_id', 'members' => 'member_id', 'member_groups' => 'group_id', 'monthly_reports' => 'report_id', 'sites' => 'site_id', 'owners' => 'owner_id', 'page_templates' => 'page_template_id', 'form_links' => 'id', 'saved_replies' => 'reply_id'];
 
+    /** The auto-numbered key of a table without a public id that is written on many requests, so that insert() asks the schema for none. */
+    private const array INTERNAL_KEYS = ['change_log' => 'log_id'];
+
     /** Tables whose search_text (Core\Search) goes stale when one of these columns is written: update() empties it. */
     private const array SEARCHED_COLUMNS = ['pages' => ['title', 'text', 'build'], 'collection_items' => ['name', 'data']];
 
@@ -253,12 +256,13 @@ final class Db
             implode(', ', array_fill(0, count($columns), '?')),
         );
         $pg = $this->dialect()->name() === 'pgsql'; // PostgreSQL has no LAST_INSERT_ID: the new key comes back with the INSERT
-        $key = $pg ? (self::PRIMARY_KEYS[$table] ?? $this->identityColumn($table)) : null;
+        $known = self::PRIMARY_KEYS[$table] ?? self::INTERNAL_KEYS[$table] ?? null;
+        $key = $pg ? ($known ?? $this->identityColumn($table)) : null;
         $statement = $this->withoutJournal(fn (): PDOStatement => $this->run($sql . ($key !== null ? $this->dialect()->returning($key) : ''), array_values($data)));
         // SQLite numbers every row (rowid): a table without an auto-numbered key reports 0, as on MySQL
         $id = match (true) {
             $key !== null => (int) $statement->fetchColumn(),
-            $pg, $this->dialect() instanceof Sqlite && !isset(self::PRIMARY_KEYS[$table]) && $this->identityColumn($table) === null => 0,
+            $pg, $this->dialect() instanceof Sqlite && $known === null && $this->identityColumn($table) === null => 0,
             default => (int) $this->pdo()->lastInsertId(),
         };
         if ($this->journal !== null && AgentJournal::journaled($table)) {
