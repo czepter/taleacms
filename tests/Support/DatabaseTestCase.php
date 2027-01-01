@@ -71,6 +71,11 @@ abstract class DatabaseTestCase extends TestCase
             (new \ReflectionProperty(Db::class, 'internalIds'))->setValue(self::$db, []);
             \Talea\Core\Hours::forget(self::$db);
         }
+        // a real PHP session a test opened (Core\Session::start) would stay active for the rest of the run, and the next test that
+        // starts one would end in warnings
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_abort();
+        }
         parent::tearDown();
     }
 
