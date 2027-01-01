@@ -10,11 +10,14 @@ use Talea\Core\OwnerClone;
 use Talea\Core\Owners;
 use Talea\Core\Sites;
 use Talea\Tests\Support\DatabaseTestCase;
+use Talea\Tests\Support\SharedMediaFolder;
 
 /** Copying a site across owners (OwnerClone): what is never taken along, what is cleared inside the copy, what the two change logs say. */
 #[CoversClass(OwnerClone::class)]
 final class OwnerCloneTest extends DatabaseTestCase
 {
+    use SharedMediaFolder;
+
     private static bool $made = false;
 
     protected function setUp(): void

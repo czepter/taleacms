@@ -11,11 +11,14 @@ use Talea\Core\Owners;
 use Talea\Core\SiteTransfer;
 use Talea\Core\Sites;
 use Talea\Tests\Support\DatabaseTestCase;
+use Talea\Tests\Support\SharedMediaFolder;
 
 /** Moving a site between owners (SiteTransfer): the report and its hash, the refusals, the copy with its people, host names and public ids, the failure path. */
 #[CoversClass(SiteTransfer::class)]
 final class SiteTransferTest extends DatabaseTestCase
 {
+    use SharedMediaFolder;
+
     private static bool $made = false;
 
     protected function setUp(): void

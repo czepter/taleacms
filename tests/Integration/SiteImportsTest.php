@@ -14,6 +14,7 @@ use Talea\Core\SiteImport;
 use Talea\Core\SiteImports;
 use Talea\Core\Sites;
 use Talea\Tests\Support\DatabaseTestCase;
+use Talea\Tests\Support\SharedMediaFolder;
 
 /**
  * Bringing an existing single-site install in as a NEW site (docs/specs/multisite.md, "Bringing existing sites in"): an archive made by
@@ -25,6 +26,8 @@ use Talea\Tests\Support\DatabaseTestCase;
 #[CoversClass(SiteImport::class)]
 final class SiteImportsTest extends DatabaseTestCase
 {
+    use SharedMediaFolder;
+
     private const string SECRET = 'stolen-by-the-archive';
 
     private static bool $made = false;

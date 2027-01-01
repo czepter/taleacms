@@ -10,9 +10,12 @@ use Talea\Core\Images;
 use Talea\Core\Settings;
 use Talea\Core\View;
 use Talea\Front\NewsRepository;
+use Talea\Tests\Support\SharedMediaFolder;
 
 final class NewsSrcsetTest extends TestCase
 {
+    use SharedMediaFolder;
+
     /** @var list<array{0: string, 1: string}> */
     private array $createdImages = [];
 

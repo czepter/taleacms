@@ -6,9 +6,12 @@ namespace Talea\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
 use Talea\Core\Files;
+use Talea\Tests\Support\SharedMediaFolder;
 
 final class FilesTest extends TestCase
 {
+    use SharedMediaFolder;
+
     /** attachments */
     public function testAttachments(): void
     {
