@@ -132,6 +132,38 @@ final class TrimmedInputTest extends DatabaseTestCase
         }
     }
 
+    public function testRequiredAnswerOfBlanksOnlyForACollectionLinkStoresNothing(): void
+    {
+        $db = $this->db();
+        $collectionId = $db->insert('collections', [
+            'name' => 'Partners', 'slug' => 'partners', 'preset' => '', 'detail' => 0, 'updated_at' => date('Y-m-d H:i:s'),
+            'fields' => json_encode([['key' => 'website', 'label' => 'Website', 'type' => 'link'], ['key' => 'profile', 'label' => 'Profile', 'type' => 'link'], ['key' => 'shop', 'label' => 'Shop', 'type' => 'link']]),
+        ]);
+        $send = $this->form([
+            'name' => 'Partner', 'recipient' => '', 'destination' => 'collection', 'collection' => $db->publicId('collections', $collectionId), 'item_name' => '{Name}',
+            'mapping' => [['target' => 'website', 'template' => '{Website}'], ['target' => 'profile', 'template' => '{Profile}'], ['target' => 'shop', 'template' => '{Shop}']],
+            'fields' => [
+                ['key' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true],
+                ['key' => 'homepage', 'label' => 'Website', 'type' => 'text', 'required' => true],
+                ['key' => 'profile', 'label' => 'Profile', 'type' => 'textarea', 'required' => true],
+                ['key' => 'shop', 'label' => 'Shop', 'type' => 'text', 'required' => false],
+            ],
+        ]);
+        $valid = ['name' => 'Anna', 'homepage' => 'https://example.de/', 'profile' => 'https://example.de/anna', 'shop' => ''];
+
+        $visitor = 40;
+        foreach (['homepage' => 1, 'profile' => 2] as $key => $index) {
+            foreach (['   ', "\t\t", "\r\n\r\n", " \t\r\n "] as $blank) {
+                $this->assertStringContainsString('result=field&field=' . $index, $send([$key => $blank] + $valid, $visitor++), $key . ' ' . json_encode($blank));
+            }
+        }
+        $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {collection_items}'));
+
+        $this->assertStringContainsString('result=ok', $send($valid, $visitor));
+        $this->assertSame(['website' => 'https://example.de/', 'profile' => 'https://example.de/anna', 'shop' => ''],
+            json_decode((string) $db->value('SELECT data FROM {collection_items}'), true));
+    }
+
     public function testStoredValuesOfEveryCollectionFieldTypeAreTrimmed(): void
     {
         $fields = [['key' => 'email', 'label' => 'Email', 'type' => 'text'], ['key' => 'site', 'label' => 'Site', 'type' => 'link'],
