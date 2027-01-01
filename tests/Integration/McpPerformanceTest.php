@@ -249,7 +249,8 @@ final class McpPerformanceTest extends DatabaseTestCase
         [$app, $server, $process, $userId] = $this->bootServer();
         $db = $app->db();
         $now = date('Y-m-d H:i:s');
-        $publishedAt = date('Y-m-d H:i:s', time() - 5);
+        // a day back: PostgreSQL's NOW() is the start of the test's transaction, which this time must not pass however long the setup takes
+        $publishedAt = date('Y-m-d H:i:s', time() - 86400);
 
         $catId = $db->insert('categories', ['name' => 'Blog', 'slug' => 'blog', 'description' => '']);
         $livePage = $db->insert('pages', ['title' => 'Live', 'slug' => 'live', 'text' => '', 'visible' => 1]);
