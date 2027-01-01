@@ -22,7 +22,8 @@ use Talea\Core\Response;
  * - Requests are limited per visitor address and per account (ACCOUNT_REQUESTS): many addresses cannot flood one inbox, and
  *   past the account's limit the last link sent stays valid. The answer is the same either way.
  * - A request from the sign-in page never replaces an invitation or a link an administrator sent (valid for 3 days): the answer is the
- *   same, nothing is sent. A link ends with a completed sign-in and with a change of the account's e-mail address (clearLink).
+ *   same, nothing is sent. A link ends with a completed sign-in, with a new password set in My account or by an administrator and with
+ *   a change of the account's e-mail address (clearLink).
  * - The reset does NOT DISABLE two-factor sign-in: whoever gains access to the e-mail still cannot sign in without the code from the app.
  * - A password change ends all other sign-ins of the account (the password hash in the session stops matching).
  */

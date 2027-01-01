@@ -179,6 +179,7 @@ final class Users extends Module
                     self::revokeAccess($this->db, $id);
                     $this->db->delete('user_devices', ['user_id' => $id]); // and no browser stays "known" to the old password
                     \Talea\Core\Sites::revokeHandoffTokens($this->db, $id);
+                    \Talea\Admin\PasswordReset::clearLink($this->db, $id); // nor a reset or invitation link that was waiting
                 }
                 if ($reactivated || $blockedNow) {
                     Auth::endEverySignIn($this->db, $id); // unblocking must not bring an earlier sign-in back

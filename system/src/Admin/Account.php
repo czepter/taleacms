@@ -118,6 +118,7 @@ final class Account
                         $newHash = password_hash($newItems, PASSWORD_DEFAULT);
                         $db->update('users', ['password' => $newHash], ['user_id' => $user['user_id']]);
                         $app->auth()->refreshAfterPasswordChange($newHash); // this ends the other sign-ins of this account
+                        PasswordReset::clearLink($db, (int) $user['user_id']); // and a reset or invitation link that was waiting
                         // apps connected over OAuth (Claude) always go – their refresh token lives a year; personal tokens on request
                         $revoked = \Talea\Front\OAuth::revokeConnections($db, (int) $user['user_id'])
                             + ($r->postBool('revoke_tokens') ? $db->delete('api_tokens', ['user_id' => $user['user_id'], 'kind' => 'token']) : 0);
