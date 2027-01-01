@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Talea\Tests\Site\CollectionsB;
 
+use Talea\Front\Stats;
 use Talea\Tests\Site\Support\SiteTestCase;
 use PHPUnit\Framework\Attributes\Group;
 
@@ -74,6 +75,12 @@ final class VisitBeaconTest extends SiteTestCase
         $site->exec('DELETE FROM tl_stats_days');
         $site->exec('DELETE FROM tl_stats_visitors');
         $machine = $site->client('machine');
+        // The limit counts in windows of MACHINE_SECONDS and weighs the window before by what is left of it, so a burst that
+        // starts late in a window can have its tenth view counted. Start with most of a window left.
+        $left = Stats::MACHINE_SECONDS - fmod(microtime(true), Stats::MACHINE_SECONDS);
+        if ($left < 7) {
+            usleep((int) (($left + 0.05) * 1_000_000));
+        }
         for ($i = 0; $i < 14; $i++) {
             $this->countView($machine, '/', 'Mozilla/5.0 machine');
         }
