@@ -12,6 +12,7 @@ use Talea\Core\Language;
 use Talea\Core\Mail;
 use Talea\Core\Registrations;
 use Talea\Core\Response;
+use Talea\Core\Whitespace;
 use Talea\Builder\SiteParts;
 use Talea\Builder\Components;
 use Talea\Builder\Elements\Form;
@@ -204,7 +205,7 @@ final class Forms
             $answers[$i] = match ($f['type']) {
                 'checkboxes' => array_values(array_intersect(Form::options($f), $r->postList(Form::fieldName($f, $i)))),
                 // a time range arrives as two times; both empty = no answer, anything else is checked in accept()
-                'timerange' => ($times = array_map('trim', $r->postList(Form::fieldName($f, $i)))) === [] || implode('', $times) === '' ? '' : implode('-', $times),
+                'timerange' => ($times = array_map(Whitespace::trim(...), $r->postList(Form::fieldName($f, $i)))) === [] || implode('', $times) === '' ? '' : implode('-', $times),
                 default => trim($r->post(Form::fieldName($f, $i))),
             };
         }
@@ -258,7 +259,7 @@ final class Forms
                     if ((string) ($f['key'] ?? '') !== '' && in_array($f['type'], \Talea\Core\FormLinks::PREFILLABLE, true)) {
                         $answers[(string) $f['key']] = match ($f['type']) {
                             'checkboxes' => $r->postList(Form::fieldName($f, $i)),
-                            'timerange' => implode('', $times = array_map('trim', $r->postList(Form::fieldName($f, $i)))) === '' ? '' : implode('-', $times),
+                            'timerange' => implode('', $times = array_map(Whitespace::trim(...), $r->postList(Form::fieldName($f, $i)))) === '' ? '' : implode('-', $times),
                             default => mb_substr($r->post(Form::fieldName($f, $i)), 0, 5000),
                         };
                     }
@@ -374,9 +375,15 @@ final class Forms
                 // the form's own value, never the visitor's (2.3) – except when that value is a placeholder ({{nazev}} in a job's
                 // item template, 2.11): the item page filled it and sent it back as a hidden input, so it is taken from the request,
                 // but only as short plain text (tags and control characters removed) and only in that case
-                $own = mb_substr(trim((string) ($field['value'] ?? '')), 0, 300);
-                $data[] = [$field['label'], preg_match(\Talea\Builder\Collections::PLACEHOLDER_PATTERN, $own) === 1
-                    ? mb_substr(trim(strip_tags((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $r->post($name)))), 0, 300) : $own, 'name' => $name];
+                $own = Whitespace::trim(mb_substr(Whitespace::trim((string) ($field['value'] ?? '')), 0, 300));
+                $value = preg_match(\Talea\Builder\Collections::PLACEHOLDER_PATTERN, $own) === 1
+                    ? Whitespace::trim(mb_substr(Whitespace::trim(strip_tags((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $r->post($name)))), 0, 300)) : $own;
+                if ($field['required'] && $value === '') {
+                    // the visitor cannot see or fill this field, so it does not hold them up: it is left out, never stored empty
+                    array_pop($types);
+                    continue;
+                }
+                $data[] = [$field['label'], $value, 'name' => $name];
                 continue;
             }
             if ($field['type'] === 'checkboxes') {

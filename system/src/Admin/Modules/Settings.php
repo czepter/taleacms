@@ -316,7 +316,12 @@ class Settings extends Module
                 continue;
             }
             // "code" is not trimmed or modified in any other way - it is HTML/JS inserted by the administrator
-            $value = $override[$key] ?? ($type === 'code' ? (string) ($_POST[$key] ?? '') : $this->request->post($key));
+            // a secret may be a password: only the ASCII blanks around it go, as before
+            $value = $override[$key] ?? match (true) {
+                $type === 'code' => (string) ($_POST[$key] ?? ''),
+                str_starts_with($type, 'secret') => trim($this->request->postRaw($key)),
+                default => $this->request->post($key),
+            };
             if (str_starts_with($type, 'list:')) {
                 $pending[$key] = implode(',', array_intersect($this->request->postList($key), explode('|', substr($type, 5))));
                 continue;

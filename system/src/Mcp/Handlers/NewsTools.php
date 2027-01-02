@@ -9,6 +9,7 @@ use Talea\Admin\Modules\Categories;
 use Talea\Admin\Modules\Pages;
 use Talea\Core\App;
 use Talea\Core\Language;
+use Talea\Core\Whitespace;
 use Talea\Core\SocialDrafts;
 use Talea\Front\SiteIdentity;
 use Talea\Builder\SiteParts;
@@ -170,7 +171,7 @@ trait NewsTools
         if (!$auth->canPublish() || !$auth->hasModule('categories')) {
             throw new \DomainException('Only editors and administrators can create categories.');
         }
-        $displayName = mb_substr(trim((string) ($a['name'] ?? '')), 0, 100);
+        $displayName = mb_substr(Whitespace::trim((string) ($a['name'] ?? '')), 0, 100);
         if ($displayName === '') {
             throw new \InvalidArgumentException('The category name is missing.');
         }
@@ -196,8 +197,8 @@ trait NewsTools
         $need($auth->canPublish() && $auth->hasModule('categories'), 'Categories can be changed by editors and administrators.');
         $c = $db->one('SELECT * FROM {categories} WHERE category_id = ?', [$id]) ?? throw new \InvalidArgumentException('The category does not exist. Use list_categories.');
         $changes = [];
-        if (trim((string) ($a['name'] ?? '')) !== '') {
-            $changes['name'] = mb_substr(trim((string) $a['name']), 0, 255);
+        if (Whitespace::trim((string) ($a['name'] ?? '')) !== '') {
+            $changes['name'] = mb_substr(Whitespace::trim((string) $a['name']), 0, 255);
         }
         if (isset($a['description'])) {
             $changes['description'] = \Talea\Core\Html::forUser((string) $a['description'], $auth);

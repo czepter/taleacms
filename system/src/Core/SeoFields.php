@@ -34,7 +34,7 @@ final class SeoFields
         }
         foreach (['breadcrumb_title' => 200, 'share_title' => 200, 'share_description' => 320] as $key => $length) {
             if (array_key_exists($key, $in)) {
-                $out[$key] = mb_substr(trim(Robots::scalar($in[$key])), 0, $length);
+                $out[$key] = Whitespace::trim(mb_substr(Whitespace::trim(Robots::scalar($in[$key])), 0, $length));
             }
         }
 

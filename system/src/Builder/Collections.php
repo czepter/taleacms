@@ -8,6 +8,7 @@ use Talea\Core\App;
 use Talea\Core\Db;
 use Talea\Core\Language;
 use Talea\Core\Response;
+use Talea\Core\Whitespace;
 use Talea\Core\WpContent;
 
 /**
@@ -163,7 +164,7 @@ final class Collections
         }
         $photos = [];
         foreach ($entries as [$src, $alt]) {
-            $src = trim($src);
+            $src = Whitespace::trim($src);
             if ($src === '') {
                 continue;
             }
@@ -171,7 +172,7 @@ final class Collections
                 $invalid = true;
                 continue;
             }
-            $photos[] = ['src' => $src, 'alt' => mb_substr(trim(strip_tags(str_replace(["\r", "\n"], ' ', $alt))), 0, 300)];
+            $photos[] = ['src' => $src, 'alt' => mb_substr(Whitespace::trim(strip_tags(str_replace(["\r", "\n"], ' ', $alt))), 0, 300)];
         }
 
         return array_slice($photos, 0, self::GALLERY_MAX);
@@ -361,7 +362,9 @@ final class Collections
     {
         $missing = [];
         foreach ($fields as $f) {
-            if (!empty($f['required']) && in_array($data[$f['key']] ?? '', ['', [], null], true)) {
+            $value = $data[$f['key']] ?? '';
+            $blank = is_string($value) ? (($f['type'] ?? '') === 'html' ? Whitespace::isBlankHtml($value) : Whitespace::isBlank($value)) : $value === [];
+            if (!empty($f['required']) && $blank) {
                 $missing[] = (string) $f['label'];
             }
         }
@@ -375,7 +378,7 @@ final class Collections
         $lines = is_array($input) ? $input : preg_split('/\R/u', (string) (is_scalar($input) ? $input : ''));
         $out = [];
         foreach ((array) $lines as $line) {
-            $line = mb_substr(trim(strip_tags(is_scalar($line) ? (string) $line : '')), 0, 80);
+            $line = Whitespace::trim(mb_substr(Whitespace::trim(strip_tags(is_scalar($line) ? (string) $line : '')), 0, 80));
             if ($line !== '' && !in_array($line, $out, true)) {
                 $out[] = $line;
             }
@@ -397,15 +400,16 @@ final class Collections
     {
         $data = [];
         foreach ($field as $p) {
-            $h = trim(is_scalar($input[$p['key']] ?? null) ? (string) $input[$p['key']] : '');
+            $h = Whitespace::trim(is_scalar($input[$p['key']] ?? null) ? (string) $input[$p['key']] : '');
             if ($collection !== null && self::isEmailField($collection, $p)) {
                 $clean = $h === '' ? '' : (\Talea\Core\Mail::isValidAddress($h) && mb_strlen($h) <= 190 ? $h : null);
             } else {
                 $clean = match ($p['type']) {
                     'gallery' => self::cleanGallery($input[$p['key']] ?? ''), // a list of photos (from MCP or an import) or lines
-                    'text' => mb_substr(strip_tags(str_replace(["\r", "\n"], ' ', $h)), 0, 500),
-                    'lines' => mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000),
-                    'html' => WpContent::safeHtml(mb_substr($h, 0, 100000)),
+                    // trimmed again: removing tags and cutting to length can leave blanks at an edge
+                    'text' => Whitespace::trim(mb_substr(strip_tags(str_replace(["\r", "\n"], ' ', $h)), 0, 500)),
+                    'lines' => Whitespace::trim(mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000)),
+                    'html' => Whitespace::trim(WpContent::safeHtml(mb_substr($h, 0, 100000))),
                     'image' => $h === '' || preg_match('#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300})$#', $h) ? $h : null,
                     'link' => self::cleanLink($h, $factLinks),
                     'number' => $h === '' || is_numeric(str_replace([' ', ','], ['', '.'], $h)) ? str_replace(' ', '', $h) : null,
@@ -413,7 +417,8 @@ final class Collections
                     'datetime' => self::cleanDateTime($h),
                     'file' => $h === '' || (preg_match(self::MEDIA_PATTERN, $h) === 1 && !str_contains($h, '..')) ? $h : null,
                     'location' => self::cleanLocation($h),
-                    'radio' => $h === '' || in_array($h, (array) ($p['options'] ?? []), true) ? $h : null,
+                    // options saved before blanks of every kind were trimmed still match
+                    'radio' => $h === '' || in_array($h, array_map(static fn (mixed $o): string => Whitespace::trim((string) $o), (array) ($p['options'] ?? [])), true) ? $h : null,
                     'parameters' => \Talea\Builder\Products::cleanParameters($h),
                     'variants' => \Talea\Builder\Products::cleanVariants($h),
                     'item' => $h === '' || preg_match(self::ITEM_LINK_PATTERN, $h) === 1 ? $h : null,

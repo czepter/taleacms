@@ -495,13 +495,18 @@ trait SiteImportRows
                 ? sprintf('Collection item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $name, implode(', ', $errors))
                 : sprintf('Collection item “%s”: invalid value(s) cleared: %s', $name, implode(', ', $errors));
         }
+        // an item with a required field left empty is kept, but nothing shows it until somebody fills the field
+        $missing = Collections::missingRequired($fields, $clean);
+        if (($empty = array_diff($missing, $errors)) !== []) {
+            $this->notes[] = t('Collection item “%s”: required field(s) empty (%s) – imported as hidden.', $name, implode(', ', $empty));
+        }
 
         return ['item_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'collection_id' => $idk, 'name' => $name, 'slug' => self::slug($r['slug'] ?? '', $name, 160),
             'data' => (string) json_encode($clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'sort_order' => (int) ($r['sort_order'] ?? 0), 'visible' => $clearedRequired !== [] ? 0 : (int) !empty($r['visible']), 'language' => self::language($r['language'] ?? ''),
+            'sort_order' => (int) ($r['sort_order'] ?? 0), 'visible' => $missing !== [] ? 0 : (int) !empty($r['visible']), 'language' => self::language($r['language'] ?? ''),
             'created_at' => self::date($r['created_at'] ?? null) ?? date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
             'seo_title' => self::text($r['seo_title'] ?? '', 200), 'description' => self::text($r['description'] ?? '', 300), 'image' => self::file($r['image'] ?? ''),
-            'noindex' => (int) !empty($r['noindex']), 'publish_at' => $clearedRequired !== [] ? null : self::date($r['publish_at'] ?? null), 'submitted_via' => $this->ref('forms', $r['submitted_via'] ?? null) ?: null]
+            'noindex' => (int) !empty($r['noindex']), 'publish_at' => $missing !== [] ? null : self::date($r['publish_at'] ?? null), 'submitted_via' => $this->ref('forms', $r['submitted_via'] ?? null) ?: null]
             + self::validity($r) + SeoFields::fromInput($r);
     }
 

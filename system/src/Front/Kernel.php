@@ -579,7 +579,7 @@ final class Kernel
         // without one. Protected pages are noindex, so they never enter the page cache
         $locked = \Talea\Core\PageLock::isProtected($page);
         if ($locked && !$this->app->auth()->hasModule('pages') && !\Talea\Core\PageLock::isUnlocked($this->app, $page)) {
-            $error = $this->app->request->isPost() ? \Talea\Core\PageLock::unlock($this->app, $page, $this->app->request->post('tl_page_password')) : '';
+            $error = $this->app->request->isPost() ? \Talea\Core\PageLock::unlock($this->app, $page, trim($this->app->request->postRaw('tl_page_password'))) : '';
             if ($this->app->request->isPost() && $error === '') {
                 return Response::redirect($this->app->url($home ? '' : (string) $page['slug']), 303);
             }

@@ -546,7 +546,7 @@ final class WpImport
         }
         $errors = [];
         $data = \Talea\Builder\Collections::sanitizeData($collection['fields'], $input, $errors, $collection);
-        $title = mb_substr($p['title'] !== '' ? $p['title'] : t('(untitled)'), 0, 200);
+        $title = mb_substr(Whitespace::isBlank($p['title']) ? t('(untitled)') : Whitespace::trim($p['title']), 0, 200);
         $clearedRequired = array_values(array_filter(
             $collection['fields'],
             static fn (array $f): bool => isset($errors[$f['key']]) && !empty($f['required']),
@@ -555,6 +555,12 @@ final class WpImport
             $note = $clearedRequired !== []
                 ? sprintf('Item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $title, implode(', ', $errors))
                 : sprintf('Item “%s”: invalid value(s) cleared: %s', $title, implode(', ', $errors));
+            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
+        }
+        // an item with a required field left empty is kept, but nothing shows it until somebody fills the field
+        $missing = \Talea\Builder\Collections::missingRequired($collection['fields'], $data);
+        if (($empty = array_diff($missing, $errors)) !== []) {
+            $note = t('Item “%s”: required field(s) empty (%s) – imported as hidden.', $title, implode(', ', $empty));
             $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
         }
         $idk = (int) $collection['collection_id'];
@@ -570,7 +576,7 @@ final class WpImport
             'collection_id' => $idk, 'name' => $title, 'slug' => $seo, 'data' => (string) json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'seo_title' => $plugin['title'], 'description' => $plugin['description'], 'noindex' => $plugin['noindex'],
             'focus_keywords' => $plugin['focus_keywords'], 'canonical_url' => $plugin['canonical_url'],
-            'visible' => $clearedRequired !== [] ? 0 : $articleStatus['visible'], 'language' => $language, 'created_at' => self::date($p), 'updated_at' => date('Y-m-d H:i:s'),
+            'visible' => $missing !== [] ? 0 : $articleStatus['visible'], 'language' => $language, 'created_at' => self::date($p), 'updated_at' => date('Y-m-d H:i:s'),
         ];
         $idp = $this->db->insert('collection_items', $row);
         $seo = Slug::fromId($this->db, 'collection_items', $idp); // a name with nothing to transliterate: item-<id>

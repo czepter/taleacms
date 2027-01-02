@@ -9,6 +9,7 @@ use Talea\Admin\PageGaps;
 use Talea\Core\ErrorReport;
 use Talea\Core\Response;
 use Talea\Core\SearchInsights;
+use Talea\Core\Whitespace;
 use Talea\Builder\Publisher;
 use Talea\Builder\Build;
 
@@ -857,7 +858,7 @@ final class Pages extends Module
      */
     private function persist(?array $page, array $in, bool $keepPlace = false): array
     {
-        $post = fn (string $key): string => is_string($in[$key] ?? null) ? trim($in[$key]) : '';
+        $post = fn (string $key): string => is_string($in[$key] ?? null) ? Whitespace::trim($in[$key]) : '';
         $bool = fn (string $key): bool => !empty($in[$key]);
         $id = (int) ($page['page_id'] ?? 0);
         ['language' => $language, 'parent' => $parent, 'slug' => $slug] = $keepPlace && $page !== null
@@ -925,7 +926,7 @@ final class Pages extends Module
             $errors['slug'] = $other['deleted_at'] !== null ? 'A page in the trash uses this address – restore it or delete it permanently.' : 'A page with this URL already exists.';
         }
         // the page password (2.14, Core\PageLock): empty = unchanged, a tick removes it; only its hash is stored
-        [$passwordHash, $passwordError] = \Talea\Core\PageLock::fromForm($post('page_password'), $bool('remove_password'));
+        [$passwordHash, $passwordError] = \Talea\Core\PageLock::fromForm(trim($this->request->postRaw('page_password')), $bool('remove_password'));
         if ($passwordError !== '') {
             $errors['page_password'] = $passwordError;
         } elseif ($passwordHash !== null) {
@@ -970,7 +971,7 @@ final class Pages extends Module
      */
     private function placement(int $id, array $in): array
     {
-        $post = fn (string $key): string => is_string($in[$key] ?? null) ? trim($in[$key]) : '';
+        $post = fn (string $key): string => is_string($in[$key] ?? null) ? Whitespace::trim($in[$key]) : '';
         ['slug' => $custom, 'language' => $stored] = $this->db->one('SELECT slug, language FROM {pages} WHERE page_id = ?', [$id]) ?? ['slug' => '', 'language' => ''];
         $language = \Talea\Core\Language::columnForSave($this->app->settings(), array_key_exists('language', $in) ? $post('language') : null, $stored);
         $parent = ($parentId = $this->db->internalId('pages', $post('parent_id'))) > 0 ? $this->db->one('SELECT page_id, slug FROM {pages} WHERE page_id = ? AND page_id <> ? AND language = ? AND deleted_at IS NULL', [$parentId, $id, $language]) : null;

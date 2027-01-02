@@ -6,6 +6,7 @@ namespace Talea\Mcp\Handlers;
 
 use Talea\Core\ImageDownloader;
 use Talea\Core\MigrationReport;
+use Talea\Core\Whitespace;
 
 /**
  * MCP tools for moving a site to Talea (2.7): the parity report and the import of old form entries. Part of Mcp\Tools.
@@ -194,8 +195,8 @@ trait MigrationTools
             if (!is_array($f) || !is_scalar($f['value'] ?? null)) {
                 continue;
             }
-            $label = mb_substr(trim((string) ($f['label'] ?? '')), 0, 200);
-            $value = mb_substr(trim(strip_tags((string) $f['value'])), 0, 5000);
+            $label = mb_substr(Whitespace::trim((string) ($f['label'] ?? '')), 0, 200);
+            $value = mb_substr(Whitespace::trim(strip_tags((string) $f['value'])), 0, 5000);
             if ($label !== '' && $value !== '') {
                 $fields[] = [$label, $value];
             }
@@ -206,7 +207,7 @@ trait MigrationTools
         if ($fields === []) {
             return 'fields are empty';
         }
-        $email = trim((string) ($e['email'] ?? ''));
+        $email = Whitespace::trim((string) ($e['email'] ?? ''));
         if ($email === '') {
             foreach ($fields as [, $value]) {
                 if (filter_var($value, FILTER_VALIDATE_EMAIL)) {
@@ -216,8 +217,8 @@ trait MigrationTools
             }
         }
 
-        return ['date' => date('Y-m-d H:i:s', $time), 'form' => mb_substr(trim((string) ($e['form'] ?? '')), 0, 120),
-            'page' => mb_substr(trim((string) ($e['page'] ?? '')), 0, 255),
+        return ['date' => date('Y-m-d H:i:s', $time), 'form' => mb_substr(Whitespace::trim((string) ($e['form'] ?? '')), 0, 120),
+            'page' => mb_substr(Whitespace::trim((string) ($e['page'] ?? '')), 0, 255),
             'email' => filter_var($email, FILTER_VALIDATE_EMAIL) ? mb_substr($email, 0, 190) : '', 'data' => $fields];
     }
 }

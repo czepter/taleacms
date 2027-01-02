@@ -9,6 +9,7 @@ use Talea\Admin\Modules\Categories;
 use Talea\Admin\Modules\Pages;
 use Talea\Core\App;
 use Talea\Core\Language;
+use Talea\Core\Whitespace;
 use Talea\Front\SiteIdentity;
 use Talea\Builder\DesignSystem;
 use Talea\Builder\Library;
@@ -602,7 +603,7 @@ final class Tools
         foreach (['title' => ['title', 255], 'intro' => ['intro', 0], 'content' => ['text', 0], 'faq' => ['faq', 0], 'seo_title' => ['seo_title', 255], 'seo_description' => ['seo_description', 320],
             'image' => ['image', 255], 'image_caption' => ['image_caption', 300]] as $field => [$column, $max]) {
             if (array_key_exists($field, $a)) {
-                $data[$column] = $max > 0 ? mb_substr((string) $a[$field], 0, $max) : (string) $a[$field];
+                $data[$column] = $max > 0 ? Whitespace::trim(mb_substr(Whitespace::trim((string) $a[$field]), 0, $max)) : (string) $a[$field];
             }
         }
         $data += \Talea\Core\SeoFields::fromInput($a);
@@ -672,7 +673,7 @@ final class Tools
         $data = [];
         foreach (['title' => ['title', 200], 'content' => ['text', 0], 'description' => ['description', 300], 'seo_title' => ['seo_title', 200], 'share_image' => ['image', 255]] as $field => [$column, $max]) {
             if (array_key_exists($field, $a)) {
-                $data[$column] = $max > 0 ? mb_substr((string) $a[$field], 0, $max) : (string) $a[$field];
+                $data[$column] = $max > 0 ? Whitespace::trim(mb_substr(Whitespace::trim((string) $a[$field]), 0, $max)) : (string) $a[$field];
             }
         }
         $data += \Talea\Core\SeoFields::fromInput($a);

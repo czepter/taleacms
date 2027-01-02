@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Talea\Builder\Elements;
 
 use Talea\Core\Antispam;
+use Talea\Core\Whitespace;
 use Talea\Builder\Build;
 use Talea\Builder\Context;
 use Talea\Builder\Element;
@@ -851,9 +852,9 @@ final class Form extends Element
         };
         $out = [];
         foreach (explode("\n", $text) as $line) {
-            $line = trim($line);
+            $line = Whitespace::trim($line);
             $price = preg_match(self::PRICED_OPTION, $line, $m) === 1 ? self::price($m[2]) : null;
-            $label = $price !== null ? trim($m[1]) : $line;
+            $label = $price !== null ? Whitespace::trim($m[1]) : $line;
             if ($label !== '') {
                 $out[$label] = $price ?? 0.0;
             }

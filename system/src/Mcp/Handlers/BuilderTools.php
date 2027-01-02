@@ -10,6 +10,7 @@ use Talea\Admin\Modules\Pages;
 use Talea\Core\App;
 use Talea\Core\DraftComments;
 use Talea\Core\Language;
+use Talea\Core\Whitespace;
 use Talea\Core\Sites;
 use Talea\Front\SiteIdentity;
 use Talea\Builder\SiteParts;
@@ -219,7 +220,7 @@ trait BuilderTools
 
         $target = $this->loadBuildTarget($a);
         $element = $this->findElement($this->targetBuild($target)['children'], (string) ($a['element'] ?? '')) ?? throw new \InvalidArgumentException('The element is not in the build. Element ids are in get_build.');
-        $name = mb_substr(trim((string) ($a['name'] ?? '')), 0, 100);
+        $name = mb_substr(Whitespace::trim((string) ($a['name'] ?? '')), 0, 100);
         if ($name === '') {
             throw new \InvalidArgumentException('The saved section needs a name.');
         }
@@ -281,7 +282,7 @@ trait BuilderTools
 
         $need($auth->isAdmin(), 'Components can be changed only by an administrator.');
         $current = $id > 0 ? (\Talea\Builder\Components::byId($db, $id) ?? throw new \InvalidArgumentException('The component does not exist. Use list_components.')) : null;
-        $name = mb_substr(trim((string) ($a['name'] ?? ($current['name'] ?? ''))), 0, 100);
+        $name = mb_substr(Whitespace::trim((string) ($a['name'] ?? ($current['name'] ?? ''))), 0, 100);
         if ($name === '') {
             throw new \InvalidArgumentException('The component needs a name.');
         }
@@ -332,7 +333,7 @@ trait BuilderTools
         if (!$this->app->auth()->hasModule('enquiries')) {
             throw new \DomainException('Forms can be created only by someone with access to Enquiries.');
         }
-        $formName = mb_substr(trim((string) ($a['name'] ?? '')), 0, 120);
+        $formName = mb_substr(Whitespace::trim((string) ($a['name'] ?? '')), 0, 120);
         if ($formName === '') {
             throw new \InvalidArgumentException('The form needs a name.');
         }
@@ -438,7 +439,7 @@ trait BuilderTools
 
             return ['part' => self::partName($type), 'variant' => $variant, 'status' => 'variant deleted – the selected pages use the default'];
         }
-        $variantName = mb_substr(trim((string) ($a['name'] ?? '')), 0, 100);
+        $variantName = mb_substr(Whitespace::trim((string) ($a['name'] ?? '')), 0, 100);
         if ($variantName === '') {
             throw new \InvalidArgumentException('The variant needs a name.');
         }

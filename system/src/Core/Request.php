@@ -78,11 +78,12 @@ final class Request
         return is_string($value) && preg_match('/^-?\d{1,18}$/', $value) ? (int) $value : $default;
     }
 
+    /** A posted text without blank space at its edges (Whitespace); passwords are read with postRaw(). */
     public function post(string $key, string $default = ''): string
     {
         $value = $this->post[$key] ?? null;
 
-        return is_string($value) ? trim($value) : $default;
+        return is_string($value) ? Whitespace::trim($value) : $default;
     }
 
     /** The value as typed, not trimmed: passwords are taken as typed (3.3.3, N61); '' for a missing or non-text value. */
