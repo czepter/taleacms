@@ -100,7 +100,7 @@ $error = fn (string $field): string => isset($errors[$field]) ? '<span class="er
 	<label for="slug"><?= e(t('URL')) ?></label>
 	<div><span class="help-inline">/<?= e($prefix) ?></span><input class="textfield" type="text" id="slug" name="slug" value="<?= e($segment) ?>" maxlength="110" placeholder="<?= e(t('generated from the title, e.g. o-nas')) ?>"><?= $error('slug') ?></div>
 </div>
-<details class="advanced"<?= $page['description'] !== '' || $page['seo_title'] !== '' || $page['image'] !== '' || $page['noindex'] || !empty($page['password_hash']) || isset($errors['page_password']) || isset($errors['current_password']) || array_filter($contentCheck ?? [], fn (array $r): bool => !$r['ok']) !== [] ? ' open' : '' ?>>
+<details class="advanced"<?= $page['description'] !== '' || $page['seo_title'] !== '' || $page['image'] !== '' || $page['noindex'] || ($app->auth()->canPublish() && (!empty($page['password_hash']) || isset($errors['page_password']))) || isset($errors['current_password']) || array_filter($contentCheck ?? [], fn (array $r): bool => !$r['ok']) !== [] ? ' open' : '' ?>>
 <summary><?= e(t('Search engines and sharing')) ?></summary>
 <div class="row">
 	<label for="seo_title"><?= e(t('Search engine title')) ?></label>
@@ -120,6 +120,7 @@ $error = fn (string $field): string => isset($errors[$field]) ? '<span class="er
 	<span class="caption"><?= e(t('Options')) ?></span>
 	<div class="options"><label><input type="checkbox" name="noindex" value="1"<?= $page['noindex'] ? ' checked' : '' ?>> <?= e(t('Hide from search engines (noindex)')) ?></label></div>
 </div>
+<?php if ($app->auth()->canPublish()): ?>
 <div class="row">
 	<label for="page_password"><?= e(t('Page password')) ?></label>
 	<div><input class="textfield" type="password" id="page_password" name="page_password" autocomplete="new-password" minlength="<?= Talea\Core\PageLock::MIN_LENGTH ?>" placeholder="<?= e(!empty($page['password_hash']) ? t('protected – type a new password to change it') : t('none – the page is public')) ?>">
@@ -127,6 +128,7 @@ $error = fn (string $field): string => isset($errors[$field]) ? '<span class="er
 	<?= $error('page_password') ?>
 	<span class="help"><?= e(t('Visitors see the page only after entering the password – e.g. a price list for partners. It is not an account: whoever knows the password reads the page. A protected page is never in search engines, the sitemap or the site search.')) ?></span></div>
 </div>
+<?php endif ?>
 <?php if ($app->auth()->canPublish()): ?>
 <?= $app->view->render('admin/members/gating', ['app' => $app, 'type' => 'page', 'row' => (int) $page['page_id'], 'from' => (int) ($page['translation_of'] ?? 0)]) ?>
 <?php endif ?>

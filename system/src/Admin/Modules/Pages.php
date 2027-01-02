@@ -937,13 +937,15 @@ final class Pages extends Module
         } elseif (!$keepPlace && ($other = $this->db->one('SELECT page_id, deleted_at FROM {pages} WHERE slug = ? AND page_id <> ?' . $scope[0], [$data['slug'], $id, ...$scope[1]])) !== null) {
             $errors['slug'] = $other['deleted_at'] !== null ? 'A page in the trash uses this address – restore it or delete it permanently.' : 'A page with this URL already exists.';
         }
-        // the page password (2.14, Core\PageLock): empty = unchanged, a tick removes it; only its hash is stored
-        $password = is_string($in['page_password'] ?? null) ? trim($in['page_password']) : '';
-        [$passwordHash, $passwordError] = \Talea\Core\PageLock::fromForm($password, $bool('remove_password'));
-        if ($passwordError !== '') {
-            $errors['page_password'] = $passwordError;
-        } elseif ($passwordHash !== null) {
-            $data['password_hash'] = $passwordHash === '' ? null : $passwordHash;
+        if ($canPublish) {
+            // the page password (2.14, Core\PageLock): empty = unchanged, a tick removes it; only its hash is stored
+            $password = is_string($in['page_password'] ?? null) ? trim($in['page_password']) : '';
+            [$passwordHash, $passwordError] = \Talea\Core\PageLock::fromForm($password, $bool('remove_password'));
+            if ($passwordError !== '') {
+                $errors['page_password'] = $passwordError;
+            } elseif ($passwordHash !== null) {
+                $data['password_hash'] = $passwordHash === '' ? null : $passwordHash;
+            }
         }
         if ($id > 0 && $id === $this->app->settings()->int('home_page') && !$data['visible']) {
             $errors['visible'] = 'The home page cannot be hidden. First choose another home page in Settings → General.';

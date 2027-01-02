@@ -851,4 +851,69 @@ final class PagesPanelTest extends DatabaseTestCase
             $db->emptyTables(['redirects', 'content_groups', 'member_groups', 'page_revisions', 'pages', 'user_permissions', 'users', 'change_log', 'settings']);
         }
     }
+
+    public function testClassicPageFormRequiresPublishPermissionForPassword(): void
+    {
+        $db = $this->db();
+        $author = $this->createUser('form_pw_author', Auth::AUTHOR);
+        $editor = $this->createUser('form_pw_editor', Auth::EDITOR);
+
+        $openId = $db->insert('pages', ['title' => 'Draft Open', 'slug' => 'draft-open', 'text' => '<p>Open</p>', 'visible' => 0]);
+        $openPublic = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$openId]);
+
+        $lockedHash = password_hash('kept-secret-123', PASSWORD_DEFAULT);
+        $lockedId = $db->insert('pages', ['title' => 'Draft Locked', 'slug' => 'draft-locked', 'text' => '<p>Locked</p>', 'visible' => 0, 'password_hash' => $lockedHash]);
+        $lockedPublic = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$lockedId]);
+
+        // 1. Classic new/edit page form omits page_password and remove_password inputs when user lacks canPublish(),
+        //    but shows them to an editor with canPublish()
+        $authorNew = $this->dispatch('new', ['module' => 'pages', 'action' => 'new'], [], $author);
+        $this->assertSame(200, $authorNew->status);
+        $this->assertStringNotContainsString('name="page_password"', $authorNew->body);
+
+        $authorEdit = $this->dispatch('edit', ['module' => 'pages', 'action' => 'edit', 'id' => $lockedPublic], [], $author);
+        $this->assertSame(200, $authorEdit->status);
+        $this->assertStringNotContainsString('name="page_password"', $authorEdit->body);
+        $this->assertStringNotContainsString('name="remove_password"', $authorEdit->body);
+
+        $editorEdit = $this->dispatch('edit', ['module' => 'pages', 'action' => 'edit', 'id' => $lockedPublic], [], $editor);
+        $this->assertSame(200, $editorEdit->status);
+        $this->assertStringContainsString('name="page_password"', $editorEdit->body);
+        $this->assertStringContainsString('name="remove_password"', $editorEdit->body);
+
+        // 2. Classic action=save without canPublish() cannot set a password on a new or existing draft, nor change or remove an existing one
+        $this->dispatch(
+            'save',
+            ['module' => 'pages', 'action' => 'save'],
+            ['_csrf' => 'test-csrf-token', 'page_id' => '', 'title' => 'Author New Draft', 'slug' => 'author-new-draft', 'text' => '<p>New</p>', 'page_password' => 'author-secret-123'],
+            $author,
+        );
+        $newId = (int) $db->value("SELECT page_id FROM {pages} WHERE slug = 'author-new-draft'");
+        $this->assertGreaterThan(0, $newId);
+        $this->assertNull($db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$newId]));
+
+        $this->dispatch(
+            'save',
+            ['module' => 'pages', 'action' => 'save'],
+            ['_csrf' => 'test-csrf-token', 'page_id' => $openPublic, 'title' => 'Draft Open Updated', 'slug' => 'draft-open', 'text' => '<p>Open 2</p>', 'page_password' => 'author-secret-123'],
+            $author,
+        );
+        $this->assertSame('Draft Open Updated', (string) $db->value('SELECT title FROM {pages} WHERE page_id = ?', [$openId]));
+        $this->assertNull($db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId]));
+
+        $this->dispatch(
+            'save',
+            ['module' => 'pages', 'action' => 'save'],
+            ['_csrf' => 'test-csrf-token', 'page_id' => $lockedPublic, 'title' => 'Draft Locked Updated', 'slug' => 'draft-locked', 'text' => '<p>Locked 2</p>', 'page_password' => 'overwritten-123'],
+            $author,
+        );
+        $this->dispatch(
+            'save',
+            ['module' => 'pages', 'action' => 'save'],
+            ['_csrf' => 'test-csrf-token', 'page_id' => $lockedPublic, 'title' => 'Draft Locked Updated 2', 'slug' => 'draft-locked', 'text' => '<p>Locked 3</p>', 'remove_password' => '1'],
+            $author,
+        );
+        $this->assertSame('Draft Locked Updated 2', (string) $db->value('SELECT title FROM {pages} WHERE page_id = ?', [$lockedId]));
+        $this->assertTrue(password_verify('kept-secret-123', (string) $db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$lockedId])));
+    }
 }
