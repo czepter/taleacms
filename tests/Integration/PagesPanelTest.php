@@ -522,4 +522,127 @@ final class PagesPanelTest extends DatabaseTestCase
         );
         $this->assertSame(404, $saveResp->status);
     }
+
+    public function testPagePasswordRespectsTabFilterAndPublishPermission(): void
+    {
+        $db = $this->db();
+        $author = $this->createUser('pw_author', Auth::AUTHOR);
+        $editor = $this->createUser('pw_editor', Auth::EDITOR);
+
+        $openId = $db->insert('pages', ['title' => 'Hidden Open', 'slug' => 'hidden-open', 'text' => '', 'visible' => 0]);
+        $openPublic = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$openId]);
+
+        $lockedHash = password_hash('keep-me-123', PASSWORD_DEFAULT);
+        $lockedId = $db->insert('pages', ['title' => 'Hidden Locked', 'slug' => 'hidden-locked', 'text' => '', 'visible' => 0, 'password_hash' => $lockedHash]);
+        $lockedPublic = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$lockedId]);
+
+        $tabFields = [
+            'seo' => ['seo_title' => 'SEO Title', 'description' => 'Desc', 'focus_keywords' => 'kw'],
+            'page' => ['title' => 'Hidden Open', 'slug' => 'hidden-open', 'parent_id' => '', 'sort_order' => '100'],
+            'publishing' => ['visible' => '0'],
+            'sharing' => ['share_title' => 'Share'],
+            'advanced' => ['breadcrumb_title' => 'Crumb'],
+            'panel' => ['title' => 'Hidden Open', 'description' => 'Desc', 'focus_keywords' => 'kw'],
+        ];
+
+        // 1. Author without canPublish() cannot set, change, or remove the password via any settings tab
+        foreach ($tabFields as $tab => $fields) {
+            $this->dispatch(
+                'settings_save',
+                ['module' => 'pages', 'action' => 'settings_save'],
+                ['_csrf' => 'test-csrf-token', 'id' => $openPublic, 'tab' => $tab, 'page_password' => 'injected-secret'] + $fields,
+                $author,
+                ['HTTP_ACCEPT' => 'application/json'],
+            );
+            $this->assertNull($db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId]), "author must not set password via tab '$tab'");
+
+            $lockedFields = $tab === 'page' ? ['title' => 'Hidden Locked', 'slug' => 'hidden-locked', 'parent_id' => '', 'sort_order' => '100']
+                : ($tab === 'panel' ? ['title' => 'Hidden Locked', 'description' => 'Desc', 'focus_keywords' => 'kw'] : $fields);
+            $this->dispatch(
+                'settings_save',
+                ['module' => 'pages', 'action' => 'settings_save'],
+                ['_csrf' => 'test-csrf-token', 'id' => $lockedPublic, 'tab' => $tab, 'page_password' => 'overwritten-secret'] + $lockedFields,
+                $author,
+                ['HTTP_ACCEPT' => 'application/json'],
+            );
+            $this->dispatch(
+                'settings_save',
+                ['module' => 'pages', 'action' => 'settings_save'],
+                ['_csrf' => 'test-csrf-token', 'id' => $lockedPublic, 'tab' => $tab, 'remove_password' => '1'] + $lockedFields,
+                $author,
+                ['HTTP_ACCEPT' => 'application/json'],
+            );
+            $this->assertTrue(
+                password_verify('keep-me-123', (string) $db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$lockedId])),
+                "author must not change or remove password via tab '$tab'",
+            );
+        }
+
+        // 2. Bulk SEO list save and keyword add also ignore posted page_password / remove_password
+        $this->dispatch(
+            'seo_bulk_save',
+            ['module' => 'pages', 'action' => 'seo_bulk_save'],
+            ['_csrf' => 'test-csrf-token', 'page_password' => 'bulk-injected', 'rows' => [$openPublic => ['seo_title' => 'Bulk Title']]],
+            $author,
+        );
+        $this->assertNull($db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId]));
+
+        $this->dispatch(
+            'seo_keyword_add',
+            ['module' => 'pages', 'action' => 'seo_keyword_add', 'id' => $openPublic],
+            ['_csrf' => 'test-csrf-token', 'keyword' => 'new-keyword', 'page_password' => 'kw-injected'],
+            $author,
+        );
+        $this->assertNull($db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId]));
+
+        // 3. Even an editor with canPublish() does not touch the password when saving non-publishing tabs
+        $this->dispatch(
+            'settings_save',
+            ['module' => 'pages', 'action' => 'settings_save'],
+            ['_csrf' => 'test-csrf-token', 'id' => $openPublic, 'tab' => 'seo', 'seo_title' => 'Editor SEO', 'page_password' => 'wrong-tab-pass'],
+            $editor,
+            ['HTTP_ACCEPT' => 'application/json'],
+        );
+        $this->assertNull($db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId]));
+
+        // 4. Allowed paths work as before: editor on Publishing tab (with ASCII trim only) and full form actionSave
+        $pubSet = $this->dispatch(
+            'settings_save',
+            ['module' => 'pages', 'action' => 'settings_save'],
+            ['_csrf' => 'test-csrf-token', 'id' => $openPublic, 'tab' => 'publishing', 'visible' => '1', 'page_password' => "  editor-pass\u{00A0}  "],
+            $editor,
+            ['HTTP_ACCEPT' => 'application/json'],
+        );
+        $this->assertSame(200, $pubSet->status);
+        $this->assertTrue(password_verify("editor-pass\u{00A0}", (string) $db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId])));
+
+        // Empty (ASCII-whitespace) password on Publishing tab leaves existing hash unchanged
+        $this->dispatch(
+            'settings_save',
+            ['module' => 'pages', 'action' => 'settings_save'],
+            ['_csrf' => 'test-csrf-token', 'id' => $openPublic, 'tab' => 'publishing', 'visible' => '1', 'page_password' => '   '],
+            $editor,
+            ['HTTP_ACCEPT' => 'application/json'],
+        );
+        $this->assertTrue(password_verify("editor-pass\u{00A0}", (string) $db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId])));
+
+        // remove_password on Publishing tab clears the hash
+        $this->dispatch(
+            'settings_save',
+            ['module' => 'pages', 'action' => 'settings_save'],
+            ['_csrf' => 'test-csrf-token', 'id' => $openPublic, 'tab' => 'publishing', 'visible' => '1', 'remove_password' => '1'],
+            $editor,
+            ['HTTP_ACCEPT' => 'application/json'],
+        );
+        $this->assertNull($db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId]));
+
+        // Full page form (actionSave) sets and removes password with ASCII trim
+        $savePost = ['_csrf' => 'test-csrf-token', 'page_id' => $openPublic, 'title' => 'Hidden Open', 'slug' => 'hidden-open', 'visible' => '1', 'text' => '<p>Body</p>', 'page_password' => '  form-secret  '];
+        $this->dispatch('save', ['module' => 'pages', 'action' => 'save'], $savePost, $editor);
+        $this->assertTrue(password_verify('form-secret', (string) $db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId])));
+
+        $clearPost = ['_csrf' => 'test-csrf-token', 'page_id' => $openPublic, 'title' => 'Hidden Open', 'slug' => 'hidden-open', 'visible' => '1', 'text' => '<p>Body</p>', 'remove_password' => '1'];
+        $this->dispatch('save', ['module' => 'pages', 'action' => 'save'], $clearPost, $editor);
+        $this->assertNull($db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId]));
+    }
 }
