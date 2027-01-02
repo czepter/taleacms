@@ -803,7 +803,7 @@ final class Pages extends Module
             return $refusal;
         }
         $new = $id === 0;
-        ['id' => $id, 'errors' => $errors, 'data' => $data] = $this->persist($new ? null : ['page_id' => $id], $_POST + ['translation_of' => $this->publicId((int) $this->db->value('SELECT translation_of FROM {pages} WHERE page_id = ?', [$id]))]); // no field (no active language version) = the stored original
+        ['id' => $id, 'errors' => $errors, 'data' => $data] = $this->persist($new ? null : ['page_id' => $id], $r->postAll() + ['translation_of' => $this->publicId((int) $this->db->value('SELECT translation_of FROM {pages} WHERE page_id = ?', [$id]))]); // no field (no active language version) = the stored original
         if ($errors !== []) {
             $previous = $id > 0 ? $this->db->one('SELECT build, build_draft, password_hash FROM {pages} WHERE page_id = ?', [$id]) : null;
 
@@ -926,7 +926,8 @@ final class Pages extends Module
             $errors['slug'] = $other['deleted_at'] !== null ? 'A page in the trash uses this address – restore it or delete it permanently.' : 'A page with this URL already exists.';
         }
         // the page password (2.14, Core\PageLock): empty = unchanged, a tick removes it; only its hash is stored
-        [$passwordHash, $passwordError] = \Talea\Core\PageLock::fromForm(trim($this->request->postRaw('page_password')), $bool('remove_password'));
+        $password = is_string($in['page_password'] ?? null) ? trim($in['page_password']) : '';
+        [$passwordHash, $passwordError] = \Talea\Core\PageLock::fromForm($password, $bool('remove_password'));
         if ($passwordError !== '') {
             $errors['page_password'] = $passwordError;
         } elseif ($passwordHash !== null) {

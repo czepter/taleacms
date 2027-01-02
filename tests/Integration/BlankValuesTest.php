@@ -239,6 +239,241 @@ final class BlankValuesTest extends DatabaseTestCase
         }
     }
 
+    public function testSiteImportKeepsUntitledPagesHiddenWithNotice(): void
+    {
+        $db = $this->db();
+        $import = new SiteImport($db, new Settings($db), 0);
+        $insert = new \ReflectionMethod($import, 'insert');
+        $cases = self::BLANKS + ['empty' => '', 'missing' => null, 'no_slug_a' => '', 'no_slug_b' => "\u{00A0}", 'valid' => 'Real Page', 'valid_nbsp' => "Studio\u{00A0}Nord"];
+        $n = 1;
+        $slugs = [];
+        foreach ($cases as $case => $title) {
+            $explicitSlug = str_starts_with($case, 'no_slug_') ? '' : 'page-case-' . $n;
+            $pid = Uuid::v4();
+            $row = ['public_id' => $pid, 'slug' => $explicitSlug, 'visible' => 1, 'publish_at' => '2099-01-01 00:00:00', 'text' => '<p>' . $case . '</p>']
+                + ($title === null ? [] : ['title' => $title]);
+            $this->assertTrue($insert->invoke($import, 'pages', $row, $n++), $case . ': page row is kept');
+            $slugs[$case] = (string) $db->value('SELECT slug FROM {pages} WHERE public_id = ?', [$pid]);
+        }
+        $state = SiteImport::newState('untitled-pages.json');
+        (new \ReflectionMethod($import, 'keepNotes'))->invokeArgs($import, [&$state]);
+
+        $this->assertNotSame($slugs['no_slug_a'], $slugs['no_slug_b']);
+        foreach ($cases as $case => $title) {
+            $isValid = str_starts_with($case, 'valid');
+            $stored = (array) $db->one('SELECT title, visible, publish_at FROM {pages} WHERE slug = ?', [$slugs[$case]]);
+            $this->assertSame($isValid ? $title : '(untitled)', $stored['title'], $case);
+            $this->assertSame($isValid ? 1 : 0, (int) $stored['visible'], $case);
+            $this->assertSame($isValid ? '2099-01-01 00:00:00' : null, $stored['publish_at'], $case);
+            $matched = array_filter($state['errors'], static fn (string $note): bool => str_contains($note, '“' . $slugs[$case] . '”') && str_contains($note, 'imported as hidden'));
+            $this->assertSame($isValid ? 0 : 1, count($matched), $case);
+        }
+    }
+
+    public function testSiteImportKeepsUntitledNewsHiddenWithNotice(): void
+    {
+        $db = $this->db();
+        $catPid = Uuid::v4();
+        $catId = $db->insert('categories', ['public_id' => $catPid, 'name' => 'General', 'slug' => 'general', 'description' => '', 'language' => '']);
+        $import = new SiteImport($db, new Settings($db), 0);
+        (new \ReflectionProperty($import, 'ids'))->setValue($import, ['categories' => [$catPid => $catId]]);
+        $insert = new \ReflectionMethod($import, 'insert');
+        $cases = self::BLANKS + ['empty' => '', 'missing' => null, 'no_slug_a' => '', 'no_slug_b' => "\u{2003}", 'valid' => 'Real News', 'valid_nbsp' => "Studio\u{00A0}Nord"];
+        $n = 1;
+        $slugs = [];
+        foreach ($cases as $case => $title) {
+            $explicitSlug = str_starts_with($case, 'no_slug_') ? '' : 'news-case-' . $n;
+            $pid = Uuid::v4();
+            $row = ['public_id' => $pid, 'slug' => $explicitSlug, 'category_id' => $catPid, 'visible' => 1, 'text' => '<p>' . $case . '</p>']
+                + ($title === null ? [] : ['title' => $title]);
+            $this->assertTrue($insert->invoke($import, 'news', $row, $n++), $case . ': news row is kept');
+            $slugs[$case] = (string) $db->value('SELECT slug FROM {news} WHERE public_id = ?', [$pid]);
+        }
+        $state = SiteImport::newState('untitled-news.json');
+        (new \ReflectionMethod($import, 'keepNotes'))->invokeArgs($import, [&$state]);
+
+        $this->assertNotSame($slugs['no_slug_a'], $slugs['no_slug_b']);
+        foreach ($cases as $case => $title) {
+            $isValid = str_starts_with($case, 'valid');
+            $stored = (array) $db->one('SELECT title, visible FROM {news} WHERE slug = ?', [$slugs[$case]]);
+            $this->assertSame($isValid ? $title : '(untitled)', $stored['title'], $case);
+            $this->assertSame($isValid ? 1 : 0, (int) $stored['visible'], $case);
+            $matched = array_filter($state['errors'], static fn (string $note): bool => str_contains($note, '“' . $slugs[$case] . '”') && str_contains($note, 'imported as hidden'));
+            $this->assertSame($isValid ? 0 : 1, count($matched), $case);
+        }
+    }
+
+    public function testSiteImportKeepsUnnamedCategoriesWithNotice(): void
+    {
+        $db = $this->db();
+        $import = new SiteImport($db, new Settings($db), 0);
+        $insert = new \ReflectionMethod($import, 'insert');
+        $cases = self::BLANKS + ['empty' => '', 'missing' => null, 'no_slug_a' => '', 'no_slug_b' => "\u{3000}", 'valid' => 'Releases', 'valid_nbsp' => "Q1\u{00A0}News"];
+        $n = 1;
+        $slugs = [];
+        foreach ($cases as $case => $name) {
+            $explicitSlug = str_starts_with($case, 'no_slug_') ? '' : 'cat-case-' . $n;
+            $pid = Uuid::v4();
+            $row = ['public_id' => $pid, 'slug' => $explicitSlug, 'description' => $case] + ($name === null ? [] : ['name' => $name]);
+            $this->assertTrue($insert->invoke($import, 'categories', $row, $n++), $case . ': category row is kept');
+            $slugs[$case] = (string) $db->value('SELECT slug FROM {categories} WHERE public_id = ?', [$pid]);
+        }
+        $state = SiteImport::newState('unnamed-categories.json');
+        (new \ReflectionMethod($import, 'keepNotes'))->invokeArgs($import, [&$state]);
+
+        $this->assertNotSame($slugs['no_slug_a'], $slugs['no_slug_b']);
+        foreach ($cases as $case => $name) {
+            $isValid = str_starts_with($case, 'valid');
+            $storedName = (string) $db->value('SELECT name FROM {categories} WHERE slug = ?', [$slugs[$case]]);
+            $this->assertSame($isValid ? $name : '(untitled)', $storedName, $case);
+            $matched = array_filter($state['errors'], static fn (string $note): bool => str_contains($note, '“' . $slugs[$case] . '”') && str_contains($note, 'name empty'));
+            $this->assertSame($isValid ? 0 : 1, count($matched), $case);
+        }
+    }
+
+    public function testSiteImportKeepsUnnamedCollectionsWithNotice(): void
+    {
+        $db = $this->db();
+        $import = new SiteImport($db, new Settings($db), 0);
+        $insert = new \ReflectionMethod($import, 'insert');
+        $cases = self::BLANKS + ['empty' => '', 'missing' => null, 'no_slug_a' => '', 'no_slug_b' => "\u{200B}", 'valid' => 'Projects', 'valid_nbsp' => "Case\u{00A0}Studies"];
+        $n = 1;
+        $slugs = [];
+        foreach ($cases as $case => $name) {
+            $explicitSlug = str_starts_with($case, 'no_slug_') ? '' : 'col-case-' . $n;
+            $pid = Uuid::v4();
+            $row = ['public_id' => $pid, 'slug' => $explicitSlug, 'detail' => 1, 'fields' => []] + ($name === null ? [] : ['name' => $name]);
+            $this->assertTrue($insert->invoke($import, 'collections', $row, $n++), $case . ': collection row is kept');
+            $slugs[$case] = (string) $db->value('SELECT slug FROM {collections} WHERE public_id = ?', [$pid]);
+        }
+        $state = SiteImport::newState('unnamed-collections.json');
+        (new \ReflectionMethod($import, 'keepNotes'))->invokeArgs($import, [&$state]);
+
+        $this->assertNotSame($slugs['no_slug_a'], $slugs['no_slug_b']);
+        foreach ($cases as $case => $name) {
+            $isValid = str_starts_with($case, 'valid');
+            $storedName = (string) $db->value('SELECT name FROM {collections} WHERE slug = ?', [$slugs[$case]]);
+            $this->assertSame($isValid ? $name : '(untitled)', $storedName, $case);
+            $matched = array_filter($state['errors'], static fn (string $note): bool => str_contains($note, '“' . $slugs[$case] . '”') && str_contains($note, 'name empty'));
+            $this->assertSame($isValid ? 0 : 1, count($matched), $case);
+        }
+    }
+
+    public function testSiteImportKeepsUnnamedCollectionItemsHiddenWithNotice(): void
+    {
+        $db = $this->db();
+        $colPid = Uuid::v4();
+        $colId = $db->insert('collections', ['public_id' => $colPid, 'name' => 'Directory', 'slug' => 'directory', 'preset' => '', 'detail' => 1,
+            'fields' => json_encode([['key' => 'role', 'label' => 'Role', 'type' => 'text']]), 'updated_at' => date('Y-m-d H:i:s')]);
+        $import = new SiteImport($db, new Settings($db), 0);
+        (new \ReflectionProperty($import, 'ids'))->setValue($import, ['collections' => [$colPid => $colId]]);
+        $insert = new \ReflectionMethod($import, 'insert');
+        $cases = self::BLANKS + ['empty' => '', 'missing' => null, 'no_slug_a' => '', 'no_slug_b' => "\u{202F}", 'valid' => 'Alice', 'valid_nbsp' => "Anna\u{00A0}Berg"];
+        $n = 1;
+        $slugs = [];
+        foreach ($cases as $case => $name) {
+            $explicitSlug = str_starts_with($case, 'no_slug_') ? '' : 'item-case-' . $n;
+            $pid = Uuid::v4();
+            $row = ['public_id' => $pid, 'collection_id' => $colPid, 'slug' => $explicitSlug, 'visible' => 1, 'publish_at' => '2099-01-01 00:00:00',
+                'data' => ['role' => 'Member']] + ($name === null ? [] : ['name' => $name]);
+            $this->assertTrue($insert->invoke($import, 'collection_items', $row, $n++), $case . ': collection item row is kept');
+            $slugs[$case] = (string) $db->value('SELECT slug FROM {collection_items} WHERE public_id = ?', [$pid]);
+        }
+        $state = SiteImport::newState('unnamed-items.json');
+        (new \ReflectionMethod($import, 'keepNotes'))->invokeArgs($import, [&$state]);
+
+        $this->assertNotSame($slugs['no_slug_a'], $slugs['no_slug_b']);
+        foreach ($cases as $case => $name) {
+            $isValid = str_starts_with($case, 'valid');
+            $stored = (array) $db->one('SELECT name, visible, publish_at FROM {collection_items} WHERE collection_id = ? AND slug = ?', [$colId, $slugs[$case]]);
+            $this->assertSame($isValid ? $name : '(untitled)', $stored['name'], $case);
+            $this->assertSame($isValid ? 1 : 0, (int) $stored['visible'], $case);
+            $this->assertSame($isValid ? '2099-01-01 00:00:00' : null, $stored['publish_at'], $case);
+            $matched = array_filter($state['errors'], static fn (string $note): bool => str_contains($note, '“' . $slugs[$case] . '”') && str_contains($note, 'imported as hidden'));
+            $this->assertSame($isValid ? 0 : 1, count($matched), $case);
+        }
+    }
+
+    public function testWordPressImportKeepsUntitledPagesHiddenWithNotice(): void
+    {
+        $db = $this->db();
+        $cases = self::BLANKS + ['empty' => '', 'entity_blank' => '&nbsp;&#8203;', 'valid' => 'About Studio', 'valid_nbsp' => "Studio\u{00A0}Nord"];
+        $items = '';
+        $id = 800;
+        $slugByCase = [];
+        foreach ($cases as $case => $title) {
+            $slug = 'wp-page-' . $id;
+            $slugByCase[$case] = $slug;
+            $items .= '<item><title><![CDATA[' . $title . ']]></title><link>https://old.example/' . $slug . '/</link><wp:post_id>' . $id++ . '</wp:post_id>'
+                . '<wp:post_name>' . $slug . '</wp:post_name><wp:post_type>page</wp:post_type><wp:status>publish</wp:status>'
+                . '<content:encoded><![CDATA[<p>Body ' . $case . '</p>]]></content:encoded></item>';
+        }
+        $state = $this->runWordPressImport($items);
+
+        foreach ($cases as $case => $title) {
+            $isValid = str_starts_with($case, 'valid');
+            $slug = $slugByCase[$case];
+            $stored = (array) $db->one('SELECT title, visible FROM {pages} WHERE slug = ?', [$slug]);
+            $this->assertSame($isValid ? $title : '(untitled)', $stored['title'], $case);
+            $this->assertSame($isValid ? 1 : 0, (int) $stored['visible'], $case);
+            $matched = array_filter($state['errors'], static fn (string $note): bool => str_contains($note, '“' . $slug . '”') && str_contains($note, 'imported as hidden'));
+            $this->assertSame($isValid ? 0 : 1, count($matched), $case);
+        }
+    }
+
+    public function testWordPressImportKeepsUntitledPostsHiddenWithNotice(): void
+    {
+        $db = $this->db();
+        $cases = self::BLANKS + ['empty' => '', 'entity_blank' => '&nbsp;&#8203;', 'valid' => 'Launch Day', 'valid_nbsp' => "Studio\u{00A0}Nord"];
+        $items = '';
+        $id = 850;
+        $slugByCase = [];
+        foreach ($cases as $case => $title) {
+            $slug = 'wp-post-' . $id;
+            $slugByCase[$case] = $slug;
+            $items .= '<item><title><![CDATA[' . $title . ']]></title><link>https://old.example/blog/' . $slug . '/</link><wp:post_id>' . $id++ . '</wp:post_id>'
+                . '<wp:post_name>' . $slug . '</wp:post_name><wp:post_type>post</wp:post_type><wp:status>publish</wp:status>'
+                . '<content:encoded><![CDATA[<p>Post ' . $case . '</p>]]></content:encoded></item>';
+        }
+        $state = $this->runWordPressImport($items);
+
+        foreach ($cases as $case => $title) {
+            $isValid = str_starts_with($case, 'valid');
+            $slug = $slugByCase[$case];
+            $stored = (array) $db->one('SELECT title, visible FROM {news} WHERE slug = ?', [$slug]);
+            $this->assertSame($isValid ? $title : '(untitled)', $stored['title'], $case);
+            $this->assertSame($isValid ? 1 : 0, (int) $stored['visible'], $case);
+            $matched = array_filter($state['errors'], static fn (string $note): bool => str_contains($note, '“' . $slug . '”') && str_contains($note, 'imported as hidden'));
+            $this->assertSame($isValid ? 0 : 1, count($matched), $case);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function runWordPressImport(string $itemsXml): array
+    {
+        $file = sys_get_temp_dir() . '/talea-wp-blank-' . bin2hex(random_bytes(4)) . '.xml';
+        file_put_contents($file, '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/">'
+            . '<channel><title>WP</title><link>https://old.example</link>' . $itemsXml . '</channel></rss>');
+        $authorId = $this->db()->insert('users', ['username' => 'wp_imp_' . bin2hex(random_bytes(3)), 'email' => 'wp-' . bin2hex(random_bytes(3)) . '@example.test',
+            'password' => password_hash('secret', PASSWORD_DEFAULT), 'name' => 'Importer', 'admin' => 2]);
+        try {
+            $state = WpImport::newState(basename($file));
+            WpImport::analyze($state, 30, $file);
+            $import = new WpImport($this->db(), new Settings($this->db()), '', $authorId);
+            $wp = new WpFile($file);
+            (new \ReflectionProperty($import, 'header'))->setValue($import, $wp->header());
+            (new \ReflectionProperty($import, 'source'))->setValue($import, WpImport::source('https://old.example'));
+            foreach ($wp->items(0) as $p) {
+                $method = $p['type'] === 'page' ? 'page' : 'article';
+                (new \ReflectionMethod($import, $method))->invokeArgs($import, [$p, &$state]);
+            }
+
+            return $state;
+        } finally {
+            @unlink($file);
+        }
+    }
+
     /** One required field of every collection field type. @return list<array<string, mixed>> */
     private function requiredFields(): array
     {

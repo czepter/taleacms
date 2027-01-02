@@ -862,18 +862,19 @@ final class Collections
      * placeholders between the tags are filled: as plain text, whatever the type of the value, so it stays inside the attribute.
      * In a URL attribute (href, src, action, xlink:href …) the address is checked as well: mailto: is validated and encoded, any
      * other has to pass WpContent::isSafeUrl(). A refused address goes with its attribute; a link without one leaves its content
-     * behind. Where the later replacement writes exactly that value, escaped, the markup stays as written; otherwise the attribute holds a
-     * mark, so that nothing in the value is read as a placeholder.
+     * behind. Where the later replacement writes exactly that value, escaped, and no unquoted attribute can break out, the markup
+     * stays as written; otherwise the attribute holds a mark, so that nothing in the value is read as a placeholder.
      *
      * @param array<string, array{0: string, 1: string}> $values
      * @param \Closure(string): string $replace the replacement of the placeholders between the tags
      * @param array<string, string> $held mark => escaped value
+     * @param array<string, true> $unsafeKeys placeholder keys whose attribute value cannot stand unquoted
      */
-    private static function fillHtmlAttributes(string $html, array $values, bool $knownOnly, \Closure $replace, array &$held): string
+    private static function fillHtmlAttributes(string $html, array $values, bool $knownOnly, \Closure $replace, array &$held, array &$unsafeKeys = []): string
     {
         $changed = false;
-        $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($values, $knownOnly, $replace, &$held, &$changed): void {
-            $walk = static function (\Dom\Node $node) use (&$walk, $values, $knownOnly, $replace, &$held, &$changed): void {
+        $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($values, $knownOnly, $replace, &$held, &$changed, &$unsafeKeys): void {
+            $walk = static function (\Dom\Node $node) use (&$walk, $values, $knownOnly, $replace, &$held, &$changed, &$unsafeKeys): void {
                 foreach (iterator_to_array($node->childNodes) as $child) {
                     if (!$child instanceof \Dom\Element) {
                         continue;
@@ -882,7 +883,7 @@ final class Collections
                     if ($child->localName === 'template') {
                         // the parser keeps what a template holds apart from its child nodes
                         $inner = $child->innerHTML;
-                        if (($checked = self::fillHtmlAttributes($inner, $values, $knownOnly, $replace, $held)) !== $inner) {
+                        if (($checked = self::fillHtmlAttributes($inner, $values, $knownOnly, $replace, $held, $unsafeKeys)) !== $inner) {
                             $child->innerHTML = $checked;
                             $changed = true;
                         }
@@ -902,6 +903,13 @@ final class Collections
                         } elseif ($isUrl && $value !== '' && !WpContent::isSafeUrl($value)) {
                             $value = '';
                         } elseif ($replace(e($rawVal)) === e($value)) {
+                            if (!self::fitsUnquotedAttribute($value) && preg_match_all(self::PLACEHOLDER_PATTERN, $rawVal, $used)) {
+                                foreach ($used[1] as $key) {
+                                    if (!$knownOnly || isset($values[$key])) {
+                                        $unsafeKeys[$key] = true;
+                                    }
+                                }
+                            }
                             continue;
                         }
                         $changed = true;
@@ -935,8 +943,47 @@ final class Collections
             };
             $walk($body);
         });
+        if (!$changed && preg_match('/=[\t\n\f\r ]*[^\t\n\f\r "\'>]/', $html) === 1 && preg_match_all(self::PLACEHOLDER_PATTERN, $html, $allUsed)) {
+            foreach (array_unique($allUsed[1]) as $key) {
+                if ((!$knownOnly || isset($values[$key])) && !isset($unsafeKeys[$key]) && !self::fitsUnquotedAttribute(self::fill('{{' . $key . '}}', 'text', $values, $knownOnly))) {
+                    $unsafeKeys[$key] = true;
+                }
+            }
+            $changed = self::hasUnquotedPlaceholder($html, $unsafeKeys);
+        }
 
         return $changed ? $output : $html;
+    }
+
+    /** Whether a value may stand as an unquoted HTML attribute value (non-empty, without whitespace or " ' = < > `). */
+    private static function fitsUnquotedAttribute(string $value): bool
+    {
+        return $value !== '' && preg_match('/[\x00-\x20\s"\'=<>`]/u', $value) !== 1;
+    }
+
+    /**
+     * Whether any {{key}} of $keys sits inside an unquoted attribute of $html: replacing it with "x <probe>=1" makes the HTML
+     * parser serialize <probe>="…" as an attribute of its own there (inside <template> too), and nowhere else.
+     *
+     * @param array<string, true> $keys
+     */
+    private static function hasUnquotedPlaceholder(string $html, array $keys): bool
+    {
+        if ($keys === []) {
+            return false;
+        }
+        $probe = 'tlprobe' . bin2hex(random_bytes(8));
+        $probed = (string) preg_replace_callback(
+            self::PLACEHOLDER_PATTERN,
+            static fn (array $m): string => isset($keys[$m[1]]) ? 'x ' . $probe . '=1' : $m[0],
+            $html,
+        );
+        if ($probed === $html) {
+            return false;
+        }
+        $doc = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><html><body>' . $probed . '</body></html>', LIBXML_NOERROR, 'UTF-8');
+
+        return str_contains($doc->saveHtml(), ' ' . $probe . '="');
     }
 
     /**

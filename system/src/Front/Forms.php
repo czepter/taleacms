@@ -622,6 +622,10 @@ final class Forms
                 \Talea\Core\FormLinks::saveDraft($this->app->db(), $link, (array) $element['content']['fields'], self::answersByKey((array) $element['content']['fields'], $data));
             }
 
+            if ($saved === 'hidden_required') {
+                return $redirectUri('error');
+            }
+
             // nothing is stored; the page asks to check the answers (the field that does not fit is marked)
             return str_starts_with($saved, 'field:') ? $redirectUri('field', (int) substr($saved, 6)) : $redirectUri('field');
         }

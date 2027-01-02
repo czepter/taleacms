@@ -27,6 +27,39 @@ trait SiteImportRows
         return preg_match('/^[a-z0-9][a-z0-9-]*$/', $slug) && strlen($slug) <= $max ? $slug : slugify($fallback, $max);
     }
 
+    /**
+     * An address from the export when it is valid; otherwise a free fallback slug so several untitled rows without an address
+     * do not collide on the unique key.
+     *
+     * @param callable(string): bool $isTaken
+     */
+    private static function rowSlug(mixed $slug, string $fallback, int $max, string $prefix, int $ordinal, callable $isTaken): string
+    {
+        $slug = is_string($slug) ? $slug : '';
+        if (preg_match('/^[a-z0-9][a-z0-9-]*$/', $slug) && strlen($slug) <= $max) {
+            return $slug;
+        }
+        $base = slugify($fallback, $max);
+        if ($base === 'n-a') {
+            $base = $prefix . '-' . $ordinal;
+        }
+
+        return Slug::makeUnique($base, $isTaken, $max);
+    }
+
+    /**
+     * Trims a row's title or name with Core\Whitespace; when nothing is left, substitutes "(untitled)" and flags it so the
+     * importer can hide the row (where supported) and record an import notice.
+     *
+     * @return array{0: string, 1: bool} [stored title or name, whether the source value was blank]
+     */
+    private static function cleanTitle(mixed $value, int $max): array
+    {
+        $clean = Whitespace::trim(self::text(Whitespace::trim(strip_tags(is_scalar($value) ? (string) $value : '')), $max));
+
+        return $clean === '' ? [mb_substr(t('(untitled)'), 0, $max), true] : [$clean, false];
+    }
+
     /** A value from a fixed list (types of pop-ups and the like), otherwise the first one. */
     private static function pick(array $list, mixed $value): string
     {
@@ -260,11 +293,16 @@ trait SiteImportRows
 
     private function category(array $r): ?array
     {
-        $name = self::text(strip_tags((string) ($r['name'] ?? '')), 100);
+        [$name, $blank] = self::cleanTitle($r['name'] ?? '', 100);
+        $language = self::language($r['language'] ?? '');
+        $slug = self::rowSlug($r['slug'] ?? '', $name, 120, 'category', (int) $r['_id'], fn (string $s): bool => Slug::taken($this->db, 'categories', $s, $language));
+        if ($blank) {
+            $this->notes[] = t('Category “%s”: name empty.', $slug);
+        }
 
-        return $name !== '' ? ['category_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'name' => $name, 'slug' => self::slug($r['slug'] ?? '', $name, 120),
-            'description' => self::text($r['description'] ?? '', 5000), 'weight' => (int) ($r['weight'] ?? 0), 'language' => self::language($r['language'] ?? ''),
-            'translation_of' => $this->ref('categories', $r['translation_of'] ?? null) ?: null] : null;
+        return ['category_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'name' => $name, 'slug' => $slug,
+            'description' => self::text($r['description'] ?? '', 5000), 'weight' => (int) ($r['weight'] ?? 0), 'language' => $language,
+            'translation_of' => $this->ref('categories', $r['translation_of'] ?? null) ?: null];
     }
 
     private function tag(array $r): ?array
@@ -277,16 +315,18 @@ trait SiteImportRows
 
     private function page(array $r): ?array
     {
-        $title = self::text(trim(strip_tags((string) ($r['title'] ?? ''))), 200);
-        if ($title === '') {
-            return null;
+        [$title, $blank] = self::cleanTitle($r['title'] ?? '', 200);
+        $language = self::language($r['language'] ?? '');
+        $slug = self::rowSlug($r['slug'] ?? '', $title, 120, 'page', (int) $r['_id'], fn (string $s): bool => Slug::taken($this->db, 'pages', $s, $language));
+        if ($blank) {
+            $this->notes[] = t('Page “%s”: title empty – imported as hidden.', $slug);
         }
 
-        return ['page_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'title' => $title, 'slug' => self::slug($r['slug'] ?? '', $title, 120), 'description' => self::text($r['description'] ?? '', 300),
+        return ['page_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'title' => $title, 'slug' => $slug, 'description' => self::text($r['description'] ?? '', 300),
             'seo_title' => self::text($r['seo_title'] ?? '', 200), 'image' => self::file($r['image'] ?? ''), 'noindex' => (int) !empty($r['noindex']),
-            'text' => self::html($r['text'] ?? '', 4_000_000), 'visible' => (int) !empty($r['visible']), 'publish_at' => self::date($r['publish_at'] ?? null),
+            'text' => self::html($r['text'] ?? '', 4_000_000), 'visible' => $blank ? 0 : (int) !empty($r['visible']), 'publish_at' => $blank ? null : self::date($r['publish_at'] ?? null),
             'in_menu' => (int) !empty($r['in_menu']), 'sort_order' => (int) ($r['sort_order'] ?? 0), 'updated_at' => self::date($r['updated_at'] ?? null) ?? date('Y-m-d H:i:s'),
-            'language' => self::language($r['language'] ?? ''), 'translation_of' => $this->ref('pages', $r['translation_of'] ?? null) ?: null, 'parent_id' => $this->ref('pages', $r['parent_id'] ?? null) ?: null,
+            'language' => $language, 'translation_of' => $this->ref('pages', $r['translation_of'] ?? null) ?: null, 'parent_id' => $this->ref('pages', $r['parent_id'] ?? null) ?: null,
             'build' => $this->build($r['build'] ?? null), 'build_draft' => $this->build($r['build_draft'] ?? null), 'password_hash' => self::passwordHash($r['password_hash'] ?? null),
             'import_source' => self::text($r['import_source'] ?? '', 500) ?: null, 'layout_pending' => (int) !empty($r['layout_pending'])]
             + self::validity($r) + SeoFields::fromInput($r);
@@ -300,18 +340,20 @@ trait SiteImportRows
 
     private function newsItem(array $r): ?array
     {
-        $title = self::text(trim(strip_tags((string) ($r['title'] ?? ''))), 255);
-        if ($title === '') {
-            return null;
+        [$title, $blank] = self::cleanTitle($r['title'] ?? '', 255);
+        $language = self::language($r['language'] ?? '');
+        $slug = self::rowSlug($r['slug'] ?? '', $title, 160, 'news', (int) $r['_id'], fn (string $s): bool => Slug::taken($this->db, 'news', $s, $language));
+        if ($blank) {
+            $this->notes[] = t('News item “%s”: title empty – imported as hidden.', $slug);
         }
-        $row = ['news_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'title' => $title, 'slug' => self::slug($r['slug'] ?? '', $title, 160), 'intro' => self::html($r['intro'] ?? '', 100_000),
+        $row = ['news_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'title' => $title, 'slug' => $slug, 'intro' => self::html($r['intro'] ?? '', 100_000),
             'text' => self::html($r['text'] ?? '', 4_000_000), 'image' => self::file($r['image'] ?? ''), 'image_caption' => self::text($r['image_caption'] ?? '', 300),
             'image_author' => self::text($r['image_author'] ?? '', 120), 'category_id' => $this->ref('categories', $r['category_id'] ?? null), 'author_id' => $this->admin > 0 ? $this->admin : null,
-            'published_at' => self::date($r['published_at'] ?? null) ?? date('Y-m-d H:i:s'), 'visible' => (int) !empty($r['visible']), 'keywords' => self::text($r['keywords'] ?? '', 500),
+            'published_at' => self::date($r['published_at'] ?? null) ?? date('Y-m-d H:i:s'), 'visible' => $blank ? 0 : (int) !empty($r['visible']), 'keywords' => self::text($r['keywords'] ?? '', 500),
             'seo_title' => self::text($r['seo_title'] ?? '', 255), 'seo_description' => self::text($r['seo_description'] ?? '', 320), 'noindex' => (int) !empty($r['noindex']),
             'visit' => (int) ($r['visit'] ?? 0), 'edited_at' => self::date($r['edited_at'] ?? null), 'updated_at' => self::date($r['updated_at'] ?? null),
             // already announced on the old site: the import sends no webhook for the whole archive
-            'announced_at' => date('Y-m-d H:i:s'), 'language' => self::language($r['language'] ?? ''), 'translation_of' => $this->ref('news', $r['translation_of'] ?? null) ?: null, 'search_text' => null,
+            'announced_at' => date('Y-m-d H:i:s'), 'language' => $language, 'translation_of' => $this->ref('news', $r['translation_of'] ?? null) ?: null, 'search_text' => null,
             '_tags' => array_values(array_filter(array_map(fn (mixed $t): int => $this->ref('tags', $t), is_array($r['tags'] ?? null) ? $r['tags'] : []), fn (int $i): bool => $i > 0))] + self::validity($r) + SeoFields::fromInput($r);
         if (is_string($r['faq'] ?? null)) {
             $row['faq'] = self::text($r['faq'], 60_000);
@@ -454,17 +496,23 @@ trait SiteImportRows
 
     private function collection(array $r): ?array
     {
-        $name = self::text(trim(strip_tags((string) ($r['name'] ?? ''))), 100);
+        [$name, $blank] = self::cleanTitle($r['name'] ?? '', 100);
         $fields = is_array($r['fields'] ?? null) ? $r['fields'] : json_decode((string) ($r['fields'] ?? ''), true);
+        $slug = self::rowSlug($r['slug'] ?? '', $name, 110, 'collection', (int) $r['_id'], fn (string $s): bool => in_array($s, \Talea\Front\Kernel::reservedSlugs(), true)
+            || isset(Language::AVAILABLE[$s]) || $this->db->value('SELECT 1 FROM {collections} WHERE slug = ?', [$s]) !== null
+            || $this->db->value('SELECT 1 FROM {pages} WHERE slug = ?', [$s]) !== null || ShortLinks::takesName($this->db, $s));
+        if ($blank) {
+            $this->notes[] = t('Collection “%s”: name empty.', $slug);
+        }
 
-        return $name !== '' ? ['collection_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'name' => $name, 'slug' => self::slug($r['slug'] ?? '', $name, 110),
+        return ['collection_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'name' => $name, 'slug' => $slug,
             'fields' => (string) json_encode(Collections::sanitizeFields($fields), JSON_UNESCAPED_UNICODE), 'detail' => (int) !empty($r['detail']),
             'admin_menu' => (int) (!array_key_exists('admin_menu', $r) || !empty($r['admin_menu'])), // an older export has no such column: in the menu, as after the upgrade
             'hidden_redirect' => Collections::cleanRedirect((string) ($r['hidden_redirect'] ?? '')) ?? '',
             'preset' => \Talea\Builder\Presets::get((string) ($r['preset'] ?? '')) !== null ? (string) $r['preset'] : '',
             'schema_org' => ($schema = \Talea\Builder\CollectionSchema::sanitize(is_array($r['schema_org'] ?? null) ? $r['schema_org'] : json_decode((string) ($r['schema_org'] ?? ''), true), Collections::sanitizeFields($fields))) === null
                 ? null : (string) json_encode($schema, JSON_UNESCAPED_UNICODE),
-            'build' => $this->build($r['build'] ?? null), 'build_draft' => $this->build($r['build_draft'] ?? null), 'updated_at' => date('Y-m-d H:i:s')] : null;
+            'build' => $this->build($r['build'] ?? null), 'build_draft' => $this->build($r['build_draft'] ?? null), 'updated_at' => date('Y-m-d H:i:s')];
     }
 
     private function collectionTemplate(array $r): ?array
@@ -478,9 +526,15 @@ trait SiteImportRows
         $idk = $this->ref('collections', $r['collection_id'] ?? null);
         $colRow = $idk > 0 ? $this->db->one('SELECT fields, schema_org FROM {collections} WHERE collection_id = ?', [$idk]) : null;
         $fields = $colRow !== null ? json_decode((string) $colRow['fields'], true) : null;
-        $name = self::text(trim(strip_tags((string) ($r['name'] ?? ''))), 200);
-        if (!is_array($fields) || $name === '') {
+        if (!is_array($fields)) {
             return null; // an item without its collection
+        }
+        [$name, $blank] = self::cleanTitle($r['name'] ?? '', 200);
+        $language = self::language($r['language'] ?? '');
+        $slug = self::rowSlug($r['slug'] ?? '', $name, 160, 'item', (int) $r['_id'],
+            fn (string $s): bool => $this->db->value('SELECT 1 FROM {collection_items} WHERE collection_id = ? AND language = ? AND slug = ?', [$idk, $language, $s]) !== null);
+        if ($blank) {
+            $this->notes[] = t('Collection item “%s”: name empty – imported as hidden.', $slug);
         }
         $data = is_array($r['data'] ?? null) ? $r['data'] : json_decode((string) ($r['data'] ?? ''), true);
         $collectionMeta = ['fields' => $fields, 'schema_org' => $colRow['schema_org'] ?? null];
@@ -500,13 +554,14 @@ trait SiteImportRows
         if (($empty = array_diff($missing, $errors)) !== []) {
             $this->notes[] = t('Collection item “%s”: required field(s) empty (%s) – imported as hidden.', $name, implode(', ', $empty));
         }
+        $hide = $blank || $missing !== [];
 
-        return ['item_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'collection_id' => $idk, 'name' => $name, 'slug' => self::slug($r['slug'] ?? '', $name, 160),
+        return ['item_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'collection_id' => $idk, 'name' => $name, 'slug' => $slug,
             'data' => (string) json_encode($clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'sort_order' => (int) ($r['sort_order'] ?? 0), 'visible' => $missing !== [] ? 0 : (int) !empty($r['visible']), 'language' => self::language($r['language'] ?? ''),
+            'sort_order' => (int) ($r['sort_order'] ?? 0), 'visible' => $hide ? 0 : (int) !empty($r['visible']), 'language' => $language,
             'created_at' => self::date($r['created_at'] ?? null) ?? date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
             'seo_title' => self::text($r['seo_title'] ?? '', 200), 'description' => self::text($r['description'] ?? '', 300), 'image' => self::file($r['image'] ?? ''),
-            'noindex' => (int) !empty($r['noindex']), 'publish_at' => $missing !== [] ? null : self::date($r['publish_at'] ?? null), 'submitted_via' => $this->ref('forms', $r['submitted_via'] ?? null) ?: null]
+            'noindex' => (int) !empty($r['noindex']), 'publish_at' => $hide ? null : self::date($r['publish_at'] ?? null), 'submitted_via' => $this->ref('forms', $r['submitted_via'] ?? null) ?: null]
             + self::validity($r) + SeoFields::fromInput($r);
     }
 

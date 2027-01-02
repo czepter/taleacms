@@ -7,9 +7,13 @@ namespace Talea\Tests\Integration;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Talea\Builder\Collections;
+use Talea\Builder\Context;
+use Talea\Builder\Elements\Form;
+use Talea\Core\Alerts;
 use Talea\Core\Antispam;
 use Talea\Core\App;
 use Talea\Core\CollectionSubmission;
+use Talea\Core\Events;
 use Talea\Core\Extensions;
 use Talea\Core\Language;
 use Talea\Core\Request;
@@ -195,6 +199,127 @@ final class TrimmedInputTest extends DatabaseTestCase
             json_decode((string) $this->db()->value('SELECT data FROM {enquiries}'), true)));
     }
 
+    public function testAnEmptyHiddenFieldFeedingARequiredCollectionFieldShowsGeneralErrorAndNotifiesOperator(): void
+    {
+        $db = $this->db();
+        $collectionId = $db->insert('collections', [
+            'name' => 'Applications',
+            'slug' => 'applications',
+            'preset' => '',
+            'detail' => 1,
+            'updated_at' => date('Y-m-d H:i:s'),
+            'fields' => json_encode([
+                ['key' => 'position', 'label' => 'Position', 'type' => 'text', 'required' => true],
+                ['key' => 'source_tag', 'label' => 'Source tag', 'type' => 'text', 'required' => false],
+            ]),
+        ]);
+        $collectionPid = (string) $db->publicId('collections', $collectionId);
+
+        $cases = [
+            'required-empty' => ['required' => true, 'value' => '', 'post' => 'VisitorCannotOverride', 'static_problem' => true],
+            'required-unicode-blank' => ['required' => true, 'value' => " \u{00A0}\u{200B} ", 'post' => '', 'static_problem' => true],
+            'optional-empty' => ['required' => false, 'value' => '', 'post' => 'VisitorCannotOverride', 'static_problem' => true],
+            'placeholder-empty' => ['required' => true, 'value' => '{{job_title}}', 'post' => " \u{00A0} ", 'static_problem' => false],
+        ];
+
+        $visitor = 90;
+        foreach ($cases as $name => $case) {
+            $content = [
+                'name' => 'Job Form ' . $name,
+                'recipient' => '',
+                'button_text' => 'Apply',
+                'destination' => 'collection',
+                'collection' => $collectionPid,
+                'item_name' => '{Applicant}',
+                'mapping' => [['target' => 'position', 'template' => '{Hidden position}']],
+                'fields' => [
+                    ['key' => 'applicant', 'label' => 'Applicant', 'type' => 'text', 'required' => true],
+                    ['key' => 'hpos', 'label' => 'Hidden position', 'type' => 'hidden', 'required' => $case['required'], 'value' => $case['value']],
+                ],
+            ];
+            $beforeId = Events::lastId($db);
+            $send = $this->form($content, 'jobs-' . $name);
+            $location = $send(['applicant' => 'Grace Hopper', 'hpos' => $case['post']], $visitor++);
+
+            $this->assertSame('/jobs-' . $name . '?form=f1&result=error#form-f1', $location, $name . ' redirects to general error');
+            $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {collection_items} WHERE collection_id = ?', [$collectionId]), $name . ' stores no item');
+            $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {enquiries}'), $name . ' stores no enquiry');
+
+            $problems = CollectionSubmission::mappingProblems($db, $content);
+            $this->assertSame($case['static_problem'], $problems !== [], 'mappingProblems for ' . $name);
+
+            $events = Events::since($db, $beforeId);
+            $this->assertCount(1, $events, $name . ' records operator event');
+            $this->assertSame('collection.submission_failed', $events[0]['type'], $name);
+            $this->assertSame('error', $events[0]['severity'], $name);
+            $this->assertStringContainsString('Job Form ' . $name, $events[0]['message'], $name);
+            $this->assertStringContainsString('Applications', $events[0]['message'], $name);
+            $this->assertStringContainsString('Position', $events[0]['message'], $name);
+            $this->assertStringNotContainsString('Grace Hopper', $events[0]['message'] . json_encode($events[0]['data']), $name . ' leaks no visitor data');
+            $this->assertCount(1, Alerts::worth($events), $name . ' qualifies for operator alert e-mails');
+
+            // Rendered page after redirect shows the general visitor error without highlighting any field
+            $element = Forms::findElement($db, 'page:' . (int) $db->value('SELECT page_id FROM {pages} WHERE slug = ?', ['jobs-' . $name]), 'f1', 'form');
+            $this->assertNotNull($element);
+            $renderApp = new App(['db' => $this->dbConfig(), 'debug' => false], new Request(['form' => 'f1', 'result' => 'error'], [], [
+                'REQUEST_METHOD' => 'GET', 'REQUEST_URI' => $location, 'HTTP_HOST' => 'example.test', 'SCRIPT_NAME' => '/index.php',
+            ]), null, $db);
+            $renderApp->request->setOrigin('https://example.test');
+            $ctx = new Context($renderApp, false);
+            $ctx->source = 'page:' . $db->value('SELECT public_id FROM {pages} WHERE slug = ?', ['jobs-' . $name]);
+            $html = Form::render($element, '', '', $ctx);
+            $this->assertStringContainsString('<p class="tl-form-error" role="alert" tabindex="-1">The message could not be sent. Please try again.</p>', $html, $name);
+            $this->assertStringNotContainsString('Please check the highlighted field.', $html, $name);
+            $this->assertStringNotContainsString('aria-invalid="true"', $html, $name);
+        }
+        $this->assertArrayHasKey('collection.submission_failed', Events::types());
+        $this->assertGreaterThanOrEqual(4, Events::problems($db, 168)['collection.submission_failed'] ?? 0);
+
+        // Item name fed by an empty hidden field behaves the same way
+        $beforeNameEvent = Events::lastId($db);
+        $nameSend = $this->form([
+            'name' => 'Unnamed Item Form',
+            'recipient' => '',
+            'destination' => 'collection',
+            'collection' => $collectionPid,
+            'item_name' => '{Hidden title}',
+            'mapping' => [['target' => 'position', 'template' => '{Role}']],
+            'fields' => [
+                ['key' => 'role', 'label' => 'Role', 'type' => 'text', 'required' => true],
+                ['key' => 'htitle', 'label' => 'Hidden title', 'type' => 'hidden', 'required' => true, 'value' => ''],
+            ],
+        ], 'jobs-hidden-name');
+        $this->assertSame('/jobs-hidden-name?form=f1&result=error#form-f1', $nameSend(['role' => 'Engineer'], $visitor++));
+        $this->assertCount(1, Events::since($db, $beforeNameEvent, ['collection.submission_failed']));
+
+        // Other behaviors remain unchanged:
+        // 1) Filled placeholder hidden field feeding required collection field succeeds
+        // 2) Empty hidden field feeding optional collection field succeeds
+        // 3) Empty required visible field still highlights that field (result=field&field=0) without operator error event
+        $beforeOk = Events::lastId($db);
+        $okSend = $this->form([
+            'name' => 'Working Job Form',
+            'recipient' => '',
+            'destination' => 'collection',
+            'collection' => $collectionPid,
+            'item_name' => '{Applicant}',
+            'mapping' => [
+                ['target' => 'position', 'template' => '{Hidden position}'],
+                ['target' => 'source_tag', 'template' => '{Hidden optional}'],
+            ],
+            'fields' => [
+                ['key' => 'applicant', 'label' => 'Applicant', 'type' => 'text', 'required' => true],
+                ['key' => 'hpos', 'label' => 'Hidden position', 'type' => 'hidden', 'required' => true, 'value' => '{{job_title}}'],
+                ['key' => 'hopt', 'label' => 'Hidden optional', 'type' => 'hidden', 'required' => true, 'value' => ''],
+            ],
+        ], 'jobs-working');
+        $this->assertSame('/jobs-working?form=f1&result=field&field=0#form-f1', $okSend(['applicant' => '   ', 'hpos' => 'Carpenter'], $visitor++));
+        $this->assertSame('/jobs-working?form=f1&result=ok#form-f1', $okSend(['applicant' => 'Ada', 'hpos' => 'Carpenter'], $visitor++));
+        $this->assertSame([], Events::since($db, $beforeOk, ['collection.submission_failed']));
+        $saved = json_decode((string) $db->value('SELECT data FROM {collection_items} WHERE collection_id = ? AND name = ?', [$collectionId, 'Ada']), true);
+        $this->assertSame(['position' => 'Carpenter', 'source_tag' => ''], $saved);
+    }
+
     public function testStoredValuesOfEveryCollectionFieldTypeAreTrimmed(): void
     {
         $fields = [['key' => 'email', 'label' => 'Email', 'type' => 'text'], ['key' => 'site', 'label' => 'Site', 'type' => 'link'],
@@ -219,19 +344,19 @@ final class TrimmedInputTest extends DatabaseTestCase
      * @param array<string, mixed> $content
      * @return \Closure(array<string, string>, int): string the address the visitor is sent to
      */
-    private function form(array $content): \Closure
+    private function form(array $content, string $slug = 'trimmed-form'): \Closure
     {
         $db = $this->db();
         $pageId = $db->insert('pages', [
-            'slug' => 'trimmed-form', 'title' => 'Form', 'text' => '', 'visible' => 1, 'updated_at' => date('Y-m-d H:i:s'),
+            'slug' => $slug, 'title' => 'Form', 'text' => '', 'visible' => 1, 'updated_at' => date('Y-m-d H:i:s'),
             'build' => json_encode(['v' => 1, 'children' => [['id' => 's1', 'type' => 'section', 'children' => [['id' => 'f1', 'type' => 'form', 'content' => $content]]]]]),
         ]);
         $source = 'page:' . $db->publicId('pages', $pageId);
         $time = (string) (time() - 10);
         $signature = hash_hmac('sha256', 'form|' . $source . '|f1|' . $time, (new Antispam($db, new Settings($db)))->key());
 
-        return function (array $answers, int $visitor) use ($source, $time, $signature): string {
-            $post = ['source' => $source, 'element' => 'f1', 'back' => '/trimmed-form', 'as_time' => $time, 'as_signature' => $signature, 'website' => ''] + $answers;
+        return function (array $answers, int $visitor) use ($source, $time, $signature, $slug): string {
+            $post = ['source' => $source, 'element' => 'f1', 'back' => '/' . $slug, 'as_time' => $time, 'as_signature' => $signature, 'website' => ''] + $answers;
             $app = new App(['db' => $this->dbConfig(), 'debug' => false], new Request([], $post, [
                 'REQUEST_METHOD' => 'POST', 'REQUEST_URI' => '/', 'HTTP_HOST' => 'example.test', 'REMOTE_ADDR' => '203.0.113.' . $visitor, 'SCRIPT_NAME' => '/index.php',
             ]), null, $this->db());

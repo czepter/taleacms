@@ -424,7 +424,9 @@ final class WpImport
         [$home, $text] = WpContent::introAndText($p['excerpt'], $p['content'], $state['attachments']);
         $colorScheme = $p['categories'] === [] ? $this->defaultCategory($state, $postLanguage) : $this->category((string) array_key_first($p['categories']), (string) reset($p['categories']), $state, $postLanguage);
         $language = (string) $this->db->value('SELECT language FROM {categories} WHERE category_id = ?', [$colorScheme]); // the news item takes over the category's language, as when saving in the admin
-        $title = mb_substr($p['title'] !== '' ? $p['title'] : t('(untitled)'), 0, 255);
+        $rawTitle = Whitespace::trim(mb_substr(Whitespace::trim((string) $p['title']), 0, 255));
+        $blankTitle = $rawTitle === '';
+        $title = $blankTitle ? mb_substr(t('(untitled)'), 0, 255) : $rawTitle;
         $now = date('Y-m-d H:i:s');
 
         $seo = $this->freeSlug('news', slugify(rawurldecode($p['url']) !== '' ? rawurldecode($p['url']) : $title, 150), $language, 'news/', $state, 150);
@@ -433,13 +435,17 @@ final class WpImport
             'slug' => $seo, 'title' => $title, 'intro' => $home, 'text' => $text, 'category_id' => $colorScheme, 'language' => $language,
             'author_id' => $this->author,
             'published_at' => self::date($p),
-            'visible' => $articleStatus['visible'],
+            'visible' => $blankTitle ? 0 : $articleStatus['visible'],
             'seo_title' => $plugin['title'], 'seo_description' => $plugin['description'], 'noindex' => $plugin['noindex'],
             'focus_keywords' => $plugin['focus_keywords'], 'canonical_url' => $plugin['canonical_url'],
             'edited_at' => $now,
             'announced_at' => $now, // an old news item is not announced (webhook)
         ]);
         $seo = Slug::fromId($this->db, 'news', $idc); // a title with nothing to transliterate: news-<id>, not n-a
+        if ($blankTitle) {
+            $note = t('News item “%s”: title empty – imported as hidden.', $seo);
+            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
+        }
         foreach (array_slice($p['tags'], 0, 20, true) as $url => $name) {
             $this->tag($idc, (string) $url, $name !== '' ? $name : (string) ($this->header['tags'][$url] ?? $url));
         }
@@ -474,7 +480,9 @@ final class WpImport
         if ($language === null) {
             return;
         }
-        $title = mb_substr($p['title'] !== '' ? $p['title'] : t('(untitled)'), 0, 200);
+        $rawTitle = Whitespace::trim(mb_substr(Whitespace::trim((string) $p['title']), 0, 200));
+        $blankTitle = $rawTitle === '';
+        $title = $blankTitle ? mb_substr(t('(untitled)'), 0, 200) : $rawTitle;
         // a page has its slug directly under the site root, so it must not take a slug the system uses
         $wanted = slugify(rawurldecode($p['url']) !== '' ? rawurldecode($p['url']) : $title, 110);
         $held = StarterPages::makeRoom($this->db, $this->settings, $wanted, $language, $state['options']['keep_starters'] ?? null, $state['starters'], '/' . self::oldPath((string) $p['link']));
@@ -487,12 +495,16 @@ final class WpImport
             'description' => $plugin['description'] !== '' ? $plugin['description'] : mb_substr(trim(html_entity_decode(strip_tags($p['excerpt']), ENT_QUOTES | ENT_HTML5, 'UTF-8')), 0, 300),
             'seo_title' => $plugin['title'], 'noindex' => $plugin['noindex'],
             'focus_keywords' => $plugin['focus_keywords'], 'canonical_url' => $plugin['canonical_url'],
-            'visible' => $articleStatus['visible'],
+            'visible' => $blankTitle ? 0 : $articleStatus['visible'],
             'in_menu' => 0, // dozens of old pages would flood the navigation; the administrator adds them to the menu themselves
             'updated_at' => date('Y-m-d H:i:s'), 'language' => $language,
             'import_source' => mb_substr((string) ($p['link'] ?? ''), 0, 500) ?: null, 'layout_pending' => 1,
         ]);
         $seo = Slug::fromId($this->db, 'pages', $pageId); // a title with nothing to transliterate: page-<id>, not n-a
+        if ($blankTitle) {
+            $note = t('Page “%s”: title empty – imported as hidden.', $seo);
+            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
+        }
         if ($held && $seo !== $wanted && count($state['starters']['renamed']) < self::MAX_LISTED) {
             $state['starters']['renamed'][] = ['old' => '/' . self::oldPath((string) $p['link']), 'new' => '/' . $seo];
         }

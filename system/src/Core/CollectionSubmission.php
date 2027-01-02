@@ -59,9 +59,10 @@ final class CollectionSubmission
     }
 
     /**
-     * Adds the item. Returns its id, or the reason it was refused for the page to report: 'collection', 'name', 'required', or
-     * 'field:<n>' – the answer of the form's field n (or 'field' when no single field made it) does not fit its collection field (a
-     * number, a date, an option the collection does not have). Nothing is dropped silently: an answer that does not fit is refused.
+     * Adds the item. Returns its id, or the reason it was refused for the page to report: 'collection', 'name', 'required',
+     * 'hidden_required', or 'field:<n>' – the answer of the form's field n (or 'field' when no single field made it) does not fit its
+     * collection field (a number, a date, an option the collection does not have). Nothing is dropped silently: an answer that does not
+     * fit is refused.
      *
      * @param list<array<int|string, mixed>> $data the answers as [label, answer, …]
      * @param array<string, array{0: string, 1: string}> $uploads field label => [temporary file, file name] of what the visitor uploaded
@@ -78,6 +79,12 @@ final class CollectionSubmission
         $byKey = array_column($fields, null, 'key');
         $name = mb_substr(self::fill((string) ($content['item_name'] ?? ''), $data), 0, 200);
         if ($name === '') {
+            if (self::fedByEmptyHidden($content, (string) ($content['item_name'] ?? ''), $data)) {
+                self::recordHiddenRequiredFailure($db, $content, $collection, [t('Name')], $formId);
+
+                return 'hidden_required';
+            }
+
             return 'name';
         }
         [$input, $files] = self::input($collection, $byKey, $content, $data, $uploads);
@@ -93,6 +100,13 @@ final class CollectionSubmission
             }
         }
         if (Collections::missingRequired($fields, $values) !== []) {
+            $hiddenMissing = self::missingFromEmptyHidden($fields, $values, $content, $data);
+            if ($hiddenMissing !== []) {
+                self::recordHiddenRequiredFailure($db, $content, $collection, $hiddenMissing, $formId);
+
+                return 'hidden_required';
+            }
+
             return 'required';
         }
         $idk = (int) $collection['collection_id'];
@@ -243,9 +257,18 @@ final class CollectionSubmission
             return ($content['destination'] ?? 'enquiry') === 'collection' ? [t('The form adds to a collection that does not exist.')] : [];
         }
         $byKey = array_column((array) $collection['fields'], null, 'key');
-        $labels = array_map(static fn (array $f): string => mb_strtolower(trim((string) ($f['label'] ?? ''))), array_filter((array) ($content['fields'] ?? []), 'is_array'));
+        $formFields = array_values(array_filter((array) ($content['fields'] ?? []), 'is_array'));
+        $labels = array_map(static fn (array $f): string => mb_strtolower(trim((string) ($f['label'] ?? ''))), $formFields);
+        $staticData = array_map(
+            static fn (array $f): array => [(string) ($f['label'] ?? ''), ($f['type'] ?? '') === 'hidden' && Whitespace::trim((string) ($f['value'] ?? '')) === '' ? '' : '1'],
+            $formFields,
+        );
         $problems = [];
-        $templates = [(string) ($content['item_name'] ?? '')];
+        $itemNameTemplate = (string) ($content['item_name'] ?? '');
+        if (self::fill($itemNameTemplate, $staticData) === '' && self::fedByEmptyHidden($content, $itemNameTemplate, $staticData)) {
+            $problems[] = t('The required field “%s” of the collection “%s” is fed by an empty hidden field – no submission can be saved.', t('Name'), (string) $collection['name']);
+        }
+        $templates = [$itemNameTemplate];
         foreach ((array) ($content['mapping'] ?? []) as $row) {
             $key = (string) ($row['target'] ?? '');
             $field = $byKey[$key] ?? null;
@@ -256,7 +279,11 @@ final class CollectionSubmission
             if (!in_array($field['type'], [...self::FILLABLE, ...self::UPLOADS], true)) {
                 $problems[] = t('The field “%s” of the collection cannot be filled by a form – what a visitor writes for it is lost. Remove it from the mapping.', (string) $field['label']);
             }
-            $templates[] = (string) ($row['template'] ?? '');
+            $rowTemplate = (string) ($row['template'] ?? '');
+            $templates[] = $rowTemplate;
+            if (!empty($field['required']) && self::fill($rowTemplate, $staticData) === '' && self::fedByEmptyHidden($content, $rowTemplate, $staticData)) {
+                $problems[] = t('The required field “%s” of the collection “%s” is fed by an empty hidden field – no submission can be saved.', (string) $field['label'], (string) $collection['name']);
+            }
             // a choice of the form that fills a choice of the collection: every option of the form must be one of the collection's
             if ($field['type'] === 'radio' && preg_match('/^\{([^{}]{1,200})\}$/u', trim((string) ($row['template'] ?? '')), $m) === 1
                 && ($formField = FormLinks::field((array) ($content['fields'] ?? []), $m[1])) !== null && in_array($formField['type'], ['select', 'radio'], true)) {
@@ -277,6 +304,111 @@ final class CollectionSubmission
         }
 
         return array_values(array_unique($problems));
+    }
+
+    /**
+     * Whether a mapping template evaluates to empty because its placeholder(s) reference hidden form field(s) whose value is empty,
+     * with no visible form field in the template that the visitor could fill in.
+     *
+     * @param array<string, mixed> $content
+     * @param list<array<int|string, mixed>> $data
+     */
+    private static function fedByEmptyHidden(array $content, string $template, array $data): bool
+    {
+        if (preg_match_all('/\{([^{}]{1,200})\}/u', $template, $m) < 1) {
+            return false;
+        }
+        $answers = [];
+        foreach ($data as $entry) {
+            $answers[mb_strtolower(trim((string) $entry[0]))] ??= (string) $entry[1];
+        }
+        $emptyHidden = [];
+        $visible = [];
+        foreach ((array) ($content['fields'] ?? []) as $f) {
+            if (!is_array($f)) {
+                continue;
+            }
+            $label = mb_strtolower(trim((string) ($f['label'] ?? '')));
+            if ($label === '') {
+                continue;
+            }
+            if (($f['type'] ?? '') === 'hidden') {
+                if (Whitespace::trim((string) ($answers[$label] ?? '')) === '') {
+                    $emptyHidden[$label] = true;
+                }
+            } else {
+                $visible[$label] = true;
+            }
+        }
+        $foundHidden = false;
+        foreach ($m[1] as $raw) {
+            $key = mb_strtolower(trim($raw));
+            if (isset($visible[$key])) {
+                return false;
+            }
+            if (isset($emptyHidden[$key])) {
+                $foundHidden = true;
+            }
+        }
+
+        return $foundHidden;
+    }
+
+    /**
+     * Labels of required collection fields that stayed empty and are mapped from empty hidden form field(s).
+     *
+     * @param list<array<string, mixed>> $fields
+     * @param array<string, mixed> $values
+     * @param array<string, mixed> $content
+     * @param list<array<int|string, mixed>> $data
+     * @return list<string>
+     */
+    private static function missingFromEmptyHidden(array $fields, array $values, array $content, array $data): array
+    {
+        $templates = [];
+        foreach ((array) ($content['mapping'] ?? []) as $row) {
+            if (is_array($row) && (string) ($row['target'] ?? '') !== '') {
+                $templates[(string) $row['target']] = (string) ($row['template'] ?? '');
+            }
+        }
+        $missing = [];
+        foreach ($fields as $f) {
+            if (empty($f['required'])) {
+                continue;
+            }
+            $key = (string) ($f['key'] ?? '');
+            $val = $values[$key] ?? '';
+            $blank = is_string($val) ? (($f['type'] ?? '') === 'html' ? Whitespace::isBlankHtml($val) : Whitespace::isBlank($val)) : $val === [];
+            if ($blank && isset($templates[$key]) && self::fedByEmptyHidden($content, $templates[$key], $data)) {
+                $missing[] = (string) $f['label'];
+            }
+        }
+
+        return $missing;
+    }
+
+    /**
+     * Records an operator error event and log entry when a collection submission fails because an empty hidden field feeds a
+     * required collection field (never personal data).
+     *
+     * @param array<string, mixed> $content
+     * @param array<string, mixed> $collection
+     * @param list<string> $missingLabels
+     */
+    private static function recordHiddenRequiredFailure(Db $db, array $content, array $collection, array $missingLabels, int $formId): void
+    {
+        $formName = mb_substr(Whitespace::trim((string) ($content['name'] ?? '')), 0, 60);
+        $colName = mb_substr((string) ($collection['name'] ?? ''), 0, 60);
+        $list = mb_substr(implode(', ', $missingLabels), 0, 80);
+        error_log('Talea: form "' . $formName . '" could not save an item in "' . $colName . '" because an empty hidden field left required field(s) empty (' . $list . ')');
+        ErrorReport::message('Collection form left required field(s) empty from a hidden field', 'error', ['fingerprint' => ['collection-hidden-required']]);
+        Events::record(
+            $db,
+            'collection.submission_failed',
+            'error',
+            t('Form “%s”: a submission to “%s” could not be saved because a hidden field left required field(s) empty (%s).', $formName, $colName, $list),
+            ['form' => $formId > 0 ? $db->publicId('forms', $formId) : $formName, 'collection' => (string) ($collection['slug'] ?? ''), 'fields' => $missingLabels],
+        );
     }
 
     /**
