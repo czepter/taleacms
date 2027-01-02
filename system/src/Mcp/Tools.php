@@ -748,12 +748,25 @@ final class Tools
         if (!empty($data['visible'])) {
             $data['publish_at'] = null; // a published page no longer waits for the schedule
         }
-        $data += self::validityDates($a);
+        $validity = self::validityDates($a);
+        if (!$this->app->auth()->canPublish()) {
+            $datesChanged = $previous !== null
+                ? ((array_key_exists('valid_until', $validity) && $validity['valid_until'] !== $previous['valid_until'])
+                    || (array_key_exists('review_by', $validity) && $validity['review_by'] !== $previous['review_by']))
+                : array_filter($validity, static fn (?string $v): bool => $v !== null) !== [];
+            if ($datesChanged) {
+                throw new \DomainException('Only editors and administrators can change publishing dates.');
+            }
+        }
+        $data += $validity;
         if (array_key_exists('slug', $a) || $previous === null || $parentChanged) {
             $base = ($a['slug'] ?? '') !== '' ? basename(str_replace('\\', '/', (string) $a['slug']))
                 : ($previous !== null ? basename((string) $previous['slug']) : $data['title']);
             $prefix = $parent !== null ? $parent['slug'] . '/' : '';
             $seo = $prefix . slugify($base, max(20, 118 - strlen($prefix)));
+            if ($previous !== null && !$this->app->auth()->canPublish() && $seo !== (string) $previous['slug']) {
+                throw new \DomainException('Only editors and administrators can change the address of a page.');
+            }
             if ($parent === null && (in_array($seo, \Talea\Front\Kernel::reservedSlugs(), true) || isset(\Talea\Core\Language::AVAILABLE[$seo]) || \Talea\Core\Routes::isNewsSlug($seo, $db))) {
                 throw new \InvalidArgumentException('The address “' . $seo . '” is used by the system, choose another.');
             }
@@ -764,6 +777,12 @@ final class Tools
                 throw new \InvalidArgumentException('A page with the address “' . $seo . '” already exists.');
             }
             $data['slug'] = $seo;
+        }
+        if ($previous !== null && !$this->app->auth()->canPublish()) {
+            $storedParent = $previous['parent_id'] !== null ? (int) $previous['parent_id'] : null;
+            if ($language !== (string) $previous['language'] || (array_key_exists('parent_id', $data) && $data['parent_id'] !== $storedParent)) {
+                throw new \DomainException('Only editors and administrators can change the address of a page.');
+            }
         }
         $data['updated_at'] = date('Y-m-d H:i:s');
         if ($previous === null) {

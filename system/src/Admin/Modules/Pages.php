@@ -687,8 +687,8 @@ final class Pages extends Module
         $clashes = 0; // with slugs per language a page cannot move where another page of that version has its slug
         foreach (array_unique(array_map(fn (string $uuid): int => $this->db->internalId('pages', $uuid), $this->request->postList('selected'))) as $id) {
             $page = $this->loadPage($id);
-            // authors may only touch hidden pages and never publish; the home page stays visible and out of the trash
-            if ($page === null || (!$auth->canPublish() && ($page['visible'] || $action === 'visible')) || ($id === $home && in_array($action, ['hide', 'trash'], true))) {
+            // authors may only touch hidden pages and never publish or move them between language versions; the home page stays visible and out of the trash
+            if ($page === null || (!$auth->canPublish() && ($page['visible'] || in_array($action, ['visible', 'language'], true))) || ($id === $home && in_array($action, ['hide', 'trash'], true))) {
                 $skipped++;
                 continue;
             }
@@ -799,11 +799,12 @@ final class Pages extends Module
             return $refusal;
         }
         $id = $this->idParam('page_id');
-        if ($id > 0 && ($refusal = $this->requirePublishPermission($this->db->one('SELECT visible FROM {pages} WHERE page_id = ?', [$id]) ?? ['visible' => 1])) !== null) {
+        $existing = $id > 0 ? $this->db->one('SELECT page_id, slug, parent_id, language, visible, valid_until, review_by, translation_of, updated_at FROM {pages} WHERE page_id = ?', [$id]) : null;
+        if ($id > 0 && ($refusal = $this->requirePublishPermission($existing ?? ['visible' => 1])) !== null) {
             return $refusal;
         }
         $new = $id === 0;
-        ['id' => $id, 'errors' => $errors, 'data' => $data] = $this->persist($new ? null : ['page_id' => $id], $r->postAll() + ['translation_of' => $this->publicId((int) $this->db->value('SELECT translation_of FROM {pages} WHERE page_id = ?', [$id]))]); // no field (no active language version) = the stored original
+        ['id' => $id, 'errors' => $errors, 'data' => $data] = $this->persist($new ? null : $existing, $r->postAll() + ['translation_of' => $this->publicId((int) ($existing['translation_of'] ?? 0))]); // no field (no active language version) = the stored original
         if ($errors !== []) {
             $previous = $id > 0 ? $this->db->one('SELECT build, build_draft, password_hash FROM {pages} WHERE page_id = ?', [$id]) : null;
 
@@ -860,9 +861,16 @@ final class Pages extends Module
     {
         $post = fn (string $key): string => is_string($in[$key] ?? null) ? Whitespace::trim($in[$key]) : '';
         $bool = fn (string $key): bool => !empty($in[$key]);
+        $canPublish = $this->app->auth()->canPublish();
         $id = (int) ($page['page_id'] ?? 0);
+        if (!$canPublish && $id > 0) {
+            if ($page === null || !array_key_exists('slug', $page)) {
+                $page = $this->db->one('SELECT page_id, slug, parent_id, language, valid_until, review_by, translation_of, updated_at FROM {pages} WHERE page_id = ?', [$id]) ?? $page;
+            }
+            $keepPlace = true;
+        }
         ['language' => $language, 'parent' => $parent, 'slug' => $slug] = $keepPlace && $page !== null
-            ? ['language' => (string) $page['language'], 'parent' => (int) $page['parent_id'] > 0 ? ['page_id' => (int) $page['parent_id']] : null, 'slug' => (string) $page['slug']]
+            ? ['language' => (string) $page['language'], 'parent' => (int) ($page['parent_id'] ?? 0) > 0 ? ['page_id' => (int) $page['parent_id']] : null, 'slug' => (string) $page['slug']]
             : $this->placement($id, $in);
         $sortOrder = is_int($in['sort_order'] ?? null) || preg_match('/^-?\d{1,18}$/', $post('sort_order')) ? (int) $in['sort_order'] : 100;
         $updatedAt = time();
@@ -885,9 +893,9 @@ final class Pages extends Module
             'sort_order' => max(0, min(65535, $sortOrder)),
             'updated_at' => date('Y-m-d H:i:s', $updatedAt),
             'language' => $language,
-            // true until and review by (2.10, Core\Validity): empty or not a date = none
-            'valid_until' => \Talea\Core\Validity::date($post('valid_until')),
-            'review_by' => \Talea\Core\Validity::date($post('review_by')),
+            // true until and review by (2.10, Core\Validity): empty or not a date = none; requires publish permission
+            'valid_until' => $canPublish ? \Talea\Core\Validity::date($post('valid_until')) : ($id > 0 ? ($page['valid_until'] ?? null) : null),
+            'review_by' => $canPublish ? \Talea\Core\Validity::date($post('review_by')) : ($id > 0 ? ($page['review_by'] ?? null) : null),
         ] + \Talea\Core\SeoFields::fromInput($in);
         if ($id === 0 || array_key_exists('text', $in)) {
             // settings_save sends no text: cleaning it again for someone who may not write code would change it
@@ -907,13 +915,17 @@ final class Pages extends Module
                 $data['visible'] = 1;
             }
         }
-        if (!$this->app->auth()->canPublish()) {
+        if (!$canPublish) {
             // without the permission to publish the page stays hidden, an editor publishes it; any save clears a schedule, so
             // changes nobody reviewed never go live on their own
             $data['visible'] = 0;
             $data['publish_at'] = null;
         }
-        $data['translation_of'] = $data['language'] === '' ? null : ($this->db->value("SELECT page_id FROM {pages} WHERE page_id = ? AND language = '' AND page_id <> ?", [$this->db->internalId('pages', $post('translation_of')), $id]) ?: null);
+        $data['translation_of'] = $data['language'] === ''
+            ? null
+            : (!$canPublish && $id > 0
+                ? ((int) ($page['translation_of'] ?? 0) ?: null)
+                : ($this->db->value("SELECT page_id FROM {pages} WHERE page_id = ? AND language = '' AND page_id <> ?", [$this->db->internalId('pages', $post('translation_of')), $id]) ?: null));
         $errors = isset($headCodeRefusal) ? ['current_password' => $headCodeRefusal] : [];
         if ($data['title'] === '') {
             $errors['title'] = 'Enter the page title.';
@@ -951,9 +963,9 @@ final class Pages extends Module
         } else {
             $id = $this->db->insert('pages', $data);
             \Talea\Core\Slug::fromId($this->db, 'pages', $id); // a title with nothing to transliterate: page-<id>, not n-a
-            \Talea\Core\Members::inheritFromOriginal($this->db, 'page', $id, isset($data['translation_of']) ? (int) $data['translation_of'] : null, $in);
+            \Talea\Core\Members::inheritFromOriginal($this->db, 'page', $id, isset($data['translation_of']) ? (int) $data['translation_of'] : null, $canPublish ? $in : null);
         }
-        if (($in['member_groups_present'] ?? '') === '1') { // as Members::saveFromForm, from $in: a settings tab cannot carry groups it does not own
+        if ($canPublish && ($in['member_groups_present'] ?? '') === '1') { // as Members::saveFromForm, from $in: a settings tab cannot carry groups it does not own
             \Talea\Core\Members::setContentGroups($this->db, 'page', $id, is_array($in['member_groups'] ?? null) ? array_values(array_filter($in['member_groups'], is_string(...))) : []);
         }
         \Talea\Core\SeoScore::refresh($this->app, 'page', $id);
