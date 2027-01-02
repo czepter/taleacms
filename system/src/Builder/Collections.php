@@ -836,7 +836,7 @@ final class Collections
             return \Talea\Core\Mail::fillMailtoUri($text, $replace, static fn (string $q): string => $replace($q, true));
         }
         if (in_array($target, ['html', 'inline_text', 'code'], true) && str_contains($text, '<')) {
-            $text = self::fillHtmlMailtoUrls($text, $values, $knownOnly);
+            $text = self::fillHtmlUrls($text, $target, $values, $knownOnly);
         }
         $result = $replace($text);
         if ($target === 'link' && $result !== '') {
@@ -857,20 +857,30 @@ final class Collections
     }
 
     /**
-     * Validates and encodes mailto: URL attributes (href, xlink:href, action, formaction, etc.) in HTML, inline_text and code templates before the remaining placeholders run.
+     * Checks every URL attribute with a placeholder (href, src, action, xlink:href …) in HTML, inline_text and code templates with
+     * the value in it, before the remaining placeholders run: mailto: is validated and encoded, any other address has to pass
+     * WpContent::isSafeUrl(). A refused address goes with its attribute; a link without one leaves its content behind.
      *
      * @param array<string, array{0: string, 1: string}> $values
      */
-    private static function fillHtmlMailtoUrls(string $html, array $values, bool $knownOnly): string
+    private static function fillHtmlUrls(string $html, string $target, array $values, bool $knownOnly): string
     {
         $changed = false;
-        $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($values, $knownOnly, &$changed): void {
-            $walk = static function (\Dom\Node $node) use (&$walk, $values, $knownOnly, &$changed): void {
+        $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($target, $values, $knownOnly, &$changed): void {
+            $walk = static function (\Dom\Node $node) use (&$walk, $target, $values, $knownOnly, &$changed): void {
                 foreach (iterator_to_array($node->childNodes) as $child) {
                     if (!$child instanceof \Dom\Element) {
                         continue;
                     }
                     $walk($child);
+                    if ($child->localName === 'template') {
+                        // the parser keeps what a template holds apart from its child nodes
+                        $inner = $child->innerHTML;
+                        if (($checked = self::fillHtmlUrls($inner, $target, $values, $knownOnly)) !== $inner) {
+                            $child->innerHTML = $checked;
+                            $changed = true;
+                        }
+                    }
                     foreach (iterator_to_array($child->attributes) as $attr) {
                         if (!\Talea\Core\Html::isUrlAttribute($attr->name)) {
                             continue;
@@ -883,11 +893,18 @@ final class Collections
                             continue;
                         }
                         $filledText = self::fill($rawVal, 'text', $values, $knownOnly);
-                        if (!\Talea\Core\Mail::isMailtoScheme($rawVal) && !\Talea\Core\Mail::isMailtoScheme($filledText)) {
-                            continue;
+                        if (\Talea\Core\Mail::isMailtoScheme($rawVal) || \Talea\Core\Mail::isMailtoScheme($filledText)) {
+                            $safeHref = self::fill($rawVal, 'link', $values, $knownOnly);
+                        } else {
+                            $safe = $filledText === '' || WpContent::isSafeUrl($filledText);
+                            // where the replacement below writes exactly the checked address, the markup stays as written
+                            if ($safe && html_entity_decode(self::fill($rawVal, $target, $values, $knownOnly), ENT_QUOTES | ENT_HTML5) === $filledText) {
+                                continue;
+                            }
+                            // otherwise (formatted value, right-to-left isolation) the plain address; braces encoded, so nothing in it is filled again
+                            $safeHref = $safe ? str_replace(['{', '}'], ['%7B', '%7D'], $filledText) : '';
                         }
                         $changed = true;
-                        $safeHref = self::fill($rawVal, 'link', $values, $knownOnly);
                         if ($safeHref !== '') {
                             $attr->value = $safeHref;
                             continue;
