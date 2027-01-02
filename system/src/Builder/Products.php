@@ -7,6 +7,7 @@ namespace Talea\Builder;
 use Talea\Core\App;
 use Talea\Core\Db;
 use Talea\Core\Members;
+use Talea\Core\Whitespace;
 
 /**
  * A product catalogue without a checkout (2.11): products with parameters to compare, variants, a datasheet and an
@@ -37,7 +38,7 @@ final class Products
             if (preg_match('/^([^:]{1,80}):\s*(.{1,200})$/u', $line, $m) !== 1) {
                 return null;
             }
-            $out[] = trim($m[1]) . ': ' . trim($m[2]);
+            $out[] = Whitespace::trim($m[1]) . ': ' . Whitespace::trim($m[2]);
         }
 
         return implode("\n", array_slice($out, 0, self::MAX_LINES));
@@ -49,7 +50,7 @@ final class Products
         $out = [];
         foreach (self::lines($text) as $line) {
             if (preg_match('/^([^:]{1,80}):\s*(.+)$/u', $line, $m) === 1) {
-                $out[] = [trim($m[1]), trim($m[2])];
+                $out[] = [Whitespace::trim($m[1]), Whitespace::trim($m[2])];
             }
         }
 
@@ -61,7 +62,7 @@ final class Products
     {
         $out = [];
         foreach (self::lines($text) as $line) {
-            $parts = array_map('trim', explode('|', $line));
+            $parts = array_map(Whitespace::trim(...), explode('|', $line));
             if ($parts[0] === '' || count($parts) > 3 || mb_strlen($parts[0]) > 100 || mb_strlen($parts[1] ?? '') > 60 || mb_strlen($parts[2] ?? '') > 40) {
                 return null;
             }
@@ -76,7 +77,7 @@ final class Products
     {
         $out = [];
         foreach (self::lines($text) as $line) {
-            $parts = array_map('trim', explode('|', $line));
+            $parts = array_map(Whitespace::trim(...), explode('|', $line));
             if ($parts[0] !== '') {
                 $out[] = ['name' => $parts[0], 'code' => $parts[1] ?? '', 'price' => $parts[2] ?? ''];
             }
@@ -109,7 +110,7 @@ final class Products
     /** @return list<string> non-empty trimmed lines without tags */
     private static function lines(string $text): array
     {
-        return array_values(array_filter(array_map(fn (string $l): string => trim(strip_tags($l)), preg_split('/\R/u', $text) ?: []), fn (string $l): bool => $l !== ''));
+        return array_values(array_filter(array_map(fn (string $l): string => Whitespace::trim(strip_tags($l)), preg_split('/\R/u', $text) ?: []), fn (string $l): bool => $l !== ''));
     }
 
     /** The product fields of a collection made from the products preset: role => key ('' when gone); null otherwise. @return array<string, string>|null */

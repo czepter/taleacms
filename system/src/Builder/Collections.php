@@ -8,6 +8,7 @@ use Talea\Core\App;
 use Talea\Core\Db;
 use Talea\Core\Language;
 use Talea\Core\Response;
+use Talea\Core\Whitespace;
 use Talea\Core\WpContent;
 
 /**
@@ -163,7 +164,7 @@ final class Collections
         }
         $photos = [];
         foreach ($entries as [$src, $alt]) {
-            $src = trim($src);
+            $src = Whitespace::trim($src);
             if ($src === '') {
                 continue;
             }
@@ -171,7 +172,7 @@ final class Collections
                 $invalid = true;
                 continue;
             }
-            $photos[] = ['src' => $src, 'alt' => mb_substr(trim(strip_tags(str_replace(["\r", "\n"], ' ', $alt))), 0, 300)];
+            $photos[] = ['src' => $src, 'alt' => mb_substr(Whitespace::trim(strip_tags(str_replace(["\r", "\n"], ' ', $alt))), 0, 300)];
         }
 
         return array_slice($photos, 0, self::GALLERY_MAX);
@@ -361,7 +362,9 @@ final class Collections
     {
         $missing = [];
         foreach ($fields as $f) {
-            if (!empty($f['required']) && in_array($data[$f['key']] ?? '', ['', [], null], true)) {
+            $value = $data[$f['key']] ?? '';
+            $blank = is_string($value) ? (($f['type'] ?? '') === 'html' ? Whitespace::isBlankHtml($value) : Whitespace::isBlank($value)) : $value === [];
+            if (!empty($f['required']) && $blank) {
                 $missing[] = (string) $f['label'];
             }
         }
@@ -375,7 +378,7 @@ final class Collections
         $lines = is_array($input) ? $input : preg_split('/\R/u', (string) (is_scalar($input) ? $input : ''));
         $out = [];
         foreach ((array) $lines as $line) {
-            $line = mb_substr(trim(strip_tags(is_scalar($line) ? (string) $line : '')), 0, 80);
+            $line = Whitespace::trim(mb_substr(Whitespace::trim(strip_tags(is_scalar($line) ? (string) $line : '')), 0, 80));
             if ($line !== '' && !in_array($line, $out, true)) {
                 $out[] = $line;
             }
@@ -397,15 +400,16 @@ final class Collections
     {
         $data = [];
         foreach ($field as $p) {
-            $h = trim(is_scalar($input[$p['key']] ?? null) ? (string) $input[$p['key']] : '');
+            $h = Whitespace::trim(is_scalar($input[$p['key']] ?? null) ? (string) $input[$p['key']] : '');
             if ($collection !== null && self::isEmailField($collection, $p)) {
                 $clean = $h === '' ? '' : (\Talea\Core\Mail::isValidAddress($h) && mb_strlen($h) <= 190 ? $h : null);
             } else {
                 $clean = match ($p['type']) {
                     'gallery' => self::cleanGallery($input[$p['key']] ?? ''), // a list of photos (from MCP or an import) or lines
-                    'text' => mb_substr(strip_tags(str_replace(["\r", "\n"], ' ', $h)), 0, 500),
-                    'lines' => mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000),
-                    'html' => WpContent::safeHtml(mb_substr($h, 0, 100000)),
+                    // trimmed again: removing tags and cutting to length can leave blanks at an edge
+                    'text' => Whitespace::trim(mb_substr(strip_tags(str_replace(["\r", "\n"], ' ', $h)), 0, 500)),
+                    'lines' => Whitespace::trim(mb_substr(strip_tags(str_replace("\r\n", "\n", $h)), 0, 5000)),
+                    'html' => Whitespace::trim(WpContent::safeHtml(mb_substr($h, 0, 100000))),
                     'image' => $h === '' || preg_match('#^(https://[^\s"\'<>]{1,500}|/?([A-Za-z0-9_.-]+/){0,3}media/[A-Za-z0-9/_.-]{1,300})$#', $h) ? $h : null,
                     'link' => self::cleanLink($h, $factLinks),
                     'number' => $h === '' || is_numeric(str_replace([' ', ','], ['', '.'], $h)) ? str_replace(' ', '', $h) : null,
@@ -413,7 +417,8 @@ final class Collections
                     'datetime' => self::cleanDateTime($h),
                     'file' => $h === '' || (preg_match(self::MEDIA_PATTERN, $h) === 1 && !str_contains($h, '..')) ? $h : null,
                     'location' => self::cleanLocation($h),
-                    'radio' => $h === '' || in_array($h, (array) ($p['options'] ?? []), true) ? $h : null,
+                    // options saved before blanks of every kind were trimmed still match
+                    'radio' => $h === '' || in_array($h, array_map(static fn (mixed $o): string => Whitespace::trim((string) $o), (array) ($p['options'] ?? [])), true) ? $h : null,
                     'parameters' => \Talea\Builder\Products::cleanParameters($h),
                     'variants' => \Talea\Builder\Products::cleanVariants($h),
                     'item' => $h === '' || preg_match(self::ITEM_LINK_PATTERN, $h) === 1 ? $h : null,
@@ -830,10 +835,11 @@ final class Collections
         if ($target === 'link' && stripos($text, 'mailto:') === 0) {
             return \Talea\Core\Mail::fillMailtoUri($text, $replace, static fn (string $q): string => $replace($q, true));
         }
+        $held = []; // mark => the escaped value of an attribute, put in last
         if (in_array($target, ['html', 'inline_text', 'code'], true) && str_contains($text, '<')) {
-            $text = self::fillHtmlMailtoUrls($text, $values, $knownOnly);
+            $text = self::fillHtmlAttributes($text, $values, $knownOnly, $replace, $held);
         }
-        $result = $replace($text);
+        $result = strtr($replace($text), $held);
         if ($target === 'link' && $result !== '') {
             if (\Talea\Core\Mail::isMailtoScheme($result)) {
                 $encoded = stripos($result, 'mailto:') === 0 ? \Talea\Core\Mail::mailtoTarget(substr($result, 7)) : '';
@@ -852,24 +858,36 @@ final class Collections
     }
 
     /**
-     * Validates and encodes mailto: URL attributes (href, xlink:href, action, formaction, etc.) in HTML, inline_text and code templates before the remaining placeholders run.
+     * Every attribute of an HTML, inline_text or code template that holds a placeholder gets its value here, before the
+     * placeholders between the tags are filled: as plain text, whatever the type of the value, so it stays inside the attribute.
+     * In a URL attribute (href, src, action, xlink:href …) the address is checked as well: mailto: is validated and encoded, any
+     * other has to pass WpContent::isSafeUrl(). A refused address goes with its attribute; a link without one leaves its content
+     * behind. Where the later replacement writes exactly that value, escaped, the markup stays as written; otherwise the attribute holds a
+     * mark, so that nothing in the value is read as a placeholder.
      *
      * @param array<string, array{0: string, 1: string}> $values
+     * @param \Closure(string): string $replace the replacement of the placeholders between the tags
+     * @param array<string, string> $held mark => escaped value
      */
-    private static function fillHtmlMailtoUrls(string $html, array $values, bool $knownOnly): string
+    private static function fillHtmlAttributes(string $html, array $values, bool $knownOnly, \Closure $replace, array &$held): string
     {
         $changed = false;
-        $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($values, $knownOnly, &$changed): void {
-            $walk = static function (\Dom\Node $node) use (&$walk, $values, $knownOnly, &$changed): void {
+        $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($values, $knownOnly, $replace, &$held, &$changed): void {
+            $walk = static function (\Dom\Node $node) use (&$walk, $values, $knownOnly, $replace, &$held, &$changed): void {
                 foreach (iterator_to_array($node->childNodes) as $child) {
                     if (!$child instanceof \Dom\Element) {
                         continue;
                     }
                     $walk($child);
-                    foreach (iterator_to_array($child->attributes) as $attr) {
-                        if (!\Talea\Core\Html::isUrlAttribute($attr->name)) {
-                            continue;
+                    if ($child->localName === 'template') {
+                        // the parser keeps what a template holds apart from its child nodes
+                        $inner = $child->innerHTML;
+                        if (($checked = self::fillHtmlAttributes($inner, $values, $knownOnly, $replace, $held)) !== $inner) {
+                            $child->innerHTML = $checked;
+                            $changed = true;
                         }
+                    }
+                    foreach (iterator_to_array($child->attributes) as $attr) {
                         $rawVal = $attr->value;
                         if (!str_contains($rawVal, '{{')) {
                             continue;
@@ -877,14 +895,20 @@ final class Collections
                         if ($knownOnly && !(preg_match_all(self::PLACEHOLDER_PATTERN, $rawVal, $used) && array_intersect($used[1], array_keys($values)) !== [])) {
                             continue;
                         }
-                        $filledText = self::fill($rawVal, 'text', $values, $knownOnly);
-                        if (!\Talea\Core\Mail::isMailtoScheme($rawVal) && !\Talea\Core\Mail::isMailtoScheme($filledText)) {
+                        $isUrl = \Talea\Core\Html::isUrlAttribute($attr->name);
+                        $value = self::fill($rawVal, 'text', $values, $knownOnly);
+                        if ($isUrl && (\Talea\Core\Mail::isMailtoScheme($rawVal) || \Talea\Core\Mail::isMailtoScheme($value))) {
+                            $value = self::fill($rawVal, 'link', $values, $knownOnly);
+                        } elseif ($isUrl && $value !== '' && !WpContent::isSafeUrl($value)) {
+                            $value = '';
+                        } elseif ($replace(e($rawVal)) === e($value)) {
                             continue;
                         }
                         $changed = true;
-                        $safeHref = self::fill($rawVal, 'link', $values, $knownOnly);
-                        if ($safeHref !== '') {
-                            $attr->value = $safeHref;
+                        if (!$isUrl || $value !== '') {
+                            $mark = "\u{E000}" . bin2hex(random_bytes(8)) . "\u{E001}"; // no value can name it
+                            $held[$mark] = e($value);
+                            $attr->value = $mark;
                             continue;
                         }
                         $attrLower = strtolower($attr->name);

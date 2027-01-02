@@ -55,7 +55,7 @@ final class CollectionSubmission
         $text = (string) preg_replace_callback('/\{([^{}]{1,200})\}/u', static fn (array $m): string => $answers[mb_strtolower(trim($m[1]))] ?? '', $template);
 
         // an address keeps its commas, so that a stray one is refused and not cleaned away
-        return trim($separators ? (string) preg_replace('/^[\s,]+|[\s,]+$/u', '', $text) : $text);
+        return Whitespace::trim($separators ? (string) preg_replace('/^[\s,]+|[\s,]+$/u', '', $text) : $text);
     }
 
     /**
@@ -186,7 +186,7 @@ final class CollectionSubmission
         foreach ((array) ($content['fields'] ?? []) as $f) {
             $answer = $answers[(string) ($f['key'] ?? '')] ?? '';
             // trimmed like a sent form's (Core\Request::post), so that the preview says what sending would do
-            $raw = trim(str_replace("\r\n", "\n", is_array($answer) ? implode(', ', array_map('strval', array_filter($answer, 'is_scalar'))) : (is_scalar($answer) ? (string) $answer : '')));
+            $raw = Whitespace::trim(str_replace("\r\n", "\n", is_array($answer) ? implode(', ', array_map('strval', array_filter($answer, 'is_scalar'))) : (is_scalar($answer) ? (string) $answer : '')));
             if (($f['type'] ?? '') === 'email' && $raw !== '' && (!Mail::isValidAddress($raw) || mb_strlen($raw) > 190)) {
                 $invalidEmailLabels[mb_strtolower(trim((string) ($f['label'] ?? '')))] = (string) ($f['key'] ?? '');
             }

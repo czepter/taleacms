@@ -10,6 +10,7 @@ use Talea\Admin\Modules\Collections as CollectionsModule;
 use Talea\Admin\Modules\Pages;
 use Talea\Core\App;
 use Talea\Core\Language;
+use Talea\Core\Whitespace;
 use Talea\Core\Notices;
 use Talea\Front\SiteIdentity;
 use Talea\Builder\SiteParts;
@@ -94,7 +95,7 @@ trait CollectionTools
                 + ($extraPages !== [] ? ['more_pages' => array_map(fn (array $p): array => $p + ['visible' => false], $extraPages)] : [])
                 + ['how_to_use' => (string) ($preset['claude'] ?? '')];
         }
-        $collectionName = mb_substr(trim((string) ($a['name'] ?? '')), 0, 100);
+        $collectionName = mb_substr(Whitespace::trim((string) ($a['name'] ?? '')), 0, 100);
         if ($collectionName === '') {
             throw new \InvalidArgumentException('The collection name is missing.');
         }
@@ -124,8 +125,8 @@ trait CollectionTools
         $adminOnly();
         $collection = $this->collection((string) ($a['collection'] ?? ''));
         $changes = ['updated_at' => date('Y-m-d H:i:s')];
-        if (isset($a['name']) && trim((string) $a['name']) !== '') {
-            $changes['name'] = mb_substr(trim((string) $a['name']), 0, 100);
+        if (isset($a['name']) && Whitespace::trim((string) $a['name']) !== '') {
+            $changes['name'] = mb_substr(Whitespace::trim((string) $a['name']), 0, 100);
         }
         if (isset($a['slug']) && trim((string) $a['slug']) !== '') {
             $changes['slug'] = $this->availableCollectionSlug((string) $a['slug'], (int) $collection['collection_id']);
@@ -319,7 +320,7 @@ trait CollectionTools
             unset($a['visible'], $a['publish_at']); // a new item stays hidden whatever visible says; a blank date means none
         }
         // on update the name is optional – the current one stays
-        $itemName = mb_substr(trim((string) ($a['name'] ?? $previous['name'] ?? '')), 0, 200);
+        $itemName = mb_substr(Whitespace::trim((string) ($a['name'] ?? $previous['name'] ?? '')), 0, 200);
         if ($itemName === '') {
             throw new \InvalidArgumentException('The item needs a name.');
         }

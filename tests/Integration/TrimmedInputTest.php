@@ -164,6 +164,37 @@ final class TrimmedInputTest extends DatabaseTestCase
             json_decode((string) $db->value('SELECT data FROM {collection_items}'), true));
     }
 
+    public function testUnicodeSpacesAreBlankInAPublicForm(): void
+    {
+        $send = $this->form(['name' => 'Unicode', 'recipient' => '', 'fields' => [
+            ['key' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true], ['key' => 'message', 'label' => 'Message', 'type' => 'textarea', 'required' => true]]]);
+        $valid = ['name' => 'Anna', 'message' => 'Hello'];
+
+        $visitor = 60;
+        foreach (['name' => 0, 'message' => 1] as $key => $index) {
+            foreach (["\u{00A0}\u{00A0}", "\u{2003}", "\u{3000}", "\u{202F}", "\u{200B}", " \u{00A0}\n\u{200B} "] as $blank) {
+                $this->assertStringContainsString('result=field&field=' . $index, $send([$key => $blank] + $valid, $visitor++), $key . ' ' . json_encode($blank));
+            }
+        }
+        $this->assertSame(0, (int) $this->db()->value('SELECT COUNT(*) FROM {enquiries}'));
+
+        $this->assertStringContainsString('result=ok', $send(['name' => "\u{3000}Anna\u{00A0}Berg\u{200B}", 'message' => "\u{00A0}Hello\u{2003}there\n"], $visitor));
+        $this->assertSame(["Anna\u{00A0}Berg", "Hello\u{2003}there"], array_column(json_decode((string) $this->db()->value('SELECT data FROM {enquiries}'), true), 1));
+    }
+
+    public function testABlankHiddenValueIsLeftOutAndDoesNotHoldTheVisitorUp(): void
+    {
+        $hidden = static fn (string $key, string $value): array => ['key' => $key, 'label' => ucfirst($key), 'type' => 'hidden', 'required' => true, 'value' => $value];
+        $send = $this->form(['name' => 'Hidden', 'recipient' => '', 'fields' => [
+            ['key' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true],
+            $hidden('empty', ''), $hidden('space', " \u{00A0}"), $hidden('topic', "\u{00A0}Roof\u{00A0}")]]);
+
+        $this->assertStringContainsString('result=ok', $send(['name' => 'Anna'], 80));
+
+        $this->assertSame([['Name', 'Anna'], ['Topic', 'Roof']], array_map(static fn (array $entry): array => [$entry[0], $entry[1]],
+            json_decode((string) $this->db()->value('SELECT data FROM {enquiries}'), true)));
+    }
+
     public function testStoredValuesOfEveryCollectionFieldTypeAreTrimmed(): void
     {
         $fields = [['key' => 'email', 'label' => 'Email', 'type' => 'text'], ['key' => 'site', 'label' => 'Site', 'type' => 'link'],

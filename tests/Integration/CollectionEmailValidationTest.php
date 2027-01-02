@@ -816,11 +816,11 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
         $this->assertSame('max.muster+tag@example.de', $goodStaff['email'] ?? null);
     }
 
-    public function testImportPreservesItemsWithInitiallyEmptyRequiredFields(): void
+    public function testImportKeepsItemsWithInitiallyEmptyRequiredFieldsAsHidden(): void
     {
         $db = $this->db();
 
-        // 1) SiteImport: item whose required field was already empty in the archive stays imported with its visibility and no error
+        // 1) SiteImport: item whose required field was already empty in the archive is kept, hidden and reported
         $colPid = Uuid::v4();
         $colId = $db->insert('collections', [
             'public_id' => $colPid,
@@ -859,11 +859,11 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
         $this->assertTrue($okEmpty, 'SiteImport keeps existing item when required field was already empty');
         $emptyRow = $db->one('SELECT visible, data FROM {collection_items} WHERE collection_id = ? AND slug = ?', [$colId, 'empty-required-branch']);
         $this->assertIsArray($emptyRow);
-        $this->assertSame(1, (int) $emptyRow['visible']);
+        $this->assertSame(0, (int) $emptyRow['visible']);
         $this->assertSame('Legacy Betreff', json_decode((string) $emptyRow['data'], true)['email_subject'] ?? null);
-        $this->assertSame([], $state['errors']);
+        $this->assertSame(['Collection item “Empty Required Branch”: required field(s) empty (Email, Price) – imported as hidden.'], $state['errors']);
 
-        // 2) WpImport: item whose required field was already empty in the WP XML stays imported with its visibility and no error
+        // 2) WpImport: item whose required field was already empty in the WP XML is kept, hidden and reported
         $wpColId = $db->insert('collections', [
             'name' => 'Legacy Offices',
             'slug' => 'legacy-offices',
@@ -900,9 +900,9 @@ final class CollectionEmailValidationTest extends DatabaseTestCase
 
             $officeEmptyRow = $db->one('SELECT visible, data FROM {collection_items} WHERE collection_id = ? AND name = ?', [$wpColId, 'Office Empty']);
             $this->assertIsArray($officeEmptyRow, 'WpImport keeps item when required field was already empty');
-            $this->assertSame(1, (int) $officeEmptyRow['visible']);
+            $this->assertSame(0, (int) $officeEmptyRow['visible']);
             $this->assertSame('Ohne Mail', json_decode((string) $officeEmptyRow['data'], true)['email_subject'] ?? null);
-            $this->assertSame([], $wpState['errors']);
+            $this->assertSame(['Item “Office Empty”: required field(s) empty (Email) – imported as hidden.'], $wpState['errors']);
         } finally {
             @unlink($tmpXml);
         }
