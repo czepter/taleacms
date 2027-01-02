@@ -17,10 +17,13 @@ use Talea\Front\Kernel;
 use Talea\Front\NewsRepository;
 use Talea\Front\Seo;
 use Talea\Tests\Support\DatabaseTestCase;
+use Talea\Tests\Support\SharedMediaFolder;
 
 #[Group('integration')]
 final class NewsListSrcsetTest extends DatabaseTestCase
 {
+    use SharedMediaFolder;
+
     /** @var array<string, mixed> */
     private array $savedServer = [];
 

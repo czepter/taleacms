@@ -105,6 +105,63 @@ final class SessionHygieneTest extends SiteTestCase
         $this->assertSame('', $this->tokenOf('mailuser'), 'and so ends the link too');
     }
 
+    /** A link waiting for the account, as an administrator sends it (valid for days): its token. */
+    private function pendingLink(string $user, string $seed): string
+    {
+        $token = str_repeat($seed, 64);
+        $this->site()->exec('UPDATE tl_users SET reset_token_hash = ?, reset_sent_at = NOW() + INTERVAL 71 HOUR WHERE username = ?', [hash('sha256', $token), $user]);
+
+        return $token;
+    }
+
+    private function linkOpens(string $token): bool
+    {
+        return $this->site()->client('link-' . substr($token, 0, 1))->get('/admin.php?action=password&token=' . $token)->status === 200;
+    }
+
+    public function testANewPasswordInMyAccountEndsAPendingLink(): void
+    {
+        $site = $this->site();
+        $this->createUser('ownpassword', 2, 'own@example.test');
+        $own = $this->login('ownpassword', 'ownpassword');
+        $token = $this->pendingLink('ownpassword', '1');
+        $this->assertTrue($this->linkOpens($token), 'the link is open');
+        $change = static fn (string $current, string $new, string $again): mixed => $own->post('/admin.php?action=account', [
+            '_csrf' => $own->get('/admin.php?action=account&tab=password')->csrf(), 'op' => 'password', 'current_password' => $current, 'new_password' => $new, 'new_password_again' => $again]);
+
+        $change('wrong-password-1', 'Another-pass-456', 'Another-pass-456');
+        $change(self::PASSWORD, 'short', 'short');
+        $change(self::PASSWORD, 'Another-pass-456', 'Another-pass-789');
+        $own->post('/admin.php?action=account', ['_csrf' => $own->get('/admin.php?action=account')->csrf(), 'op' => 'profile', 'name' => 'New name', 'email' => 'own@example.test']);
+        $this->assertSame('New name', (string) $site->value("SELECT name FROM tl_users WHERE username = 'ownpassword'"), 'the details were saved');
+        $this->assertTrue($this->linkOpens($token), 'refused changes and a save without a new password keep the link');
+
+        $change(self::PASSWORD, 'Another-pass-456', 'Another-pass-456');
+        // before any sign-in with the new password: a completed sign-in ends a link by itself
+        $this->assertFalse($this->linkOpens($token), 'a new password ends the link');
+        $this->assertTrue($this->signedIn($this->login('ownpassword-new', 'ownpassword', 'Another-pass-456')), 'the password was changed');
+    }
+
+    public function testAPasswordSetByAnAdministratorEndsAPendingLink(): void
+    {
+        $site = $this->site();
+        $id = $this->createUser('setpassword', 2, 'set@example.test');
+        $token = $this->pendingLink('setpassword', '2');
+        $save = fn (array $fields): mixed => $site->admin()->post('/admin.php?module=users&action=save',
+            $fields + ['_csrf' => $site->csrf(), 'user_id' => $id, 'username' => 'setpassword', 'admin' => '2', 'email' => 'set@example.test', 'current_password' => $site->password]);
+
+        $save(['name' => 'Renamed']);
+        $save(['name' => 'Renamed', 'password' => '   ']);
+        $this->assertSame('Renamed', (string) $site->value("SELECT name FROM tl_users WHERE username = 'setpassword'"), 'the account was saved');
+        $save(['password' => 'short']);
+        $this->assertTrue($this->linkOpens($token), 'a save without a new password and a refused one keep the link');
+
+        $save(['password' => 'Another-pass-456']);
+        // before any sign-in with the new password: a completed sign-in ends a link by itself
+        $this->assertFalse($this->linkOpens($token), 'a new password ends the link');
+        $this->assertTrue($this->signedIn($this->login('setpassword-new', 'setpassword', 'Another-pass-456')), 'the password was changed');
+    }
+
     public function testAResetRequestDoesNotReplaceAnInvitation(): void
     {
         $site = $this->site();

@@ -15,6 +15,7 @@ use Talea\Core\SiteExport;
 use Talea\Core\SiteImport;
 use Talea\Core\WpFile;
 use Talea\Tests\Support\DatabaseTestCase;
+use Talea\Tests\Support\SharedMediaFolder;
 
 /**
  * The whole journey of a Talea archive: a site with one of everything the editor and MCP can make is exported (SiteExport::create),
@@ -31,6 +32,8 @@ use Talea\Tests\Support\DatabaseTestCase;
 #[CoversClass(SiteImport::class)]
 final class SiteRoundTripTest extends DatabaseTestCase
 {
+    use SharedMediaFolder;
+
     /** Tables that never travel, with the reason (a new table must be added to the export or here). */
     private const array NOT_EXPORTED = [
         // personal data of visitors and customers, and what belongs to them

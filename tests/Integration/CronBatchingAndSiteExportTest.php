@@ -17,6 +17,7 @@ use Talea\Core\SiteExport;
 use Talea\Core\Suppression;
 use Talea\Core\Uuid;
 use Talea\Tests\Support\DatabaseTestCase;
+use Talea\Tests\Support\SharedMediaFolder;
 
 /**
  * Verifies query bounds, concurrency safety, atomic claim preservation, and output parity for:
@@ -32,6 +33,8 @@ use Talea\Tests\Support\DatabaseTestCase;
 #[CoversClass(Db::class)]
 final class CronBatchingAndSiteExportTest extends DatabaseTestCase
 {
+    use SharedMediaFolder;
+
     private function app(): App
     {
         $app = new App(['db' => $this->dbConfig()], Request::fromGlobals());

@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Talea\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
+use Talea\Tests\Support\SharedMediaFolder;
 
 final class ImagesTest extends TestCase
 {
+    use SharedMediaFolder;
+
     /** image sizes: tall screenshots are measured by width, srcset carries the real widths */
     public function testTallImagesAndSrcset(): void
     {

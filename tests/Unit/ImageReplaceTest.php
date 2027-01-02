@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use Talea\Core\Images;
 use Talea\Core\MediaFolder;
 use Talea\Core\MediaStaging;
+use Talea\Tests\Support\SharedMediaFolder;
 
 /**
  * Media has no trash: replacing or shrinking an image either puts every new file in place or leaves every old one as it was.
@@ -17,6 +18,8 @@ use Talea\Core\MediaStaging;
  */
 final class ImageReplaceTest extends TestCase
 {
+    use SharedMediaFolder;
+
     private string $folder;
 
     private string $work;

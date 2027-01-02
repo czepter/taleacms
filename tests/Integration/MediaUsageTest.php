@@ -15,6 +15,7 @@ use Talea\Core\MediaUsage;
 use Talea\Core\Request;
 use Talea\Core\Uuid;
 use Talea\Tests\Support\DatabaseTestCase;
+use Talea\Tests\Support\SharedMediaFolder;
 
 /** Media has no trash: a file any stored content names is in use (Core\MediaUsage), so the clean-up never proposes it. */
 #[CoversClass(MediaUsage::class)]
@@ -22,6 +23,8 @@ use Talea\Tests\Support\DatabaseTestCase;
 #[CoversClass(MediaStaging::class)]
 final class MediaUsageTest extends DatabaseTestCase
 {
+    use SharedMediaFolder;
+
     /** @return array{id: int, path: string} */
     private function file(string $name, string $extension = 'jpg', ?int $folder = null): array
     {
