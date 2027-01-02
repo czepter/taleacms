@@ -17,6 +17,7 @@ final class Events
     public const array TYPES = [
         'enquiry.received' => 'A form on the site was sent.',
         'enquiry.attachment_failed' => 'A file sent with a form could not be written to storage/attachments (typically wrong ownership after a move to another server); the enquiry was saved and says so at the field – the form and how many files, never a file name or the sender.',
+        'collection.submission_failed' => 'A form that adds to a collection could not save a submission because an empty hidden field left a required field of the collection empty (the form, the collection and the fields – never the sender).',
         'booking.created' => 'An appointment was booked online (3.0; the service, the person and the time – never the customer).',
         'booking.cancelled' => 'An appointment was cancelled – by the customer, the administration or the AI.',
         'booking.confirmed' => 'A requested appointment was accepted (3.3) – by the provider, or by the customer picking a proposed time.',
