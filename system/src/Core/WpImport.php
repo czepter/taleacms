@@ -566,18 +566,9 @@ final class WpImport
             $collection['fields'],
             static fn (array $f): bool => isset($errors[$f['key']]) && !empty($f['required']),
         ));
-        if ($errors !== []) {
-            $note = $clearedRequired !== []
-                ? sprintf('Item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $title, implode(', ', $errors))
-                : sprintf('Item “%s”: invalid value(s) cleared: %s', $title, implode(', ', $errors));
-            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
-        }
         // an item with a required field left empty is kept, but nothing shows it until somebody fills the field
         $missing = \Talea\Builder\Collections::missingRequired($collection['fields'], $data);
-        if (($empty = array_diff($missing, $errors)) !== []) {
-            $note = t('Item “%s”: required field(s) empty (%s) – imported as hidden.', $title, implode(', ', $empty));
-            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
-        }
+        $empty = array_diff($missing, $errors);
         $idk = (int) $collection['collection_id'];
         // items in two languages are each other's translation when they have the same address in the same collection (the switcher
         // and hreflang pair them so): a translation takes the address of its original; its old address redirects
@@ -595,9 +586,26 @@ final class WpImport
         ];
         $idp = $this->db->insert('collection_items', $row);
         $seo = Slug::fromId($this->db, 'collection_items', $idp); // a name with nothing to transliterate: item-<id>
+        $notes = [];
         if ($blankTitle) {
-            $note = t('Collection item “%s”: name empty – imported as hidden.', $seo);
-            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
+            $notes[] = match (true) {
+                $empty !== [] && $errors !== [] => sprintf('Collection item “%s”: name and required field(s) empty (%s), invalid value(s) cleared (%s) – imported as hidden.', $seo, implode(', ', $empty), implode(', ', $errors)),
+                $empty !== [] => t('Collection item “%s”: name and required field(s) empty (%s) – imported as hidden.', $seo, implode(', ', $empty)),
+                $errors !== [] => sprintf('Collection item “%s”: name empty, invalid value(s) cleared (%s) – imported as hidden.', $seo, implode(', ', $errors)),
+                default => t('Collection item “%s”: name empty – imported as hidden.', $seo),
+            };
+        } else {
+            if ($errors !== []) {
+                $notes[] = $clearedRequired !== []
+                    ? sprintf('Item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $title, implode(', ', $errors))
+                    : sprintf('Item “%s”: invalid value(s) cleared: %s', $title, implode(', ', $errors));
+            }
+            if ($empty !== []) {
+                $notes[] = t('Item “%s”: required field(s) empty (%s) – imported as hidden.', $title, implode(', ', $empty));
+            }
+        }
+        if ($notes !== []) {
+            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), $notes), -50);
         }
         $this->writeMap('item', (string) $p['id'], $idp);
         // an imported notice of an official notice board (2.11, Core\Notices) starts its audit trail

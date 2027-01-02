@@ -563,9 +563,6 @@ trait SiteImportRows
         $language = self::language($r['language'] ?? '');
         $slug = self::rowSlug($r['slug'] ?? '', $name, 160, 'item', (int) $r['_id'],
             fn (string $s): bool => $this->db->value('SELECT 1 FROM {collection_items} WHERE collection_id = ? AND language = ? AND slug = ?', [$idk, $language, $s]) !== null);
-        if ($blank) {
-            $this->notes[] = t('Collection item “%s”: name empty – imported as hidden.', $slug);
-        }
         $data = is_array($r['data'] ?? null) ? $r['data'] : json_decode((string) ($r['data'] ?? ''), true);
         $collectionMeta = ['fields' => $fields, 'schema_org' => $colRow['schema_org'] ?? null];
         $errors = [];
@@ -574,15 +571,25 @@ trait SiteImportRows
             $fields,
             static fn (array $f): bool => isset($errors[(string) ($f['key'] ?? '')]) && !empty($f['required']),
         ));
-        if ($errors !== []) {
-            $this->notes[] = $clearedRequired !== []
-                ? sprintf('Collection item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $name, implode(', ', $errors))
-                : sprintf('Collection item “%s”: invalid value(s) cleared: %s', $name, implode(', ', $errors));
-        }
         // an item with a required field left empty is kept, but nothing shows it until somebody fills the field
         $missing = Collections::missingRequired($fields, $clean);
-        if (($empty = array_diff($missing, $errors)) !== []) {
-            $this->notes[] = t('Collection item “%s”: required field(s) empty (%s) – imported as hidden.', $name, implode(', ', $empty));
+        $empty = array_diff($missing, $errors);
+        if ($blank) {
+            $this->notes[] = match (true) {
+                $empty !== [] && $errors !== [] => sprintf('Collection item “%s”: name and required field(s) empty (%s), invalid value(s) cleared (%s) – imported as hidden.', $slug, implode(', ', $empty), implode(', ', $errors)),
+                $empty !== [] => t('Collection item “%s”: name and required field(s) empty (%s) – imported as hidden.', $slug, implode(', ', $empty)),
+                $errors !== [] => sprintf('Collection item “%s”: name empty, invalid value(s) cleared (%s) – imported as hidden.', $slug, implode(', ', $errors)),
+                default => t('Collection item “%s”: name empty – imported as hidden.', $slug),
+            };
+        } else {
+            if ($errors !== []) {
+                $this->notes[] = $clearedRequired !== []
+                    ? sprintf('Collection item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $name, implode(', ', $errors))
+                    : sprintf('Collection item “%s”: invalid value(s) cleared: %s', $name, implode(', ', $errors));
+            }
+            if ($empty !== []) {
+                $this->notes[] = t('Collection item “%s”: required field(s) empty (%s) – imported as hidden.', $name, implode(', ', $empty));
+            }
         }
         $hide = $blank || $missing !== [];
 

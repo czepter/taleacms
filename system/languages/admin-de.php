@@ -1566,6 +1566,7 @@ return [
     'Collection field (its key)' => 'Feld der Collection (sein Schlüssel)',
     'Collection fields and settings' => 'Felder und Einstellungen der Sammlung',
     'Collection item pages' => 'Eintragsseiten von Sammlungen',
+    'Collection item “%s”: name and required field(s) empty (%s) – imported as hidden.' => 'Eintrag der Sammlung „%s“: Name und Pflichtfeld(er) leer (%s) – als verborgen importiert.',
     'Collection item “%s”: name empty – imported as hidden.' => 'Eintrag der Sammlung „%s“: Name leer – als verborgen importiert.',
     'Collection item “%s”: required field(s) empty (%s) – imported as hidden.' => 'Eintrag der Sammlung „%s“: Pflichtfeld(er) leer (%s) – als verborgen importiert.',
     'Collection items' => 'Sammlungseinträge',

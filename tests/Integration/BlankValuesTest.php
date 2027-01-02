@@ -691,6 +691,60 @@ final class BlankValuesTest extends DatabaseTestCase
         }
     }
 
+    public function testUnnamedCollectionItemWithMissingRequiredFieldProducesSingleNoticeWithSlug(): void
+    {
+        $db = $this->db();
+        $fields = [
+            ['key' => 'phone', 'label' => 'Phone', 'type' => 'text', 'required' => true],
+            ['key' => 'note', 'label' => 'Note', 'type' => 'text'],
+        ];
+
+        // 1. Site archive import: empty/blank name + empty required field -> 1 notice naming the slug, never "(untitled)"
+        $colPid = Uuid::v4();
+        $colId = $db->insert('collections', [
+            'public_id' => $colPid,
+            'name' => 'Offices',
+            'slug' => 'offices',
+            'preset' => '',
+            'detail' => 1,
+            'fields' => json_encode($fields),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $import = new SiteImport($db, new Settings($db), 0);
+        (new \ReflectionProperty($import, 'ids'))->setValue($import, ['collections' => [$colPid => $colId]]);
+        $this->assertTrue((new \ReflectionMethod($import, 'insert'))->invoke($import, 'collection_items', [
+            'public_id' => Uuid::v4(),
+            'collection_id' => $colPid,
+            'name' => " \u{00A0} ",
+            'slug' => 'berlin-office',
+            'visible' => 1,
+            'data' => ['phone' => "\u{200B}", 'note' => 'Main office'],
+        ], 1));
+        $siteState = SiteImport::newState('unnamed-and-missing.json');
+        (new \ReflectionMethod($import, 'keepNotes'))->invokeArgs($import, [&$siteState]);
+
+        $this->assertCount(1, $siteState['errors'], 'site archive emits a single combined notice');
+        $this->assertStringContainsString('“berlin-office”', $siteState['errors'][0]);
+        $this->assertStringNotContainsString('(untitled)', $siteState['errors'][0]);
+        $this->assertStringContainsString('Phone', $siteState['errors'][0]);
+        $this->assertStringContainsString('imported as hidden', $siteState['errors'][0]);
+
+        // 2. WordPress CPT import: blank title + empty required field -> 1 notice naming the slug, never "(untitled)"
+        $db->insert('import_map', ['source' => WpImport::source('https://old.example'), 'type' => 'collection', 'source_id' => 'office', 'local_id' => $colId]);
+        $wpState = $this->runWordPressImport(
+            '<item><title><![CDATA[' . "\u{00A0}" . ']]></title><link>https://old.example/offices/munich-office/</link>'
+            . '<wp:post_id>991</wp:post_id><wp:post_name>munich-office</wp:post_name><wp:post_type>office</wp:post_type><wp:status>publish</wp:status>'
+            . '<wp:postmeta><wp:meta_key>phone</wp:meta_key><wp:meta_value><![CDATA[   ]]></wp:meta_value></wp:postmeta>'
+            . '<wp:postmeta><wp:meta_key>note</wp:meta_key><wp:meta_value><![CDATA[South]]></wp:meta_value></wp:postmeta></item>',
+        );
+
+        $this->assertCount(1, $wpState['errors'], 'WordPress import emits a single combined notice');
+        $this->assertStringContainsString('“munich-office”', $wpState['errors'][0]);
+        $this->assertStringNotContainsString('(untitled)', $wpState['errors'][0]);
+        $this->assertStringContainsString('Phone', $wpState['errors'][0]);
+        $this->assertStringContainsString('imported as hidden', $wpState['errors'][0]);
+    }
+
     /** @return array<string, mixed> */
     private function runWordPressImport(string $itemsXml): array
     {
