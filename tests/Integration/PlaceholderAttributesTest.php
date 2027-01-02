@@ -11,12 +11,14 @@ use Talea\Builder\Context;
 use Talea\Builder\Renderer;
 use Talea\Core\Antispam;
 use Talea\Core\App;
+use Talea\Core\Auth;
 use Talea\Core\Extensions;
 use Talea\Core\Language;
 use Talea\Core\Request;
 use Talea\Core\Settings;
 use Talea\Front\Cache;
 use Talea\Front\Forms;
+use Talea\Mcp\Tools;
 use Talea\Tests\Support\DatabaseTestCase;
 
 /** A value that came in through a public form stays what the author's markup made of it: text, also inside an attribute. */
@@ -54,6 +56,24 @@ final class PlaceholderAttributesTest extends DatabaseTestCase
         $this->assertSame(['href' => '/contact', 'title' => self::TYPED], $this->attributes($html, 'a'), $html);
         $this->assertSame(self::TYPED, $this->attributes($html, 'img')['alt'] ?? null, $html);
         $this->assertArrayNotHasKey('onmouseover', $this->attributes($html, 'img'), $html);
+    }
+
+    public function testTextSavedAsAFormattedValueStaysInsideTheAttribute(): void
+    {
+        foreach (['x" onmouseover="alert(1)', "x' onmouseover='alert(1)", '/a" onmouseover="alert(1)'] as $typed) {
+            $values = $this->save($typed);
+            $this->assertSame('<p>' . $typed . '</p>', $values['body'][0], 'a bare text is saved as a paragraph, its quotation marks as they are');
+            $quote = str_contains($typed, "'") ? "'" : '"';
+            $markup = '<a href="/contact" title=' . $quote . '{{body}}' . $quote . '>Contact</a> <img src="/media/a.jpg" alt=' . $quote . '{{body}}' . $quote . '>';
+            foreach ([['type' => 'text', 'content' => ['html' => '<p>' . $markup . '</p>']], ['type' => 'custom_html', 'content' => ['code' => $markup]]] as $element) {
+                $html = $this->render($element, $values);
+                $this->assertSame(['href' => '/contact', 'title' => $typed], $this->attributes($html, 'a'), $html);
+                $this->assertSame($typed, $this->attributes($html, 'img')['alt'] ?? null, $html);
+                $this->assertArrayNotHasKey('onmouseover', $this->attributes($html, 'img'), $html);
+            }
+            $html = $this->render(['type' => 'custom_html', 'content' => ['code' => '<a href="{{body}}">Contact</a>']], $values);
+            $this->assertArrayNotHasKey('onmouseover', $this->attributes($html, 'a'), $html);
+        }
     }
 
     public function testAVisitorsTextInAHeading(): void
@@ -116,8 +136,35 @@ final class PlaceholderAttributesTest extends DatabaseTestCase
             'as_signature' => hash_hmac('sha256', 'form|' . $source . '|f1|' . $time, (new Antispam($db, new Settings($db)))->key())], $visitor);
         $this->assertStringContainsString('result=ok', (string) ((new Forms($app))->process()->headers['Location'] ?? ''));
 
-        $collection = Collections::byId($db, $collectionId);
-        $item = $db->one('SELECT * FROM {collection_items} WHERE collection_id = ?', [$collectionId]);
+        return $this->values($collectionId);
+    }
+
+    /**
+     * Saves an item with a formatted text field over MCP; the values of its placeholders.
+     *
+     * @return array<string, array{0: string, 1: string}>
+     */
+    private function save(string $typed): array
+    {
+        static $saved = 0;
+        $db = $this->db();
+        $slug = 'notes-' . ++$saved;
+        $collectionId = $db->insert('collections', ['name' => $slug, 'slug' => $slug, 'preset' => '', 'detail' => 0, 'updated_at' => date('Y-m-d H:i:s'),
+            'fields' => json_encode([['key' => 'body', 'label' => 'Body', 'type' => 'html']])]);
+        $app = $this->app();
+        $user = $db->insert('users', ['username' => $slug, 'email' => $slug . '@example.test', 'password' => password_hash('secret', PASSWORD_DEFAULT), 'name' => 'Admin', 'admin' => 2]);
+        (new \ReflectionProperty(Auth::class, 'user'))->setValue($app->auth(), (array) $db->one('SELECT * FROM {users} WHERE user_id = ?', [$user]));
+        $app->auth()->useConnection('Test', 'full', 'all');
+        (new Tools($app))->call('save_collection_item', ['collection' => $slug, 'name' => 'Note', 'values' => ['body' => $typed]]);
+
+        return $this->values($collectionId);
+    }
+
+    /** @return array<string, array{0: string, 1: string}> the placeholder values of the collection's only item */
+    private function values(int $collectionId): array
+    {
+        $collection = Collections::byId($this->db(), $collectionId);
+        $item = $this->db()->one('SELECT * FROM {collection_items} WHERE collection_id = ?', [$collectionId]);
         $item['data'] = json_decode((string) $item['data'], true);
 
         return Collections::values($collection, $item, static fn (string $path): string => '/' . $path);

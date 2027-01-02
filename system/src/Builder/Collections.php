@@ -862,7 +862,7 @@ final class Collections
      * placeholders between the tags are filled: as plain text, whatever the type of the value, so it stays inside the attribute.
      * In a URL attribute (href, src, action, xlink:href …) the address is checked as well: mailto: is validated and encoded, any
      * other has to pass WpContent::isSafeUrl(). A refused address goes with its attribute; a link without one leaves its content
-     * behind. Where the later replacement writes exactly that value, the markup stays as written; otherwise the attribute holds a
+     * behind. Where the later replacement writes exactly that value, escaped, the markup stays as written; otherwise the attribute holds a
      * mark, so that nothing in the value is read as a placeholder.
      *
      * @param array<string, array{0: string, 1: string}> $values
@@ -901,7 +901,7 @@ final class Collections
                             $value = self::fill($rawVal, 'link', $values, $knownOnly);
                         } elseif ($isUrl && $value !== '' && !WpContent::isSafeUrl($value)) {
                             $value = '';
-                        } elseif (html_entity_decode($replace($rawVal), ENT_QUOTES | ENT_HTML5) === $value) {
+                        } elseif ($replace(e($rawVal)) === e($value)) {
                             continue;
                         }
                         $changed = true;
