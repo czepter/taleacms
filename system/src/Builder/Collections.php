@@ -835,10 +835,11 @@ final class Collections
         if ($target === 'link' && stripos($text, 'mailto:') === 0) {
             return \Talea\Core\Mail::fillMailtoUri($text, $replace, static fn (string $q): string => $replace($q, true));
         }
+        $held = []; // mark => the escaped value of an attribute, put in last
         if (in_array($target, ['html', 'inline_text', 'code'], true) && str_contains($text, '<')) {
-            $text = self::fillHtmlUrls($text, $target, $values, $knownOnly);
+            $text = self::fillHtmlAttributes($text, $values, $knownOnly, $replace, $held);
         }
-        $result = $replace($text);
+        $result = strtr($replace($text), $held);
         if ($target === 'link' && $result !== '') {
             if (\Talea\Core\Mail::isMailtoScheme($result)) {
                 $encoded = stripos($result, 'mailto:') === 0 ? \Talea\Core\Mail::mailtoTarget(substr($result, 7)) : '';
@@ -857,17 +858,22 @@ final class Collections
     }
 
     /**
-     * Checks every URL attribute with a placeholder (href, src, action, xlink:href …) in HTML, inline_text and code templates with
-     * the value in it, before the remaining placeholders run: mailto: is validated and encoded, any other address has to pass
-     * WpContent::isSafeUrl(). A refused address goes with its attribute; a link without one leaves its content behind.
+     * Every attribute of an HTML, inline_text or code template that holds a placeholder gets its value here, before the
+     * placeholders between the tags are filled: as plain text, whatever the type of the value, so it stays inside the attribute.
+     * In a URL attribute (href, src, action, xlink:href …) the address is checked as well: mailto: is validated and encoded, any
+     * other has to pass WpContent::isSafeUrl(). A refused address goes with its attribute; a link without one leaves its content
+     * behind. Where the later replacement writes exactly that value, the markup stays as written; otherwise the attribute holds a
+     * mark, so that nothing in the value is read as a placeholder.
      *
      * @param array<string, array{0: string, 1: string}> $values
+     * @param \Closure(string): string $replace the replacement of the placeholders between the tags
+     * @param array<string, string> $held mark => escaped value
      */
-    private static function fillHtmlUrls(string $html, string $target, array $values, bool $knownOnly): string
+    private static function fillHtmlAttributes(string $html, array $values, bool $knownOnly, \Closure $replace, array &$held): string
     {
         $changed = false;
-        $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($target, $values, $knownOnly, &$changed): void {
-            $walk = static function (\Dom\Node $node) use (&$walk, $target, $values, $knownOnly, &$changed): void {
+        $output = \Talea\Core\Html::transform($html, static function (\Dom\HTMLElement $body) use ($values, $knownOnly, $replace, &$held, &$changed): void {
+            $walk = static function (\Dom\Node $node) use (&$walk, $values, $knownOnly, $replace, &$held, &$changed): void {
                 foreach (iterator_to_array($node->childNodes) as $child) {
                     if (!$child instanceof \Dom\Element) {
                         continue;
@@ -876,15 +882,12 @@ final class Collections
                     if ($child->localName === 'template') {
                         // the parser keeps what a template holds apart from its child nodes
                         $inner = $child->innerHTML;
-                        if (($checked = self::fillHtmlUrls($inner, $target, $values, $knownOnly)) !== $inner) {
+                        if (($checked = self::fillHtmlAttributes($inner, $values, $knownOnly, $replace, $held)) !== $inner) {
                             $child->innerHTML = $checked;
                             $changed = true;
                         }
                     }
                     foreach (iterator_to_array($child->attributes) as $attr) {
-                        if (!\Talea\Core\Html::isUrlAttribute($attr->name)) {
-                            continue;
-                        }
                         $rawVal = $attr->value;
                         if (!str_contains($rawVal, '{{')) {
                             continue;
@@ -892,21 +895,20 @@ final class Collections
                         if ($knownOnly && !(preg_match_all(self::PLACEHOLDER_PATTERN, $rawVal, $used) && array_intersect($used[1], array_keys($values)) !== [])) {
                             continue;
                         }
-                        $filledText = self::fill($rawVal, 'text', $values, $knownOnly);
-                        if (\Talea\Core\Mail::isMailtoScheme($rawVal) || \Talea\Core\Mail::isMailtoScheme($filledText)) {
-                            $safeHref = self::fill($rawVal, 'link', $values, $knownOnly);
-                        } else {
-                            $safe = $filledText === '' || WpContent::isSafeUrl($filledText);
-                            // where the replacement below writes exactly the checked address, the markup stays as written
-                            if ($safe && html_entity_decode(self::fill($rawVal, $target, $values, $knownOnly), ENT_QUOTES | ENT_HTML5) === $filledText) {
-                                continue;
-                            }
-                            // otherwise (formatted value, right-to-left isolation) the plain address; braces encoded, so nothing in it is filled again
-                            $safeHref = $safe ? str_replace(['{', '}'], ['%7B', '%7D'], $filledText) : '';
+                        $isUrl = \Talea\Core\Html::isUrlAttribute($attr->name);
+                        $value = self::fill($rawVal, 'text', $values, $knownOnly);
+                        if ($isUrl && (\Talea\Core\Mail::isMailtoScheme($rawVal) || \Talea\Core\Mail::isMailtoScheme($value))) {
+                            $value = self::fill($rawVal, 'link', $values, $knownOnly);
+                        } elseif ($isUrl && $value !== '' && !WpContent::isSafeUrl($value)) {
+                            $value = '';
+                        } elseif (html_entity_decode($replace($rawVal), ENT_QUOTES | ENT_HTML5) === $value) {
+                            continue;
                         }
                         $changed = true;
-                        if ($safeHref !== '') {
-                            $attr->value = $safeHref;
+                        if (!$isUrl || $value !== '') {
+                            $mark = "\u{E000}" . bin2hex(random_bytes(8)) . "\u{E001}"; // no value can name it
+                            $held[$mark] = e($value);
+                            $attr->value = $mark;
                             continue;
                         }
                         $attrLower = strtolower($attr->name);
