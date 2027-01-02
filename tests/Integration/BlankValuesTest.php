@@ -497,6 +497,200 @@ final class BlankValuesTest extends DatabaseTestCase
         }
     }
 
+    public function testSiteImportKeepsRemainingContentTypesWithBlankNamesAndRecordsNotices(): void
+    {
+        $db = $this->db();
+        $cases = self::BLANKS + [
+            'empty' => '',
+            'empty_tags' => '<b></b>',
+            'missing' => null,
+            'dup_a' => '',
+            'dup_b' => "\u{00A0}",
+            'valid' => 'Real Name',
+            'valid_nbsp' => "Studio\u{00A0}Nord",
+        ];
+
+        $sampleSectionElement = ['id' => 'sec1', 'type' => 'section', 'tag' => 'section', 'children' => [
+            ['id' => 'h1', 'type' => 'heading', 'tag' => 'h2', 'content' => ['text' => 'Saved block']],
+        ]];
+        $sampleBuild = ['v' => 1, 'children' => [$sampleSectionElement]];
+        $sampleFormBuild = ['v' => 1, 'children' => [[
+            'id' => 'frm1',
+            'type' => 'form',
+            'content' => ['name' => 'Contact', 'button_text' => 'Send', 'fields' => [['label' => 'Email', 'type' => 'email']]],
+        ]]];
+
+        // 1. Tags (unique slug, no hiding mechanism)
+        $import = new SiteImport($db, new Settings($db), 0);
+        $insert = new \ReflectionMethod($import, 'insert');
+        $keepNotes = new \ReflectionMethod($import, 'keepNotes');
+        $n = 1;
+        $tagSlugs = [];
+        foreach ($cases as $case => $name) {
+            $explicitSlug = str_starts_with($case, 'dup_') ? '' : 'tag-case-' . $n;
+            $pid = Uuid::v4();
+            $row = ['public_id' => $pid, 'slug' => $explicitSlug, 'description' => $case] + ($name === null ? [] : ['name' => $name]);
+            $this->assertTrue($insert->invoke($import, 'tags', $row, $n++), 'tags/' . $case);
+            $tagSlugs[$case] = (string) $db->value('SELECT slug FROM {tags} WHERE public_id = ?', [$pid]);
+        }
+        $tagState = SiteImport::newState('unnamed-tags.json');
+        $keepNotes->invokeArgs($import, [&$tagState]);
+        $this->assertNotSame($tagSlugs['dup_a'], $tagSlugs['dup_b']);
+        foreach ($cases as $case => $name) {
+            $isValid = str_starts_with($case, 'valid');
+            $this->assertSame($isValid ? $name : '(untitled)', (string) $db->value('SELECT name FROM {tags} WHERE slug = ?', [$tagSlugs[$case]]), 'tags/' . $case);
+            $matched = array_filter($tagState['errors'], static fn (string $note): bool => str_contains($note, 'Tag “' . $tagSlugs[$case] . '”: name empty.'));
+            $this->assertSame($isValid ? 0 : 1, count($matched), 'tags notice/' . $case);
+        }
+
+        // 2. Pop-ups (active = 0 when name is blank, imported as hidden)
+        $n = 1;
+        $popupSlugs = [];
+        foreach ($cases as $case => $name) {
+            $slug = 'popup-case-' . $n;
+            $popupSlugs[$case] = $slug;
+            $row = ['public_id' => Uuid::v4(), 'slug' => $slug, 'active' => 1, 'build' => $sampleBuild] + ($name === null ? [] : ['name' => $name]);
+            $this->assertTrue($insert->invoke($import, 'popups', $row, $n++), 'popups/' . $case);
+        }
+        $popupState = SiteImport::newState('unnamed-popups.json');
+        $keepNotes->invokeArgs($import, [&$popupState]);
+        foreach ($cases as $case => $name) {
+            $isValid = str_starts_with($case, 'valid');
+            $stored = (array) $db->one('SELECT name, active FROM {popups} WHERE slug = ?', [$popupSlugs[$case]]);
+            $this->assertSame($isValid ? $name : '(untitled)', $stored['name'], 'popups/' . $case);
+            $this->assertSame($isValid ? 1 : 0, (int) $stored['active'], 'popups active/' . $case);
+            $matched = array_filter($popupState['errors'], static fn (string $note): bool => str_contains($note, 'Pop-up “' . $popupSlugs[$case] . '”: name empty – imported as hidden.'));
+            $this->assertSame($isValid ? 0 : 1, count($matched), 'popups notice/' . $case);
+        }
+
+        // 3. Forms, Components, Sections, Page templates (addressed by public_id, no hiding column)
+        foreach (
+            [
+                ['forms', 'Form', ['build' => $sampleFormBuild]],
+                ['components', 'Component', ['properties' => [], 'build' => $sampleBuild]],
+                ['sections', 'Section', ['element' => $sampleSectionElement]],
+                ['page_templates', 'Page template', ['build' => $sampleBuild]],
+            ] as [$table, $label, $extra]
+        ) {
+            $n = 1;
+            $pids = [];
+            foreach ($cases as $case => $name) {
+                $pid = Uuid::v4();
+                $pids[$case] = $pid;
+                $row = ['public_id' => $pid] + $extra + ($name === null ? [] : ['name' => $name]);
+                $this->assertTrue($insert->invoke($import, $table, $row, $n++), $table . '/' . $case);
+            }
+            $tableState = SiteImport::newState('unnamed-' . $table . '.json');
+            $keepNotes->invokeArgs($import, [&$tableState]);
+            foreach ($cases as $case => $name) {
+                $isValid = str_starts_with($case, 'valid');
+                $this->assertSame($isValid ? $name : '(untitled)', (string) $db->value('SELECT name FROM {' . $table . '} WHERE public_id = ?', [$pids[$case]]), $table . '/' . $case);
+                $matched = array_filter($tableState['errors'], static fn (string $note): bool => str_contains($note, $label . ' “' . $pids[$case] . '”: name empty.'));
+                $this->assertSame($isValid ? 0 : 1, count($matched), $table . ' notice/' . $case);
+            }
+        }
+
+        // 4. Member groups (unique name constraint on {member_groups}, preserves content_groups restrictions)
+        $gatedPagePid = Uuid::v4();
+        $gatedPageId = $db->insert('pages', ['public_id' => $gatedPagePid, 'title' => 'Members Page', 'slug' => 'members-page', 'text' => '', 'visible' => 1]);
+        $n = 1;
+        $groupPids = [];
+        $idMap = ['pages' => [$gatedPagePid => $gatedPageId], 'member_groups' => []];
+        foreach ($cases as $case => $name) {
+            $pid = Uuid::v4();
+            $groupPids[$case] = $pid;
+            $groupId = $n++;
+            $idMap['member_groups'][$pid] = $groupId;
+            $row = ['public_id' => $pid] + ($name === null ? [] : ['name' => $name]);
+            $this->assertTrue($insert->invoke($import, 'member_groups', $row, $groupId), 'member_groups/' . $case);
+        }
+        (new \ReflectionProperty($import, 'ids'))->setValue($import, $idMap);
+        $this->assertTrue($insert->invoke($import, 'content_groups', ['content_type' => 'page', 'content_id' => $gatedPagePid, 'group_id' => $groupPids['dup_b']], 1));
+        $groupState = SiteImport::newState('unnamed-groups.json');
+        $keepNotes->invokeArgs($import, [&$groupState]);
+
+        $blankGroupNames = [];
+        foreach ($cases as $case => $name) {
+            $isValid = str_starts_with($case, 'valid');
+            $storedName = (string) $db->value('SELECT name FROM {member_groups} WHERE public_id = ?', [$groupPids[$case]]);
+            if ($isValid) {
+                $this->assertSame($name, $storedName, 'member_groups/' . $case);
+            } else {
+                $this->assertStringStartsWith('(untitled)', $storedName, 'member_groups/' . $case);
+                $blankGroupNames[] = $storedName;
+            }
+            $matched = array_filter($groupState['errors'], static fn (string $note): bool => str_contains($note, 'Member group “' . $groupPids[$case] . '”: name empty.'));
+            $this->assertSame($isValid ? 0 : 1, count($matched), 'member_groups notice/' . $case);
+        }
+        $this->assertCount(count($blankGroupNames), array_unique($blankGroupNames), 'all blank member groups get distinct unique names');
+        $this->assertSame(1, (int) $db->value("SELECT COUNT(*) FROM {content_groups} WHERE content_type = 'page' AND content_id = ?", [$gatedPageId]));
+    }
+
+    public function testWordPressImportKeepsBlankCategoriesAndTagsAsUntitledWithNotice(): void
+    {
+        $db = $this->db();
+        $cases = self::BLANKS + [
+            'empty' => '',
+            'entity_blank' => '&nbsp;&#8203;',
+            'valid' => 'Architecture',
+            'valid_nbsp' => "Q1\u{00A0}News",
+        ];
+        $headerTerms = '';
+        $items = '';
+        $termId = 10;
+        $postId = 950;
+        $catSlugByCase = [];
+        $tagSlugByCase = [];
+        $postSlugByCase = [];
+        $n = 1;
+        foreach ($cases as $case => $label) {
+            $catSlug = 'wp-cat-' . $n;
+            $tagSlug = 'wp-tag-' . $n;
+            $postSlug = 'wp-term-post-' . $n;
+            $catSlugByCase[$case] = $catSlug;
+            $tagSlugByCase[$case] = $tagSlug;
+            $postSlugByCase[$case] = $postSlug;
+            $n++;
+
+            $headerTerms .= '<wp:category><wp:term_id>' . ($termId++) . '</wp:term_id><wp:category_nicename><![CDATA[' . $catSlug . ']]></wp:category_nicename>'
+                . '<wp:category_parent></wp:category_parent><wp:cat_name><![CDATA[' . $label . ']]></wp:cat_name></wp:category>'
+                . '<wp:tag><wp:term_id>' . ($termId++) . '</wp:term_id><wp:tag_slug><![CDATA[' . $tagSlug . ']]></wp:tag_slug>'
+                . '<wp:tag_name><![CDATA[' . $label . ']]></wp:tag_name></wp:tag>';
+
+            $items .= '<item><title>Post ' . $case . '</title><link>https://old.example/blog/' . $postSlug . '/</link>'
+                . '<wp:post_id>' . ($postId++) . '</wp:post_id><wp:post_name>' . $postSlug . '</wp:post_name><wp:post_type>post</wp:post_type><wp:status>publish</wp:status>'
+                . '<category domain="category" nicename="' . $catSlug . '"><![CDATA[' . $label . ']]></category>'
+                . '<category domain="post_tag" nicename="' . $tagSlug . '"><![CDATA[' . $label . ']]></category>'
+                . '<content:encoded><![CDATA[<p>Body</p>]]></content:encoded></item>';
+        }
+        // A second post reusing the U+00A0 category and tag must not duplicate either the rows or the notices
+        $items .= '<item><title>Second NBSP Post</title><link>https://old.example/blog/wp-term-post-second/</link>'
+            . '<wp:post_id>' . ($postId++) . '</wp:post_id><wp:post_name>wp-term-post-second</wp:post_name><wp:post_type>post</wp:post_type><wp:status>publish</wp:status>'
+            . '<category domain="category" nicename="' . $catSlugByCase['no-break'] . '"><![CDATA[' . "\u{00A0}" . ']]></category>'
+            . '<category domain="post_tag" nicename="' . $tagSlugByCase['no-break'] . '"><![CDATA[' . "\u{00A0}" . ']]></category>'
+            . '<content:encoded><![CDATA[<p>Second</p>]]></content:encoded></item>';
+
+        $state = $this->runWordPressImport($headerTerms . $items);
+
+        foreach ($cases as $case => $label) {
+            $isValid = str_starts_with($case, 'valid');
+            $catSlug = $catSlugByCase[$case];
+            $expectedTagSlug = $isValid ? slugify($label, 90) : $tagSlugByCase[$case];
+
+            $this->assertSame($isValid ? $label : '(untitled)', (string) $db->value('SELECT name FROM {categories} WHERE slug = ?', [$catSlug]), 'wp category/' . $case);
+            $catNotes = array_filter($state['errors'], static fn (string $note): bool => str_contains($note, 'Category “' . $catSlug . '”: name empty.'));
+            $this->assertSame($isValid ? 0 : 1, count($catNotes), 'wp category notice/' . $case);
+
+            $tagRow = $db->one('SELECT tag_id, name FROM {tags} WHERE slug = ?', [$expectedTagSlug]);
+            $this->assertNotNull($tagRow, 'wp tag exists/' . $case);
+            $this->assertSame($isValid ? $label : '(untitled)', $tagRow['name'], 'wp tag/' . $case);
+            $newsId = (int) $db->value('SELECT news_id FROM {news} WHERE slug = ?', [$postSlugByCase[$case]]);
+            $this->assertSame(1, (int) $db->value('SELECT COUNT(*) FROM {news_tags} WHERE news_id = ? AND tag_id = ?', [$newsId, (int) $tagRow['tag_id']]), 'wp tag linked/' . $case);
+            $tagNotes = array_filter($state['errors'], static fn (string $note): bool => str_contains($note, 'Tag “' . $expectedTagSlug . '”: name empty.'));
+            $this->assertSame($isValid ? 0 : 1, count($tagNotes), 'wp tag notice/' . $case);
+        }
+    }
+
     /** @return array<string, mixed> */
     private function runWordPressImport(string $itemsXml): array
     {

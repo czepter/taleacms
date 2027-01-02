@@ -470,6 +470,6 @@ final class WpFile
     /** Titles and names: without tags, entities converted to characters, without surrounding whitespace. */
     private static function plainText(string $text): string
     {
-        return trim(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        return Whitespace::trim(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     }
 }
