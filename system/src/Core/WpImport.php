@@ -558,7 +558,9 @@ final class WpImport
         }
         $errors = [];
         $data = \Talea\Builder\Collections::sanitizeData($collection['fields'], $input, $errors, $collection);
-        $title = mb_substr(Whitespace::isBlank($p['title']) ? t('(untitled)') : Whitespace::trim($p['title']), 0, 200);
+        $rawTitle = Whitespace::trim(mb_substr(Whitespace::trim((string) $p['title']), 0, 200));
+        $blankTitle = $rawTitle === '';
+        $title = $blankTitle ? mb_substr(t('(untitled)'), 0, 200) : $rawTitle;
         $clearedRequired = array_values(array_filter(
             $collection['fields'],
             static fn (array $f): bool => isset($errors[$f['key']]) && !empty($f['required']),
@@ -588,10 +590,14 @@ final class WpImport
             'collection_id' => $idk, 'name' => $title, 'slug' => $seo, 'data' => (string) json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'seo_title' => $plugin['title'], 'description' => $plugin['description'], 'noindex' => $plugin['noindex'],
             'focus_keywords' => $plugin['focus_keywords'], 'canonical_url' => $plugin['canonical_url'],
-            'visible' => $missing !== [] ? 0 : $articleStatus['visible'], 'language' => $language, 'created_at' => self::date($p), 'updated_at' => date('Y-m-d H:i:s'),
+            'visible' => ($blankTitle || $missing !== []) ? 0 : $articleStatus['visible'], 'language' => $language, 'created_at' => self::date($p), 'updated_at' => date('Y-m-d H:i:s'),
         ];
         $idp = $this->db->insert('collection_items', $row);
         $seo = Slug::fromId($this->db, 'collection_items', $idp); // a name with nothing to transliterate: item-<id>
+        if ($blankTitle) {
+            $note = t('Collection item “%s”: name empty – imported as hidden.', $seo);
+            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
+        }
         $this->writeMap('item', (string) $p['id'], $idp);
         // an imported notice of an official notice board (2.11, Core\Notices) starts its audit trail
         $board = \Talea\Builder\Collections::byId($this->db, $idk);

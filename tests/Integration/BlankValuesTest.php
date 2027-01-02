@@ -448,6 +448,55 @@ final class BlankValuesTest extends DatabaseTestCase
         }
     }
 
+    public function testWordPressImportKeepsUnnamedCollectionItemsHiddenWithNotice(): void
+    {
+        $db = $this->db();
+        $cases = self::BLANKS + [
+            'empty' => '',
+            'entity_blank' => '&nbsp;&#8203;',
+            'future_blank' => " \u{00A0} ",
+            'no_slug_a' => '',
+            'no_slug_b' => "\u{00A0}",
+            'valid' => 'Solar Roof',
+            'valid_nbsp' => "Studio\u{00A0}Nord",
+        ];
+        $items = '';
+        $id = 900;
+        $postIdByCase = [];
+        foreach ($cases as $case => $title) {
+            $postId = $id++;
+            $postIdByCase[$case] = (string) $postId;
+            $explicitSlug = str_starts_with($case, 'no_slug_') ? '' : 'wp-project-' . $postId;
+            $status = $case === 'future_blank' ? 'future' : 'publish';
+            $items .= '<item><title><![CDATA[' . $title . ']]></title><link>https://old.example/projects/' . ($explicitSlug !== '' ? $explicitSlug : $postId) . '/</link>'
+                . '<wp:post_id>' . $postId . '</wp:post_id><wp:post_date>2099-05-01 10:00:00</wp:post_date>'
+                . '<wp:post_name>' . $explicitSlug . '</wp:post_name><wp:post_type>project</wp:post_type><wp:status>' . $status . '</wp:status>'
+                . '<wp:postmeta><wp:meta_key>client</wp:meta_key><wp:meta_value><![CDATA[ACME ' . $case . ']]></wp:meta_value></wp:postmeta>'
+                . '<content:encoded><![CDATA[<p>Project ' . $case . '</p>]]></content:encoded></item>';
+        }
+        $state = $this->runWordPressImport($items);
+
+        $slugByCase = [];
+        foreach ($postIdByCase as $case => $postId) {
+            $localId = (int) $db->value("SELECT local_id FROM {import_map} WHERE type = 'item' AND source_id = ?", [$postId]);
+            $this->assertGreaterThan(0, $localId, $case . ': collection item row is kept');
+            $slugByCase[$case] = (string) $db->value('SELECT slug FROM {collection_items} WHERE item_id = ?', [$localId]);
+        }
+        $this->assertNotSame($slugByCase['no_slug_a'], $slugByCase['no_slug_b']);
+
+        foreach ($cases as $case => $title) {
+            $isValid = str_starts_with($case, 'valid');
+            $slug = $slugByCase[$case];
+            $stored = (array) $db->one('SELECT name, visible, publish_at, data FROM {collection_items} WHERE slug = ?', [$slug]);
+            $this->assertSame($isValid ? $title : '(untitled)', $stored['name'], $case);
+            $this->assertSame($isValid ? 1 : 0, (int) $stored['visible'], $case);
+            $this->assertNull($stored['publish_at'], $case);
+            $this->assertSame('ACME ' . $case, (json_decode((string) $stored['data'], true) ?: [])['client'] ?? null, $case);
+            $matched = array_filter($state['errors'], static fn (string $note): bool => str_contains($note, '“' . $slug . '”') && str_contains($note, 'name empty') && str_contains($note, 'imported as hidden'));
+            $this->assertSame($isValid ? 0 : 1, count($matched), $case);
+        }
+    }
+
     /** @return array<string, mixed> */
     private function runWordPressImport(string $itemsXml): array
     {
@@ -464,7 +513,11 @@ final class BlankValuesTest extends DatabaseTestCase
             (new \ReflectionProperty($import, 'header'))->setValue($import, $wp->header());
             (new \ReflectionProperty($import, 'source'))->setValue($import, WpImport::source('https://old.example'));
             foreach ($wp->items(0) as $p) {
-                $method = $p['type'] === 'page' ? 'page' : 'article';
+                $method = match ($p['type']) {
+                    'page' => 'page',
+                    'post' => 'article',
+                    default => 'collectionItem',
+                };
                 (new \ReflectionMethod($import, $method))->invokeArgs($import, [$p, &$state]);
             }
 
