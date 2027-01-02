@@ -126,23 +126,23 @@ trait SiteImportRows
     /** A note of the agent notebook (2.15, Core\Notebook) – the author and the dates stay as they were. @return array<string, mixed>|null */
     private static function note(array $r): ?array
     {
-        $title = self::text(trim(strip_tags((string) ($r['title'] ?? ''))), 150);
-        $text = self::text(trim(strip_tags((string) ($r['text'] ?? ''))), Notebook::MAX_TEXT);
+        $title = self::text(Whitespace::trim(strip_tags((string) ($r['title'] ?? ''))), 150);
+        $text = self::text(Whitespace::trim(strip_tags((string) ($r['text'] ?? ''))), Notebook::MAX_TEXT);
         if ($title === '' || $text === '') {
             return null;
         }
         $date = fn (mixed $v): string => is_string($v) && strtotime($v) !== false ? date('Y-m-d H:i:s', (int) strtotime($v)) : date('Y-m-d H:i:s');
 
         return ['id' => (int) ($r['id'] ?? 0) > 0 ? (int) $r['id'] : null, 'topic' => Notebook::topic($r['topic'] ?? '') ?? 'other', 'title' => $title, 'text' => $text, 'pinned' => !empty($r['pinned']) && empty($r['proposal']) ? 1 : 0, 'proposal' => !empty($r['proposal']) ? 1 : 0,
-            'author' => self::text(trim(strip_tags((string) ($r['author'] ?? ''))), 100), 'created_at' => $date($r['created_at'] ?? null), 'updated_at' => $date($r['updated_at'] ?? null)];
+            'author' => self::text(Whitespace::trim(strip_tags((string) ($r['author'] ?? ''))), 100), 'created_at' => $date($r['created_at'] ?? null), 'updated_at' => $date($r['updated_at'] ?? null)];
     }
 
     /** @param array<string, mixed> $r */
     private static function bookingService(array $r): ?array
     {
-        $name = self::text(strip_tags((string) ($r['name'] ?? '')), 150);
+        $name = Whitespace::trim(self::text(Whitespace::trim(strip_tags((string) ($r['name'] ?? ''))), 150));
         $duration = (int) ($r['duration_min'] ?? 0);
-        if (trim($name) === '' || $duration < 5 || $duration > Booking::MAX_DURATION) {
+        if ($name === '' || $duration < 5 || $duration > Booking::MAX_DURATION) {
             return null;
         }
 
@@ -153,9 +153,9 @@ trait SiteImportRows
     /** @param array<string, mixed> $r the account link (user_id) does not travel – the users of the new site are different */
     private static function bookingStaff(array $r): ?array
     {
-        $name = self::text(strip_tags((string) ($r['name'] ?? '')), 150);
+        $name = Whitespace::trim(self::text(Whitespace::trim(strip_tags((string) ($r['name'] ?? ''))), 150));
         $email = trim((string) ($r['email'] ?? ''));
-        if (trim($name) === '') {
+        if ($name === '') {
             return null;
         }
 
@@ -307,10 +307,14 @@ trait SiteImportRows
 
     private function tag(array $r): ?array
     {
-        $name = self::text(strip_tags((string) ($r['name'] ?? '')), 100);
+        [$name, $blank] = self::cleanTitle($r['name'] ?? '', 80);
+        $slug = self::rowSlug($r['slug'] ?? '', $name, 100, 'tag', (int) $r['_id'], fn (string $s): bool => $this->db->value('SELECT 1 FROM {tags} WHERE slug = ?', [$s]) !== null);
+        if ($blank) {
+            $this->notes[] = t('Tag “%s”: name empty.', $slug);
+        }
 
-        return $name !== '' ? ['tag_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'name' => $name, 'slug' => self::slug($r['slug'] ?? '', $name, 120),
-            'description' => self::text($r['description'] ?? '', 5000), 'image' => self::file($r['image'] ?? '')] : null;
+        return ['tag_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'name' => $name, 'slug' => $slug,
+            'description' => self::text($r['description'] ?? '', 5000), 'image' => self::file($r['image'] ?? '')];
     }
 
     private function page(array $r): ?array
@@ -438,22 +442,36 @@ trait SiteImportRows
 
     private function component(array $r): ?array
     {
-        $name = self::text(trim(strip_tags((string) ($r['name'] ?? ''))), 100);
+        [$name, $blank] = self::cleanTitle($r['name'] ?? '', 100);
+        $componentId = $this->siteMode() ? ($this->map['components'][self::componentKey($r)] ?? 0) : (int) $r['_id'];
+        if ($this->siteMode() && $componentId <= 0) {
+            return null;
+        }
+        $publicId = $this->siteMode()
+            ? (string) ($this->db->value('SELECT public_id FROM {components} WHERE component_id = ?', [$componentId]) ?? self::publicId($r))
+            : self::publicId($r);
+        if ($blank) {
+            $this->notes[] = t('Component “%s”: name empty.', $publicId);
+        }
         $properties = is_array($r['properties'] ?? null) ? $r['properties'] : json_decode((string) ($r['properties'] ?? ''), true);
 
-        return $name !== '' ? ['component_id' => $this->siteMode() ? ($this->map['components'][self::componentKey($r)] ?? 0) : (int) $r['_id'], 'public_id' => self::publicId($r), 'name' => $name,
+        return ['component_id' => $componentId, 'public_id' => $publicId, 'name' => $name,
             'properties' => (string) json_encode(Components::sanitizeProperties($properties), JSON_UNESCAPED_UNICODE),
-            'build' => $this->build($r['build'] ?? null), 'build_draft' => $this->build($r['build_draft'] ?? null), 'kit_key' => self::kitKey($r['kit_key'] ?? null), 'updated_at' => date('Y-m-d H:i:s')] : null;
+            'build' => $this->build($r['build'] ?? null), 'build_draft' => $this->build($r['build_draft'] ?? null), 'kit_key' => self::kitKey($r['kit_key'] ?? null), 'updated_at' => date('Y-m-d H:i:s')];
     }
 
     /** A form (docs/specs/form-builder.md): its build is its one Form element, through the same validator as every build. */
     private function formRow(array $r): ?array
     {
-        $name = self::text(trim(strip_tags((string) ($r['name'] ?? ''))), 120);
+        [$name, $blank] = self::cleanTitle($r['name'] ?? '', 120);
+        $publicId = self::publicId($r);
+        if ($blank) {
+            $this->notes[] = t('Form “%s”: name empty.', $publicId);
+        }
         $form = fn (?string $json): ?string => $json === null ? null : Build::toJson(\Talea\Builder\FormRecords::definitionBuild(Build::fromJson($json)));
 
-        return $name !== '' ? ['form_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'name' => $name, 'build' => $form($this->build($r['build'] ?? null)),
-            'build_draft' => $form($this->build($r['build_draft'] ?? null)), 'origin' => '', 'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s')] : null;
+        return ['form_id' => (int) $r['_id'], 'public_id' => $publicId, 'name' => $name, 'build' => $form($this->build($r['build'] ?? null)),
+            'build_draft' => $form($this->build($r['build_draft'] ?? null)), 'origin' => '', 'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s')];
     }
 
     /** The key a component or section got from a fleet design kit (2.16, Fleet\Kit) – kept, so the next kit updates it instead of adding a copy. */
@@ -467,21 +485,33 @@ trait SiteImportRows
         // build() turns the references (components, booking elements) to this site's keys – once: mapping them twice empties them
         $element = is_array($r['element'] ?? null) ? $r['element'] : json_decode((string) ($r['element'] ?? ''), true);
         $build = is_array($element) ? json_decode((string) $this->build(['v' => Build::VERSION, 'children' => [$element]]), true) : null;
-        $name = self::text(trim(strip_tags((string) ($r['name'] ?? ''))), 100);
+        if (!isset($build['children'][0])) {
+            return null;
+        }
+        [$name, $blank] = self::cleanTitle($r['name'] ?? '', 100);
+        $publicId = self::publicId($r);
+        if ($blank) {
+            $this->notes[] = t('Section “%s”: name empty.', $publicId);
+        }
 
-        return $name !== '' && isset($build['children'][0])
-            ? ['section_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'name' => $name, 'element' => (string) json_encode($build['children'][0], JSON_UNESCAPED_UNICODE), 'kit_key' => self::kitKey($r['kit_key'] ?? null), 'updated_at' => date('Y-m-d H:i:s')] : null;
+        return ['section_id' => (int) $r['_id'], 'public_id' => $publicId, 'name' => $name, 'element' => (string) json_encode($build['children'][0], JSON_UNESCAPED_UNICODE), 'kit_key' => self::kitKey($r['kit_key'] ?? null), 'updated_at' => date('Y-m-d H:i:s')];
     }
 
     /** One of the site's own page templates: its build through the sanitizer, references mapped like a page's. */
     private function pageTemplate(array $r): ?array
     {
         $build = $this->build($r['build'] ?? null);
-        $name = self::text(trim(strip_tags((string) ($r['name'] ?? ''))), 100);
+        if ($build === null) {
+            return null;
+        }
+        [$name, $blank] = self::cleanTitle($r['name'] ?? '', 100);
+        $publicId = self::publicId($r);
+        if ($blank) {
+            $this->notes[] = t('Page template “%s”: name empty.', $publicId);
+        }
 
-        return $name !== '' && $build !== null
-            ? ['page_template_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'name' => $name, 'build' => $build, 'created_at' => self::date($r['created_at'] ?? null) ?? date('Y-m-d H:i:s'),
-                'updated_at' => self::date($r['updated_at'] ?? null)] : null;
+        return ['page_template_id' => (int) $r['_id'], 'public_id' => $publicId, 'name' => $name, 'build' => $build, 'created_at' => self::date($r['created_at'] ?? null) ?? date('Y-m-d H:i:s'),
+            'updated_at' => self::date($r['updated_at'] ?? null)];
     }
 
     private function menu(array $r): ?array
@@ -533,9 +563,6 @@ trait SiteImportRows
         $language = self::language($r['language'] ?? '');
         $slug = self::rowSlug($r['slug'] ?? '', $name, 160, 'item', (int) $r['_id'],
             fn (string $s): bool => $this->db->value('SELECT 1 FROM {collection_items} WHERE collection_id = ? AND language = ? AND slug = ?', [$idk, $language, $s]) !== null);
-        if ($blank) {
-            $this->notes[] = t('Collection item “%s”: name empty – imported as hidden.', $slug);
-        }
         $data = is_array($r['data'] ?? null) ? $r['data'] : json_decode((string) ($r['data'] ?? ''), true);
         $collectionMeta = ['fields' => $fields, 'schema_org' => $colRow['schema_org'] ?? null];
         $errors = [];
@@ -544,15 +571,25 @@ trait SiteImportRows
             $fields,
             static fn (array $f): bool => isset($errors[(string) ($f['key'] ?? '')]) && !empty($f['required']),
         ));
-        if ($errors !== []) {
-            $this->notes[] = $clearedRequired !== []
-                ? sprintf('Collection item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $name, implode(', ', $errors))
-                : sprintf('Collection item “%s”: invalid value(s) cleared: %s', $name, implode(', ', $errors));
-        }
         // an item with a required field left empty is kept, but nothing shows it until somebody fills the field
         $missing = Collections::missingRequired($fields, $clean);
-        if (($empty = array_diff($missing, $errors)) !== []) {
-            $this->notes[] = t('Collection item “%s”: required field(s) empty (%s) – imported as hidden.', $name, implode(', ', $empty));
+        $empty = array_diff($missing, $errors);
+        if ($blank) {
+            $this->notes[] = match (true) {
+                $empty !== [] && $errors !== [] => sprintf('Collection item “%s”: name and required field(s) empty (%s), invalid value(s) cleared (%s) – imported as hidden.', $slug, implode(', ', $empty), implode(', ', $errors)),
+                $empty !== [] => t('Collection item “%s”: name and required field(s) empty (%s) – imported as hidden.', $slug, implode(', ', $empty)),
+                $errors !== [] => sprintf('Collection item “%s”: name empty, invalid value(s) cleared (%s) – imported as hidden.', $slug, implode(', ', $errors)),
+                default => t('Collection item “%s”: name empty – imported as hidden.', $slug),
+            };
+        } else {
+            if ($errors !== []) {
+                $this->notes[] = $clearedRequired !== []
+                    ? sprintf('Collection item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $name, implode(', ', $errors))
+                    : sprintf('Collection item “%s”: invalid value(s) cleared: %s', $name, implode(', ', $errors));
+            }
+            if ($empty !== []) {
+                $this->notes[] = t('Collection item “%s”: required field(s) empty (%s) – imported as hidden.', $name, implode(', ', $empty));
+            }
         }
         $hide = $blank || $missing !== [];
 
@@ -580,10 +617,13 @@ trait SiteImportRows
 
     private function popup(array $r): ?array
     {
-        $name = self::text(trim(strip_tags((string) ($r['name'] ?? ''))), 100);
         $address = (string) ($r['slug'] ?? '');
-        if ($name === '' || !preg_match(Popups::ADDRESS_PATTERN, $address)) {
+        if (!preg_match(Popups::ADDRESS_PATTERN, $address)) {
             return null;
+        }
+        [$name, $blank] = self::cleanTitle($r['name'] ?? '', 100);
+        if ($blank) {
+            $this->notes[] = t('Pop-up “%s”: name empty – imported as hidden.', $address);
         }
         $rules = is_array($r['rules'] ?? null) ? $r['rules'] : json_decode((string) ($r['rules'] ?? ''), true);
         $rules = is_array($rules) ? json_decode(SiteExport::mapReferences('rules', (string) json_encode($rules), $this->mapper()), true) : $rules;
@@ -592,16 +632,25 @@ trait SiteImportRows
             'type' => self::pick(Popups::TYPES, $r['type'] ?? ''), 'trigger_type' => self::pick(Popups::TRIGGERS, $r['trigger_type'] ?? ''),
             'value' => max(0, min(100_000, (int) ($r['value'] ?? 0))), 'rules' => (string) json_encode(Popups::sanitizeRules(is_array($rules) ? $rules : []), JSON_UNESCAPED_UNICODE),
             'frequency' => self::pick(Popups::FREQUENCIES, $r['frequency'] ?? ''),
-            'days' => max(0, min(3650, (int) ($r['days'] ?? 0))), 'active' => (int) !empty($r['active']), 'sort_order' => (int) ($r['sort_order'] ?? 0),
+            'days' => max(0, min(3650, (int) ($r['days'] ?? 0))), 'active' => $blank ? 0 : (int) !empty($r['active']), 'sort_order' => (int) ($r['sort_order'] ?? 0),
             'build' => $this->build($r['build'] ?? null), 'build_draft' => $this->build($r['build_draft'] ?? null), 'updated_at' => date('Y-m-d H:i:s')] + self::validity($r);
     }
 
-    /** A group of the member login (Core\Members::saveGroup): a name, unique on the site. @return array<string, mixed>|null */
-    private static function memberGroup(array $r): ?array
+    /** A group of the member login (Core\Members::saveGroup): a name, unique on the site. @return array<string, mixed> */
+    private function memberGroup(array $r): array
     {
-        $name = self::text(trim(strip_tags((string) ($r['name'] ?? ''))), 80);
+        [$name, $blank] = self::cleanTitle($r['name'] ?? '', 80);
+        $publicId = self::publicId($r);
+        if ($blank) {
+            $base = $name;
+            for ($i = 2; $this->db->value('SELECT 1 FROM {member_groups} WHERE LOWER(name) = LOWER(?)', [$name]) !== null; $i++) {
+                $suffix = ' (' . $i . ')';
+                $name = mb_substr($base, 0, 80 - strlen($suffix)) . $suffix;
+            }
+            $this->notes[] = t('Member group “%s”: name empty.', $publicId);
+        }
 
-        return $name !== '' ? ['group_id' => (int) $r['_id'], 'public_id' => self::publicId($r), 'name' => $name, 'created_at' => date('Y-m-d H:i:s')] : null;
+        return ['group_id' => (int) $r['_id'], 'public_id' => $publicId, 'name' => $name, 'created_at' => date('Y-m-d H:i:s')];
     }
 
     /** What a member group restricts: a page, news item or collection item that came along, and a group that did. @return array<string, mixed>|null */

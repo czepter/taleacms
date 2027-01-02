@@ -243,6 +243,9 @@ final class ClientGalleriesAddonTest extends SiteTestCase
 
     public function testToolsForClaudeNeverHandOutAnAddressUnlessAsked(): void
     {
+        // Simulate a same-second subsecond DB timestamp (as PostgreSQL NOW() writes on 'Other' when tests run within one second)
+        $this->site()->exec("UPDATE tl_ext_cg_galleries SET created_at = ? WHERE title = 'Other'", [date('Y-m-d H:i:s', time() + 1)]);
+
         $list = $this->mcpRawText('ext_client_galleries_galleries');
         $this->assertStringContainsString(self::$s['gallery'], $list);
         $this->assertStringNotContainsString(self::$s['token'], $list, 'the listing has no address');
@@ -250,6 +253,7 @@ final class ClientGalleriesAddonTest extends SiteTestCase
 
         $created = $this->mcpData('ext_client_galleries_create', ['title' => 'From Claude', 'expires' => '2999-01-31']);
         $this->assertArrayHasKey('access', $created, $this->mcpRawText('ext_client_galleries_create', ['title' => 'x']));
+        $this->assertSame('From Claude', $created['title'] ?? '', 'returns the newly created gallery');
         $this->assertSame('closed', $created['access'] ?? '', 'created closed');
         $this->assertStringNotContainsString('/gallery/', json_encode($created), 'no address in the answer');
 

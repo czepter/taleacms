@@ -320,6 +320,56 @@ final class TrimmedInputTest extends DatabaseTestCase
         $this->assertSame(['position' => 'Carpenter', 'source_tag' => ''], $saved);
     }
 
+    public function testHiddenRequiredFailureEventIsThrottledPerFormAcrossVisitors(): void
+    {
+        $db = $this->db();
+        $collectionPid = \Talea\Core\Uuid::v4();
+        $db->insert('collections', [
+            'public_id' => $collectionPid,
+            'name' => 'Leads',
+            'slug' => 'leads',
+            'preset' => '',
+            'detail' => 0,
+            'fields' => json_encode([['key' => 'campaign', 'label' => 'Campaign', 'type' => 'text', 'required' => true]]),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $formContent = [
+            'name' => 'Throttled Lead Form',
+            'recipient' => '',
+            'button_text' => 'Send',
+            'destination' => 'collection',
+            'collection' => $collectionPid,
+            'item_name' => '{Name}',
+            'mapping' => [['target' => 'campaign', 'template' => '{Hidden campaign}']],
+            'fields' => [
+                ['key' => 'name', 'label' => 'Name', 'type' => 'text', 'required' => true],
+                ['key' => 'hcamp', 'label' => 'Hidden campaign', 'type' => 'hidden', 'required' => false, 'value' => ''],
+            ],
+        ];
+        $beforeId = Events::lastId($db);
+        $send = $this->form($formContent, 'throttled-leads');
+
+        // Repeated submissions of the same broken form from 6 distinct visitor IPs redirect each visitor to result=error,
+        // but record only one collection.submission_failed error event within the throttle window
+        for ($ip = 100; $ip < 106; $ip++) {
+            $this->assertSame('/throttled-leads?form=f1&result=error#form-f1', $send(['name' => 'Visitor ' . $ip], $ip));
+        }
+        $events = Events::since($db, $beforeId, ['collection.submission_failed']);
+        $this->assertCount(1, $events, 'repeated submissions across IPs record only one event for the form within the hour');
+
+        // A different broken form still records its own error event immediately
+        $otherSend = $this->form(['name' => 'Other Broken Form'] + $formContent, 'throttled-leads-other');
+        $this->assertSame('/throttled-leads-other?form=f1&result=error#form-f1', $otherSend(['name' => 'Other'], 110));
+        $this->assertCount(2, Events::since($db, $beforeId, ['collection.submission_failed']));
+
+        // Once the previous event is older than the throttle window, a new failure on the first form records one fresh event
+        $db->update('events', ['created_at' => date('Y-m-d H:i:s', time() - 3601)], ['id' => $events[0]['id']]);
+        $this->assertSame('/throttled-leads?form=f1&result=error#form-f1', $send(['name' => 'Later Visitor'], 111));
+        $this->assertSame('/throttled-leads?form=f1&result=error#form-f1', $send(['name' => 'Later Visitor 2'], 112));
+        $this->assertCount(3, Events::since($db, $beforeId, ['collection.submission_failed']));
+    }
+
     public function testStoredValuesOfEveryCollectionFieldTypeAreTrimmed(): void
     {
         $fields = [['key' => 'email', 'label' => 'Email', 'type' => 'text'], ['key' => 'site', 'label' => 'Site', 'type' => 'link'],

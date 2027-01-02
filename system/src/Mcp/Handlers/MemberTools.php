@@ -78,6 +78,9 @@ trait MemberTools
         if ($type === 'news' && !$auth->canEditArticle($row)) {
             throw new \DomainException('Only an editor or administrator can gate a published news item, and an author only their own.');
         }
+        if ($type === 'page' && !$auth->canPublish()) {
+            throw new \DomainException('Only editors and administrators can change who may read a page.');
+        }
         // a hidden item with publish_at goes public by itself, so it counts as visible
         if ($type !== 'news' && (!empty($row['visible']) || ($row['publish_at'] ?? null) !== null) && !$auth->canPublish()) {
             throw new \DomainException('Only editors and administrators can change who may read a visible or scheduled ' . $type . '.');

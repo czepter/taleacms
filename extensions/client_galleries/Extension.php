@@ -60,7 +60,7 @@ final class Extension implements ExtensionInterface, LifecycleInterface
                 $gallery = Galleries::create($db, (string) ($arguments['title'] ?? ''), $expires, ($arguments['allow_web'] ?? true) !== false, ($arguments['allow_original'] ?? false) === true, ($arguments['allow_zip'] ?? false) === true);
                 $added = ($arguments['folder'] ?? '') !== '' ? Galleries::importFolder($db, $gallery, (string) $arguments['folder']) : 0;
 
-                return $this->summary(Galleries::all($db)[0] ?? $gallery) + ['added' => $added];
+                return $this->summary(['images' => $added, 'favourites' => 0] + $gallery) + ['added' => $added];
             }, 'editor');
         $api->mcpTool('share', 'Client galleries: opens a gallery to clients and returns its private address. Call it ONLY when the owner explicitly asks for a link or sharing – anyone with the address can see the photos. access: link (the private address), group (signed-in members of one member group; give the group) or closed (stops sharing).',
             ['properties' => ['gallery' => $id, 'access' => ['type' => 'string', 'enum' => Galleries::ACCESS], 'group' => ['type' => 'string', 'description' => 'Public id of a member group (access group)']],

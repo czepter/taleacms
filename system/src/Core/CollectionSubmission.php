@@ -29,6 +29,9 @@ final class CollectionSubmission
 
     public const int MAX_UPLOAD = 8 * 1024 * 1024;
 
+    /** Minimum seconds between operator failure events recorded for the same collection form. */
+    private const int FAILURE_EVENT_WINDOW = 3600;
+
     /** The collection a form adds to, named by its ID or its address (slug), or null (the form sends enquiries, or the collection is gone). @return array<string, mixed>|null */
     public static function collection(Db $db, array $content): ?array
     {
@@ -398,6 +401,15 @@ final class CollectionSubmission
     private static function recordHiddenRequiredFailure(Db $db, array $content, array $collection, array $missingLabels, int $formId): void
     {
         $formName = mb_substr(Whitespace::trim((string) ($content['name'] ?? '')), 0, 60);
+        $formRef = $formId > 0 ? $db->publicId('forms', $formId) : $formName;
+        $collectionSlug = (string) ($collection['slug'] ?? '');
+        $since = date('Y-m-d H:i:s', time() - self::FAILURE_EVENT_WINDOW);
+        foreach ($db->all("SELECT data FROM {events} WHERE type = 'collection.submission_failed' AND created_at > ? ORDER BY id DESC LIMIT 100", [$since]) as $recent) {
+            $payload = json_decode((string) $recent['data'], true);
+            if (is_array($payload) && ($payload['form'] ?? null) === $formRef && ($payload['collection'] ?? null) === $collectionSlug) {
+                return;
+            }
+        }
         $colName = mb_substr((string) ($collection['name'] ?? ''), 0, 60);
         $list = mb_substr(implode(', ', $missingLabels), 0, 80);
         error_log('Talea: form "' . $formName . '" could not save an item in "' . $colName . '" because an empty hidden field left required field(s) empty (' . $list . ')');
@@ -407,7 +419,7 @@ final class CollectionSubmission
             'collection.submission_failed',
             'error',
             t('Form “%s”: a submission to “%s” could not be saved because a hidden field left required field(s) empty (%s).', $formName, $colName, $list),
-            ['form' => $formId > 0 ? $db->publicId('forms', $formId) : $formName, 'collection' => (string) ($collection['slug'] ?? ''), 'fields' => $missingLabels],
+            ['form' => $formRef, 'collection' => $collectionSlug, 'fields' => $missingLabels],
         );
     }
 

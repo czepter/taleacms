@@ -645,4 +645,275 @@ final class PagesPanelTest extends DatabaseTestCase
         $this->dispatch('save', ['module' => 'pages', 'action' => 'save'], $clearPost, $editor);
         $this->assertNull($db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId]));
     }
+
+    public function testHiddenPageAddressAndProtectionRequirePublishPermission(): void
+    {
+        $db = $this->db();
+        if ($db->pdo()->inTransaction()) {
+            $db->pdo()->rollBack(); // Members::setContentGroupIds() opens its own transaction
+        }
+
+        try {
+            $settings = new Settings($db);
+            $settings->set('extensions', 'members,languages');
+            $settings->set('additional_languages', 'de');
+
+            $author = $this->createUser('addr_author', Auth::AUTHOR);
+            $editor = $this->createUser('addr_editor', Auth::EDITOR);
+            $admin = $this->createUser('addr_admin', Auth::ADMIN);
+
+            $groupId = $db->insert('member_groups', ['name' => 'Partners', 'created_at' => date('Y-m-d H:i:s')]);
+            $groupPublic = (string) $db->value('SELECT public_id FROM {member_groups} WHERE group_id = ?', [$groupId]);
+
+            $otherParentId = $db->insert('pages', ['title' => 'Company', 'slug' => 'company', 'text' => '', 'visible' => 1]);
+            $otherParentPublic = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$otherParentId]);
+
+            // Hidden parent page gated by member group, with validity dates and a published child page
+            $parentId = $db->insert('pages', [
+                'title' => 'Services',
+                'slug' => 'services',
+                'text' => '<p>Draft intro</p>',
+                'visible' => 0,
+                'valid_until' => '2099-01-31',
+                'review_by' => '2099-01-15',
+            ]);
+            $parentPublic = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$parentId]);
+            $db->insert('content_groups', ['content_type' => 'page', 'content_id' => $parentId, 'group_id' => $groupId]);
+
+            $childId = $db->insert('pages', [
+                'title' => 'Consulting',
+                'slug' => 'services/consulting',
+                'parent_id' => $parentId,
+                'text' => '<p>Live subpage</p>',
+                'visible' => 1,
+            ]);
+
+            // 1. Classic edit form does not show member-group protection controls to an author without canPublish()
+            $editResp = $this->dispatch('edit', ['module' => 'pages', 'action' => 'edit', 'id' => $parentPublic], [], $author);
+            $this->assertSame(200, $editResp->status);
+            $this->assertStringNotContainsString('name="member_groups_present"', $editResp->body);
+
+            // 2. Classic action=save without canPublish() saves allowed draft fields (title, text) but keeps address,
+            //    published subpage URL, member groups, and validity dates untouched
+            $this->dispatch(
+                'save',
+                ['module' => 'pages', 'action' => 'save'],
+                [
+                    '_csrf' => 'test-csrf-token',
+                    'page_id' => $parentPublic,
+                    'title' => 'Services Draft',
+                    'slug' => 'renamed-services',
+                    'parent_id' => $otherParentPublic,
+                    'language' => 'de',
+                    'text' => '<p>Updated draft text</p>',
+                    'valid_until' => '2030-05-01',
+                    'review_by' => '',
+                    'member_groups_present' => '1',
+                    'member_groups' => [],
+                ],
+                $author,
+            );
+
+            $savedParent = (array) $db->one('SELECT title, slug, parent_id, language, text, valid_until, review_by FROM {pages} WHERE page_id = ?', [$parentId]);
+            $this->assertSame('Services Draft', $savedParent['title']);
+            $this->assertSame('<p>Updated draft text</p>', $savedParent['text']);
+            $this->assertSame('services', $savedParent['slug']);
+            $this->assertNull($savedParent['parent_id']);
+            $this->assertSame('', (string) $savedParent['language']);
+            $this->assertSame('2099-01-31', $savedParent['valid_until']);
+            $this->assertSame('2099-01-15', $savedParent['review_by']);
+            $this->assertSame('services/consulting', (string) $db->value('SELECT slug FROM {pages} WHERE page_id = ?', [$childId]));
+            $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {redirects}'));
+            $this->assertSame([$groupId], \Talea\Core\Members::contentGroupIds($db, 'page', $parentId));
+
+            // 3. Bulk language move without canPublish() cannot move the hidden page to another language address
+            $this->dispatch(
+                'bulk',
+                ['module' => 'pages', 'action' => 'bulk'],
+                ['_csrf' => 'test-csrf-token', 'bulk' => 'language', 'language' => 'de', 'selected' => [$parentPublic]],
+                $author,
+            );
+            $this->assertSame('', (string) $db->value('SELECT language FROM {pages} WHERE page_id = ?', [$parentId]));
+
+            // 4. New hidden translation by an author inherits the original's member groups even if member_groups_present=1 is posted,
+            //    and an ordinary new hidden page by an author gets neither member groups nor validity dates
+            $this->dispatch(
+                'save',
+                ['module' => 'pages', 'action' => 'save'],
+                [
+                    '_csrf' => 'test-csrf-token',
+                    'page_id' => '',
+                    'title' => 'Leistungen Entwurf',
+                    'slug' => 'leistungen',
+                    'language' => 'de',
+                    'translation_of' => $parentPublic,
+                    'text' => '<p>DE</p>',
+                    'valid_until' => '2035-01-01',
+                    'review_by' => '2035-01-02',
+                    'member_groups_present' => '1',
+                    'member_groups' => [],
+                ],
+                $author,
+            );
+            $deId = (int) $db->value("SELECT page_id FROM {pages} WHERE slug = 'leistungen' AND language = 'de'");
+            $this->assertGreaterThan(0, $deId);
+            $this->assertSame([$groupId], \Talea\Core\Members::contentGroupIds($db, 'page', $deId));
+            $this->assertNull($db->value('SELECT valid_until FROM {pages} WHERE page_id = ?', [$deId]));
+            $this->assertNull($db->value('SELECT review_by FROM {pages} WHERE page_id = ?', [$deId]));
+
+            $this->dispatch(
+                'save',
+                ['module' => 'pages', 'action' => 'save'],
+                [
+                    '_csrf' => 'test-csrf-token',
+                    'page_id' => '',
+                    'title' => 'Plain Author Draft',
+                    'slug' => 'plain-author-draft',
+                    'text' => '<p>Plain</p>',
+                    'member_groups_present' => '1',
+                    'member_groups' => [$groupPublic],
+                ],
+                $author,
+            );
+            $plainId = (int) $db->value("SELECT page_id FROM {pages} WHERE slug = 'plain-author-draft'");
+            $this->assertSame([], \Talea\Core\Members::contentGroupIds($db, 'page', $plainId));
+
+            // 5. Drafts-scoped MCP update_page and level-0 MCP set_content_groups cannot change hidden page address or protection
+            $mcpApp = new App(['db' => $this->dbConfig()], new Request([], [], ['HTTP_HOST' => 'example.test']));
+            $mcpApp->request->setOrigin('https://example.test');
+            (new \ReflectionProperty($mcpApp, 'db'))->setValue($mcpApp, $db);
+            (new \ReflectionProperty($mcpApp->auth(), 'user'))->setValue($mcpApp->auth(), $admin);
+            (new \ReflectionProperty($mcpApp->auth(), 'connection'))->setValue($mcpApp->auth(), ['name' => 'Claude drafts', 'access' => 'drafts']);
+            $draftTools = new \Talea\Mcp\Tools($mcpApp);
+
+            foreach (
+                [
+                    ['id' => $parentId, 'slug' => 'mcp-services'],
+                    ['id' => $parentId, 'parent' => $otherParentId],
+                    ['id' => $parentId, 'language' => 'de'],
+                    ['id' => $parentId, 'valid_until' => '2031-01-01'],
+                    ['id' => $parentId, 'review_by' => ''],
+                ] as $forbiddenArgs
+            ) {
+                try {
+                    $draftTools->call('update_page', $forbiddenArgs);
+                    $this->fail('drafts MCP update_page must refuse address/validity change: ' . json_encode($forbiddenArgs));
+                } catch (\DomainException) {
+                    // expected refusal
+                }
+            }
+            $this->assertSame('services', (string) $db->value('SELECT slug FROM {pages} WHERE page_id = ?', [$parentId]));
+            $this->assertSame('services/consulting', (string) $db->value('SELECT slug FROM {pages} WHERE page_id = ?', [$childId]));
+            $this->assertSame(0, (int) $db->value('SELECT COUNT(*) FROM {redirects}'));
+
+            // Allowed drafts MCP update_page (content/SEO fields, even with unchanged slug) still works
+            $updated = $draftTools->call('update_page', ['id' => $parentId, 'title' => 'Services Updated via Draft MCP', 'slug' => 'services', 'description' => 'Draft desc']);
+            $this->assertSame('hidden', $updated['status']);
+            $this->assertSame('Services Updated via Draft MCP', (string) $db->value('SELECT title FROM {pages} WHERE page_id = ?', [$parentId]));
+
+            // Level-0 user with full MCP token cannot change member groups on a hidden page via set_content_groups
+            $authorApp = new App(['db' => $this->dbConfig()], new Request([], [], ['HTTP_HOST' => 'example.test']));
+            $authorApp->request->setOrigin('https://example.test');
+            (new \ReflectionProperty($authorApp, 'db'))->setValue($authorApp, $db);
+            (new \ReflectionProperty($authorApp->auth(), 'user'))->setValue($authorApp->auth(), $author);
+            $authorTools = new \Talea\Mcp\Tools($authorApp);
+            try {
+                $authorTools->call('set_content_groups', ['type' => 'page', 'id' => $parentId, 'groups' => []]);
+                $this->fail('MCP set_content_groups without canPublish() must refuse changing page member groups');
+            } catch (\DomainException) {
+                // expected refusal
+            }
+            $this->assertSame([$groupId], \Talea\Core\Members::contentGroupIds($db, 'page', $parentId));
+
+            // 6. Editor with canPublish() can still move the page (updating child URL + redirect), change member groups, and set dates
+            $this->dispatch(
+                'save',
+                ['module' => 'pages', 'action' => 'save'],
+                [
+                    '_csrf' => 'test-csrf-token',
+                    'page_id' => $parentPublic,
+                    'title' => 'Our Services',
+                    'slug' => 'our-services',
+                    'text' => '<p>Editor update</p>',
+                    'valid_until' => '2099-06-30',
+                    'review_by' => '2099-06-01',
+                    'member_groups_present' => '1',
+                    'member_groups' => [],
+                ],
+                $editor,
+            );
+            $this->assertSame('our-services', (string) $db->value('SELECT slug FROM {pages} WHERE page_id = ?', [$parentId]));
+            $this->assertSame('our-services/consulting', (string) $db->value('SELECT slug FROM {pages} WHERE page_id = ?', [$childId]));
+            $this->assertSame('our-services/consulting', (string) $db->value("SELECT to_path FROM {redirects} WHERE from_path = 'services/consulting'"));
+            $this->assertSame([], \Talea\Core\Members::contentGroupIds($db, 'page', $parentId));
+            $this->assertSame('2099-06-30', (string) $db->value('SELECT valid_until FROM {pages} WHERE page_id = ?', [$parentId]));
+        } finally {
+            $db->emptyTables(['redirects', 'content_groups', 'member_groups', 'page_revisions', 'pages', 'user_permissions', 'users', 'change_log', 'settings']);
+        }
+    }
+
+    public function testClassicPageFormRequiresPublishPermissionForPassword(): void
+    {
+        $db = $this->db();
+        $author = $this->createUser('form_pw_author', Auth::AUTHOR);
+        $editor = $this->createUser('form_pw_editor', Auth::EDITOR);
+
+        $openId = $db->insert('pages', ['title' => 'Draft Open', 'slug' => 'draft-open', 'text' => '<p>Open</p>', 'visible' => 0]);
+        $openPublic = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$openId]);
+
+        $lockedHash = password_hash('kept-secret-123', PASSWORD_DEFAULT);
+        $lockedId = $db->insert('pages', ['title' => 'Draft Locked', 'slug' => 'draft-locked', 'text' => '<p>Locked</p>', 'visible' => 0, 'password_hash' => $lockedHash]);
+        $lockedPublic = (string) $db->value('SELECT public_id FROM {pages} WHERE page_id = ?', [$lockedId]);
+
+        // 1. Classic new/edit page form omits page_password and remove_password inputs when user lacks canPublish(),
+        //    but shows them to an editor with canPublish()
+        $authorNew = $this->dispatch('new', ['module' => 'pages', 'action' => 'new'], [], $author);
+        $this->assertSame(200, $authorNew->status);
+        $this->assertStringNotContainsString('name="page_password"', $authorNew->body);
+
+        $authorEdit = $this->dispatch('edit', ['module' => 'pages', 'action' => 'edit', 'id' => $lockedPublic], [], $author);
+        $this->assertSame(200, $authorEdit->status);
+        $this->assertStringNotContainsString('name="page_password"', $authorEdit->body);
+        $this->assertStringNotContainsString('name="remove_password"', $authorEdit->body);
+
+        $editorEdit = $this->dispatch('edit', ['module' => 'pages', 'action' => 'edit', 'id' => $lockedPublic], [], $editor);
+        $this->assertSame(200, $editorEdit->status);
+        $this->assertStringContainsString('name="page_password"', $editorEdit->body);
+        $this->assertStringContainsString('name="remove_password"', $editorEdit->body);
+
+        // 2. Classic action=save without canPublish() cannot set a password on a new or existing draft, nor change or remove an existing one
+        $this->dispatch(
+            'save',
+            ['module' => 'pages', 'action' => 'save'],
+            ['_csrf' => 'test-csrf-token', 'page_id' => '', 'title' => 'Author New Draft', 'slug' => 'author-new-draft', 'text' => '<p>New</p>', 'page_password' => 'author-secret-123'],
+            $author,
+        );
+        $newId = (int) $db->value("SELECT page_id FROM {pages} WHERE slug = 'author-new-draft'");
+        $this->assertGreaterThan(0, $newId);
+        $this->assertNull($db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$newId]));
+
+        $this->dispatch(
+            'save',
+            ['module' => 'pages', 'action' => 'save'],
+            ['_csrf' => 'test-csrf-token', 'page_id' => $openPublic, 'title' => 'Draft Open Updated', 'slug' => 'draft-open', 'text' => '<p>Open 2</p>', 'page_password' => 'author-secret-123'],
+            $author,
+        );
+        $this->assertSame('Draft Open Updated', (string) $db->value('SELECT title FROM {pages} WHERE page_id = ?', [$openId]));
+        $this->assertNull($db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$openId]));
+
+        $this->dispatch(
+            'save',
+            ['module' => 'pages', 'action' => 'save'],
+            ['_csrf' => 'test-csrf-token', 'page_id' => $lockedPublic, 'title' => 'Draft Locked Updated', 'slug' => 'draft-locked', 'text' => '<p>Locked 2</p>', 'page_password' => 'overwritten-123'],
+            $author,
+        );
+        $this->dispatch(
+            'save',
+            ['module' => 'pages', 'action' => 'save'],
+            ['_csrf' => 'test-csrf-token', 'page_id' => $lockedPublic, 'title' => 'Draft Locked Updated 2', 'slug' => 'draft-locked', 'text' => '<p>Locked 3</p>', 'remove_password' => '1'],
+            $author,
+        );
+        $this->assertSame('Draft Locked Updated 2', (string) $db->value('SELECT title FROM {pages} WHERE page_id = ?', [$lockedId]));
+        $this->assertTrue(password_verify('kept-secret-123', (string) $db->value('SELECT password_hash FROM {pages} WHERE page_id = ?', [$lockedId])));
+    }
 }

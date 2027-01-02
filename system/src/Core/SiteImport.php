@@ -597,9 +597,10 @@ final class SiteImport
         $file = self::workFolder((string) $state['file'], $this->folder) . '/components.ndjson';
         foreach (is_file($file) ? (file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) : [] as $n => $line) {
             $r = json_decode($line, true);
-            if (is_array($r) && self::text(trim(strip_tags((string) ($r['name'] ?? ''))), 100) !== '') {
+            if (is_array($r)) {
+                [$name] = self::cleanTitle($r['name'] ?? '', 100);
                 $r['_id'] = $n + 1;
-                $this->map['components'][self::componentKey($r)] = $this->addOwnerRow('components', ['name' => self::text(trim(strip_tags((string) $r['name'])), 100), 'properties' => '{}',
+                $this->map['components'][self::componentKey($r)] = $this->addOwnerRow('components', ['name' => $name, 'properties' => '{}',
                     'public_id' => $this->ownerPublicId('components', $r), 'site_id' => Sites::currentId($this->db), 'updated_at' => date('Y-m-d H:i:s')]);
             }
         }
@@ -680,7 +681,7 @@ final class SiteImport
             'blueprints' => self::blueprint($r),
             'notice_log' => $this->noticeLogRow($r),
             'notebook' => self::note($r),
-            'member_groups' => self::memberGroup($r),
+            'member_groups' => $this->memberGroup($r),
             'content_groups' => $this->contentGroup($r),
         };
         if ($clean === null) {

@@ -447,7 +447,8 @@ final class WpImport
             $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
         }
         foreach (array_slice($p['tags'], 0, 20, true) as $url => $name) {
-            $this->tag($idc, (string) $url, $name !== '' ? $name : (string) ($this->header['tags'][$url] ?? $url));
+            $tagName = Whitespace::trim((string) $name);
+            $this->tag($idc, (string) $url, $tagName !== '' ? $tagName : (string) ($this->header['tags'][$url] ?? ''), $state);
         }
         Search::index($this->db, $idc);
         Media::recordUsage($this->db, $idc, '', $home, $text);
@@ -558,23 +559,16 @@ final class WpImport
         }
         $errors = [];
         $data = \Talea\Builder\Collections::sanitizeData($collection['fields'], $input, $errors, $collection);
-        $title = mb_substr(Whitespace::isBlank($p['title']) ? t('(untitled)') : Whitespace::trim($p['title']), 0, 200);
+        $rawTitle = Whitespace::trim(mb_substr(Whitespace::trim((string) $p['title']), 0, 200));
+        $blankTitle = $rawTitle === '';
+        $title = $blankTitle ? mb_substr(t('(untitled)'), 0, 200) : $rawTitle;
         $clearedRequired = array_values(array_filter(
             $collection['fields'],
             static fn (array $f): bool => isset($errors[$f['key']]) && !empty($f['required']),
         ));
-        if ($errors !== []) {
-            $note = $clearedRequired !== []
-                ? sprintf('Item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $title, implode(', ', $errors))
-                : sprintf('Item “%s”: invalid value(s) cleared: %s', $title, implode(', ', $errors));
-            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
-        }
         // an item with a required field left empty is kept, but nothing shows it until somebody fills the field
         $missing = \Talea\Builder\Collections::missingRequired($collection['fields'], $data);
-        if (($empty = array_diff($missing, $errors)) !== []) {
-            $note = t('Item “%s”: required field(s) empty (%s) – imported as hidden.', $title, implode(', ', $empty));
-            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
-        }
+        $empty = array_diff($missing, $errors);
         $idk = (int) $collection['collection_id'];
         // items in two languages are each other's translation when they have the same address in the same collection (the switcher
         // and hreflang pair them so): a translation takes the address of its original; its old address redirects
@@ -588,10 +582,31 @@ final class WpImport
             'collection_id' => $idk, 'name' => $title, 'slug' => $seo, 'data' => (string) json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'seo_title' => $plugin['title'], 'description' => $plugin['description'], 'noindex' => $plugin['noindex'],
             'focus_keywords' => $plugin['focus_keywords'], 'canonical_url' => $plugin['canonical_url'],
-            'visible' => $missing !== [] ? 0 : $articleStatus['visible'], 'language' => $language, 'created_at' => self::date($p), 'updated_at' => date('Y-m-d H:i:s'),
+            'visible' => ($blankTitle || $missing !== []) ? 0 : $articleStatus['visible'], 'language' => $language, 'created_at' => self::date($p), 'updated_at' => date('Y-m-d H:i:s'),
         ];
         $idp = $this->db->insert('collection_items', $row);
         $seo = Slug::fromId($this->db, 'collection_items', $idp); // a name with nothing to transliterate: item-<id>
+        $notes = [];
+        if ($blankTitle) {
+            $notes[] = match (true) {
+                $empty !== [] && $errors !== [] => sprintf('Collection item “%s”: name and required field(s) empty (%s), invalid value(s) cleared (%s) – imported as hidden.', $seo, implode(', ', $empty), implode(', ', $errors)),
+                $empty !== [] => t('Collection item “%s”: name and required field(s) empty (%s) – imported as hidden.', $seo, implode(', ', $empty)),
+                $errors !== [] => sprintf('Collection item “%s”: name empty, invalid value(s) cleared (%s) – imported as hidden.', $seo, implode(', ', $errors)),
+                default => t('Collection item “%s”: name empty – imported as hidden.', $seo),
+            };
+        } else {
+            if ($errors !== []) {
+                $notes[] = $clearedRequired !== []
+                    ? sprintf('Item “%s”: invalid value(s) cleared (%s) – imported as hidden.', $title, implode(', ', $errors))
+                    : sprintf('Item “%s”: invalid value(s) cleared: %s', $title, implode(', ', $errors));
+            }
+            if ($empty !== []) {
+                $notes[] = t('Item “%s”: required field(s) empty (%s) – imported as hidden.', $title, implode(', ', $empty));
+            }
+        }
+        if ($notes !== []) {
+            $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), $notes), -50);
+        }
         $this->writeMap('item', (string) $p['id'], $idp);
         // an imported notice of an official notice board (2.11, Core\Notices) starts its audit trail
         $board = \Talea\Builder\Collections::byId($this->db, $idk);
@@ -724,16 +739,23 @@ final class WpImport
         $idt = $this->convertedId('category', $key, 'categories', 'category_id');
         if ($idt === null) {
             $description = $this->header['categories'][$url] ?? ['name' => $name, 'parent' => ''];
-            $name = mb_substr($this->termName($url, $language) ?? ($description['name'] !== '' ? $description['name'] : ($name !== '' ? $name : $url)), 0, 100);
-            $seo = slugify(rawurldecode($url), 110);
+            $candidate = (string) ($this->termName($url, $language) ?? ($description['name'] !== '' ? $description['name'] : $name));
+            $rawName = Whitespace::trim(mb_substr(Whitespace::trim($candidate), 0, 100));
+            $blankName = $rawName === '';
+            $name = $blankName ? mb_substr(t('(untitled)'), 0, 100) : $rawName;
+            $seo = slugify(rawurldecode($url) !== '' ? rawurldecode($url) : $name, 110);
             // the same slug, name and language = the same category that is already on the site; otherwise a new one with a free slug
-            $idt = $this->db->value('SELECT category_id FROM {categories} WHERE slug = ? AND language = ? AND LOWER(name) = LOWER(?)', [$seo, $language, $name]);
+            $idt = $blankName ? null : $this->db->value('SELECT category_id FROM {categories} WHERE slug = ? AND language = ? AND LOWER(name) = LOWER(?)', [$seo, $language, $name]);
             if ($idt === null) {
                 $idt = $this->db->insert('categories', [
                     'name' => $name, 'description' => '', 'language' => $language,
                     'slug' => $this->freeSlug('categories', $seo, $language, 'news/category/', $state, 110),
                 ]);
-                Slug::fromId($this->db, 'categories', (int) $idt); // nothing to transliterate: category-<id>
+                $seo = Slug::fromId($this->db, 'categories', (int) $idt); // nothing to transliterate: category-<id>
+                if ($blankName) {
+                    $note = t('Category “%s”: name empty.', $seo);
+                    $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
+                }
                 $state['result']['categories']++;
             }
             $this->writeMap('category', $key, (int) $idt);
@@ -793,16 +815,37 @@ final class WpImport
         return $state['options']['category'] = $this->category('uncategorised', t('Uncategorized'), $state, $language);
     }
 
-    /** A tag is looked up by the slug made from its name and an unknown one is created – the same as when saving a news item in the admin. */
-    private function tag(int $idc, string $wpSlug, string $name): void
+    /**
+     * A tag is looked up by the slug made from its name and an unknown one is created – the same as when saving a news item in the admin.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function tag(int $idc, string $wpSlug, string $name, array &$state): void
     {
-        $name = mb_substr(trim($name), 0, 80);
-        if ($name === '') {
+        $rawName = Whitespace::trim(mb_substr(Whitespace::trim($name), 0, 80));
+        if ($rawName === '') {
+            $ids = $wpSlug !== '' ? $this->convertedId('tag', $wpSlug, 'tags', 'tag_id') : null;
+            if ($ids === null) {
+                $title = mb_substr(t('(untitled)'), 0, 80);
+                $base = slugify(rawurldecode($wpSlug), 90);
+                if ($base === 'n-a') {
+                    $base = 'tag';
+                }
+                $seo = Slug::makeUnique($base, fn (string $s): bool => $this->db->value('SELECT 1 FROM {tags} WHERE slug = ?', [$s]) !== null, 90);
+                $ids = $this->db->insert('tags', ['name' => $title, 'slug' => $seo]);
+                $note = t('Tag “%s”: name empty.', $seo);
+                $state['errors'] = array_slice(array_merge((array) ($state['errors'] ?? []), [$note]), -50);
+            }
+            $this->db->insertIgnore('news_tags', ['news_id' => $idc, 'tag_id' => $ids]);
+            if ($wpSlug !== '') {
+                $this->writeMap('tag', $wpSlug, $ids);
+            }
+
             return;
         }
-        $seo = slugify($name, 90);
+        $seo = slugify($rawName, 90);
         $ids = $this->db->value('SELECT tag_id FROM {tags} WHERE slug = ?', [$seo]);
-        $ids = $ids !== null ? (int) $ids : $this->db->insert('tags', ['name' => $name, 'slug' => $seo]);
+        $ids = $ids !== null ? (int) $ids : $this->db->insert('tags', ['name' => $rawName, 'slug' => $seo]);
         $this->db->insertIgnore('news_tags', ['news_id' => $idc, 'tag_id' => $ids]);
         $this->writeMap('tag', $wpSlug, $ids);
     }
